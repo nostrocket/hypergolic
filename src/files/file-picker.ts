@@ -1,23 +1,26 @@
+export const DEVICE_FILE = Symbol('device file');
+type Selection = string | typeof DEVICE_FILE | null;
 export interface FileChoice {
   readonly app: string;
+  readonly deviceFiles: boolean;
   readonly save: boolean;
   readonly names: readonly string[];
   readonly suggestedName: string;
 }
-type Choice = FileChoice & { readonly finish: (name: string | null) => void };
+type Choice = FileChoice & { readonly finish: (name: Selection) => void };
 let current: Choice | null = null;
 const observers = new Set<() => void>();
 function notify() { for (const update of observers) update(); }
 export const filePicker = {
   snapshot: () => current,
   subscribe(update: () => void) { observers.add(update); return () => { observers.delete(update); }; },
-  choose(choice: FileChoice, active: () => void): Promise<string | null> {
+  choose(choice: FileChoice, active: () => void): Promise<Selection> {
     active();
     if (current) return Promise.resolve(null);
     return new Promise(resolve => {
       const timer = setInterval(() => { try { active(); } catch { finish(null); } }, 100);
-      const deadline = setTimeout(() => finish(null),22_000);
-      function finish(name: string | null) {
+      const deadline = setTimeout(() => finish(null),choice.deviceFiles ? 115_000 : 22_000);
+      function finish(name: Selection) {
         if (current?.finish !== finish) return;
         clearInterval(timer); clearTimeout(deadline);
         current = null;

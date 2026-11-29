@@ -195,6 +195,9 @@ public final class NappletHostModule: Module {
     Function("mayDeliverRouting") { (generation: String, revision: UInt64, domain: String) -> Bool in RoutingTransport.shared.mayDeliver(generation, revision: revision, domain: domain) }
     Function("sendRouting") { (generation: String, revision: UInt64, response: String) -> Bool in RoutingTransport.shared.send(generation, revision: revision, raw: response) }
     Function("takeCapability") { (token: String) -> String? in CapabilityTransport.leases.take(token) }
+    AsyncFunction("pickDeviceFile") { (token: String) async -> [String:String] in
+      await DeviceDocumentPicker.choose(token)
+    }
     Function("isCapabilityActive") { (token: String) -> Bool in CapabilityTransport.leases.isActive(token) }
     Function("replaceIdentityListAccess") { (raw: String) throws in try IdentityListAccess.shared.replaceJSON(raw) }
     Function("finishCapability") { (token: String, response: String?) in CapabilityTransport.finish(token, response: response) }

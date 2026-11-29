@@ -87,13 +87,13 @@ private final class TestClock: @unchecked Sendable {
     let clock = TestClock(), leases = CapabilityLeaseRegistry(now: { clock.read() })
     expect(leases.register("catalog"))
     let ordinary = leases.admit("catalog", sequence: 1, snapshot: "{}")!
-    let open = leases.admit("catalog", sequence: 2, snapshot: "{}", nappletLink: true)!
+    let open = leases.admit("catalog", sequence: 2, snapshot: "{}", userSelection: true)!
     expect(leases.take(ordinary) != nil); expect(leases.take(open) != nil); expect(leases.take(open) == nil)
     clock.advance(25)
     expect(!leases.isActive(ordinary)); expect(leases.isActive(open))
     expect(leases.setForeground(false).contains(open)); _ = leases.setForeground(true)
     expect(!leases.isActive(open)); expect(!leases.finish(open))
-    let next = leases.admit("catalog", sequence: 3, snapshot: "{}", nappletLink: true)!
+    let next = leases.admit("catalog", sequence: 3, snapshot: "{}", userSelection: true)!
     expect(leases.take(next) != nil); clock.advance(120); expect(!leases.isActive(next))
     var credits = RoutingPushCredits()
     expect(credits.reserve(1, envelope: "first")); expect(credits.reserve(2, envelope: "second"))

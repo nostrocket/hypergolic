@@ -19,38 +19,54 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** One system selection; provider authority ends at the selected URI, not the whole library. */
 internal object SelectedFilePicker {
-  private const val CODE = 24871
+  private var nextCode = 24871
   private val main = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor()
   private class Pending(val activity: Activity, val generation: String, val live: () -> Boolean,
-    val callback: ValueCallback<Array<Uri>>, val deadline: Long) {
+    val callback: ValueCallback<Array<Uri>>, val deadline: Long, val code: Int,
+    val token: String?, val document: ((Map<String,String>) -> Unit)?) {
     @Volatile var cancelled = false
     val stream = AtomicReference<java.io.InputStream?>()
     var awaitingSystem = true
     var result: Uri? = null
     var receiver: BroadcastReceiver? = null
   }
+  private class DocumentTooLarge : Exception()
   private val reading = AtomicBoolean(false)
   private var pending: Pending? = null
   private var foreground = false
+  fun awaitingDocumentToken(): String? = pending?.takeIf { it.awaitingSystem }?.token
+  fun document(activity: Activity?, token: String, reply: (Map<String,String>) -> Unit) {
+    val leases = CapabilityTransport.leases
+    val generation = runCatching {
+      val snapshot = org.json.JSONObject(requireNotNull(leases.borrowedSnapshot(token)))
+      require(org.json.JSONObject(snapshot.getString("request")).getString("type") == "fs.pickFile")
+      snapshot.getJSONObject("registration").getString("generation")
+    }.getOrNull() ?: run { reply(mapOf("error" to "policy-denied")); return }
+    launch(activity, generation, { leases.isActive(token) }, ValueCallback {}, token, reply)
+  }
   fun choose(activity: Activity?, generation: String, live: () -> Boolean, callback: ValueCallback<Array<Uri>>) {
-    if (activity == null || !foreground || !live() || pending != null || reading.get()) { callback.onReceiveValue(null); return }
-    val entry = Pending(activity, generation, live, callback, SystemClock.elapsedRealtime() + 600_000)
+    launch(activity, generation, live, callback, null, null)
+  }
+  private fun launch(activity: Activity?, generation: String, live: () -> Boolean, callback: ValueCallback<Array<Uri>>,
+    token: String?, document: ((Map<String,String>) -> Unit)?) {
+    if (activity == null || !foreground || !live() || pending != null || reading.get()) { document?.invoke(mapOf("error" to "cancelled")); callback.onReceiveValue(null); return }
+    val entry = Pending(activity, generation, live, callback, SystemClock.elapsedRealtime() + 600_000, nextCode, token, document)
+    nextCode = if (nextCode == 32000) 24871 else nextCode + 1
     pending = entry
     if (!bindLifetime(entry)) { cancel(); return }
     main.postDelayed({ if (pending === entry) cancel() }, 600_000)
     try {
       // Avoid guest-supplied chooser intents, cameras, directories and persistent grants.
-      android.widget.Toast.makeText(activity, "Supported photos are prepared as PNG without resizing. Uploading needs separate approval.", android.widget.Toast.LENGTH_LONG).show()
+      if (document == null) android.widget.Toast.makeText(activity, "Supported photos are prepared as PNG without resizing. Uploading needs separate approval.", android.widget.Toast.LENGTH_LONG).show()
       activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
         addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-      }, CODE)
+      }, entry.code)
     } catch (_: Exception) { cancel() }
   }
   fun result(activity: Activity, code: Int, result: Int, data: Intent?) {
-    if (code != CODE) return
-    val entry = pending ?: return
+    val entry = pending?.takeIf { it.code == code } ?: return
     entry.awaitingSystem = false
     val uri = data?.data
     if (activity !== entry.activity || result != Activity.RESULT_OK || uri == null || data.clipData?.itemCount?.let {it != 1} == true ||
@@ -74,11 +90,13 @@ internal object SelectedFilePicker {
     } else pending?.let { if (!it.awaitingSystem && it.result != null) prepare(it) }
   }
   fun revoke(generation: String) { SelectedFileProvider.revoke(generation); if (pending?.generation == generation) cancel() }
-  fun cancel() {
+  fun cancel() = fail("cancelled")
+  private fun fail(error: String) {
     val entry = pending; pending = null
     entry?.cancelled = true
     entry?.let { unbindLifetime(it) }
     try {entry?.stream?.getAndSet(null)?.close()} catch (_: Exception) {}
+    entry?.document?.invoke(mapOf("error" to error))
     entry?.callback?.onReceiveValue(null)
   }
   private fun bindLifetime(entry: Pending): Boolean {
@@ -106,7 +124,7 @@ internal object SelectedFilePicker {
       if (pending !== entry || !entry.awaitingSystem) return@postDelayed
       try {
         val power = entry.activity.getSystemService(PowerManager::class.java)
-        if (power == null || !power.isInteractive) {cancel(); return@postDelayed}
+        if (!entry.live() || power == null || !power.isInteractive) {cancel(); return@postDelayed}
         if (Build.VERSION.SDK_INT >= 32) {
           val manager = entry.activity.getSystemService(ActivityManager::class.java)
           val task = manager?.appTasks?.map { it.taskInfo }?.requireNoNulls()
@@ -126,19 +144,40 @@ internal object SelectedFilePicker {
       var original: ByteArray? = null
       try {
         val resolver = entry.activity.contentResolver
+        val limit = if (entry.document == null) NativeUploadAuthority.MAX_BYTES else 2 * 1024 * 1024
         resolver.openInputStream(uri)?.use { input ->
           entry.stream.set(input)
-          val buffer = ByteArray(NativeUploadAuthority.MAX_BYTES + 1); var cursor = 0
+          val buffer = ByteArray(limit + 1); var cursor = 0
           try {
             while (!entry.cancelled) {
               val count = input.read(buffer, cursor, minOf(64 * 1024, buffer.size - cursor))
               if (count < 0) {original = buffer.copyOf(cursor); break}
-              if (count == 0 || count > NativeUploadAuthority.MAX_BYTES - cursor) throw IllegalArgumentException()
+              if (count == 0) throw java.io.IOException()
+              if (count > limit - cursor) throw DocumentTooLarge()
               cursor += count
             }
           } finally {buffer.fill(0); entry.stream.compareAndSet(input, null)}
         }
         val bytes = original ?: throw IllegalArgumentException()
+        val document = entry.document
+        if (document != null) {
+          val column = android.provider.OpenableColumns.DISPLAY_NAME
+          val name = resolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+          } ?: "Document"
+          val data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+          main.post {
+            if (pending === entry) {
+              if (!foreground || !entry.live()) cancel()
+              else {
+                pending = null
+                unbindLifetime(entry)
+                document(mapOf("name" to name, "data" to data))
+              }
+            }
+          }
+          return@execute
+        }
         // Failed photos never become unchanged attachments.
         val prepared = UploadPhotoPreparation.prepare(bytes) ?: throw IllegalArgumentException()
         main.post {
@@ -148,9 +187,10 @@ internal object SelectedFilePicker {
             pending = null; unbindLifetime(entry); entry.callback.onReceiveValue(output?.let {arrayOf(it)})
           } finally {prepared.bytes().fill(0)}
         }
-      } catch (_: Exception) { main.post {
+      } catch (error: Exception) { main.post {
         if (pending === entry) {
-          val show = foreground && entry.live(); cancel()
+          val show = foreground && entry.live()
+          fail(if (error is DocumentTooLarge) "too-large" else "io-error")
           if (show) android.widget.Toast.makeText(entry.activity, "File could not be prepared. No file was shared.", android.widget.Toast.LENGTH_LONG).show()
         }
       } }

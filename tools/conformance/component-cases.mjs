@@ -8,6 +8,7 @@ export const componentCases = [
   ['common-identifiers','COMMON','runtime/common-read','Common public NIP-19 helpers round trip all six types without using a secret'],
   ['config-reference-trace','CONFIG','presentation/config-oracle','Config matches the seven post-bootstrap steps of the pinned Lean trace'],
   ['cvm-message','CVM','cvm/contract','all MCP forms preserve payload, typed IDs and immutable capture'],
+  ['fs-device-file','FS','runtime/capability-broker','FS picker returns one private virtual file and preserves selected bytes'],
   ['link-result','LINK','network/link-contract','canonical results require captured correlation, exact status and denial-only optional error'],
   ['lists-add','LISTS','runtime/lists-preparation','standard list preparation accepts an ordinary published caller with both grants and authenticates its captured owner'],
   ['notify-permission','NOTIFY','presentation/notify','notification needs focused trusted permission and original correlated result'],

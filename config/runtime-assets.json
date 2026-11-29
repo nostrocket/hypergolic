@@ -1,11 +1,11 @@
 {
   "production": {
-    "host.js": "753ffaf432084f23beb65cf9165697bbda278954653a25f6465cb07ac141cace",
+    "host.js": "582b901dd795172a23dea2326b93f8f6e74f2ffb47740d5b23131daec4015079",
     "index.html": "1026e214e2bd05ecd753be39e18dfd1007a811f79195aa757df45d0a52782620",
     "fixture-release.json": "10e958547af875efb29f9878d9a1295d2606774563f73bebf3b1642fa11d5c1e"
   },
   "development": {
-    "host.js": "3dea4d49ccfbb6c30a243ef90f7bcf40187d01f375f78ffa344980cea4937fe0",
+    "host.js": "f0bed7a625c146c7fc28a9a490b35956c1e662b2819c919d37d5f0921a678562",
     "index.html": "1026e214e2bd05ecd753be39e18dfd1007a811f79195aa757df45d0a52782620",
     "fixture-release.json": "a3252f211e9eba322c344bfd9d18ea966283076d73cf69fc1e11bd6069d97f6e"
   }

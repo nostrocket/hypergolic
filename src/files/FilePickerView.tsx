@@ -3,7 +3,7 @@ import {AppState, Button, FlatList, StyleSheet, Text, TextInput, View} from 'rea
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {ShellModal} from '../shell/ShellModal';
 import {useShellStyles, type ShellPalette, type ShellFonts} from '../shell/theme';
-import {filePicker} from './file-picker';
+import {DEVICE_FILE,filePicker} from './file-picker';
 
 const DocumentRow = memo(function DocumentRow({name,select}: {name:string; select:(name:string)=>void}) {
   const choose = useCallback(() => select(name),[name, select]);
@@ -28,6 +28,7 @@ function DocumentSelection({choice}: {choice: NonNullable<ReturnType<typeof file
       <View style={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>{choice.save ? 'Choose a save location' : 'Open a document'}</Text>
         <Text style={styles.label}>Documents for {choice.app}</Text>
+        {choice.deviceFiles && <Button title="Browse device files" onPress={() => choice.finish(DEVICE_FILE)} />}
         <FlatList keyboardShouldPersistTaps="handled" data={choice.names} keyExtractor={rowKey} renderItem={renderDocument}
           ListEmptyComponent={choice.save ? undefined : <Text style={styles.label}>This folder is empty.</Text>} />
         {choice.save && <><TextInput accessibilityLabel="File name" style={styles.input} value={name} onChangeText={setName} maxLength={255} />

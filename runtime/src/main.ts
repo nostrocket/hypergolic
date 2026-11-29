@@ -194,6 +194,7 @@ function makeHooks(native: ReturnType<typeof createNativeClient>, captureRecipie
 
 function approvalTimeouts(artifact: RuntimeMetadata): Readonly<Record<string, number>> {
   return Object.freeze({
+    ...(artifact.domains.includes('fs') ? {'fs.pickFile':122_000} : {}),
     ...(artifact.domains.includes('link') ? {'link.openNapplet': NAPPLET_LINK_LEASE_MS + 5_000} : {}),
     ...(artifact.domains.includes('relay')
       ? { 'relay.publish': artifact.publishTimeoutMs ?? 660_000 } : {}),

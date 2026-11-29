@@ -704,7 +704,9 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       onHostEvent(mapOf("type" to "capability", "lane" to "approval", "sessionId" to config.sessionId, "generation" to generation, "token" to approval))
       return
     }
-    val token = CapabilityTransport.admit(generation, sequence, config.request(message), reply)
+    val token = if (request?.optString("type") == "fs.pickFile" && "fs" in config.grantedDomains)
+      CapabilityTransport.admitUserSelection(generation, sequence, config.request(message), reply)
+    else CapabilityTransport.admit(generation, sequence, config.request(message), reply)
     if (token == null) { reply(null); return }
     onHostEvent(mapOf("type" to "capability", "sessionId" to config.sessionId, "generation" to generation, "token" to token))
   }

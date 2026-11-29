@@ -132,7 +132,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     let nappletLink = type == "link.open"
     if nappletLink { wrapper["focusRevision"] = reviewRevision(generation, revision: revision) }
     guard let bytes = try? JSONSerialization.data(withJSONObject: wrapper), let snapshot = try? row.config.request(String(decoding: bytes, as: UTF8.self)),
-      let token = CapabilityTransport.admit(generation, sequence: sequence, snapshot: snapshot, nappletLink: nappletLink, reply: { [weak self] response in
+      let token = CapabilityTransport.admit(generation, sequence: sequence, snapshot: snapshot, userSelection: nappletLink, reply: { [weak self] response in
         reply(self?.mayDeliver(generation, revision: revision, domain: domain) == true ? response : nil)
       }) else { reply(nil); return nil }
     return token

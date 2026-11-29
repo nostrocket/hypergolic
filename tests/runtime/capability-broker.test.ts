@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {DEVICE_FILE} from '../../src/files/file-picker.ts';
 import test from 'node:test';
 import {loadTrace, sends} from '../reference-shell/trace.mts';
 import {expectedResult, signedFixture} from '../reference-shell/relay-event.mts';
@@ -402,4 +403,46 @@ test('file picker resolves only for its live published owner and stale writers r
   const denied = native.add(noAccess,{type:'fs.read',id:'file-denied',path});
   await other.dispatch(denied);
   assert.equal(native.results.get(denied),null);
+});
+
+test('FS picker returns one private virtual file and preserves selected bytes', async t => {
+  const {filePicker} = await import('../../src/files/file-picker.ts');
+  const {database} = await setup(t);
+  const config = registration({fixture:'published',domains:['fs']});
+  const bytes = Buffer.alloc(150000, 0xfe);
+  let choice: import('../../src/files/file-broker.ts').DeviceFile = {name:'Sample.bin',data:bytes.toString('base64')};
+  let revoke = false;
+  const native = Object.assign(new NativeLeases(),{async pickDeviceFile(token:string) {
+    if (revoke) native.revoke(token);
+    return choice;
+  }});
+  const broker = createCapabilityBroker(database,native,{registration:config,assertActive() {}});
+  const stop = filePicker.subscribe(() => {
+    const sheet = filePicker.snapshot();
+    if (sheet) {assert.equal(sheet.deviceFiles,true); sheet.finish(DEVICE_FILE);}
+  });
+  t.after(stop);
+  async function pick(id:string) {
+    const token = native.add(config,{type:'fs.pickFile',id});
+    await broker.dispatch(token);
+    return native.results.get(token);
+  }
+  function receipt(id:string,name:string) {
+    return {type:'fs.pickFile.result',id,result:{entries:[{path:'/Documents/'+name,name,kind:'file',permissions:['read']}]}};
+  }
+  assert.deepEqual(await pick('first'),receipt('first','Sample.bin'));
+  assert.deepEqual(await pick('second'),receipt('second','Sample (2).bin'));
+  const owner = {...config,assertActive() {}};
+  const path = '/Documents/Sample.bin';
+  assert.deepEqual(await database.document!(owner,{type:'fs.read',path,options:{offset:131072}}),
+    {result:{data:bytes.subarray(131072).toString('base64'),offset:131072,bytesRead:bytes.length-131072,eof:true,size:bytes.length}});
+  assert.deepEqual(await database.document!({...owner,appId:'other'},{type:'fs.stat',path}),{error:'not-found'});
+  choice = {error:'cancelled'};
+  assert.deepEqual(await pick('cancel'),{type:'fs.pickFile.result',id:'cancel',error:'cancelled'});
+  choice = {name:'../private',data:''};
+  assert.deepEqual(await pick('invalid'),{type:'fs.pickFile.result',id:'invalid',error:'invalid-path'});
+  choice = {name:'late',data:''};
+  revoke = true;
+  assert.equal(await pick('late'),null);
+  assert.deepEqual(await database.document!(owner,{type:'fs.stat',path:'/Documents/late'}),{error:'not-found'});
 });

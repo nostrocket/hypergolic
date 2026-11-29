@@ -1,4 +1,4 @@
-import {dispatchFile} from '../files/file-broker.ts';
+import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
@@ -23,6 +23,7 @@ import { CAPABILITY_LIMITS, DEFERRED_IDENTITY_OPERATIONS, decodeNativeRegistrati
  * isActive is synchronous and checks native revocation and monotonic expiry, not an RN event mirror.
  * finish independently rechecks native view/generation before delivering the original reply. */
 export interface NativeCapabilityPort {
+  pickDeviceFile?(token: string): Promise<DeviceFile>;
   take(token: string): string | null;
   isActive(token: string): boolean;
   finish(token: string, response: string | null): void;
@@ -114,11 +115,11 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
 }
 
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void) {
+  type: string, seen: RequestHistory, active: () => void, browse?: () => Promise<DeviceFile>) {
   const id = request.id;
   if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) return null;
   const fields = seen.claim(id,type) ? {error:'conflict'} :
-    await dispatchFile(database, registration, request, active).catch(() => ({error:'io-error'}));
+    await dispatchFile(database, registration, request, active,browse).catch(() => ({error:'io-error'}));
   return JSON.stringify({type:type + '.result',id,...fields});
 }
 
@@ -158,7 +159,8 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
         if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token));
+          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token),
+            native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }
         if (type === 'outbox.close') {

@@ -4,7 +4,7 @@ import type {TrustedApp} from '../storage/ports.ts';
 
 export const DIRECTORY = '/Documents';
 const CHUNK = 128 * 1024;
-const MAX_FILE = 2 * 1024 * 1024;
+export const MAX_FILE = 2 * 1024 * 1024;
 const WHERE_OWNER = 'user = ? AND publisher = ? AND app = ?';
 export const FILE_OPERATIONS = ['info', 'list', 'stat', 'read', 'write', 'pickFile', 'pickSaveFile'] as const;
 const permissions = ['read', 'list', 'write', 'create'];
@@ -95,4 +95,25 @@ async function writeDocument(io: Access, scope: string[], name: string, row: Row
   bytes.set(incoming,start);
   await io.run('INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,1,?) ON CONFLICT(user,publisher,app,name) DO UPDATE SET bytes=excluded.bytes,revision=documents.revision+1,modified=excluded.modified', ...scope, name, bytes, Date.now());
   return {result:{bytesWritten:incoming.length,size}};
+}
+
+/** Called only with bytes selected by the shell-owned platform picker. */
+export async function importDocument(io: Access, owner: TrustedApp, name: string, data: Uint8Array): Promise<Fields> {
+  if (!name || virtualName(DIRECTORY + '/' + name) !== name) return {error:'invalid-path'};
+  if (data.length > MAX_FILE) return {error:'too-large'};
+  const scope = [owner.user, owner.publisher, owner.appId];
+  const rows = await io.all<{name:string; size:number}>(
+    'SELECT name, length(bytes) AS size FROM documents WHERE ' + WHERE_OWNER, ...scope);
+  if (rows.length >= 128 || rows.reduce((total,row) => total + row.size, data.length) > MAX_FILE * 4) return {error:'quota-exceeded'};
+  const names = new Set(rows.map(row => row.name));
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0,dot) : name;
+  const extension = dot > 0 ? name.slice(dot) : '';
+  let available = name;
+  for (let index = 2; names.has(available); index++) available = base + ' (' + index + ')' + extension;
+  const path = DIRECTORY + '/' + available;
+  if (virtualName(path) !== available) return {error:'invalid-path'};
+  await io.run('INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,1,?)',
+    ...scope,available,data,Date.now());
+  return {path,name:available};
 }

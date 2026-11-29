@@ -41,3 +41,5 @@ NIP-5D and six NAPs have identical commit pins in the model and shell. Those NAP
 | `display`, `pow`, `value`, `value-send-refused` | Outside the ordinary shell profile. |
 
 Review this table and the pinned test vectors together when updating a draft or model revision. [Fixture provenance](../tests/reference-shell/fixtures/README.md) · [Registered comparisons](../tools/conformance/reference-cases.mjs)
+
+The pinned model has no NAP-FS picker trace. The separate `fs-device-file` component case checks the selected draft against the capability broker and SQLite. It covers single-entry results, original bytes, caller isolation, cancellation, duplicate names and revocation. Platform chooser presentation and controller input require installed-app acceptance.

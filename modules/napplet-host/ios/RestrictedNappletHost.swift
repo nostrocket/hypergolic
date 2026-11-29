@@ -969,7 +969,9 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         "generation": generation, "token": token, "lane": "approval"])
       return
     }
-    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, reply: respond) else {
+    let fileSelection = configuration.domains.contains("fs") &&
+      (try? UploadWire.object(message, limit: 16 * 1024))?["type"] as? String == "fs.pickFile"
+    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, userSelection: fileSelection, reply: respond) else {
       respond(nil); return
     }
     onEvent?(["type": "capability", "sessionId": configuration.sessionId, "generation": generation, "token": token])
