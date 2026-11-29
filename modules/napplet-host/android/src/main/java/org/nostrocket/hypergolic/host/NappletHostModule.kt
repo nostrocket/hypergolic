@@ -16,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
+  private val neighbor = NeighborLan.shared
   private var workspaceFullscreen = false
   private val publishedBodyIO = Dispatchers.IO.limitedParallelism(2)
 
@@ -34,13 +35,21 @@ class NappletHostModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle")
+    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket")
+    AsyncFunction("ackNeighbor") { session:String, id:String -> neighbor.acknowledge(session,id) }
+    AsyncFunction("neighborStatus") { neighbor.status() }
+    AsyncFunction("hostNeighbor") { neighbor.host(requireNotNull(appContext.reactContext)) }
+    AsyncFunction("approveNeighbor") { neighbor.approve() }
+    AsyncFunction("closeNeighbor") { neighbor.close() }
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
       clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Napplet diagnostics", text))
     }.runOnQueue(Queues.MAIN)
     OnCreate {
+      neighbor.observe { name, data -> sendEvent(name,data) }
+      NativeOutboxPlan.currentNeighbor = neighbor::connectedSession
+      OutboxPublicationOwner.enqueueNearby = neighbor::enqueue
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
@@ -48,6 +57,7 @@ class NappletHostModule : Module() {
       UploadTransport.observeProgress { event -> sendEvent("onUploadProgress", event) }
       RelaySubscriptionTransport.observeLifecycle { snapshot -> sendEvent("onRelayLifecycle", mapOf("snapshot" to snapshot)) }
       val foreground = appContext.runtime.reactContext?.lifecycleState == LifecycleState.RESUMED
+      neighbor.foreground(foreground)
       SelectedFilePicker.foreground(foreground)
       UploadTransport.foreground(foreground)
       CvmTransport.foreground(foreground)
@@ -67,6 +77,7 @@ class NappletHostModule : Module() {
     }.runOnQueue(Queues.MAIN)
     OnActivityEntersForeground {
       if (workspaceFullscreen) updateWorkspaceBars()
+      neighbor.foreground(true)
       SelectedFilePicker.foreground(true)
       UploadTransport.foreground(true)
       CvmTransport.foreground(true)
@@ -82,6 +93,7 @@ class NappletHostModule : Module() {
     }
     OnActivityEntersBackground {
       NativeTransportTickets.revokeAll()
+      neighbor.foreground(false)
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)
@@ -101,6 +113,7 @@ class NappletHostModule : Module() {
     OnActivityDestroys {
       NativeTransportTickets.revokeAll()
       SelectedFilePicker.cancel()
+      neighbor.foreground(false)
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)
@@ -118,6 +131,7 @@ class NappletHostModule : Module() {
     }
     OnUserLeavesActivity {
       SelectedFilePicker.cancel()
+      neighbor.foreground(false)
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)
@@ -131,10 +145,12 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      neighbor.observe(null)
       PublishedBodyStore.foreground(false)
       SelectedFilePicker.cancel()
       RoutingTransport.observeLifecycle(null)
       UploadTransport.observeProgress(null)
+      neighbor.foreground(false)
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)

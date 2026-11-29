@@ -10,6 +10,7 @@ module.exports = ({ config }) => {
     android: { ...config.android, package: variant === 'production' ? release.applicationId : config.android.package },
     ios: {
       ...config.ios,
+      ...(variant === 'development' ? {infoPlist: {...config.ios.infoPlist, NSLocalNetworkUsageDescription: 'Connect directly to the nearby phone you pair with Hypergolic.'}} : {}),
       bundleIdentifier: variant === 'production' ? release.applicationId : config.ios.bundleIdentifier,
       buildNumber: String(config.android.versionCode),
     },

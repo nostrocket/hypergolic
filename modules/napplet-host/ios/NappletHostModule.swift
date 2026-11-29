@@ -21,16 +21,24 @@ public final class NappletHostModule: Module {
     let publishedBodyQueue = DispatchQueue(label: "hypergolic.published-body", qos: .userInitiated)
     let publishedHTTPS = self.publishedHTTPS
     let publishedRelay = self.publishedRelay
+    let neighbor = NeighborLan.shared
     let relayStreams = self.relayStreams
     // Matches Expo 57's EventEmitter adapter: this captured identity is used only by emit,
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
     nonisolated(unsafe) weak let streamEmitter = self
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle")
+    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket")
+    AsyncFunction("ackNeighbor") { (session:String,id:String) async throws in try await neighbor.acknowledge(session,event:id) }
+    AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
+    AsyncFunction("joinNeighbor") { (invite: String) async throws in try await neighbor.join(invite) }
+    AsyncFunction("closeNeighbor") { () in neighbor.close() }
     AsyncFunction("copyDiagnostics") { (text: String) async in
       await MainActor.run { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true]) }
     }
     OnCreate {
+      neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
+      NativeOutboxPlan.setNeighborLookup { neighbor.connectedSession() }
+      OutboxPublicationOwner.shared.configureNearby { session, id, frame, ack in neighbor.enqueue(session,event:id,frame:frame,acknowledged:ack) }
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
       RoutingTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRoutingLifecycle", payload: ["snapshot": snapshot]) }
@@ -38,6 +46,7 @@ public final class NappletHostModule: Module {
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
     }
     OnDestroy {
+      neighbor.close(); neighbor.observe(nil)
       PublishedBodyStore.shared.clear()
       RoutingTransport.shared.observeLifecycle(nil)
       UploadTransport.observeProgress(nil)

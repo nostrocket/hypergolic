@@ -6,6 +6,9 @@ final class OutboxPublicationOwner: @unchecked Sendable {
   static let shared = OutboxPublicationOwner()
   private let lock = NSLock()
   private var active = 0
+  typealias NearbySend = @Sendable (String,String,String,@escaping @Sendable (Bool)->Void)->Bool
+  private var nearbySend: NearbySend?
+  func configureNearby(_ sender: NearbySend?) { lock.withLock { nearbySend=sender } }
 #if HYPERGOLIC_NETWORK_PROOF
   /// Only separate native QA builds may select a controlled endpoint or trust anchor.
   struct ProofTarget: Sendable {
@@ -25,6 +28,18 @@ final class OutboxPublicationOwner: @unchecked Sendable {
       return try Self.receipt(send, status: "cancelled-before-send", reason: "publication capacity unavailable")
     }
     defer { lock.withLock { active -= 1 } }
+    if let session = send.neighbor {
+      let sender = lock.withLock { nearbySend }
+      let confirmed = await withCheckedContinuation { (result: CheckedContinuation<Bool,Never>) in
+        do {
+          guard let sender, !Task.isCancelled else { result.resume(returning:false); return }
+          try ApprovalTransport.registry.sendOutbox(token,operation:send) {
+            if !sender(session,send.eventId,send.frame,{ accepted in result.resume(returning:accepted) }) { result.resume(returning:false) }
+          }
+        } catch { result.resume(returning:false) }
+      }
+      return try Self.receipt(send,status:confirmed ? "accepted" : send.wasAttempted ? "unknown" : "cancelled-before-send",reason:confirmed ? "paired phone accepted the event" : "peer acknowledgement unavailable")
+    }
     let run = Run(token: token, send: send)
 #if HYPERGOLIC_NETWORK_PROOF
     run.proofTarget = proofTarget

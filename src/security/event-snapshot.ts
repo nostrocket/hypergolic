@@ -1,3 +1,4 @@
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { getEventHash } from 'nostr-tools/pure';
 import { CAPABILITY_LIMITS } from '../runtime/capability-protocol.ts';
 import { publicKey, utf8Bytes } from '../storage/codec.ts';
@@ -103,13 +104,13 @@ export function captureUnsignedEventTemplate(value: unknown, selectedPubkeyValue
 }
 
 /** NIP-01 reviewed at nostr-protocol/nips@01e707bacdc87cf262db80545aecaa8f17ac2a4f. */
-export function captureEventSnapshot(value: unknown, selectedPubkeyValue: unknown, writeDestinations: unknown): EventSnapshot {
+export function captureEventSnapshot(value: unknown, selectedPubkeyValue: unknown, writeDestinations: unknown, privateNeighborhood = false): EventSnapshot {
   try {
     const selectedPubkey = publicKey(selectedPubkeyValue);
     const eventValue = event(value, selectedPubkey);
     const list = denseArray(writeDestinations);
     if (list.length === 0 || list.length > 16) return fail();
-    const destinations = list.map(destination);
+    const destinations = privateNeighborhood && list.length === 1 && isNeighborhoodAddress(list[0]) ? [list[0]] : list.map(destination);
     if (new Set(destinations).size !== destinations.length) return fail();
     const hash = getEventHash({ kind: eventValue.kind, content: eventValue.content,
       tags: eventValue.tags.map(tag => [...tag]), created_at: eventValue.created_at, pubkey: selectedPubkey });

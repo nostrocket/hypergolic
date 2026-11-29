@@ -6,6 +6,11 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ShellAppearance } from './shell/ShellAppearance';
 import { IdentityEntry } from './shell/IdentityEntry';
 
+import {developerToolsEnabled} from './config/build-info';
+import {configureNeighborExperiment} from './runtime/support-report';
+
+configureNeighborExperiment(developerToolsEnabled);
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);

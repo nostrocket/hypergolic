@@ -1,3 +1,4 @@
+import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
 import { AboutSettings } from './AboutSettings';
 import { backgroundIdentitySettings } from './identity-settings-lifecycle';
@@ -174,6 +175,7 @@ function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<
   const { runtime, fixturePublisher, formatNpub } = useIdentityOwner();
   if (!developerToolsEnabled) return null;
   return <>
+      <NeighborSettings />
       <NativeSignerCheck />
       {runtime && <Action title="Open NAP Support" testID="settings-open-nap-support" onPress={() => openStateLab('nap-support')} />}
       {runtime && <>

@@ -72,7 +72,7 @@ export function createNativeApprovalPort(module: ApprovalModule): NativeApproval
         if(common&&!hasCommonSocial(registration))throw new Error('APPROVAL_DENIED');
         if (!registration.domains.includes(common?'common':outbox ? 'outbox' : 'relay')) throw new Error('APPROVAL_DENIED');
         if(!outbox&&!common&&(fields.length!==3||!fields.includes('event')||value.type!=='relay.publish'))throw new Error('APPROVAL_DENIED');
-        const outboxRequest=outbox?parseOutboxPublish(value,registration.user):undefined;
+        const outboxRequest=outbox?parseOutboxPublish(value,registration.user,registration.fixture === 'published' && registration.domains.includes('neighbor')):undefined;
         const commonRequest=common?parseCommonRequest(value) as CommonSocialRequest:undefined;
         const requestId = text(value.id, 128);
         const lease = Object.freeze({});

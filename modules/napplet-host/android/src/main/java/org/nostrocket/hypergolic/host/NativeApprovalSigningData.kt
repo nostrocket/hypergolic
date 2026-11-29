@@ -56,7 +56,7 @@ internal class NativeApprovalSigningData private constructor(val source: String,
       val rows=snapshot.getJSONArray("destinations");require(rows.length() in 1..16)
       val destinations=(0 until rows.length()).map { rows.get(it) as? String ?: error("Invalid destination") }
       require(destinations.distinct().size==destinations.size)
-      destinations.forEach { PublishedRelayWssQuery.parseUrl(NativeOutboxPlan.transportUrl(it)) }
+      NativeOutboxPlan.validateDestinations(registration,request,destinations,template)
       if(common)require(plan is NativeCommonPlan && plan.matches(event,user,destinations,eventId))
       if(type=="outbox.publish" || NativeAppDataPolicy.claims(request))require(plan is NativeOutboxPlan && plan.matchesSigning(event,user,destinations,eventId))
       val requester = signingRequester(registration) + "\nSession: ${registration.getString("sessionId")}\nEpoch: ${registration.getLong("epoch")}"
