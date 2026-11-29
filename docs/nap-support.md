@@ -35,7 +35,7 @@ The [bundled support napplet](../napplets/nap-support/README.md) reports reviewe
 metadata using Available/Unavailable/Unknown. A tick describes the shell's
 configured published-napplet profile, not full conformance or the current guest's
 grant. Expanded details state concrete limits. Focused Keys and [foreground finite video and bounded MP3
-Media](media-playback.md) have bounded profiles. FS remains unavailable. Selected
+Media](media-playback.md) have bounded profiles. FS provides scoped documents and a shared device file picker. Gamepad provides focus-scoped controller input under the [pinned draft](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md). Selected
 Outbox operations use the reviewed Outbox grant. Raw Relay uses its own grant.
 
 The advisory schema-v2 report names its scope and is separate from standard
@@ -49,6 +49,21 @@ an exhaustive protocol registry or approval to implement a draft. Availability
 metadata is not a live operation test. Change the support-profile revision when
 availability, supported operations or limits change; display-only corrections
 that preserve authority do not require a new fingerprint.
+
+## Game controllers
+
+A requested and approved Gamepad domain exposes `window.napplet.gamepad`.
+Previously saved grants keep their reviewed domains until the user approves the
+new access. Published games that use `navigator.getGamepads()` receive the same
+focus-scoped input through the browser compatibility binding.
+
+Android reads logical button and motion events through the activity window.
+iOS reads Game Controller profiles. Each platform shares one controller inventory
+across open napplets. Connected controllers keep their slots, including when
+another napplet takes focus. Inactive subscribers receive connection updates with
+zeroed sticks, buttons and timestamps. Ending a session removes its subscription.
+The [conformance checks](conformance.md#gamepad) cover the protocol and both web
+engines.
 
 ## Verification
 

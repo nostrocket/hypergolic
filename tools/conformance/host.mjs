@@ -5,7 +5,7 @@ const runtime = new URL('../../runtime/', import.meta.url);
 const browsers = createRequire(new URL('package.json', runtime))('@playwright/test');
 
 // Serve only the local build. The guest runs in the real iframe and host bridge.
-async function withHost(engine, observe) {
+export async function withHost(engine, observe) {
   const browser = await browsers[engine].launch();
   try {
     const page = await browser.newPage();

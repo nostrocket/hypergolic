@@ -24,7 +24,7 @@ Use `pnpm run conformance --strict` to return a failure while any measured or re
 | Regression or check error | CI fails. Inspect the observation, browser setup, missing case or changed review evidence. |
 | Retire baseline | A previously failing check passed. Remove its issue exception from that rule and keep the check. Other parts of the issue may still be open. |
 
-The rule catalog covers selected operations in all eighteen ordinary shell domains. For example, Config has separate cases for a default the user never touched and a value the user explicitly saved. Two browser results for the same defect count as one issue. Passing an individual rule gives evidence about that observation. Physical devices, operating-system signers and any untested operations retain their own acceptance requirements. [Rule catalog](../tools/conformance/rules.mjs) · [Component cases](../tools/conformance/component-cases.mjs) · [Device acceptance](testing.md)
+The rule catalog covers selected operations in the ordinary shell domains. For example, Config has separate cases for a default the user never touched and a value the user explicitly saved. Two browser results for the same defect count as one issue. Passing an individual rule gives evidence about that observation. Physical devices, operating-system signers and any untested operations retain their own acceptance requirements. [Rule catalog](../tools/conformance/rules.mjs) · [Component cases](../tools/conformance/component-cases.mjs) · [Device acceptance](testing.md)
 
 The signing check submits encrypted requests through Relay and Outbox and checks that both refuse them before review. A cleartext request exercises the ordinary path. Physical signer and relay checks have their own acceptance requirements. [Signing issue](https://github.com/nostrocket/hypergolic/issues/106)
 
@@ -35,3 +35,17 @@ The signing check submits encrypted requests through Relay and Outbox and checks
 Review the linked text, adjust affected cases, and update the pin in the same PR. For new rules, choose a stable ID, identify the exact requirement, and register an observation in the runner. A setup error must throw. A known-gap exception belongs to the individual behavior it covers. Prefer an existing named component test when it directly observes the requirement. [Watched documents](../tools/conformance/specs.json) · [Drift workflow](../.github/workflows/protocol-drift.yml)
 
 The independent Lean reference shell supplies pinned inputs and expected results. CI runs selected steps from 25 of its 43 traces, including settings, storage, messaging and relay operations. The coverage table identifies the exact draft matches, step boundaries and reasons for each deferred trace. [Reference shell coverage](reference-shell-traces.md)
+
+## Gamepad
+
+The upstream Lean reference revision has no Gamepad oracle. Hypergolic checks its own [Lean model](../tools/conformance/gamepad/Gamepad.lean) against the [pinned draft](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md). Its theorems cover neutral input on focus loss or hiding and silence after unsubscribe or session end. The conformance runner replays the generated trace through the published-document host on Chromium and WebKit with simulated browser and native controller sources. It compares wire snapshots and the guest binding, and exercises focus transfer between two retained subscribers. The [model workflow](../.github/workflows/gamepad-model.yml) verifies the proofs and regenerates the trace when the model or fixture changes. With Lean 4.36.0 installed, verify the fixture and proofs from the repository root.
+
+```sh
+lean --run tools/conformance/gamepad/Gamepad.lean | diff - tools/conformance/gamepad/trace.json
+```
+
+To run the published Controller Tester against that reader, provide the original HTML at SHA-256 `0ec2343952dda790f7051eea8acb6b6f4963200d32446516a91a0b227c97139e`. The replay checks the app's own input, focus, and disconnect indicators. A physical Xbox controller and standalone Android and iOS builds have separate acceptance results.
+
+```sh
+node --input-type=module -e 'import {observeControllerTester} from "./tools/conformance/gamepad.mjs"; for (const engine of ["chromium", "webkit"]) console.log(engine, await observeControllerTester(engine, process.argv[1]));' controller-tester.html
+```

@@ -1,13 +1,18 @@
 import type { bindResourceMedia } from './resource-media';
 import type { createLegacyDocumentGuard } from './legacy-lifecycle';
 
-export function createGuestFrame(title: string): HTMLIFrameElement {
+export function sandboxedFrame(): HTMLIFrameElement {
   const frame = document.createElement('iframe');
-  frame.id = 'napplet';
-  frame.title = title;
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'");
+  frame.setAttribute('allow', "gamepad 'none'; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'");
+  return frame;
+}
+
+export function createGuestFrame(title: string): HTMLIFrameElement {
+  const frame = sandboxedFrame();
+  frame.id = 'napplet';
+  frame.title = title;
   const style = document.createElement('style');
   style.textContent = 'html,body{margin:0;height:100%;overflow:hidden;background:#140f0b;color:#f3efeb}iframe{display:block;width:100%;height:100%;border:0}body>p{font:16px system-ui;padding:24px}';
   document.head.append(style);

@@ -356,6 +356,9 @@ class NappletHostModule : Module() {
     Function("mayDeliverRouting") { generation: String, revision: Long, domain: String -> RoutingTransport.mayDeliver(generation, revision, domain) }
     Function("sendRouting") { generation: String, revision: Long, response: String -> RoutingTransport.send(generation, revision, response) }
     Function("takeCapability") { token: String -> CapabilityTransport.leases.take(token) }
+    AsyncFunction("pickDeviceFile") { token: String, promise: expo.modules.kotlin.Promise ->
+      SelectedFilePicker.document(appContext.currentActivity, token) { result -> promise.resolve(result) }
+    }.runOnQueue(Queues.MAIN)
     Function("isCapabilityActive") { token: String -> CapabilityTransport.leases.isActive(token) }
     Function("replaceIdentityListAccess") { raw: String -> IdentityListAccess.replace(raw) }
     Function("finishCapability") { token: String, response: String? -> CapabilityTransport.finish(token, response) }

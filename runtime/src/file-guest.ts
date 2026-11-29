@@ -12,7 +12,7 @@ export function installFileFacade(wire: GuestBindingTransport | undefined, newId
     if (closed || pending.size >= 4) return Promise.reject(Error('quota-exceeded'));
     const type = 'fs.' + method, id = newId();
     return new Promise((resolve,reject) => {
-      const timer = window.setTimeout(() => { pending.delete(id); reject(Error('io-error')); },28_000);
+      const timer = window.setTimeout(() => { pending.delete(id); reject(Error('io-error')); },method === 'pickFile' ? 123_000 : 28_000);
       pending.set(id,{type,field,resolve,reject,timer});
       void Promise.resolve(wire ? undefined : guest.napplet?.shell?.ready()).then(() => {
         if (!pending.has(id)) return;

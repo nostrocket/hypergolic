@@ -149,3 +149,88 @@ final class SelectedFilePicker: NSObject, UIDocumentPickerDelegate, PHPickerView
     selectedDirectory = nil; selectionID = nil
   }
 }
+
+/// Returns the bytes of exactly one user-selected document to the trusted shell.
+@MainActor
+final class DeviceDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private static var current: DeviceDocumentPicker?
+  private let token: String
+  private let panel = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+  private var completion: CheckedContinuation<[String:String], Never>?
+  private init(token: String) { self.token = token }
+
+  static func choose(_ token: String) async -> [String:String] {
+    let leases = CapabilityTransport.leases
+    guard let snapshot = leases.borrowedSnapshot(token),
+      let fields = try? JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as? [String:Any],
+      let raw = fields["request"] as? String,
+      let request = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
+      request["type"] as? String == "fs.pickFile", current == nil else {return ["error":"policy-denied"]}
+    let picker = DeviceDocumentPicker(token: token)
+    current = picker
+    // React dismisses the private Documents sheet before the OS sheet opens.
+    for _ in 0..<20 {
+      if let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .filter({ $0.activationState == .foregroundActive }).first?.keyWindow?.rootViewController,
+        root.presentedViewController == nil, leases.isActive(token) {
+        return await picker.present(from: root)
+      }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    current = nil
+    return ["error":"cancelled"]
+  }
+
+  private func present(from presenter: UIViewController) async -> [String:String] {
+    await withCheckedContinuation { continuation in
+      completion = continuation
+      panel.allowsMultipleSelection = false
+      panel.delegate = self
+      presenter.present(panel, animated: true)
+      panel.presentationController?.delegate = self
+      Task { @MainActor [weak self] in
+        while let self, self.completion != nil {
+          guard CapabilityTransport.leases.isActive(self.token) else {
+            self.finish(["error":"cancelled"])
+            self.panel.dismiss(animated:false)
+            return
+          }
+          try? await Task.sleep(for: .milliseconds(200))
+        }
+      }
+    }
+  }
+  private func finish(_ result: [String:String]) {
+    guard let completion else {return}
+    self.completion = nil
+    Self.current = nil
+    completion.resume(returning: result)
+  }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(["error":"cancelled"]) }
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish(["error":"cancelled"]) }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard urls.count == 1, let url = urls.first, CapabilityTransport.leases.isActive(token) else {
+      finish(["error":"cancelled"]); return
+    }
+    Task {
+      let result = await Task.detached(priority: .userInitiated) { Self.read(url) }.value
+      finish(CapabilityTransport.leases.isActive(token) ? result : ["error":"cancelled"])
+    }
+  }
+  private nonisolated static func read(_ url: URL) -> [String:String] {
+    guard url.isFileURL, url.startAccessingSecurityScopedResource() else {return ["error":"permission-denied"]}
+    defer {url.stopAccessingSecurityScopedResource()}
+    let limit = 2 * 1024 * 1024
+    do {
+      guard try url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {return ["error":"not-a-file"]}
+      let file = try FileHandle(forReadingFrom:url)
+      defer {try? file.close()}
+      var bytes = Data()
+      while let chunk = try file.read(upToCount: min(65536, limit + 1 - bytes.count)), !chunk.isEmpty {
+        guard chunk.count <= limit - bytes.count else {return ["error":"too-large"]}
+        bytes.append(chunk)
+      }
+      return ["name":url.lastPathComponent, "data":bytes.base64EncodedString()]
+    } catch {return ["error":"io-error"]}
+  }
+}

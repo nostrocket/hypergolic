@@ -1,5 +1,5 @@
 /** Reviewed upstream registry; proposal status is separate from shell conformance. */
-export const NAP_CATALOGUE_REVIEWED = '2026-10-06';
+export const NAP_CATALOGUE_REVIEWED = '2026-11-29';
 export const NAP_REGISTRY_REVISION = 'a040914b4bbd3a5cd8a14b0f316a723c968ebfb2';
 export const NAP_CATALOGUE = Object.freeze([
   {
@@ -281,5 +281,13 @@ export const NAP_CATALOGUE = Object.freeze([
     "description": "Define runtime napplet discovery",
     "source": "https://github.com/napplet/naps/pull/95",
     "revision": "7573383ffe33b9ef7c57248ec84736cc93d8d184"
+  },
+  {
+    "domain": "gamepad",
+    "name": "NAP-GAMEPAD",
+    "status": "Proposed",
+    "description": "Shell-mediated game controller input",
+    "source": "https://github.com/napplet/naps/pull/130",
+    "revision": "0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e"
   }
 ].map(row => Object.freeze(row)));

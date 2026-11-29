@@ -82,7 +82,7 @@ struct CapabilityConfiguration {
     case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      let supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs"]
+      let supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad"]
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {
         throw Invalid.configuration
@@ -197,12 +197,12 @@ enum CapabilityTransport {
       if leases.retained(token) { dispatch(token) }
     }
   }
-  static func admit(_ generation: String, sequence: UInt64, snapshot: String, nappletLink: Bool = false,
+  static func admit(_ generation: String, sequence: UInt64, snapshot: String, userSelection: Bool = false,
                     reply: @escaping @MainActor @Sendable (String?) -> Void) -> String? {
-    guard let token = leases.admit(generation, sequence: sequence, snapshot: snapshot, nappletLink: nappletLink) else { return nil }
+    guard let token = leases.admit(generation, sequence: sequence, snapshot: snapshot, userSelection: userSelection) else { return nil }
     let access: IdentityListAccess.Ticket?
     do {access = try IdentityListAccess.shared.captureJSON(snapshot)} catch {_ = leases.finish(token); drain(); return nil}
-    remember(token, Pending(generation: generation, access: access, reply: reply), lifetime: nappletLink ? 120 : 25)
+    remember(token, Pending(generation: generation, access: access, reply: reply), lifetime: userSelection ? 120 : 25)
     return token
   }
   private static func remember(_ token: String, _ request: Pending, lifetime: Double) {

@@ -196,10 +196,10 @@ test('saved current-profile grants retain exact prior authority until Common is 
 
 test('unsupported names remain warning-only and a changed requested set or host profile requires review', async t => {
   const { database } = await setup(t); const { owner, storage } = control(database);
-  const first = await artifact(['theme', 'count', 'gamepad']);
+  const first = await artifact(['theme', 'count', 'geo']);
   let prompts = 0;
   const accept = async (request: import('../../src/napplets/first-open-consent.ts').NappletConsentReview) => {
-    prompts++; assert.deepEqual(request.unsupportedDomains, ['count', 'gamepad']); return true;
+    prompts++; assert.deepEqual(request.unsupportedDomains, ['count', 'geo']); return true;
   };
   const admitted = await requestFirstOpenConsent(first, owner, storage, new AbortController().signal, owner.assertActive, accept);
   assert.deepEqual(admitted.domains, ['theme']);
@@ -208,16 +208,16 @@ test('unsupported names remain warning-only and a changed requested set or host 
   assert.equal(prompts, 1);
   const current = (await storage.readAccessGrant())!;
   const olderReview = JSON.stringify({profile: 'hypergolic-native-2026-10-13-v1',
-    requested: ['count', 'gamepad', 'theme'], domains: ['theme']});
+    requested: ['count', 'geo', 'theme'], domains: ['theme']});
   await storage.replaceAccessGrant(current.domains, current.revision, {}, olderReview);
   await assert.rejects(requestFirstOpenConsent(first, owner, storage, new AbortController().signal, owner.assertActive, async () => false),
     FirstOpenConsentError);
   assert.equal((await storage.readAccessGrant())?.supportReview, olderReview);
   await requestFirstOpenConsent(first, owner, storage, new AbortController().signal, owner.assertActive, accept);
   assert.equal(prompts, 2);
-  const changed = await artifact(['theme', 'gamepad']);
+  const changed = await artifact(['theme', 'geo']);
   await requestFirstOpenConsent(changed, owner, storage, new AbortController().signal, owner.assertActive, async request => {
-    prompts++; assert.deepEqual(request.unsupportedDomains, ['gamepad']); return true;
+    prompts++; assert.deepEqual(request.unsupportedDomains, ['geo']); return true;
   });
   assert.equal(prompts, 3);
 });
@@ -357,7 +357,7 @@ test('previous profile reopens an exact saved pin with its old grant and fresh r
   for (const intent of [false, true]) await t.test(intent ? 'existing Intent profile' : 'existing base profile', async t => {
     const {database} = await setup(t); const {owner, storage} = control(database);
     const required = ['theme'];
-    const optional = intent ? ['gamepad', 'intent', 'keys'] : ['gamepad', 'keys'];
+    const optional = intent ? ['geo', 'intent', 'keys'] : ['geo', 'keys'];
     const previousOptional = intent ? ['intent'] : [];
     const previousDomains = [...previousOptional, 'theme'];
     const candidate = await artifact(required, optional);
@@ -383,7 +383,7 @@ test('previous profile reopens an exact saved pin with its old grant and fresh r
 
     await assert.rejects(requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async review => {
       assert.deepEqual(review.optionalDomains, optional);
-      assert.deepEqual(review.unsupportedOptionalDomains, ['gamepad']);
+      assert.deepEqual(review.unsupportedOptionalDomains, ['geo']);
       return false;
     }), FirstOpenConsentError);
     assert.equal((await storage.readAccessGrant())?.supportReview, oldReview);
@@ -528,7 +528,7 @@ for (const optionalMedia of [false,true]) test(`live Media renews equal-domain $
 });
 
 test('no-Media review bytes remain exact and do not acquire a live discriminator',async t=>{
-  const {database}=await setup(t);const {owner,storage}=control(database);const required=['common','theme'];const optional=['gamepad'];
+  const {database}=await setup(t);const {owner,storage}=control(database);const required=['common','theme'];const optional=['geo'];
   const before=publishedCapabilityCompatibility(required,optional,'before-live');
   assert.equal(publishedCapabilityCompatibility(required,optional).review,before.review);
   await storage.replaceAccessGrant(before.domains,null,{},before.review);
@@ -551,4 +551,26 @@ test('live renewal preserves the deployed Common and CVM authority independently
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
   assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'finite-live-mp3-v1');
   assert.equal(config(saved).mediaProfile,undefined);
+});
+
+test('a saved pre-Gamepad pin keeps its approved files and needs a new review for controller input', async t => {
+  const {database} = await setup(t);
+  const {owner, storage} = control(database);
+  const required = ['fs'];
+  const optional = ['gamepad'];
+  const candidate = await artifact(required, optional);
+  const previous = publishedCapabilityCompatibility(required, optional, 'before-gamepad');
+  await storage.replaceAccessGrant(previous.domains, null, {}, previous.review);
+  const signal = new AbortController().signal;
+  const saved = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => assert.fail('saved file grant should reopen'), 'saved-pin');
+  assert.deepEqual(saved.domains, ['fs']);
+  assert.equal(saved.supportProfile, 'before-gamepad');
+  const renewed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async review => {
+      assert.deepEqual(review.optionalDomains, ['gamepad']);
+      assert.deepEqual(review.unsupportedOptionalDomains, []);
+      return true;
+    });
+  assert.deepEqual(renewed.domains, ['fs', 'gamepad']);
 });

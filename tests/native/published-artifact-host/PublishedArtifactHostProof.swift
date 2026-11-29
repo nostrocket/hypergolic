@@ -106,9 +106,12 @@ import Foundation
     publishedConfig["domains"] = ["keys"]
     let keysConfig = try CapabilityConfiguration(try json(publishedConfig), generation: generation)
     try check(keysConfig.domains == ["keys"], "Keys retains the exact granted domain")
-    publishedConfig["domains"] = ["keys", "gamepad"]
+    publishedConfig["domains"] = ["gamepad"]
+    let gamepad = try CapabilityConfiguration(try json(publishedConfig), generation: generation)
+    try check(gamepad.domains == ["gamepad"], "Gamepad works independently")
+    publishedConfig["domains"] = ["gamepad", "gamepad"]
     try check((try? CapabilityConfiguration(try json(publishedConfig), generation: generation)) == nil,
-      "Keys does not allow Gamepad")
+      "Reject duplicate Gamepad grant")
     publishedConfig["domains"] = ["outbox", "relay"]
     let outboxConfig = try CapabilityConfiguration(try json(publishedConfig), generation: generation)
     try check(outboxConfig.domains == ["outbox", "relay"], "published Outbox retains exact granted domains")
@@ -122,8 +125,8 @@ import Foundation
     let mixedConfig = try CapabilityConfiguration(try json(publishedConfig), generation: generation)
     try check(mixedConfig.domains == Set(mixed), "Mixed published grants retain exact domains without adding Relay")
     publishedConfig["domains"] = mixed + ["gamepad"]
-    try check((try? CapabilityConfiguration(try json(publishedConfig), generation: generation)) == nil,
-      "Mixed grants do not enable Gamepad")
+    let games = try CapabilityConfiguration(try json(publishedConfig), generation: generation)
+    try check(games.domains == Set(mixed + ["gamepad"]), "Mixed grants retain exact domains including Gamepad")
     publishedConfig["domains"] = ["outbox", "outbox", "relay"]
     try check((try? CapabilityConfiguration(try json(publishedConfig), generation: generation)) == nil, "duplicate Outbox grant rejected")
     publishedConfig["domains"] = ["identity", "relay"]

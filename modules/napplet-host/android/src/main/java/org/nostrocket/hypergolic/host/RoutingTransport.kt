@@ -112,7 +112,7 @@ internal object RoutingTransport {
     val respond: (String?) -> Unit = { response ->
       synchronized(this) { reply(if (mayDeliver(generation, revision, domain!!)) response else null) }
     }
-    return (if (link) CapabilityTransport.admitNappletLink(generation, sequence, snapshot, respond)
+    return (if (link) CapabilityTransport.admitUserSelection(generation, sequence, snapshot, respond)
       else CapabilityTransport.admit(generation, sequence, snapshot, respond)).also { if (it == null) reply(null) }
   }
   private fun resumeIntents() {

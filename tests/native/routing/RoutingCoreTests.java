@@ -5,6 +5,15 @@ public final class RoutingCoreTests {
   static int count = 0;
   static void expect(boolean value) { count++; if (!value) throw new AssertionError("Routing assertion " + count); }
   public static void main(String[] args) {
+    CapabilityLeaseRegistry picker = new CapabilityLeaseRegistry(() -> 1000L);
+    expect(picker.register("files"));
+    String selected = picker.admitUserSelection("files", 1, "{}");
+    String unrelated = picker.admit("files", 2, "{}");
+    expect(picker.take(selected) != null && picker.take(unrelated) != null);
+    expect(picker.setForeground(false, selected).equals(java.util.List.of(unrelated)));
+    expect(picker.isActive(selected) && !picker.isActive(unrelated));
+    picker.revoke("files");
+    expect(!picker.finish(selected));
     String a = "a".repeat(64), b = "b".repeat(64);
     RoutingEndpointRegistry r = new RoutingEndpointRegistry();
     expect(!r.register("old", a, 0, true, true)); expect(r.synchronizeOwner(a, 0, true));
@@ -62,13 +71,13 @@ public final class RoutingCoreTests {
     AtomicLong clock = new AtomicLong(1_000);
     CapabilityLeaseRegistry leases = new CapabilityLeaseRegistry(clock::get);
     expect(leases.register("catalog"));
-    String ordinary = leases.admit("catalog", 1, "{}"), open = leases.admitNappletLink("catalog", 2, "{}");
+    String ordinary = leases.admit("catalog", 1, "{}"), open = leases.admitUserSelection("catalog", 2, "{}");
     expect(leases.take(ordinary) != null); expect(leases.take(open) != null); expect(leases.take(open) == null);
     clock.addAndGet(25_000);
     expect(!leases.isActive(ordinary)); expect(leases.isActive(open));
     expect(leases.setForeground(false).contains(open)); leases.setForeground(true);
     expect(!leases.isActive(open)); expect(!leases.finish(open));
-    open = leases.admitNappletLink("catalog", 3, "{}"); expect(leases.take(open) != null);
+    open = leases.admitUserSelection("catalog", 3, "{}"); expect(leases.take(open) != null);
     clock.addAndGet(120_000); expect(!leases.isActive(open));
     RoutingPushCredits credits = new RoutingPushCredits();
     expect(credits.reserve(1, "first")); expect(credits.reserve(2, "second"));

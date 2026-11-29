@@ -29,11 +29,15 @@ public final class CapabilityLeaseRegistry {
 
   /** Background invalidates pending work permanently while retaining loaded sessions and replay counters. */
   public synchronized List<String> setForeground(boolean value) {
+    return setForeground(value, null);
+  }
+  synchronized List<String> setForeground(boolean value, String pickerToken) {
     foreground = value;
     if (value) return List.of();
     List<String> revoked = new ArrayList<>(requests.keySet());
     revoked.addAll(waiting.keySet());
-    requests.clear();
+    revoked.remove(pickerToken);
+    requests.keySet().removeAll(revoked);
     waiting.clear();
     return revoked;
   }
@@ -65,7 +69,7 @@ public final class CapabilityLeaseRegistry {
   public synchronized String admit(String generation, long sequence, String snapshot) {
     return admit(generation, sequence, snapshot, LIFETIME_MS);
   }
-  synchronized String admitNappletLink(String generation, long sequence, String snapshot) {
+  synchronized String admitUserSelection(String generation, long sequence, String snapshot) {
     return admit(generation, sequence, snapshot, 120_000L);
   }
   private String admit(String generation, long sequence, String snapshot, long lifetimeMs) {
