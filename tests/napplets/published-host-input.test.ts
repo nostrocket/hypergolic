@@ -140,11 +140,11 @@ test('a verified Outbox manifest carries its exact approved publisher/version/re
   const live = {value: true}, owner = registration({user: USER, publisher: pub, appId: descriptor.appId,
     assertActive: () => {if (!live.value) throw Error('revoked');}});
   const admission = await requestFirstOpenConsent(artifact, owner, database.bindApp(owner).port, new AbortController().signal, owner.assertActive,
-    async request => {assert.deepEqual(request.unsupportedDomains, ['gamepad']); return true;});
+    async request => {assert.deepEqual(request.unsupportedDomains, []); return true;});
   const authority = {user: USER, epoch: 9, assertActive: owner.assertActive};
   const prepared = JSON.parse(publishedHostInput(artifact, admission, descriptor, authority, 'a'.repeat(64)));
   const config = JSON.parse(prepared.configuration);
-  assert.deepEqual(config.domains, ['fs','outbox', 'relay', 'theme']); assert.equal(config.publisher, pub);
+  assert.deepEqual(config.domains, ['fs','gamepad','outbox', 'relay', 'theme']); assert.equal(config.publisher, pub);
   assert.equal(config.version, aggregate); assert.equal(config.fixture, 'published'); assert.equal(config.epoch, 9);
   assert.throws(() => publishedHostInput(artifact, {...admission}, descriptor, authority, 'a'.repeat(64)));
   assert.throws(() => publishedHostInput(artifact, admission, {...descriptor, version: 'f'.repeat(64)}, authority, 'a'.repeat(64)));

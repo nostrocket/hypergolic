@@ -9,7 +9,8 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
   await page.goto('/assets/runtime/index.html?sessionId=support-test&fixture=nap-support');
   const frame = page.frameLocator('#napplet');
   await expect(frame.locator('#host')).toContainText('Hypergolic');
-  await expect(frame.locator('#naps > li')).toHaveCount(35);
+  await expect(frame.locator('#naps > li')).toHaveCount(36);
+  await expect(frame.locator('li[data-domain="gamepad"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="fs"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="media"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="resource"] .support')).toHaveText('✓Available');
@@ -77,7 +78,7 @@ test('missing or failed discovery is Unknown and never grouped as unavailable', 
   await page.getByRole('button', {name: 'Unavailable', exact: true}).click();
   await expect(page.locator('#naps > li')).toHaveCount(0);
   await page.getByRole('button', {name: 'Unknown', exact: true}).click();
-  await expect(page.locator('#naps > li')).toHaveCount(35);
+  await expect(page.locator('#naps > li')).toHaveCount(36);
   await page.addInitScript(() => {
     (window as any).napplet = {shell: {ready: () => Promise.reject(new Error('no environment')), supports: () => false}};
   });

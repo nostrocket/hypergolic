@@ -30,7 +30,7 @@ import java.util.WeakHashMap
 
 /** Owns one trusted document. No arbitrary URL, HTML or privileged operation prop. */
 @SuppressLint("SetJavaScriptEnabled")
-class NappletHostView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class NappletHostView(context: Context, appContext: AppContext) : ExpoView(context, appContext), AndroidGamepads.Observer {
   private val onHostEvent by EventDispatcher()
   override val shouldUseAndroidLayout = true
   private var sessionId: String? = null
@@ -44,6 +44,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   @Volatile private var ready = false
   @Volatile private var disposed = false
   @Volatile private var active = false
+  private var lastControllerSnapshot: String? = null
   private var gameControlsEnabled = false
   private var inputBlocked = false
   private var restoreEditorFocus = false
@@ -147,6 +148,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
       // This all-frame policy exposes no Java object or callback.
       WebViewCompat.addDocumentStartJavaScript(webView, """
+      if (window === window.top) Object.defineProperty(window, '__hypergolicNativeGamepad', {value:true});
       if (window.parent !== window.top) window.top.postMessage({type: 'hypergolic.nested-document'}, '*');
       for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport']) {
         Object.defineProperty(globalThis, name, {value: undefined, writable: false, configurable: false});
@@ -191,6 +193,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             return@addWebMessageListener
           }
           if (data.optString("sessionId") != generation) return@addWebMessageListener
+          if (data.optString("type") == "gamepad.observe") {
+            if (data.length() == 3 && data.opt("active") is Boolean) observeGamepad(data.getBoolean("active"))
+            return@addWebMessageListener
+          }
           if (data.optString("type") != "close-check.result" && !RoutingTransport.allowGuestWork(generation)) return@addWebMessageListener
           if (data.optString("type") == "routing-ack") {
             if (data.keys().asSequence().toSet() != setOf("type", "sessionId", "sequence", "delivery")) return@addWebMessageListener
@@ -311,15 +317,23 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
     refreshImeViewport()
+    updateInputActivity()
     if (hasWindowFocus && restoreEditorFocus) webView.post { updateInputActivity() }
+  }
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    updateInputActivity()
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     refreshImeViewport()
+    updateInputActivity()
   }
 
   override fun onDetachedFromWindow() {
+    updateInputActivity(visible = false)
     super.onDetachedFromWindow()
     if (!disposed) setImeViewportMargin(0)
   }
@@ -406,12 +420,34 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     updateInputActivity()
   }
-  private fun updateInputActivity() {
+  private fun updateInputActivity(visible: Boolean = isShown && windowVisibility == View.VISIBLE) {
     if (!disposed && loaded) {
       val allowed = active && !inputBlocked && mediaForeground
       if (allowed && restoreEditorFocus && ready && webView.hasWindowFocus() && !webView.hasFocus()) webView.requestFocus()
-      webView.evaluateJavascript("window.__hypergolicInputActive?.($allowed, $gameControlsEnabled)", null)
+      val gamepadFocused = allowed && visible && hasWindowFocus()
+      webView.evaluateJavascript("window.__hypergolicInputActive?.($allowed, $gameControlsEnabled, $gamepadFocused)", null)
+      AndroidGamepads.focus(this, gamepadFocused)
     }
+  }
+
+  private fun observeGamepad(observe: Boolean) {
+    lastControllerSnapshot = null
+    if (!observe) { AndroidGamepads.remove(this); return }
+    val window = appContext.currentActivity?.window
+    val input = context.getSystemService(android.hardware.input.InputManager::class.java)
+    if (window != null && input != null) AndroidGamepads.observe(this, window, input)
+    else controllerState(JSONObject().put("available", false).put("reason", "unavailable").put("pads", JSONArray()))
+  }
+
+  override fun acceptsControllerInput(): Boolean = live && !disposed && active && !inputBlocked &&
+    mediaForeground && isShown && windowVisibility == View.VISIBLE && hasWindowFocus()
+
+  override fun controllerState(state: JSONObject) {
+    if (!live || disposed || webView.url != expectedUrl) return
+    val snapshot = state.toString()
+    if (snapshot == lastControllerSnapshot) return
+    lastControllerSnapshot = snapshot
+    webView.evaluateJavascript("window.__hypergolicGamepadState?.($snapshot)", null)
   }
 
   fun setActive(active: Boolean) {
@@ -766,6 +802,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   fun destroySession() {
     if (disposed) return
     disposed = true
+    AndroidGamepads.remove(this)
     restoreEditorFocus = false
     finiteVideo.retire(); liveRadio.dispose()
     closeCheckId = null

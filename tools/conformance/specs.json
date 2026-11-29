@@ -29,6 +29,12 @@
     "revision": "bd1b9e912f05203bf38f7a1b04f920744fe6d625",
     "path": "naps/NAP-FS.md"
   },
+  "NAP-GAMEPAD": {
+    "repo": "napplet/naps",
+    "ref": "nap-gamepad",
+    "revision": "0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e",
+    "path": "naps/NAP-GAMEPAD.md"
+  },
   "NAP-IDENTITY": {
     "repo": "napplet/naps",
     "ref": "master",

@@ -8,7 +8,7 @@ export type GuestBindingTransport = {send(value: object): void; listen(callback:
 /** One guest-created channel per verified frame generation. */
 export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge: ShellBridge,
   domains: readonly string[], account: () => string | undefined, consumeIntent: (receipt: unknown) => void,
-  routes: {files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
+  routes: {gamepad?: ((value: unknown) => boolean) | undefined; files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
     cvm: ((value: unknown) => void) | null; mesh: ((value: unknown) => boolean) | undefined}, ready: () => void, fail: () => void) {
   let port: MessagePort | undefined;
   let stopObserving: (() => void) | undefined;
@@ -45,7 +45,7 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
           if (Object.keys(value).length === 2) consumeIntent(value.receipt);
           return;
         }
-        const cleanup = value?.type === 'relay.close' || value?.type === 'outbox.close' || value?.type === 'resource.cancel';
+        const cleanup = value?.type === 'gamepad.unsubscribe' || value?.type === 'hypergolic.gamepad.unsubscribe' || value?.type === 'relay.close' || value?.type === 'outbox.close' || value?.type === 'resource.cancel';
         if (++operations > 64 && !cleanup) {
           const reply = quotaReply(value, domains, 'quota-exceeded', account());
           if (reply) send(reply);
@@ -60,7 +60,7 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
           routes.keys?.receive(value);
           return;
         }
-        if (routes.mesh?.(value) || routes.media(value)) return;
+        if (routes.gamepad?.(value) || routes.mesh?.(value) || routes.media(value)) return;
         if (typeof value?.type === 'string' && value.type.startsWith('cvm.')) {
           routes.cvm?.(value);
           return;

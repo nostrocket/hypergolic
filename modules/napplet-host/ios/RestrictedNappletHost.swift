@@ -95,6 +95,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     super.init(frame: .zero)
     NotificationCenter.default.addObserver(self, selector: #selector(mediaBackground), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorWindowBecameKey), name: UIWindow.didBecomeKeyNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey), name: UIWindow.didResignKeyNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(mediaForeground), name: UIApplication.didBecomeActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorKeyboardShown), name: UIResponder.keyboardDidShowNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorKeyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -110,6 +111,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     super.layoutSubviews()
     webView?.frame = bounds
     finiteVideo.layout();liveRadio.layout()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    updateInputActivity()
   }
 
   override func willMove(toSuperview newSuperview: UIView?) {
@@ -241,7 +247,13 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     }
   }
   @objc private func editorWindowBecameKey(_ notification: Notification) {
-    if let key = notification.object as? UIWindow, key === window { focusRestoredEditor() }
+    guard let key = notification.object as? UIWindow, key === window else { return }
+    updateInputActivity()
+    focusRestoredEditor()
+  }
+  @objc private func windowResignedKey(_ notification: Notification) {
+    guard let previous = notification.object as? UIWindow, previous === window else { return }
+    updateInputActivity(keyWindow: false)
   }
 
   // An AX-focused field or document.activeElement alone can survive a UIKit dismissal.
@@ -332,10 +344,12 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     if active && !inputBlocked { cancelRestoredFocus("press") }
     super.pressesBegan(presses, with: event)
   }
-  private func updateInputActivity(foreground: Bool? = nil) {
+  private func updateInputActivity(foreground: Bool? = nil, keyWindow: Bool? = nil) {
     guard loaded, !disposed, let view = webView else { return }
     let allowed = active && !inputBlocked && (foreground ?? (UIApplication.shared.applicationState == .active))
-    view.evaluateJavaScript("window.__hypergolicInputActive?.(\(allowed), \(gameControls))", completionHandler: nil)
+    let gamepadFocused = allowed && (keyWindow ?? (window?.isKeyWindow == true))
+    NativeGamepad.shared.setFocus(generation, focused: gamepadFocused)
+    view.evaluateJavaScript("window.__hypergolicInputActive?.(\(allowed), \(gameControls), \(gamepadFocused))", completionHandler: nil)
   }
 
   func setActive(_ isActive: Bool) {
@@ -657,6 +671,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         if (typeof message !== 'string' || new TextEncoder().encode(message).length > 2097152) return;
         post({type:'hypergolic.native-diagnostic',message}, '*');
       }});
+      Object.defineProperty(window, '__hypergolicNativeGamepad', {value:true});
       Object.defineProperty(window, 'HypergolicHost', {value:adapter,writable:false,configurable:false});
       if (!window.isSecureContext || !window.crypto || typeof crypto.getRandomValues !== 'function' ||
           !crypto.subtle || typeof crypto.subtle.digest !== 'function') {
@@ -681,6 +696,22 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         if publishedSource != nil { fail("artifact-read-rejected") }
         reply(nil, "Diagnostic rejected"); return
       }
+    if value["type"] as? String == "gamepad.observe" {
+      guard Set(value.keys) == ["type", "sessionId", "active"],
+        let flag = value["active"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
+      else { reply(nil, "Invalid Gamepad subscription"); return }
+      if !flag.boolValue {
+        NativeGamepad.shared.stop(generation)
+      } else {
+        let focused = active && !inputBlocked && window?.isKeyWindow == true && UIApplication.shared.applicationState == .active
+        NativeGamepad.shared.observe(generation, focused: focused) { [weak self] snapshot in
+          guard let self, self.live, !self.disposed, let view = self.webView, view.url == self.expectedURL else { return }
+          view.evaluateJavaScript("window.__hypergolicGamepadState?.(" + snapshot + ")", completionHandler: nil)
+        }
+      }
+      reply(nil, nil)
+      return
+    }
     if value["type"] as? String != "close-check.result", !RoutingTransport.shared.allowGuestWork(generation) {
       reply(nil, "Session suspended"); return
     }
@@ -999,6 +1030,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   func destroySession() {
     guard !disposed else { return }
     disposed = true
+    NativeGamepad.shared.stop(generation)
     finiteVideo.retire();liveRadio.dispose()
     closeCheckId = nil
     guestFrame = nil

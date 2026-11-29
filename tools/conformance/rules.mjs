@@ -20,6 +20,11 @@ export const rules = [
   ['theme-reply', 'NAP-THEME', 'error-handling', 'Return the correlated Theme result on quota refusal'],
   ['cleartext-publication', 'NIP-5D', 'security-considerations', 'Refuse encrypted Relay and Outbox requests before review'],
   ...['chromium', 'webkit'].flatMap(engine => [
+    [engine + '-gamepad-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the local Lean focus, disconnect and subscription trace'],
+    [engine + '-gamepad-native-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the Lean trace through the native controller subscription bridge'],
+    [engine + '-gamepad-admission', 'NAP-GAMEPAD', 'shell-behavior', engine + ' refuses to run publisher code when the frame retains direct device access'],
+    [engine + '-gamepad-focus-pair', 'NAP-GAMEPAD', 'shell-behavior', engine + ' isolates two retained subscribers as focus and controller connections change'],
+    [engine + '-gamepad-isolation', 'NAP-GAMEPAD', 'web-projection-guidance', engine + ' isolates native input and preserves focus-aware browser game support'],
     [engine + '-first-domain-call', 'NAP-SHELL', 'shell-behavior', engine + ' answers a granted Theme request before Shell readiness'],
     [engine + '-early-discovery', 'NAP-SHELL', 'schemas', engine + ' reports exposed domains before receiving the Shell environment'],
     [engine + '-environment', 'NAP-SHELL', 'api-surface', engine + ' exposes the granted Theme service through its shell environment'],

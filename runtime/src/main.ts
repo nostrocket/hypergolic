@@ -1,3 +1,6 @@
+import {checkGamepadIsolation} from './gamepad-isolation';
+import {createGamepadSession} from './gamepad-session';
+import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
 import {installFileFacade, injectFileFacade, fileReceiver} from './file-guest';
 import { bindFrameListeners, createGuestFrame, createLoadHandler } from './guest-frame';
 import { NAPPLET_LINK_LEASE_MS } from '../../src/links/link-contract';
@@ -38,7 +41,7 @@ import { createGuestRouting } from './intent-delivery';
 import {createListsAdapter} from './lists-adapter';
 import { createLinkAdapter } from './link-adapter';
 import { createUploadAdapter } from './upload-adapter';
-import { bindResourceMedia, injectResourceMediaGate, isRuntimeInputActive } from './resource-media';
+import { bindResourceMedia, injectResourceMediaGate, isRuntimeGamepadFocused, isRuntimeInputActive } from './resource-media';
 import { createKeysSession } from './keys-adapter';
 import { createResourceAdapter } from './resource-adapter';
 import {
@@ -54,7 +57,7 @@ import { publishedCspParts, readPublishedArtifact } from './published-artifact';
 import { ensureSecureRandomUuid, secureUuidV4 } from './secure-random-compat';
 
 type FailureCode = 'invalid-session' | 'bridge-unavailable' | 'fixture-integrity'
-  | 'artifact-integrity' | 'runtime-bootstrap' | 'runtime-timeout' | 'frame-navigation';
+  | 'artifact-integrity' | 'gamepad-isolation' | 'runtime-bootstrap' | 'runtime-timeout' | 'frame-navigation';
 type HostDiagnostic = { type: 'ready'; sessionId: string }
   | { type: 'error'; sessionId: string; code: FailureCode };
 const hostWindow = window as Window & { HypergolicHost?: NativeHost };
@@ -88,7 +91,9 @@ function fail(code: FailureCode): void {
   if (!stop()) return;
   const message = document.createElement('p');
   message.setAttribute('role', 'alert');
-  message.textContent = 'The napplet could not be loaded.';
+  message.textContent = code === 'gamepad-isolation'
+    ? 'This WebView cannot isolate controller input. Update the system software to open napplets.'
+    : 'The napplet could not be loaded.';
   document.body.replaceChildren(message);
   diagnostic({ type: 'error', sessionId, code });
 }
@@ -211,7 +216,7 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
   // Mesh uses the private native lane, outside the SDK's fixed domain catalogue.
   const nativeMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
   const environment = {...resolved, capabilities: {...resolved.capabilities,
-    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...(artifact.domains.includes('fs') && !resolved.capabilities.domains.includes('fs') ? ['fs'] : [])])},
+    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
     services: [...resolved.services, CLOSE_CHECK_SERVICE]};
   const frame = createGuestFrame(artifact.title);
   const source = frame.contentWindow;
@@ -303,6 +308,7 @@ function mount(artifact: RuntimeMetadata) {
   }, artifact, account.read, shellTheme.theme, routing.setContext);
   const { bridge, frame, source, media, environment, policy, destroyFrame } = createGuestEndpoint(artifact, hooks,
     privatePort && (artifact.domains.includes('keys') || artifact.journalCheckpoint) ? sendGuest : undefined);
+  const gamepad = artifact.legacyReadOnly ? undefined : createGamepadSession(sessionId, artifact.domains.includes('gamepad'), sendGuest, live, isRuntimeGamepadFocused);
   const hasMedia = artifact.published && artifact.domains.includes('media');
   const startup = guestStartup();
   const legacyMount = createLegacyMount(artifact.legacyReadOnly, artifact.appId, frame, source, native, live,
@@ -330,10 +336,10 @@ function mount(artifact: RuntimeMetadata) {
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+    {enforcePrivateChannel, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
     domains: artifact.domains, routing, keys, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
-    cvm, files,
+    cvm, files, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     dispatch: runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
   });
@@ -347,6 +353,7 @@ function mount(artifact: RuntimeMetadata) {
     receive(event);
   }, loaded, failed);
   cleanup = (): void => {
+    gamepad?.close();
     guestPort?.close();
     shellTheme.close();
     closeCheck.close();
@@ -364,14 +371,20 @@ function mount(artifact: RuntimeMetadata) {
 }
 
 // Mount listeners receive metadata only, so they cannot retain the original HTML.
-function renderGuest(artifact: RuntimeMetadata, rawHtml: string): void {
+async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<void> {
+  const probe = checkGamepadIsolation();
+  cleanup = probe.close;
+  const isolated = await probe.result;
+  cleanup = undefined;
+  if (stopped) return;
+  if (!isolated) { fail('gamepad-isolation'); return; }
   const {frame, environment, policy, legacyNonce, privatePort} = mount(artifact);
   const [prefix, withCsp] = artifact.published
     ? publishedCspParts(rawHtml, policy) : ['', injectCsp(rawHtml, policy)] as const;
   if (legacyNonce) {
     const modules = artifact.appId === 'recipe-cards' ? injectLegacyRecipeModules(withCsp) : withCsp;
     const layout = artifact.appId === 'longform' ? injectLegacyLongformLayout(modules) : modules;
-    frame.srcdoc = prefix + injectLegacyReadOnly(injectAndroidGuestHelpers(injectResourceMediaGate(layout)), legacyNonce);
+    frame.srcdoc = prefix + guardGamepadEvents(injectLegacyReadOnly(injectAndroidGuestHelpers(injectResourceMediaGate(layout)), legacyNonce));
     return;
   }
   const presentation = injectReviewedPresentation(injectEmojiImages(withCsp, artifact), artifact);
@@ -382,6 +395,7 @@ function renderGuest(artifact: RuntimeMetadata, rawHtml: string): void {
     ...environment.capabilities, privatePort,
     guestBindings: [
       [installPortLiveness],
+      [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
@@ -391,9 +405,10 @@ function renderGuest(artifact: RuntimeMetadata, rawHtml: string): void {
     requestTimeoutsMs: approvalTimeouts(artifact),
   });
   const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(injected) : injected;
-  const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withFiles) : withFiles;
+  const withGamepad = privatePort ? withFiles : injectGamepad(withFiles, artifact.domains.includes('gamepad'));
+  const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withGamepad) : withGamepad;
   const withCvm = !privatePort && artifact.published && artifact.domains.includes('cvm') ? injectCvmFacade(withMedia) : withMedia;
-  frame.srcdoc = prefix + (!privatePort && hasMesh ? injectMeshFacade(withCvm) : withCvm);
+  frame.srcdoc = prefix + guardGamepadEvents(!privatePort && hasMesh ? injectMeshFacade(withCvm) : withCvm);
 }
 
 async function start(): Promise<void> {
@@ -407,7 +422,7 @@ async function start(): Promise<void> {
       if (Array.from(parameters).length !== 2 || parameters.get('fixture') !== null) { fail('artifact-integrity'); return; }
       const {html, metadata, identityHash} = await readPublishedArtifact(hostWindow.HypergolicHost!, sessionId);
       const {appId, version: aggregateHash, domains, appData, mesh, legacyReadOnly, snapshot} = metadata;
-      if (!stopped) renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}),
+      if (!stopped) await renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}),
         journalCheckpoint: domains.includes('storage') && supportsWorkspaceJournalCheckpoint(metadata), published: true}, html);
       return;
     }
@@ -417,7 +432,7 @@ async function start(): Promise<void> {
     if (actual !== sha256 || await digest(`${actual} /index.html\n`) !== metadata.aggregateHash) {
       fail('fixture-integrity'); return;
     }
-    if (!stopped) renderGuest({...metadata, published: false}, html);
+    if (!stopped) await renderGuest({...metadata, published: false}, html);
   } catch { fail(source === 'published' ? 'artifact-integrity' : 'runtime-bootstrap'); }
 }
 void start();

@@ -4,8 +4,8 @@ import { capabilityCompatibility, reviewedCapabilityCompatibility, supportForDom
 import { NAP_CATALOGUE } from '../../src/runtime/nap-catalogue.ts';
 
 test('published admission filters capabilities independently of catalogue status', () => {
-  assert.deepEqual(capabilityCompatibility(['media', 'theme', 'fs', 'outbox', 'gamepad']).domains, ['fs', 'media', 'outbox', 'theme']);
-  assert.deepEqual(capabilityCompatibility(['media', 'theme', 'fs', 'outbox', 'gamepad']).unsupportedDomains, ['gamepad']);
+  assert.deepEqual(capabilityCompatibility(['media', 'theme', 'fs', 'outbox', 'gamepad']).domains, ['fs', 'gamepad', 'media', 'outbox', 'theme']);
+  assert.deepEqual(capabilityCompatibility(['media', 'theme', 'fs', 'outbox', 'gamepad']).unsupportedDomains, []);
   assert.equal(supportForDomain('fs').status, 'available');
   assert.equal(supportForDomain('media').status, 'available');
   assert.match(supportForDomain('media').detail, /Playlists and napplet-owned sessions are unavailable/);
@@ -15,7 +15,7 @@ test('published admission filters capabilities independently of catalogue status
   assert.equal(supportForDomain('outbox').status, 'available');
   assert.equal(supportForDomain('keys').status, 'available');
   assert.match(supportForDomain('keys').detail, /focused napplet/);
-  assert.equal(supportForDomain('gamepad').status, 'unavailable');
+  assert.equal(supportForDomain('gamepad').status, 'available');
   assert.match(supportForDomain('outbox').detail, /Raw Relay operations require a separate grant/);
   assert.match(supportForDomain('relay').detail, /Encrypted publication is unavailable/);
   assert.equal(new Set(NAP_CATALOGUE.map(row => row.domain)).size, NAP_CATALOGUE.length);

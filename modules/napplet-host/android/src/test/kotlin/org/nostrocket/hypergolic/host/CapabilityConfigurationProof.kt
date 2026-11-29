@@ -139,7 +139,11 @@ object CapabilityConfigurationProof {
     val mixed = listOf("intent", "keys", "media", "outbox")
     val mixedConfig = CapabilityConfiguration(raw("published", mixed), "mixed-generation", true)
     checkProof(!mixedConfig.allowsRelay && mixedConfig.grantedDomains == mixed)
-    denied(raw("published", mixed + "gamepad"))
+    val gamepad = CapabilityConfiguration(raw("published", listOf("gamepad")), "gamepad-only", true)
+    checkProof(gamepad.grantedDomains == listOf("gamepad") && !gamepad.allowsRelay)
+    val games = CapabilityConfiguration(raw("published", mixed + "gamepad"), "mixed-gamepad", true)
+    checkProof(games.grantedDomains == (mixed + "gamepad").sorted())
+    denied(raw("published", listOf("gamepad", "gamepad")))
     denied(raw("published", listOf("outbox", "outbox", "relay")))
     denied(raw("published", listOf("outbox", "relay")), published = false)
     val published = CapabilityConfiguration(raw("published", listOf("identity", "storage", "theme", "relay")),

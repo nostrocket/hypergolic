@@ -6,7 +6,10 @@ export type BundledVariant = Exclude<BundledFixture, 'approval-lab-v1' | 'approv
 const variants: readonly BundledVariant[] = ['napplet-discovery', 'close-lab', 'nap-support', 'routing-lab-peer', 'routing-lab', 'upload-lab', 'state-lab-other-publisher', 'resource-lab', 'feed-lab', 'approval-lab', 'state-lab-peer', 'state-lab', 'ux-lab'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
-const previousSupportVersion = 'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653';
+const previousSupportVersions = [
+  'a03b45352c3123bca712ecdd4f4ee659694b9299a10aa7d1478e0f14dcd8e66c',
+  'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
+];
 const previousDiscoveryVersions = [
   '27b942464ddf6fbb2479922acc06e33bc0926edfff36dd8f2d55336380836fda',
   'd090578d980c6b5eae07bc6ff1d17484eafdf478266caeddbd24c3958d163e2b',
@@ -29,7 +32,7 @@ const previousDiscoveryVersions = [
 ] as const;
 
 function compatiblePackagedVersion(variant: BundledVariant, version: string): boolean {
-  if (variant === 'nap-support') return version === previousSupportVersion;
+  if (variant === 'nap-support') return previousSupportVersions.includes(version);
   return variant === 'napplet-discovery' && previousDiscoveryVersions.some(previous => previous === version) &&
     BUNDLED_FIXTURES['napplet-discovery'].domains.join(',') === 'relay,resource,theme,link,lists';
 }

@@ -5,11 +5,15 @@ let mediaActive = true;
 let inputActive = false;
 let inputAllowed = true;
 let gameControls = false;
+let windowFocused = false;
+export const isRuntimeGamepadFocused = () => mediaActive && inputAllowed && windowFocused;
+export const gamepadFocusChange = 'hypergolic-gamepad-focus';
 let surface: HTMLIFrameElement | null = null;
 export const isRuntimeInputActive = (): boolean => inputActive;
 let recipient: ((value: object) => void) | null = null;
 const controlType = 'hypergolic.private.media-active';
 const publish = (): void => {
+  window.dispatchEvent(new Event(gamepadFocusChange));
   if (surface) surface.inert = !mediaActive || !inputAllowed;
   recipient?.({type:controlType,active:mediaActive,inputActive,gameControls,inputBlocked:!mediaActive || !inputAllowed});
 };
@@ -17,7 +21,7 @@ Object.defineProperty(window, '__hypergolicMediaActive', {
   value(active: boolean) { mediaActive = active === true; inputActive = mediaActive && inputAllowed; publish(); }, writable: false, configurable: false,
 });
 Object.defineProperty(window, '__hypergolicInputActive', {
-  value(active: boolean, controls = false) { gameControls = controls === true; inputAllowed = active === true; inputActive = mediaActive && inputAllowed; publish(); }, writable: false, configurable: false,
+  value(active: boolean, controls = false, focused = active) { windowFocused = focused === true; gameControls = controls === true; inputAllowed = active === true; inputActive = mediaActive && inputAllowed; publish(); }, writable: false, configurable: false,
 });
 export function bindResourceMedia(source: Window, frame: HTMLIFrameElement, sendInputState?: (value: object) => void): Readonly<{refresh: () => void; close: () => void}> {
   recipient = value => {
@@ -83,9 +87,9 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
   const sourceOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype,'source')!.get!);
   const dataOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data')!.get!);
   const targetOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Event.prototype,'target')!.get!);
+  const stopEvent = Function.prototype.call.bind(Event.prototype.stopImmediatePropagation);
   const activeElement = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Document.prototype,'activeElement')!.get!);
   const prevent = Function.prototype.call.bind(Event.prototype.preventDefault);
-  const stopEvent = Function.prototype.call.bind(Event.prototype.stopImmediatePropagation);
   const blur = Function.prototype.call.bind(HTMLElement.prototype.blur);
   let inputBlocked = true, inputEnded = false;
   const blockInput = (event: Event): void => {
