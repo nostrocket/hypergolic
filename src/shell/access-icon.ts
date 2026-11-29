@@ -29,7 +29,10 @@ export function accessIconPath(domain: string): string {
 }
 
 export function accessIconUri(domain: string, stroke: string): string {
-  const path = accessIconPath(domain);
+  return outlineIconUri(accessIconPath(domain), stroke);
+}
+
+export function outlineIconUri(path: string, stroke: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24">
     <path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;

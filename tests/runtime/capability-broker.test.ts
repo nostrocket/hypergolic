@@ -416,10 +416,14 @@ test('FS picker returns one private virtual file and preserves selected bytes', 
     if (revoke) native.revoke(token);
     return choice;
   }});
-  const broker = createCapabilityBroker(database,native,{registration:config,assertActive() {}});
+  const broker = createCapabilityBroker(database,native,{registration:config,title:'Document reader',assertActive() {}});
   const stop = filePicker.subscribe(() => {
     const sheet = filePicker.snapshot();
-    if (sheet) {assert.equal(sheet.deviceFiles,true); sheet.finish(DEVICE_FILE);}
+    if (sheet) {
+      assert.equal(sheet.app,'Document reader');
+      assert.equal(sheet.deviceFiles,true);
+      sheet.finish(DEVICE_FILE);
+    }
   });
   t.after(stop);
   async function pick(id:string) {

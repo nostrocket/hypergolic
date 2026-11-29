@@ -5,7 +5,7 @@ import {DIRECTORY, MAX_FILE, FILE_OPERATIONS, virtualName} from './documents.ts'
 import {DEVICE_FILE,filePicker} from './file-picker.ts';
 
 export type DeviceFile = {name:string; data:string} | {error:string};
-export async function dispatchFile(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>, active: () => void, browse?: () => Promise<DeviceFile>) {
+export async function dispatchFile(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>, active: () => void, browse?: () => Promise<DeviceFile>, title = registration.appId) {
   const operation = String(request.type).slice(3);
   if (!FILE_OPERATIONS.some(method => method === operation)) return {error:'unsupported'};
   if (!database.document) return {error:'io-error'};
@@ -23,7 +23,7 @@ export async function dispatchFile(database: ShellDatabase, registration: Native
   const names = entries.map(entry => String(entry.name));
   const hint = options?.suggestedName;
   const suggestedName = typeof hint === 'string' && validName(hint) ? hint : 'Untitled.txt';
-  const name = await filePicker.choose({app:registration.appId,deviceFiles:!save && !!browse,save,names,suggestedName},active);
+  const name = await filePicker.choose({app:title,deviceFiles:!save && !!browse,save,names,suggestedName},active);
   active();
   if (name === null) return {error:'cancelled'};
   if (name === DEVICE_FILE) {

@@ -80,7 +80,7 @@ type ApprovalPorts = Readonly<{
 
 function capabilityReceiver(database: ShellDatabase, native: RuntimeNativePort,
   approvals: ApprovalPorts | undefined,
-  sessionId: string, configuration: Omit<NativeRegistration, 'generation'>, assertActive: () => void, queries?: RelayQueryService, subscriptions?: ReturnType<typeof createRelaySubscriptions>, resources?: ResourceHost, uploads?: UploadService, identityData?: IdentityDataPort, routing?: RoutingBroker, notify?: NotifyBroker, config?: ConfigBroker, outbox?: OutboxReadService, outboxStreams?:ReturnType<typeof createOutboxSubscriptions>,
+  session: NappletDescriptor, configuration: Omit<NativeRegistration, 'generation'>, assertActive: () => void, queries?: RelayQueryService, subscriptions?: ReturnType<typeof createRelaySubscriptions>, resources?: ResourceHost, uploads?: UploadService, identityData?: IdentityDataPort, routing?: RoutingBroker, notify?: NotifyBroker, config?: ConfigBroker, outbox?: OutboxReadService, outboxStreams?:ReturnType<typeof createOutboxSubscriptions>,
   nappletLinks?: Readonly<{ broker: NappletLinkBroker; source: NappletDescriptor }>, cvm?:CvmService, diagnostics?: NappletDiagnostics) {
   let generation: string | null = null;
   let broker: ReturnType<typeof createCapabilityBroker> | null = null;
@@ -97,11 +97,11 @@ function capabilityReceiver(database: ShellDatabase, native: RuntimeNativePort,
     receive(event: NativeCapabilityEvent): void {
       try {
         assertActive();
-        if (event.type !== 'capability' || event.sessionId !== sessionId) return;
+        if (event.type !== 'capability' || event.sessionId !== session.id) return;
         identifier(event.token); identifier(event.generation);
         if (generation === null) {
           generation = event.generation;
-          const owner={diagnostics,registration:{...configuration,generation},assertActive};
+          const owner={title:session.title,diagnostics,registration:{...configuration,generation},assertActive};
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && resources) legacyImages=createLegacyImageBroker(native,resources,owner);
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);
           if(configuration.domains.includes('relay')&&native.subscriptions&&subscriptions)streams=createRelaySubscriptionBroker(native.subscriptions,subscriptions,owner);
@@ -171,7 +171,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       exactSession(selected);
     };
     const diagnostics = createNappletDiagnostics();
-    const receiver = capabilityReceiver(database, native, approvals, selected.id, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, entry, cvm, diagnostics);
+    const receiver = capabilityReceiver(database, native, approvals, selected, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, entry, cvm, diagnostics);
     const sessions = identity.getSnapshot().session.workspace.getSnapshot().workspace.sessions;
     for (const [id, item] of suspended) if (!sessions.some(card => samePublishedPin(card, item.session))) suspended.delete(id);
     const previous = suspended.get(selected.id);
@@ -392,7 +392,7 @@ export function createRuntimeOwner(database: ShellDatabase,
           current.version !== descriptor.version || current.source !== descriptor.source || current.title !== descriptor.title) throw new ShellStorageError('REVOKED');
     };
     assertActive();
-    const receiver = capabilityReceiver(database, native, approvals, descriptor.id, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, nappletLinks ? { broker: nappletLinks, source: descriptor } : undefined);
+    const receiver = capabilityReceiver(database, native, approvals, descriptor, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, nappletLinks ? { broker: nappletLinks, source: descriptor } : undefined);
     return Object.freeze({ configuration: JSON.stringify(configuration),
       revoke(): void { revoked = true; receiver.revoke(); closeCapabilityReviews(descriptor.id); },
       receive: receiver.receive,

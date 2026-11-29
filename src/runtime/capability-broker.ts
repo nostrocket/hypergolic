@@ -29,6 +29,7 @@ export interface NativeCapabilityPort {
   finish(token: string, response: string | null): void;
 }
 export interface CapabilityOwner {
+  readonly title?: string;
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
   readonly registration: NativeRegistration;
   /** Must also check the selected identity epoch/revision and workspace session membership. */
@@ -115,11 +116,11 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
 }
 
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void, browse?: () => Promise<DeviceFile>) {
+  type: string, seen: RequestHistory, active: () => void, title: string | undefined, browse?: () => Promise<DeviceFile>) {
   const id = request.id;
   if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) return null;
   const fields = seen.claim(id,type) ? {error:'conflict'} :
-    await dispatchFile(database, registration, request, active,browse).catch(() => ({error:'io-error'}));
+    await dispatchFile(database, registration, request, active,browse,title).catch(() => ({error:'io-error'}));
   return JSON.stringify({type:type + '.result',id,...fields});
 }
 
@@ -159,7 +160,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
         if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token),
+          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }
