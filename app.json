@@ -28,6 +28,11 @@
       "bundleIdentifier": "org.nostrocket.hypergolic.dev",
       "icon": "./assets/brand/app-icon.png",
       "infoPlist": {
+        "GCSupportsControllerUserInteraction": true,
+        "GCSupportedGameControllers": [
+          { "ProfileName": "ExtendedGamepad" },
+          { "ProfileName": "MicroGamepad" }
+        ],
         "NSFaceIDUsageDescription": "Use Face ID to unlock Hypergolic, confirm signing, and protect identity settings, key backup and deletion."
       }
     },
