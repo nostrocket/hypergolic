@@ -13,8 +13,8 @@ export const isRuntimeInputActive = (): boolean => inputActive;
 let recipient: ((value: object) => void) | null = null;
 const controlType = 'hypergolic.private.media-active';
 const publish = (): void => {
-  window.dispatchEvent(new Event(gamepadFocusChange));
   if (surface) surface.inert = !mediaActive || !inputAllowed;
+  window.dispatchEvent(new Event(gamepadFocusChange));
   recipient?.({type:controlType,active:mediaActive,inputActive,gameControls,inputBlocked:!mediaActive || !inputAllowed});
 };
 Object.defineProperty(window, '__hypergolicMediaActive', {

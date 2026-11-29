@@ -233,6 +233,11 @@ export async function observeControllerTester(engine, path, native = false) {
     assert.equal(await guest.locator('#hint').getAttribute('data-error'), 'false');
     const checks = await guest.locator('#checks').textContent();
     assert.equal(checks, '✓ Received state · ✓ Live input · ✓ Neutral on blur');
+    // The native key window owns controller focus independently of a DOM text responder.
+    await page.evaluate(() => Object.defineProperty(document, 'hasFocus', {value:() => false}));
+    await apply(page, guest, 'focus');
+    assert.equal(await status.textContent(), native ? 'Live · focused' : 'Idle · unfocused');
+    assert.equal(await button.getAttribute('data-pressed'), native ? 'true' : 'false');
     await apply(page, guest, 'disconnect');
     assert.equal(await guest.locator('.pad').count(), 0);
     return checks;
@@ -256,6 +261,11 @@ export function observeGamepadPair(engine) {
       await apply(first, firstGuest, 'focus');
       await both('connect');
       assert.deepEqual(await readings(), [live, idle]);
+      // Closing native Settings returns controller focus before WK restores a DOM responder.
+      await apply(first, firstGuest, 'blur');
+      await first.evaluate(() => Object.defineProperty(document, 'hasFocus', {value:() => false}));
+      await apply(first, firstGuest, 'focus');
+      assert.deepEqual(await readings(), [live, idle], 'regained native controller focus with no DOM keyboard focus');
       await apply(first, firstGuest, 'blur');
       await apply(second, secondGuest, 'focus');
       assert.deepEqual(await readings(), [idle, live]);

@@ -36,7 +36,8 @@ export function createGamepadSession(sessionId: string, granted: boolean, delive
     if (closed || !subscribed || !live()) return;
     const reading = reader.read();
     if (!reading) return;
-    const state = snapshot(reading, focused() && !document.hidden && document.hasFocus());
+    // A selected native controller target does not need a WebView keyboard responder.
+    const state = snapshot(reading, focused() && !document.hidden && (reader.native || document.hasFocus()));
     const fingerprint = JSON.stringify(state);
     if (initialSnapshots > 0 || last !== fingerprint) {
       last = fingerprint;
