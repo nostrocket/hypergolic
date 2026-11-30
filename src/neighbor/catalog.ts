@@ -23,6 +23,15 @@ function changeRoom(changes:CatalogChange[], room:RoomRecord, change:'added'|'re
 function changePeer(changes:CatalogChange[], room:RoomRecord, peerKey:string, change:'added'|'removed'|'reachable'|'unreachable'|'changed') {
   changes.push({type:'peer',channelKey:room.channelKey,peerKey,change});
 }
+function leaveRoom(state:CatalogState, room:RoomRecord, random:()=>string, changes:CatalogChange[]) {
+  if (room.wireKey===NEARBY) {
+    state.nearbyEnabled=false;state.nearby={...room,channelKey:random(),muted:[]};
+  } else {
+    state.rooms=state.rooms.filter(r=>r.channelKey!==room.channelKey);trimTickets(state,room.wireKey);
+    for (const peer of state.peers) delete peer.offers[room.wireKey];
+  }
+  changeRoom(changes,room,'removed');
+}
 function trimTickets(state:CatalogState, wireKey:string) {
   state.outgoing=state.outgoing.filter(t=>t.wireKey!==wireKey);
   state.incoming=state.incoming.filter(t=>t.wireKey!==wireKey);
@@ -111,6 +120,7 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       return serial(owner,async()=>{
         const links=live.get(user), old=links?.get(peerKey);
         if(!links || !old || old.session!==session)return;
+        links.delete(peerKey);if(!links.size)live.delete(user);
         const {namespace,events}=await storage.access(owner,false,async s=>{
           const events:CatalogChange[]=[];
           if(old.nearby && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
@@ -119,7 +129,6 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
           }
           return {namespace:s.namespace,events};
         });
-        links.delete(peerKey);if(!links.size)live.delete(user);
         notify(user,namespace,events);
       });
     },
@@ -165,14 +174,7 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     }),
     leave:(scope:NeighborScope,id:string)=>edit(scope,async(s,events,l)=>{
       const room=await view(scope,s,l).room(id);
-      if(room.wireKey===NEARBY) {
-        s.nearbyEnabled=false; s.nearby={...room,channelKey:random(),muted:[]};
-      } else {
-        s.rooms=s.rooms.filter(r=>r.channelKey!==room.channelKey);
-        trimTickets(s,room.wireKey);
-        for(const peer of s.peers) delete peer.offers[room.wireKey];
-      }
-      changeRoom(events,room,'removed');
+      leaveRoom(s,room,random,events);
     }),
     setNearbyEnabled:(owner:NeighborOwner,enabled:boolean)=>edit(owner,async(s,events)=>{
       if(typeof enabled!=='boolean') reject('invalid');
@@ -234,6 +236,34 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       for(const room of s.rooms.filter(r=>r.carriers.includes(peerKey))){
         changePeer(events,room,peerKey,!now?'unreachable':before?'changed':'reachable');changeRoom(events,room,'changed');
       }
+    }),
+    management:(owner:NeighborOwner)=>read(owner,async(s,links)=>({
+      nearbyEnabled:s.nearbyEnabled,
+      peers:s.peers.map(peer=>({
+        peerKey:peer.peerKey,name:peer.nickname??peer.name??'Nearby phone',nickname:peer.nickname??'',
+        session:links.get(peer.peerKey)?.session,link:links.get(peer.peerKey)?.link,
+      })),
+      encounters:[...links.values()].filter(link=>link.ephemeral).map(link=>({session:link.session,name:link.name??'Nearby phone'})),
+      rooms:s.rooms.map(room=>({channelKey:room.channelKey,name:room.name,autoAccept:room.autoAccept,
+        carriers:[...room.carriers],reachable:room.carriers.filter(k=>links.has(k)).length,
+        invited:s.outgoing.filter(ticket=>ticket.wireKey===room.wireKey).map(ticket=>ticket.peerKey)})),
+      invitations:s.incoming.map(ticket=>({token:ticket.token,peerKey:ticket.peerKey,name:ticket.name,
+        peerName:s.peers.find(p=>p.peerKey===ticket.peerKey)?.nickname??s.peers.find(p=>p.peerKey===ticket.peerKey)?.name??'Nearby phone'})),
+    })),
+    createManaged:(owner:NeighborOwner,name:string,autoAccept:boolean)=>edit(owner,async(s,events)=>{
+      validName(name);if(typeof autoAccept!=='boolean')reject('invalid');
+      if(name===NEARBY && autoAccept)reject('unsupported');
+      admitRoom(s,{name,autoAccept,wireKey:autoAccept?await namedKey(name):random()},random,events);
+    }),
+    leaveManaged:(owner:NeighborOwner,channelKey:string)=>edit(owner,async(s,events)=>{
+      leaveRoom(s,existing(s.rooms.find(r=>r.channelKey===channelKey)),random,events);
+    }),
+    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string)=>edit(owner,async(s)=>{
+      const room=existing(s.rooms.find(r=>r.channelKey===channelKey));
+      existing(s.peers.find(p=>p.peerKey===peerKey));
+      if(room.carriers.includes(peerKey) || s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===peerKey))return;
+      if(s.outgoing.length>=maxTickets)reject('denied');
+      s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token:random()});
     }),
     listConnections:(owner:NeighborOwner)=>read(owner,async (s,links)=>s.peers.map(peer=>({
       peerKey:peer.peerKey, name:peer.nickname??peer.name, reachable:links.has(peer.peerKey),
@@ -299,7 +329,8 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       if(!path || path.session!==session)reject('denied');
       const room=existing(carried(s).find(r=>r.wireKey===wireKey));
       if((path.ephemeral && room.wireKey!==NEARBY) || !carriers(room,l).includes(peerKey))reject('denied');
-      return {channelKey:room.channelKey,wireKey:room.wireKey,offer:room.offer,muted:room.muted};
+      const remoteOffer=wireKey===NEARBY ? s.nearby.offer : s.peers.find(p=>p.peerKey===peerKey)?.offers[wireKey];
+      return {channelKey:room.channelKey,wireKey:room.wireKey,offer:room.offer,remoteOffer,muted:room.muted};
     }),
     listInvites:(owner:NeighborOwner)=>read(owner,async s=>s.incoming),
     pendingForPeer:(owner:NeighborOwner,peerKey:string,session:string)=>read(owner,async(s,l)=>{
@@ -341,6 +372,23 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       pairedPeer(s,l,peerKey,session);hexKey(token);
       s.replies=s.replies.filter(t=>!(t.peerKey===peerKey && t.token===token));
     }),
+    markIdentityErasure:storage.markErasure,
+    reconcileIdentityErasures:async(vault:string,accounts:readonly string[],nativePending:string|null,eraseKey:(account:string)=>Promise<void>)=>{
+      const present=new Set(accounts.map(hexKey));
+      if(!present.size)reject('invalid');
+      for(const {user} of await storage.pendingErasures(vault)) {
+        if(nativePending===user)continue;
+        if(!present.has(user)){
+          const owner={user,assertActive(){}};
+          await serial(owner,async()=>{
+            // Native key erasure and local data cleanup are idempotent. Retain the marker until both succeed.
+            await eraseKey(user);await storage.erase(owner);live.delete(user);
+            for(const observer of observers)if(observer.scope.user===user)observers.delete(observer);
+          });
+        }
+        await storage.finishErasure(vault,user);
+      }
+    },
     clearAccount:(owner:NeighborOwner)=>serial(owner,async()=>{
       await storage.erase(owner);live.delete(owner.user);
       for(const listener of observers)if(listener.scope.user===owner.user)observers.delete(listener);

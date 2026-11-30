@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import test, {type TestContext} from 'node:test';
+import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
+import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
+import {NativeIdentityVault} from '../../src/security/native-identity-vault.ts';
+import type {VaultSnapshot} from '../../src/security/identity-vault-model.ts';
+import {first,harness,pubkey,second} from '../security/native-vault-harness.ts';
+import {DiskSQLite,hex,registration} from '../storage/harness.ts';
+
+const hash=(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex');
+const random=()=>randomBytes(32).toString('hex');
+const owner={...registration(),user:pubkey}, visitor={...owner,user:second};
+async function fixture(t:TestContext) {
+  const disk=new DiskSQLite();
+  const open=async()=>createNeighborCatalog(await openCatalogStorage(disk,'ios',random),async value=>hash(value),random,[],async bytes=>hash(bytes));
+  t.after(()=>disk.cleanup());
+  return {catalog:await open(),open};
+}
+
+test('Settings separates temporary connections, saved phones and pending invitations; nearby remains switchable',async t=>{
+  const {catalog:c}=await fixture(t);
+  await c.setLink(owner,'saved','proximity','Console',{session:'durable'});
+  await c.setLink(owner,'temp','local','Visitor',{session:'ephemeral',ephemeral:true,nearby:true});
+  await c.renamePeer(owner,'saved','My phone');
+  const state=await c.management(owner);
+  assert.deepEqual(state.encounters,[{session:'ephemeral',name:'Visitor'}]);
+  assert.equal(state.peers[0].name,'My phone');assert.equal(state.peers[0].session,'durable');
+  const [nearby]=await c.list(owner);
+  await assert.rejects(c.create(owner,{name:'nearby',autoAccept:true}),/unsupported/);
+  await assert.rejects(c.createManaged(owner,'nearby',true),/unsupported/);
+  const privateNearby=await c.create(owner,{name:'nearby',autoAccept:false});
+  assert.notEqual(privateNearby.address,nearby.address);
+  await c.createManaged(owner,'nearby',false);
+  assert.equal((await c.management(owner)).rooms.length,2);
+  await c.setNearbyEnabled(owner,false);
+  assert.equal((await c.management(owner)).nearbyEnabled,false);
+  assert.equal((await c.list(owner)).filter(r=>r.name==='nearby' && !r.autoAccept).length,2);
+  await c.setNearbyEnabled(owner,true);
+  assert.equal((await c.list(owner)).find(r=>r.autoAccept)?.name,'nearby');
+  const ticket={name:'Friends',wireKey:hex(50),token:hex(51),autoAccept:false};
+  await c.receiveInvite(owner,'saved','durable',ticket);
+  assert.equal((await c.management(owner)).invitations[0].peerName,'My phone');
+  await c.declineInvite(owner,'saved',ticket.token);
+  assert.deepEqual((await c.management(owner)).invitations,[]);
+  const later={...ticket,token:hex(52)};
+  await c.receiveInvite(owner,'saved','durable',later);await c.acceptInvite(owner,'saved',later.token);
+  const group=(await c.management(owner)).rooms.find(r=>r.name==='Friends')!;
+  assert.deepEqual(group.carriers,['saved']);
+  await c.setLink(owner,'other','proximity','Second phone',{session:'second'});
+  await c.inviteManaged(owner,group.channelKey,'other');
+  await c.inviteManaged(owner,group.channelKey,'other');
+  assert.deepEqual((await c.management(owner)).rooms.find(r=>r.name==='Friends')?.invited,['other']);
+  await c.retireLink(owner.user,'saved','durable');
+  await c.retireLink(owner.user,'temp','ephemeral');
+  const after=await c.management(owner);
+  assert.deepEqual(after.encounters,[]);
+  assert.equal(after.peers.find(p=>p.name==='My phone')?.session,undefined);
+  await c.leaveManaged(owner,group.channelKey);await c.forgetPeer(owner,'saved');
+  assert.equal((await c.management(owner)).rooms.some(r=>r.name==='Friends'),false);
+  assert.deepEqual((await c.management(owner)).peers.map(peer=>peer.name),['Second phone']);
+  await c.close();
+});
+
+test('committed native account deletion cleans only that account and recovers from an interrupted key deletion',async t=>{
+  const {catalog,open}=await fixture(t),{module}=harness();
+  let current=catalog, failErase=true;
+  const erased:string[]=[];
+  const hooks={
+    prepare:(vault:string,account:string)=>current.markIdentityErasure(vault,account),
+    reconcile:(snapshot:VaultSnapshot)=>current.reconcileIdentityErasures(snapshot.vaultId,snapshot.identities.map(i=>i.pubkey),
+      snapshot.pendingDeletion,async account=>{
+        if(failErase)throw Error('Native key store unavailable');
+        erased.push(account);
+      }),
+  };
+  const vault=new NativeIdentityVault(module,hooks);
+  await vault.open();
+  const mine=await current.create(owner,{name:'Mine'}), theirs=await current.create(visitor,{name:'Theirs'});
+  await vault.addPublicIdentity(second); await vault.select(pubkey);
+  assert.equal((await current.resolve(visitor,theirs.address)).peers.length,0);
+  assert.deepEqual(erased,[]);
+  await assert.rejects(vault.deleteIdentity(pubkey));
+  await assert.rejects(vault.deleteLocalKey(second));
+  const denied=module.deleteNativeIdentityAsync;
+  module.deleteNativeIdentityAsync=async()=>{throw Error('AUTHORIZATION_DENIED');};
+  await assert.rejects(vault.deleteIdentity(second));
+  module.deleteNativeIdentityAsync=denied;
+  await vault.open();
+  assert.equal((await current.resolve(visitor,theirs.address)).peers.length,0);
+  assert.deepEqual(erased,[]);
+  await assert.rejects(vault.deleteIdentity(second));
+  assert.ok(!(JSON.parse(await module.openNativeVaultAsync()) as VaultSnapshot).identities.some(account=>account.pubkey===second));
+  await current.close();
+  current=await open();
+  const restarted=new NativeIdentityVault(module,hooks);
+  failErase=false;await restarted.open();await restarted.open();
+  assert.deepEqual(erased,[second]);
+  await assert.rejects(current.resolve(visitor,theirs.address),/not found/);
+  assert.equal((await current.resolve(owner,mine.address)).peers.length,0);
+  await current.close();
+});
+
+test('unrelated vaults, present identities and pending native deletions cannot clear retained user data',async t=>{
+  const {catalog:c}=await fixture(t),target=await c.create(visitor,{name:'Retained'});
+  await c.markIdentityErasure(first.vaultId,second);
+  const calls:string[]=[],erase=async(user:string)=>{calls.push(user);};
+  await c.reconcileIdentityErasures('another_native_vault',[pubkey],null,erase);
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey],second,erase);
+  assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey,second],null,erase);
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey],null,erase);
+  assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
+  await c.close();
+});

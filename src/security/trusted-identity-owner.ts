@@ -1,3 +1,5 @@
+import {getNeighborCatalog} from '../neighbor/catalog-native';
+import {neighborLink} from '../neighbor/native';
 import { developerToolsEnabled } from '../config/build-info';
 import { createLaunchReviewMedia, type LaunchReviewMedia } from '../napplets/launch-review-media';
 import { createPublicPreferenceImport } from '../routing/public-preference-import';
@@ -211,7 +213,11 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   const available = await native.isNativeVaultAvailableAsync();
   if (available === false && platform === 'ios') throw new IdentityDeviceRequired();
   if (available !== true) throw new VaultError('STORAGE_FAILURE');
-  const vault = new NativeIdentityVault(native);
+  const vault = new NativeIdentityVault(native, {
+    prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
+    reconcile: async snapshot => (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
+      snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity),
+  });
   const actions = createNativeIdentityActions(vault);
   try {
     await vault.open(waitForVaultRetry);

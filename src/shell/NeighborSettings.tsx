@@ -1,16 +1,18 @@
 import {useEffect, useState} from 'react';
 import {PermissionsAndroid, Platform, StyleSheet, Text} from 'react-native';
+import {developerToolsEnabled} from '../config/build-info';
 import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
 import {useIdentityOwner} from './IdentityOwnerContext';
+import {NeighborManagement} from './NeighborManagement';
 import {SettingsField, SettingsPrimary} from './SettingsRoom';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
 async function allowBluetooth() {
   if (Platform.OS !== 'android') return true;
   if (Number(Platform.Version) < 31) return false;
-  const {BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT} = PermissionsAndroid.PERMISSIONS;
-  const results = await PermissionsAndroid.requestMultiple([BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT]);
+  const {BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN} = PermissionsAndroid.PERMISSIONS;
+  const results = await PermissionsAndroid.requestMultiple([BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN]);
   return Object.values(results).every(result => result === PermissionsAndroid.RESULTS.GRANTED);
 }
 
@@ -37,16 +39,20 @@ export function NeighborSettings() {
   }
   const hosting = Platform.OS === 'android';
   const idle = state?.phase === 'idle';
+  const showWifi = idle && developerToolsEnabled;
   async function pairBluetooth() {
     setFailure('');
     setInvite('');
     try {
+      const account=transition.sessionAuthority();
+      account.assertActive();
       if (!await allowBluetooth()) {
         setFailure('Bluetooth pairing requires Android 12 or later and Nearby devices permission.');
         return;
       }
+      account.assertActive();
       beginNeighborPair(transition);
-      await neighborLink.bluetooth();
+      await neighborLink.bluetooth(account.user);
     } catch {
       setFailure('Could not start Bluetooth pairing. Check Bluetooth is on and try again.');
     }
@@ -55,20 +61,23 @@ export function NeighborSettings() {
     setFailure('');
     try {
       beginNeighborPair(transition);
-      if (hosting) setInvite(await neighborLink.host());
-      else await neighborLink.join(invite);
+      const account = transition.sessionAuthority();
+      account.assertActive();
+      if (hosting) setInvite(await neighborLink.host(account.user));
+      else await neighborLink.join(invite, account.user);
     } catch {
       setFailure('Pairing did not complete. Check both phones are on the same Wi-Fi and try again.');
     }
   }
   return <>
-    <Text accessibilityRole="header" style={styles.title}>Nearby phone experiment</Text>
-    {idle && <SettingsPrimary label={hosting ? 'Make discoverable over Bluetooth' : 'Find a phone over Bluetooth'} testID="neighbor-bluetooth" onPress={pairBluetooth} />}
-    {idle && !hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512} />}
-    {idle && <SettingsPrimary label={hosting ? 'Invite over Wi-Fi' : 'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={pair} />}
+    {idle && <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>}
+    {idle && <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={pairBluetooth} />}
+    {showWifi && !hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512} />}
+    {showWifi && <SettingsPrimary label={hosting ? 'Invite over Wi-Fi' : 'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={pair} />}
     {state && !idle && <ActivePairing state={state} invite={invite} hosting={hosting} complete={complete} />}
     {idle && !!state.detail && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.detail}</Text>}
     {!!failure && <Text accessibilityLiveRegion="polite" style={styles.detail}>{failure}</Text>}
+    <NeighborManagement transition={transition} />
   </>;
 }
 
@@ -83,12 +92,12 @@ function ActivePairing({state, invite, hosting, complete}: {
   return <>
     {state.phase === 'inviting' && !!invite && <Text selectable testID="neighbor-invite" style={styles.detail}>{invite}</Text>}
     {!!state.code && <Text testID="neighbor-code" style={styles.detail}>Pairing code {state.code}</Text>}
-    {state.phase === 'confirm' && (hosting || state.transport === 'bluetooth') && state.canConfirm !== false && <SettingsPrimary label="Codes match on both phones" testID="neighbor-confirm" onPress={() => void complete(neighborLink.approve())} />}
+    {state.phase === 'confirm' && (hosting || state.transport === 'bluetooth') && state.canConfirm !== false && <SettingsPrimary label="Codes match on both phones" testID="neighbor-confirm" onPress={() => void complete(neighborLink.approve(state.session, state.code))} />}
     <Text testID="neighbor-status" style={styles.detail}>{state.phase === 'connected' ? connectedLabel : state.detail}</Text>
     <SettingsPrimary label="Disconnect" testID="neighbor-close" onPress={() => void complete(neighborLink.close())} />
   </>;
 }
 
 const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
-  title:{fontFamily:f.medium,color:c.text,fontSize:18},detail:{fontFamily:f.body,color:c.text,fontSize:15},
+  detail:{fontFamily:f.body,color:c.text,fontSize:15},
 });
