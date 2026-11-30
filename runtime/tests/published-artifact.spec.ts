@@ -13,7 +13,7 @@ const identity = {
   publisher: '1'.repeat(64), appId: 'published-test', eventId: '2'.repeat(64), version, htmlHash,
 };
 
-type Mode = 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
+type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
   | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery';
 
 function artifactFor(mode: Mode): Buffer {
@@ -110,7 +110,7 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
         ...part, byteLength: mode === 'wrong-byte-length' ? part.byteLength + 1 : part.byteLength,
         ...claims, ...snapshot, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
           mode === 'invalid-format' ? {manifestFormat:'unknown'} : {}), ...((mode==='soy-policy'||mode==='soy-policy-change')?{appData:{sourceKind:35129,policy:{profile:'soy.app-data/1',scope:mode==='soy-policy-change'&&sequence>0?'f'.repeat(64):'b7890c0793a7fa9c2570c56500f403724b1a4c0e453a9194ec7200132c634f8b',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']}}}:{}),
-        domains: mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
+        domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
       };
       const wire = window.nativeMessage(envelope);
       for (const listener of listenerSet) listener({ data: wire });
@@ -1019,3 +1019,50 @@ test(`published documents persist through ${mode} and preserve revision precondi
   } finally { await database.close();disk.cleanup(); }
 });
 }
+
+test('only a scoped signed version transits the SDK as inert bytes past the ordinary deadline',async({page})=>{
+  await openPublished(page,'neighbor-resource');
+  const guest=await publishedGuest(page);
+  await page.clock.install();
+
+  const source='<!doctype html><html><head></head><body>Private version</body></html>';
+  const hash=digest(source);
+  const address='neighborhood://'+'a'.repeat(64);
+  const url='blossom:'+hash+'?xs='+encodeURIComponent(address);
+  const handle='00000000-0000-4000-8000-000000000001';
+  type Call={sequence:number, message:{type:string,id:string}};
+  async function calls():Promise<Call[]> {
+    return page.evaluate(()=>(window as any).__publishedTest.requests.filter((raw:any)=>raw.type==='capability')
+      .map((raw:any)=>({sequence:raw.sequence,message:JSON.parse(raw.message)})));
+  }
+  async function next(type:string,after:number) {
+    await expect.poll(async()=>(await calls()).some(call=>call.sequence>after && call.message.type===type)).toBe(true);
+    return (await calls()).find(call=>call.sequence>after && call.message.type===type)!;
+  }
+  async function reply(call:Call, fields:object) {
+    await page.evaluate(({call, fields})=>(window as any).__publishedTest.reply(call.sequence,
+      {type:call.message.type+'.result',id:call.message.id,...fields}),{call,fields});
+  }
+  let previous=0;
+  for(const kind of ['valid','tampered','public'] as const){
+    await guest.evaluate(url=>{
+      (window as any).outcome='pending';
+      void (window as any).napplet.resource.bytes(url).then(async(blob:Blob)=>{
+        (window as any).outcome={mime:blob.type,text:await blob.text()};
+      },(e:Error)=>{(window as any).outcome=e.message;});
+    },kind==='public'?'https://files.example.com/file':url);
+    const read=await next('resource.bytes',previous);
+    if(kind==='valid'){
+      await page.clock.fastForward(32_000);
+      expect(await guest.evaluate(()=>(window as any).outcome)).toBe('pending');
+    }
+    await reply(read,{transfer:{handle, length:source.length, mime:'application/octet-stream',updateHash:hash}});
+    if(kind!=='public'){
+      const chunk=await next('resource.__chunk',read.sequence);
+      await reply(chunk,{base64:Buffer.from(kind==='tampered'?source.replace('Private','Forged!'):source).toString('base64')});
+      previous=chunk.sequence;
+    }else previous=read.sequence;
+    await expect.poll(()=>guest.evaluate(()=>(window as any).outcome)).toEqual(kind==='valid'?{mime:'application/octet-stream',text:source}:'decode-failed');
+  }
+  expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(2);
+});

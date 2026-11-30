@@ -1,3 +1,4 @@
+import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
 import { RESOURCE_LIMITS, ResourceError, type ResourceBytes } from './resource-contract.ts';
 
 type Transfer = { root: string; value: ResourceBytes; offset: number; expiry: number; timer: ReturnType<typeof setTimeout> };
@@ -44,17 +45,18 @@ export function createResourceTransfers(newId: () => string, now: () => number =
     return Object.freeze({
       stage(root: string, value: ResourceBytes) {
         active(); prune();
-        if (value.bytes.length > RESOURCE_LIMITS.fileBytes || transfers.size >= 8 ||
+        if (value.bytes.length > (value.updateHash && value.revalidate ? MAX_HTML_BYTES : RESOURCE_LIMITS.fileBytes) || transfers.size >= 8 ||
           sessionBytes + value.bytes.length > RESOURCE_LIMITS.sessionCacheBytes ||
           processBytes + value.bytes.length > RESOURCE_LIMITS.processCacheBytes) throw new ResourceError('quota-exceeded');
         const handle = newId();
         if (!uuid.test(handle) || transfers.has(handle)) throw new ResourceError('blocked-by-policy');
-        const expiry = now() + 15_000;
-        transfers.set(handle, { root, value, offset: 0, expiry, timer: setTimeout(() => drop(handle), 15_000) });
+        const lifetime = value.updateHash && value.revalidate ? 60_000 : 15_000;
+        const expiry = now() + lifetime;
+        transfers.set(handle, { root, value, offset: 0, expiry, timer: setTimeout(() => drop(handle), lifetime) });
         sessionBytes += value.bytes.length; processBytes += value.bytes.length;
         // Empty bodies require no private read, so release their handle immediately.
         if (value.bytes.length === 0) drop(handle);
-        return Object.freeze({ handle, length: value.bytes.length, mime: value.mime });
+        return Object.freeze({ handle, length: value.bytes.length, mime: value.mime,...(value.updateHash && value.revalidate?{updateHash:value.updateHash}:{}) });
       },
       read: (value: unknown) => read(value),
       async readAuthorized(value: unknown) {

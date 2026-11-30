@@ -1,3 +1,4 @@
+import {UPDATE_RESOURCE_GUEST_MS} from '../../src/resources/resource-update';
 import {createRuntimeShellAdapter, type RuntimeMetadata} from './shell-adapter';
 import {createNeighborSession} from './neighbor-session';
 import {installNeighborFacade} from './neighbor-guest';
@@ -105,6 +106,8 @@ async function digest(value: string): Promise<string> {
 
 function approvalTimeouts(artifact: RuntimeMetadata): Readonly<Record<string, number>> {
   return Object.freeze({
+    ...(artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource')
+      ? {'resource.neighborUpdate': UPDATE_RESOURCE_GUEST_MS} : {}),
     ...(artifact.domains.includes('fs') ? {'fs.pickFile':122_000} : {}),
     ...(artifact.domains.includes('link') ? {'link.openNapplet': NAPPLET_LINK_LEASE_MS + 5_000} : {}),
     ...(artifact.domains.includes('relay')

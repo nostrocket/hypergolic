@@ -35,7 +35,7 @@ export function createResourceAdmission(available: () => boolean, post: (message
       return new Promise((resolve, reject) => {
         const work: Waiting = {message: JSON.parse(captured), owner, bytes: size, deadline: performance.now() + timeoutMs,
           timer: 0, resolve, reject, assertActive};
-        work.timer = window.setTimeout(() => { remove(work); reject(unavailable()); drain(); }, timeoutMs);
+        work.timer = window.setTimeout(() => { remove(work); reject(unavailable()); drain(); }, Math.min(timeoutMs, 27_000));
         waiting.push(work); bytes += size; drain();
       });
     },

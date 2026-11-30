@@ -410,7 +410,7 @@ index 523bcf1..593043e 100644
        },
        get schema() {
          return schema;
-@@ -2071,18 +2205,42 @@ function nappletNamespacePrelude(domains) {
+@@ -2071,18 +2205,52 @@ function nappletNamespacePrelude(domains) {
    }
    function makeResource() {
      const objectUrls = /* @__PURE__ */ new Set();
@@ -420,7 +420,17 @@ index 523bcf1..593043e 100644
 +      const signal = options?.signal;
 +      if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
 +      const requestId = id();
-+      const work = request({ type, id: requestId, ...fields }, `${type}.result`, map);
++      const scoped = item => {
++        try {
++          const url = new URL(typeof item === "string" ? item : item?.url);
++          return /^blossom:(?:sha256:[a-f0-9]{64}|[a-f0-9]{64}(?:\.[a-zA-Z0-9]{1,12})?)\?/.test(url.href)
++            && url.searchParams.getAll("xs").some(xs => /^neighborhood:\/\/[a-f0-9]{64}$/.test(xs));
++        } catch { return false; }
++      };
++      const items = fields.urls ?? fields.requests ?? [fields.url];
++      const privateBudget = requestTimeoutsMs["resource.neighborUpdate"];
++      const timeoutMs = privateBudget && Array.isArray(items) && items.length <= 8 && items.some(scoped) ? privateBudget : undefined;
++      const work = request({ type, id: requestId, ...fields }, `${type}.result`, map, {timeoutMs});
 +      if (!signal) return work;
 +      let abort;
 +      const cancelled = new Promise((_, reject) => {
@@ -455,7 +465,7 @@ index 523bcf1..593043e 100644
              if (objectUrl) {
                URL.revokeObjectURL(objectUrl);
                objectUrls.delete(objectUrl);
-@@ -2090,14 +2248,17 @@ function nappletNamespacePrelude(domains) {
+@@ -2090,14 +2258,17 @@ function nappletNamespacePrelude(domains) {
              }
            }
          };
@@ -474,7 +484,7 @@ index 523bcf1..593043e 100644
          for (const url of objectUrls) URL.revokeObjectURL(url);
          objectUrls.clear();
        }
-@@ -2265,25 +2426,95 @@ function nappletNamespacePrelude(domains) {
+@@ -2265,25 +2436,95 @@ function nappletNamespacePrelude(domains) {
          ...Object.keys(sanitizedBehavior).length === 0 ? {} : { behavior: sanitizedBehavior }
        };
      };
@@ -586,7 +596,7 @@ index 523bcf1..593043e 100644
        available: (archetype) => request(
          { type: "intent.available", archetype },
          "intent.available.result",
-@@ -2367,8 +2598,11 @@ function nappletNamespacePrelude(domains) {
+@@ -2367,8 +2608,11 @@ function nappletNamespacePrelude(domains) {
        open: (url, options) => request(
          { type: "link.open", url, ...options ? { options } : {} },
          "link.open.result",
@@ -600,7 +610,7 @@ index 523bcf1..593043e 100644
        )
      };
    }
-@@ -2383,9 +2617,9 @@ function nappletNamespacePrelude(domains) {
+@@ -2383,9 +2627,9 @@ function nappletNamespacePrelude(domains) {
      };
    }
    function makeLists() {
@@ -612,7 +622,7 @@ index 523bcf1..593043e 100644
        add: (list, items, options) => req("lists.add", { list, items, ...options ? { options } : {} }),
        remove: (list, items, options) => req("lists.remove", { list, items, ...options ? { options } : {} })
      };
-@@ -2396,7 +2630,12 @@ function nappletNamespacePrelude(domains) {
+@@ -2396,7 +2640,12 @@ function nappletNamespacePrelude(domains) {
        encodeNip19: (input) => req("common.encodeNip19", { input }),
        decodeNip19: (value) => req("common.decodeNip19", { value }),
        getProfile: (targetValue) => req("common.getProfile", { target: targetValue }),
@@ -626,7 +636,7 @@ index 523bcf1..593043e 100644
        follow: (...pubkeys) => req("common.follow", { pubkeys }),
        unfollow: (...pubkeys) => req("common.unfollow", { pubkeys }),
        react: (targetEventId, reaction, customEmojiHref) => req("common.react", {
-@@ -2479,7 +2718,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2479,7 +2728,7 @@ function nappletNamespacePrelude(domains) {
      return intent;
    }
    function isProtectedDomain(domain) {
@@ -635,7 +645,7 @@ index 523bcf1..593043e 100644
    }
    function makeDomain(domain, existing) {
      if (domain === "shell") return shell;
-@@ -2487,14 +2726,13 @@ function nappletNamespacePrelude(domains) {
+@@ -2487,14 +2736,13 @@ function nappletNamespacePrelude(domains) {
      if (domain === "identity") return makeProtectedIdentity();
      if (domain === "theme") return makeProtectedTheme();
      if (domain === "intent") return makeProtectedIntent();
@@ -651,7 +661,7 @@ index 523bcf1..593043e 100644
        case "media":
          return makeMedia();
        case "notify":
-@@ -2576,6 +2814,10 @@ function nappletNamespacePrelude(domains) {
+@@ -2576,6 +2824,10 @@ function nappletNamespacePrelude(domains) {
      }
      return guardNappletNamespace(next);
    }
@@ -662,7 +672,7 @@ index 523bcf1..593043e 100644
    let root = buildNappletNamespace(target.napplet);
    Object.defineProperty(target, "napplet", {
      get() {
-@@ -2632,7 +2874,7 @@ function createKeysProxy(deps) {
+@@ -2632,7 +2884,7 @@ function createKeysProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -671,7 +681,7 @@ index 523bcf1..593043e 100644
      }
    };
  }
-@@ -2645,7 +2887,7 @@ function createMediaProxy(deps) {
+@@ -2645,7 +2897,7 @@ function createMediaProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -680,7 +690,7 @@ index 523bcf1..593043e 100644
      }
    };
  }
-@@ -2658,7 +2900,7 @@ function createNotifyProxy(deps) {
+@@ -2658,7 +2910,7 @@ function createNotifyProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);

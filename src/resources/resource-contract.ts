@@ -18,7 +18,7 @@ export type ResourceTarget = Readonly<{ url: string; servers?: readonly string[]
 export type ResourceRequest = Readonly<{ type: 'resource.info'; id: string }> | Readonly<{ type: 'resource.cancel'; id: string }>
   | (Readonly<{ type: 'resource.bytes'; id: string }> & ResourceTarget)
   | Readonly<{ type: 'resource.bytesMany'; id: string; requests: readonly (ResourceTarget | Readonly<{url:string; error:ResourceErrorCode}>)[] }>;
-export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string; revalidate?: () => Promise<void> }>;
+export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string; updateHash?:string; revalidate?: () => Promise<void> }>;
 export type ResourceURL = Readonly<{ scheme: 'https'; url: string }>
   | Readonly<{ scheme: 'blossom'; hash: string; servers?: readonly string[]; neighborhoods?: readonly string[] }>
   | Readonly<{ scheme: 'nostr'; reference: string }>
