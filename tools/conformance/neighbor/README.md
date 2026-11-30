@@ -1,6 +1,10 @@
 # NAP-Neighbor conformance
 
-Run the checks from the repository root with Lean 4.36.0, the project Node and Android toolchain, the generated Android project, and Xcode on macOS.
+The ordinary conformance report replays the checked-in Lean isolation and policy cases on the production SQLite catalog. It includes the eight Neighbor SDK operations, event coalescing and owning-domain subscription revocation exercised on Chromium and WebKit. The model workflow recompiles all three Lean files and compares each generated fixture byte for byte. [Conformance report](../../../docs/conformance.md) · [Model workflow](../../../.github/workflows/gamepad-model.yml)
+
+To check only the models and fixtures, run `python3 -B tools/conformance/neighbor/check.py --models-only` with Lean 4.36.0 on PATH.
+
+Run the native checks from the repository root with Lean 4.36.0, the project Node and Android toolchain, the generated Android project, and Xcode on macOS.
 
 ```sh
 python3 -B tools/conformance/neighbor/check.py

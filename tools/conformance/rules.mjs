@@ -1,8 +1,11 @@
+import {browserCases} from './neighbor.mjs';
 import {componentCases} from './component-cases.mjs';
 
 // Stable IDs identify individual observations. An issue may cover additional requirements.
 export const rules = [
-  ...componentCases.map(([id, domain, , name]) => [id, domain === 'NIP-5D' ? domain : 'NAP-' + domain, '', name]),
+  ...componentCases.map(([id, domain, , name, section = '']) => [id, domain === 'NIP-5D' ? domain : 'NAP-' + domain, section, name]),
+  ['neighbor-isolation','NAP-NEIGHBOR','addresses','Replay 128 Lean cases for account, napplet, group and direct address isolation, including leaving and rejoining'],
+  ['neighbor-policy','NAP-NEIGHBOR','shell-behavior','Replay 64 Lean cases for room offers, own content and independently chosen update sharing and receipt'],
   ['resource-svg-output', 'NAP-RESOURCE', 'default-resource-policy', 'Return raster image bytes for an SVG illustration in a mixed batch'],
   ['keys-registration', 'NAP-KEYS', 'wire-protocol', 'Acknowledge a registered keyboard action'],
   ['media-destroy', 'NAP-MEDIA', 'wire-protocol', 'Preserve the target session when requesting playback teardown'],
@@ -20,6 +23,7 @@ export const rules = [
   ['theme-reply', 'NAP-THEME', 'error-handling', 'Return the correlated Theme result on quota refusal'],
   ['cleartext-publication', 'NIP-5D', 'security-considerations', 'Refuse encrypted Relay and Outbox requests before review'],
   ...['chromium', 'webkit'].flatMap(engine => [
+    ...browserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-NEIGHBOR',section,engine+' '+title]),
     [engine + '-gamepad-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the local Lean focus, disconnect and subscription trace'],
     [engine + '-gamepad-native-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the Lean trace through the native controller subscription bridge'],
     [engine + '-gamepad-admission', 'NAP-GAMEPAD', 'shell-behavior', engine + ' refuses to run publisher code when the frame retains direct device access'],

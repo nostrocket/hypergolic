@@ -77,6 +77,12 @@
     "revision": "7806f438530251fce5129f8e6239d6b642278759",
     "path": "naps/NAP-MEDIA.md"
   },
+  "NAP-NEIGHBOR": {
+    "repo": "napplet/naps",
+    "ref": "nap-neighbor",
+    "revision": "7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3",
+    "path": "naps/NAP-NEIGHBOR.md"
+  },
   "NAP-NOTIFY": {
     "repo": "napplet/naps",
     "ref": "nub-notify",

@@ -233,11 +233,15 @@ jobs:
           node ../../scripts/import-discovery.mjs --check dist/index.html
           pnpm run test:browser
           pnpm audit --audit-level=high
+      - name: Build the runtime and run its SDK suites on Chromium and WebKit
+        id: runtime-verification
+        run: pnpm verify
       - name: Run the NIP-5D and NAP conformance gate
+        if: ${{ !cancelled() && (steps.runtime-verification.outcome == 'success' || steps.runtime-verification.outcome == 'failure') }}
         working-directory: .
         run: |
           node --test tools/conformance/check.test.mjs
-          pnpm run conformance --json "$RUNNER_TEMP/shell-conformance.json" --markdown "$RUNNER_TEMP/shell-conformance.md"
+          node tools/conformance/check.mjs --neighbor-browser-report runtime/test-results/results.json --json "$RUNNER_TEMP/shell-conformance.json" --markdown "$RUNNER_TEMP/shell-conformance.md"
       - name: Show conformance evidence in the workflow summary
         if: ${{ !cancelled() }}
         run: |
@@ -251,7 +255,6 @@ jobs:
           name: shell-conformance
           path: ${{ runner.temp }}/shell-conformance.*
           if-no-files-found: warn
-      - run: pnpm verify
       - run: pnpm audit --audit-level=high
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

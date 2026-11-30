@@ -1,3 +1,4 @@
+import {browserOutcome} from './neighbor.mjs';
 import reviewedDrafts from '../../tests/reference-shell/fixtures/drafts.json' with {type: 'json'};
 import pinnedSpecs from './specs.json' with {type: 'json'};
 import {referenceCases} from './reference-cases.mjs';
@@ -50,4 +51,15 @@ test('a changed shell draft pin requires reviewing its reference trace decisions
   for (const [name, {shell}] of Object.entries(reviewedDrafts)) {
     assert.equal(pinnedSpecs[name].revision, shell, 'Review reference coverage for ' + name);
   }
+});
+
+test('a Neighbor browser observation requires one executed passing test in the requested engine', () => {
+  const title='observed', test={projectName:'chromium',expectedStatus:'passed',status:'expected',results:[{status:'passed'}]};
+  const report=tests=>({suites:[{file:'neighbor-management.spec.ts',specs:[{title,tests}]}]});
+  assert.equal(browserOutcome(report([test]),'chromium',[title]),true);
+  assert.equal(browserOutcome(report([{...test,status:'unexpected',results:[{status:'failed'}]}]),'chromium',[title]),false);
+  assert.throws(()=>browserOutcome(report([test]),'webkit',[title]));
+  assert.throws(()=>browserOutcome(report([test,test]),'chromium',[title]));
+  assert.throws(()=>browserOutcome(report([{...test,results:[{status:'skipped'}]}]),'chromium',[title]));
+  assert.throws(()=>browserOutcome({...report([test]),errors:[{message:'browser unavailable'}]},'chromium',[title]));
 });

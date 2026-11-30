@@ -67,12 +67,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lean', default='lean', help='Lean 4.36.0 executable')
     parser.add_argument('--platform', choices=['android', 'ios', 'both'], default='both')
+    parser.add_argument('--models-only', action='store_true', help='verify generated fixtures without native toolchains or package installs')
     options = parser.parse_args()
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
-    for model, replay in [('NeighborIsolation', 'replay-isolation'), ('NeighborPolicy', 'replay-policy')]:
-        cases = subprocess.check_output([options.lean, '--run', HERE / (model + '.lean')])
-        subprocess.run(['node', '--experimental-strip-types', HERE / (replay + '.mts')], input=cases, cwd=ROOT, check=True)
+    for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy')]:
+        path = HERE / (fixture + '.json')
+        check_fixture([options.lean, '--run', HERE / (model + '.lean')], path)
+        if not options.models_only:
+            subprocess.run(['node', HERE / ('replay-' + fixture + '.mts')], input=path.read_bytes(), cwd=ROOT, check=True)
+    if options.models_only:
+        return
     with tempfile.TemporaryDirectory(prefix='hypergolic-neighbor-proof-') as temp:
         out = Path(temp)
         plan = out / 'plan.json'
