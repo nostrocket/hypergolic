@@ -21,7 +21,7 @@ function record(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Invalid artifact reply');
   return value as Record<string, unknown>;
 }
-const ARTIFACT_DOMAINS = new Set<string>([...SUPPORTED_CAPABILITY_DOMAINS, 'neighbor']);
+const ARTIFACT_DOMAINS = new Set<string>(SUPPORTED_CAPABILITY_DOMAINS);
 function metadata(value: Record<string, unknown>, generation: string): PublishedMetadata {
   const { publisher, appId, eventId, version, htmlHash, domains } = value;
   const mesh = value.mesh === undefined ? undefined : captureNativeMeshContext(value.mesh, generation);

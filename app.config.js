@@ -10,20 +10,20 @@ module.exports = ({ config }) => {
     ...config,
     android: {
       ...config.android,
-      ...(development ? { permissions: [
+      permissions: [
         ...(config.android.permissions ?? []),
         'android.permission.BLUETOOTH_ADVERTISE',
         'android.permission.BLUETOOTH_CONNECT',
-      ] } : {}),
+      ],
       package: development ? config.android.package : release.applicationId,
     },
     ios: {
       ...config.ios,
-      ...(development ? { infoPlist: {
+      infoPlist: {
         ...config.ios.infoPlist,
-        NSLocalNetworkUsageDescription: 'Connect directly to the nearby phone you pair with Hypergolic.',
+        ...(development ? { NSLocalNetworkUsageDescription: 'Connect directly to the nearby phone you pair with Hypergolic.' } : {}),
         NSBluetoothAlwaysUsageDescription: 'Find and connect to the nearby phone you choose in Hypergolic.',
-      } } : {}),
+      },
       bundleIdentifier: variant === 'production' ? release.applicationId : config.ios.bundleIdentifier,
       buildNumber: String(config.android.versionCode),
     },

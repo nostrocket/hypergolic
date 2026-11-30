@@ -7,7 +7,8 @@ import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {createPeerContent} from '../../src/neighbor/peer-content-client.ts';
 import {ownedPublicArtifacts} from '../../src/neighbor/peer-content-own.ts';
-import type {Message} from '../../src/neighbor/peer-content-rpc.ts';
+import {chunkBytes,maxBytes,type Message} from '../../src/neighbor/peer-content-rpc.ts';
+import {createContentService} from '../../src/neighbor/peer-content-service.ts';
 import {verifyArtifact,verifyManifest} from '../../src/napplets/verified-artifact.ts';
 import {createUpdateExchange} from '../../src/neighbor/update-exchange.ts';
 import {descriptorForPublishedArtifact} from '../../src/napplets/published-host-input.ts';
@@ -156,4 +157,27 @@ test('a missing or mismatched signed update proof cannot extend a Resource lease
   await assert.rejects(receiver.receive(a.catalog,a.peer,'nearby',next.event));
   assert.equal(extended,1);assert.equal(staged,false);
   assert.deepEqual(await a.catalog.updates.list(owner,room,'get'),[]);
+});
+
+test('a signed version above the ordinary 10 MiB limit opens on the peer and serves its first chunk',async t=>{
+  const b=await side(t,'b'),owner=b.peer.owner,target=b.group.channelKey;
+  const html=new TextEncoder().encode('<!doctype html><html><head><title>Large</title></head><body>'+' '.repeat(maxBytes)+'</body></html>');
+  const digest=sha(html),key=new Uint8Array(32).fill(6);
+  const event=JSON.parse(JSON.stringify(finalizeEvent({kind:35129,created_at:10,content:'Large update',tags:[['d','large'],['x',digest]]},key)));
+  const manifest=await verifyManifest({kind:35129,pubkey:event.pubkey,identifier:'large',relayHints:[]},event);
+  await b.catalog.updates.setChoice(owner,target,'share',true);
+  await b.catalog.updates.save(owner,target,'share',await verifyArtifact(manifest,html));
+  const replies:Message[]=[];
+  const server=createContentService(async(_session,packet)=>{replies.push(packet);},async bytes=>sha(bytes));
+  t.after(()=>server.close(b.peer.session));
+  const id='d'.repeat(32);
+  const open={type:'content',op:'open',id,step:0,scope:'neighborhood',wireKey:'nearby',digest};
+  await server.receive(b.catalog,b.peer,{...open,mode:'fetchUpdateFile'});
+  assert.equal(replies[0]?.size,html.length);assert.equal(replies[0]?.digest,digest);
+  assert.deepEqual(replies[0]?.manifest,event);
+  await server.receive(b.catalog,b.peer,{type:'content',op:'read',id,step:1,offset:0});
+  assert.equal(replies[1]?.offset,chunkBytes);
+  assert.deepEqual(Buffer.from(replies[1]?.data as string,'base64'),Buffer.from(html.subarray(0,chunkBytes)));
+  await server.receive(b.catalog,b.peer,{...open,mode:'uploadBlob',id:'c'.repeat(32),size:html.length});
+  assert.equal(replies[2]?.ok,false);
 });
