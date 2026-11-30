@@ -62,6 +62,44 @@ def original_files(package):
     return found
 
 
+def package_notices(package, base, key, by_version, supplements):
+    name, version = package["name"], package["version"]
+    source = f"https://crates.io/crates/{name}/{version}"
+    supplement_url = None
+    if name in UPSTREAM:
+        directory, repo, commit = UPSTREAM[name]
+        source = f"{repo}/tree/{commit}"
+        letters = {"workspace/LICENSE": (ROOT / "vendor" / directory / "LICENSE").read_bytes()}
+    elif name == "hypergolic-fips":
+        source = "https://github.com/nostrocket/hypergolic"
+        letters = {"LICENSE": (ROOT.parents[1] / "LICENSE").read_bytes()}
+    else:
+        letters = original_files(package)
+    if not letters and key in supplements:
+        supplement = supplements[key]
+        supplement_url = supplement["source"]
+        expected = supplement["sha256"]
+        data = (SUPPLEMENTS / (expected + ".txt")).read_bytes()
+        if digest(data) != expected:
+            raise ValueError(f"Supplement changed for {key}")
+        letters["upstream/LICENSE"] = data
+    if not letters and key == "defmt@0.3.101":
+        # The facade and implementation are published from one workspace revision.
+        other = Path(by_version[("defmt", "1.2.0")]["manifest_path"]).parent
+        vcs = ".cargo_vcs_info.json"
+        if json.loads((other / vcs).read_text())["git"] != json.loads((base / vcs).read_text())["git"]:
+            raise ValueError("defmt workspace revision mismatch")
+        letters = {f"workspace/{p.name}":p.read_bytes() for p in other.glob("LICENSE-*")}
+    if not letters and key == "tun@0.8.11":
+        data = (base / "src" / "lib.rs").read_bytes().split(b"mod error;", 1)[0]
+        if b"TERMS AND CONDITIONS" not in data or len(data) > 2048:
+            raise ValueError("Unexpected tun source notice")
+        letters["src/lib.rs (leading license)"] = data
+    if not letters:
+        raise ValueError(f"Missing original notice for {key}")
+    return source, letters, supplement_url
+
+
 def create(target, destination):
     rust = selected()
     packages = resolved(target, rust)
@@ -87,39 +125,7 @@ def create(target, destination):
         name, version = package["name"], package["version"]
         base = Path(package["manifest_path"]).parent
         key = f"{name}@{version}"
-        source = f"https://crates.io/crates/{name}/{version}"
-        supplement_url = None
-        if name in UPSTREAM:
-            directory, repo, commit = UPSTREAM[name]
-            source = f"{repo}/tree/{commit}"
-            letters = {"workspace/LICENSE": (ROOT / "vendor" / directory / "LICENSE").read_bytes()}
-        elif name == "hypergolic-fips":
-            source = "https://github.com/nostrocket/hypergolic"
-            letters = {"LICENSE": (ROOT.parents[1] / "LICENSE").read_bytes()}
-        else:
-            letters = original_files(package)
-        if not letters and key in supplements:
-            supplement = supplements[key]
-            supplement_url = supplement["source"]
-            expected = supplement["sha256"]
-            data = (SUPPLEMENTS / (expected + ".txt")).read_bytes()
-            if digest(data) != expected:
-                raise ValueError(f"Supplement changed for {key}")
-            letters["upstream/LICENSE"] = data
-        if not letters and key == "defmt@0.3.101":
-            # The facade and implementation are published from one workspace revision.
-            other = Path(by_version[("defmt", "1.2.0")]["manifest_path"]).parent
-            vcs = ".cargo_vcs_info.json"
-            if json.loads((other / vcs).read_text())["git"] != json.loads((base / vcs).read_text())["git"]:
-                raise ValueError("defmt workspace revision mismatch")
-            letters = {f"workspace/{p.name}":p.read_bytes() for p in other.glob("LICENSE-*")}
-        if not letters and key == "tun@0.8.11":
-            data = (base / "src" / "lib.rs").read_bytes().split(b"mod error;", 1)[0]
-            if b"TERMS AND CONDITIONS" not in data or len(data) > 2048:
-                raise ValueError("Unexpected tun source notice")
-            letters["src/lib.rs (leading license)"] = data
-        if not letters:
-            raise ValueError(f"Missing original notice for {key}")
+        source, letters, supplement_url = package_notices(package, base, key, by_version, supplements)
         item = {"name": name, "version": version, "license": package["license"],
                 "source":source, "originals":{p:add(data) for p,data in sorted(letters.items())}}
         if (name,version) in checksums:

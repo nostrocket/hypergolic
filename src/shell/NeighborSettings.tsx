@@ -8,6 +8,8 @@ import {NeighborManagement} from './NeighborManagement';
 import {SettingsField, SettingsPrimary} from './SettingsRoom';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
+const connectedLabels = {bluetooth: 'Connected over Bluetooth', fips: 'Connected over FIPS Bluetooth', wifi: 'Connected over Wi-Fi'};
+
 async function allowBluetooth() {
   if (Platform.OS !== 'android') return true;
   if (neighborLink.proximity() !== 'available') return false;
@@ -96,7 +98,10 @@ function PairingActions({hosting,invite,setInvite,bluetooth,wifi}: {
   return <>
     <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>
     <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={() => void bluetooth('bluetooth')}/>
-    {neighborLink.supportsFips() && <SettingsPrimary label="Find phones using FIPS" testID="neighbor-fips" onPress={() => void bluetooth('fips')}/>}
+    {neighborLink.supportsFips() && <>
+      <Text style={styles.detail}>While FIPS is on, your phone can relay encrypted traffic for nearby FIPS devices.</Text>
+      <SettingsPrimary label="Find phones using FIPS" testID="neighbor-fips" onPress={() => void bluetooth('fips')}/>
+    </>}
     {developerToolsEnabled && <>
       {!hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512}/>}
       <SettingsPrimary label={hosting?'Invite over Wi-Fi':'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={wifi}/>
@@ -111,7 +116,6 @@ function ActivePairing({state, invite, hosting, complete}: {
   complete(action: Promise<void>): Promise<void>;
 }) {
   const {styles} = useShellStyles(createStyles);
-  const connectedLabels = {bluetooth: 'Connected over Bluetooth', fips: 'Connected over FIPS Bluetooth', wifi: 'Connected over Wi-Fi'};
   const connectedLabel = state.transport ? connectedLabels[state.transport] : 'Connected to nearby phone';
   return <>
     {state.phase === 'inviting' && !!invite && <Text selectable testID="neighbor-invite" style={styles.detail}>{invite}</Text>}

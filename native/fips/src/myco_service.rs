@@ -60,10 +60,10 @@ impl Probe {
 
     pub async fn run(self, stack: Netstack, direct: impl Fn() -> Vec<Ipv6Addr>) {
         let mut targets = self.target.subscribe();
-        let Ok(target) = targets
+        let Ok(Some(target)) = targets
             .wait_for(|t| t.is_some())
             .await
-            .map(|value| (*value).unwrap())
+            .map(|value| *value)
         else {
             return;
         };

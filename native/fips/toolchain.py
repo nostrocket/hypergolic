@@ -8,15 +8,17 @@ VERSION = (Path(__file__).resolve().parent / "rust-version").read_text().strip()
 
 
 def selected():
-    pinned = subprocess.run(["rustup", "which", "--toolchain", VERSION, "rustc"],
-                            capture_output=True)
+    # Inspect tools without making rustup fetch a duplicate compiler for a probe.
+    env = dict(os.environ, RUSTUP_AUTO_INSTALL="0")
+    pinned = subprocess.run(["rustup", "run", VERSION, "cargo", "--version"],
+                            capture_output=True, env=env)
     if pinned.returncode == 0:
         return "+" + VERSION
     stable = subprocess.run(["rustup", "run", "stable", "rustc", "--version"],
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, env=env)
     if stable.returncode == 0 and stable.stdout.split()[:2] == ["rustc", VERSION]:
         return "+stable"
-    return "+" + VERSION
+    raise SystemExit(f"Install Rust {VERSION} with Cargo, rust-docs and the intended target first.")
 
 
 if __name__ == "__main__":
