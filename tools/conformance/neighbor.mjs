@@ -14,7 +14,8 @@ export const browserCases = [
   ['neighbor-events', 'shell-behavior', 'coalesces changes and closes each observer independently',
     ['same SDK handler can subscribe twice and receive one coalesced change per live handle']],
   ['neighbor-revocation', 'shell-behavior', 'closes private Relay and Outbox subscriptions with revoked at start, during polling and after leaving',
-    expiry.map(phase => 'both SDK subscriptions receive the owning domain’s revoked close on ' + phase)],
+    [...expiry.map(phase => 'both SDK subscriptions receive the owning domain’s revoked close on ' + phase),
+      'leaving during the initial peer replay closes both owning SDK domains before any event or EOSE']],
 ];
 
 export function replayNeighbor(model) {

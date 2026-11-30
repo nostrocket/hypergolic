@@ -101,5 +101,15 @@ test('losing the peer or muting the author while a private subscription opens su
   await waiting;await x.catalog.mute(x.scope,x.room.id,item.pubkey,true);
   await x.catalog.retireLink(x.scope.user,x.peer,x.session);
   reply([item]);
-  await assert.rejects(result,/not found/);
+  assert.deepEqual(await result,{error:'revoked',events:[]});
+});
+
+test('Outbox query reports revocation only after the calling napplet’s address was resolved',async t=>{
+  let finish!:(events:NostrEvent[])=>void, dialed!:()=>void;
+  const started=new Promise<void>(resolve=>{dialed=resolve;});
+  const x=await setup(t,()=>{dialed();return new Promise<NostrEvent[]>(resolve=>{finish=resolve;});});
+  await assert.rejects(x.read(x.query(['neighborhood://'+'0'.repeat(64)])),/not found/);
+  const pending=x.read(x.query([x.room.address]));
+  await started;await x.catalog.leave(x.scope,x.room.id);finish([event(9)]);
+  assert.deepEqual(await pending,{error:'revoked'});
 });

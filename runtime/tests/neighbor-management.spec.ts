@@ -6,6 +6,8 @@ import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {neighborReview} from '../../src/neighbor/management-review.ts';
 import {runNeighborOperation} from '../../src/neighbor/guest-operations.ts';
 import {parseNeighborRequest} from '../../src/neighbor/wire.ts';
+import {NeighborOutboxReads} from '../../src/neighbor/outbox-reads.ts';
+import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 import {NeighborChanges} from '../../src/neighbor/change-feed.ts';
 import {DiskSQLite,registration} from '../../tests/storage/harness.ts';
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
@@ -184,4 +186,44 @@ for (const expiry of ['native-start','native-poll','left-room'] as const) test(`
   expect(await guest.evaluate(()=>[(window as any).outboxReason,(window as any).events,(window as any).eose])).toEqual(['revoked',0,expiry!=='native-start']);
   await expect.poll(()=>calls.includes('neighbor.close') && calls.includes('neighbor.outboxClose')).toBe(true);
   expect(calls.every(type=>type.startsWith('neighbor.'))).toBe(true);
+});
+
+test('leaving during the initial peer replay closes both owning SDK domains before any event or EOSE',async({page})=>{
+  const disk=new DiskSQLite();
+  const catalog=createNeighborCatalog(await openCatalogStorage(disk,'ios',nonce),async text=>sha(text),nonce);
+  let pending=0,complete!:()=>void;
+  const gate=new Promise<void>(resolve=>{complete=resolve;});
+  const pull=async()=>{pending++;await gate;return [];};
+  const relay=new NeighborOutboxReads(pull),outbox=new NeighborOutboxReads(pull);
+  try{
+    await catalog.setLink(scope,'remote','proximity','Peer',{session:'peer-session'});
+    const [room]=await catalog.list(scope);
+    await tracePort(page,['outbox.closed','relay.closed','outbox.event','relay.event','relay.eose']);
+    const guest=await open(page,async row=>{
+      try{
+        if(row.type.startsWith('neighbor.outbox'))return await outbox.dispatch(catalog,scope,row,scope.assertActive);
+        if(row.type==='neighbor.close')return relay.stop(String(row.subId));
+        if(row.type==='neighbor.subscribe'){
+          const {filters,subId}=parseRelaySubscribe({type:'relay.subscribe',id:row.id,filters:row.filters,subId:row.subId});
+          return await relay.subscribe(catalog,scope,subId,filters,[String(row.address)],50,scope.assertActive);
+        }
+        return {error:'invalid'};
+      }catch(error){return {error:(error as Error).message};}
+    });
+    const subscribe=(address:string)=>guest.evaluate(address=>{
+      const api=(window as any).napplet;
+      api.outbox.subscribe({kinds:[1]},{relays:[address]});
+      api.relay.subscribe({kinds:[1]},()=>{},()=>{},{relay:address});
+    },address);
+    const observed=()=>page.evaluate(()=>(window as any).portTrace.replies.map((r:any)=>[r.type,r.reason]).sort());
+    await subscribe('neighborhood://'+'f'.repeat(64));
+    await expect.poll(observed).toEqual([['outbox.closed','nearby subscription unavailable'],['relay.closed','nearby subscription unavailable']]);
+    expect(pending).toBe(0);
+    await page.evaluate(()=>{(window as any).portTrace.replies.length=0;});
+    await subscribe(room!.address);
+    await expect.poll(()=>pending).toBe(2);
+    await catalog.leave(scope,room!.id);
+    complete();
+    await expect.poll(observed).toEqual([['outbox.closed','revoked'],['relay.closed','revoked']]);
+  }finally{complete();relay.close();outbox.close();await catalog.close();disk.cleanup();}
 });

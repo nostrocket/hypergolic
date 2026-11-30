@@ -151,41 +151,46 @@ export class NeighborOutboxReads {
     if (filters.some(filter => 'search' in filter)) throw new NeighborError('unsupported');
     const limit = get ? 1 : Math.min(OUTBOX_QUERY_COUNTS.events,request.options.limit);
     const routes = await targets(catalog,scope,request.options.relays);
-    scope.assertActive();
-    const deadline = Date.now() + request.options.timeoutMs;
-    let incomplete = false;
-    const rows: Batch[] = [];
-    for (const target of routes) {
-      for (const query of chunks(filters)) {
-        scope.assertActive();
-        const local = await catalog.content.query(scope,target.route,query);
-        for (const event of local) rows.push({target,event});
-        for (const source of target.route.peers.filter(peer => canRead(target.route,peer))) {
+    try {
+      scope.assertActive();
+      const deadline = Date.now() + request.options.timeoutMs;
+      let incomplete = false;
+      const rows: Batch[] = [];
+      for (const target of routes) {
+        for (const query of chunks(filters)) {
           scope.assertActive();
-          const left = deadline - Date.now();
-          if (left <= 0) { incomplete = true; break; }
-          const pending = this.remote(catalog,scope,source,target.route.wireKey,target.route.peerKey ? 'peer' : 'neighborhood',query);
-          if (!pending) continue;
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            const events = await Promise.race([pending,new Promise<null>(resolve => { timer = setTimeout(() => resolve(null),left); })]);
-            if (events) for (const event of events) rows.push({target,source,event});
-            else incomplete = true;
-          } catch { incomplete = true; }
-          finally { clearTimeout(timer); }
+          const local = await catalog.content.query(scope,target.route,query);
+          for (const event of local) rows.push({target,event});
+          for (const source of target.route.peers.filter(peer => canRead(target.route,peer))) {
+            scope.assertActive();
+            const left = deadline - Date.now();
+            if (left <= 0) { incomplete = true; break; }
+            const pending = this.remote(catalog,scope,source,target.route.wireKey,target.route.peerKey ? 'peer' : 'neighborhood',query);
+            if (!pending) continue;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              const events = await Promise.race([pending,new Promise<null>(resolve => { timer = setTimeout(() => resolve(null),left); })]);
+              if (events) for (const event of events) rows.push({target,source,event});
+              else incomplete = true;
+            } catch { incomplete = true; }
+            finally { clearTimeout(timer); }
+          }
         }
       }
+      const latest = await targets(catalog,scope,request.options.relays);
+      scope.assertActive();
+      const unique = new Map<string,NostrEvent>();
+      for (const row of rows) if (visible(row,latest)) unique.set(row.event.id,row.event);
+      const selected = selectQueryEvents([...unique.values()],filters).slice(0,limit);
+      const events = bounded(selected.map(row => row.event));
+      if (events.length < selected.length) incomplete = true;
+      const partial = incomplete ? {incomplete:true} : {};
+      if (get) return {...(events[0] ? {result:{event:events[0]}} : {error:'not found'}),...partial};
+      return {events:events.map(event => ({event})),...partial};
+    } catch (error) {
+      if (error instanceof NeighborError && error.code==='not found') return {error:'revoked'};
+      throw error;
     }
-    const latest = await targets(catalog,scope,request.options.relays);
-    scope.assertActive();
-    const unique = new Map<string,NostrEvent>();
-    for (const row of rows) if (visible(row,latest)) unique.set(row.event.id,row.event);
-    const selected = selectQueryEvents([...unique.values()],filters).slice(0,limit);
-    const events = bounded(selected.map(row => row.event));
-    if (events.length < selected.length) incomplete = true;
-    const partial = incomplete ? {incomplete:true} : {};
-    if (get) return {...(events[0] ? {result:{event:events[0]}} : {error:'not found'}),...partial};
-    return {events:events.map(event => ({event})),...partial};
   }
 
   async subscribe(catalog:NeighborCatalog,owner:NeighborScope,token:string,filters:readonly QueryFilter[],
@@ -219,6 +224,10 @@ export class NeighborOutboxReads {
       this.acknowledge(sub,events);
       sub.queue=sub.queue.filter(row=>!row.source && !sub.acknowledged.has(row.event.id));
       return {events};
-    } catch(error) {if (this.subscriptions.get(token)===sub)this.subscriptions.delete(token);throw error;}
+    } catch(error) {
+      if (this.subscriptions.get(token)===sub) this.subscriptions.delete(token);
+      if (sub.targets.length && error instanceof NeighborError && error.code==='not found') return {error:'revoked',events:[]};
+      throw error;
+    }
   }
 }
