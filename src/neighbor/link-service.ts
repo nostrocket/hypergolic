@@ -6,6 +6,7 @@ import type {ContentTarget} from './catalog-content.ts';
 import {getNeighborCatalog} from './catalog-native.ts';
 import {NEARBY, type NeighborOwner} from './catalog-types.ts';
 import {announce, receiveControl, type ConnectedPeer} from './control.ts';
+import {encounterMatchesPeer, sendEncounterClaim, receiveEncounter, encounterDisconnected} from './encounter-transport.ts';
 import {closePeerContent, receivePeerContent} from './peer-content.ts';
 import {neighborLink, type NeighborLinkState, type NeighborPacket, type NeighborPublished} from './native.ts';
 import {incomingNeighborUpdate, notifyUpdateAvailability, observePublishedUpdates, offerNeighborUpdates, retireUpdatePeer} from './update-runtime.ts';
@@ -60,6 +61,7 @@ function end(pair: Pair) {
   if (current === pair) current = undefined;
   for (const stop of pair.stop) stop();
   for (const peer of pair.connected.values()) {
+    encounterDisconnected(pair.owner.user, peer.session);
     closePeerContent(peer.session);
     retireUpdatePeer(peer.session);
     void getNeighborCatalog().then(catalog => catalog.retireLink(pair.owner.user, peer.peerKey, peer.session)).catch(() => {});
@@ -74,6 +76,10 @@ async function connect(pair: Pair, state: NeighborLinkState) {
     ? await digestStringAsync(CryptoDigestAlgorithm.SHA256, 'neighbor-lan|' + state.session)
     : state.peerKey;
   if (!state.session || !peerKey || !/^[a-f0-9]{64}$/.test(peerKey)) return;
+  if (!ephemeral && !encounterMatchesPeer(pair.owner, peerKey)) {
+    await neighborLink.closeSession(state.session);
+    return;
+  }
   const catalog = await getNeighborCatalog();
   pair.owner.assertActive();
   const peer = {owner: pair.owner, peerKey, session: state.session, ephemeral};
@@ -84,6 +90,7 @@ async function connect(pair: Pair, state: NeighborLinkState) {
   } catch (error) { pair.connected.delete(state.session); throw error; }
   pair.owner.assertActive();
   changed();
+  if (!ephemeral) await sendEncounterClaim(pair.owner, peerKey, state.session);
   await announce(catalog, peer);
   offerNeighborUpdates(catalog,peer);
 }
@@ -97,6 +104,7 @@ async function receive(pair: Pair, {session, packet}: NeighborPacket) {
   if (frame.length === 2 && frame[0] === 'CONTROL') {
     const record = frame[1];
     if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    if (await receiveEncounter(catalog, peer, record)) { changed(); return; }
     if (await receivePeerContent(catalog, peer, record)) return;
     await receiveControl(catalog, peer, record);
     if (record.type === 'channels') offerNeighborUpdates(catalog,peer);

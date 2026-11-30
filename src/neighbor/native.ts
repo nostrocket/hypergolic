@@ -18,6 +18,7 @@ export interface NeighborPublished {
 }
 interface NeighborModule {
   hasNeighborBluetoothLE():boolean;
+  neighborIdentityFingerprint(account:string):Promise<string>;
   deleteNeighborIdentity(account:string):Promise<void>;
   neighborStatus():Promise<NeighborLinkState>;
   startBluetoothNeighbor(account:string):Promise<void>;
@@ -38,6 +39,7 @@ interface NeighborModule {
 const native=()=>requireNativeModule<NeighborModule>('HypergolicNappletHost');
 export const neighborLink={
   proximity:()=>proximitySupport(Platform.OS,Platform.Version,()=>native().hasNeighborBluetoothLE()),
+  identityFingerprint:(account:string)=>native().neighborIdentityFingerprint(account),
   deleteIdentity:(account:string)=>native().deleteNeighborIdentity(account),
   status:()=>native().neighborStatus(),
   bluetooth:(account:string)=>native().startBluetoothNeighbor(account),

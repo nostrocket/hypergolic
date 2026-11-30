@@ -233,10 +233,15 @@ function managementOperations({random, read, edit, namedKey}: CatalogContext) {
     leaveManaged:(owner:NeighborOwner,channelKey:string)=>edit(owner,async(s,events)=>{
       leaveRoom(s,existing(s.rooms.find(r=>r.channelKey===channelKey)),random,events);
     }),
-    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string)=>edit(owner,async(s)=>{
+    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string,session?:string)=>edit(owner,async(s,_,links)=>{
+      if(session!==undefined) pairedPeer(s,links,peerKey,session);
       const room=existing(s.rooms.find(r=>r.channelKey===channelKey));
       existing(s.peers.find(p=>p.peerKey===peerKey));
-      if(room.carriers.includes(peerKey) || s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===peerKey))return;
+      if(room.carriers.includes(peerKey)) {
+        if(session!==undefined)reject('denied');
+        return;
+      }
+      if(s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===peerKey))return;
       if(s.outgoing.length>=maxTickets)reject('denied');
       s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token:random()});
     }),

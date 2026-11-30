@@ -49,9 +49,11 @@ def android(out, args):
         out, ANDROID / 'build/tmp/kotlin-classes/release',
         ANDROID / 'build/intermediates/javac/release/compileReleaseJavaWithJavac/classes',
         next((jars / 'org.json/json/20180813').glob('*/*.jar')),
+        next((jars / 'com.google.zxing/core/3.5.3').glob('*/*.jar')),
         next((jars / 'org.jetbrains.kotlin/kotlin-stdlib/2.1.20').glob('*/*.jar'))])
-    subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', cp, '-d', out, HERE / 'NeighborProof.java'], check=True)
+    subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', cp, '-d', out, HERE / 'NeighborProof.java', HERE / 'NeighborInviteCarrierProof.java'], check=True)
     subprocess.run(['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborProof', *args], check=True)
+    subprocess.run(['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborInviteCarrierProof'], check=True)
 
 
 def ios(out, args):
@@ -61,6 +63,7 @@ def ios(out, args):
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
                     *[IOS / (name + '.swift') for name in sources], HERE / 'NeighborProof.swift', '-o', binary], check=True)
     subprocess.run([binary, *args], check=True)
+    subprocess.run(['python3', '-B', ROOT / 'tests/native/ios-nearby-invite/runner.py'], cwd=ROOT, check=True)
 
 
 def main():
@@ -71,7 +74,7 @@ def main():
     options = parser.parse_args()
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
-    for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy')]:
+    for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy'), ('NeighborEncounter', 'encounter')]:
         path = HERE / (fixture + '.json')
         check_fixture([options.lean, '--run', HERE / (model + '.lean')], path)
         if not options.models_only:

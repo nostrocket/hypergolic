@@ -1,6 +1,6 @@
 # NAP-Neighbor conformance
 
-The ordinary conformance report replays the checked-in Lean isolation and policy cases on the production SQLite catalog. It includes the eight Neighbor SDK operations, event coalescing and owning-domain subscription revocation exercised on Chromium and WebKit. The model workflow recompiles all three Lean files and compares each generated fixture byte for byte. [Conformance report](../../../docs/conformance.md) · [Model workflow](../../../.github/workflows/gamepad-model.yml)
+The ordinary conformance report replays the checked-in Lean isolation and policy cases on the production SQLite catalog. It includes the eight Neighbor SDK operations, event coalescing and owning-domain subscription revocation exercised on Chromium and WebKit. The model workflow recompiles the Lean models and compares each generated fixture byte for byte. [Conformance report](../../../docs/conformance.md) · [Model workflow](../../../.github/workflows/gamepad-model.yml)
 
 To check only the models and fixtures, run `python3 -B tools/conformance/neighbor/check.py --models-only` with Lean 4.36.0 on PATH.
 
@@ -23,3 +23,5 @@ Physical acceptance separately checks BLE discovery, operating-system pairing, c
 [NeighborPolicy.lean](NeighborPolicy.lean) proves that serving the user's own content requires two permissions and that sharing and receiving signed updates are independent. The runner replays all 64 combinations against the production SQLite event, file and signed-version stores. A live peer, an original signed manifest and verified files are used in the replay.
 
 The Node integration tests connect two catalogs through the production peer transfer code. They exercise exact-file delivery, receipt matching, stale permissions, an interrupted transfer and offline version review. The separate handset run records the signed build, disabled network interfaces, direction, sender and visible result in each unchanged napplet.
+
+[NeighborEncounter.lean](NeighborEncounter.lean) models shell-issued, single-use proximity invitations carried by QR or NFC. It proves expiry, peer binding, one-time redemption and explicit room consent. The 32 checked-in cases replay the production invitation state machine and the SQLite catalog on both sides of a mutually approved connection. Optical scanning, an actual NFC handoff, platform entitlements and Bluetooth radio behavior require separate device evidence.

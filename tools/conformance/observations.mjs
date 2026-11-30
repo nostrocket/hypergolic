@@ -91,6 +91,7 @@ export const observations = {
   ...Object.fromEntries(componentCases.map(([id, , file, name]) => [id, () => runComponent(file, name)])),
   'neighbor-isolation': () => replayNeighbor('isolation'),
   'neighbor-policy': () => replayNeighbor('policy'),
+  'neighbor-encounter': () => replayNeighbor('encounter'),
   'resource-svg-output': observeResourceSvg,
   'keys-registration': () => {
     const sent = [];

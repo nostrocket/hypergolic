@@ -5,6 +5,7 @@ import {componentCases} from './component-cases.mjs';
 export const rules = [
   ...componentCases.map(([id, domain, , name, section = '']) => [id, domain === 'NIP-5D' ? domain : 'NAP-' + domain, section, name]),
   ['neighbor-isolation','NAP-NEIGHBOR','addresses','Replay 128 Lean cases for account, napplet, group and direct address isolation, including leaving and rejoining'],
+  ['neighbor-encounter','NAP-NEIGHBOR','proximity-extension','Shell-issued proximity invitations bind to the authenticated peer, expire, spend once and require consent to join'],
   ['neighbor-policy','NAP-NEIGHBOR','shell-behavior','Replay 64 Lean cases for room offers, own content and independently chosen update sharing and receipt'],
   ['resource-svg-output', 'NAP-RESOURCE', 'default-resource-policy', 'Return raster image bytes for an SVG illustration in a mixed batch'],
   ['keys-registration', 'NAP-KEYS', 'wire-protocol', 'Acknowledge a registered keyboard action'],
