@@ -4,13 +4,15 @@ import {createHash,randomBytes} from 'node:crypto';
 import {DiskSQLite,hex,registration} from '../storage/harness.ts';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
+import {proximitySupport} from '../../src/neighbor/proximity.ts';
+import {runNeighborOperation} from '../../src/neighbor/guest-operations.ts';
 import {defaultOffer, type NeighborEvent} from '../../src/neighbor/catalog-types.ts';
 
 const hash = async (input:string) => createHash('sha256').update(input).digest('hex');
 const random = () => randomBytes(32).toString('hex');
 const scope=registration(), alternate={...scope,appId:'second'};
 const receiver={...scope,user:hex(17)}, other={...scope,user:hex(18)};
-const make = async (sqlite:DiskSQLite) => createNeighborCatalog(await openCatalogStorage(sqlite,'ios',random),hash,random);
+const make = async (sqlite:DiskSQLite, proximityAvailable=true) => createNeighborCatalog(await openCatalogStorage(sqlite,'ios',random,proximityAvailable),hash,random);
 async function setup(t:TestContext) {
   const disk=new DiskSQLite();
   t.after(()=>disk.cleanup());
@@ -144,4 +146,45 @@ test('revocation during SQLite mutation rolls back without exposing the revoked 
   disk.onStep=undefined;
   assert.deepEqual((await catalog.list(scope)).map(r=>r.name),['nearby']);
   await catalog.close();
+});
+
+test('proximity advertising follows Android version and BLE hardware independently of permission or preferences',()=>{
+  const unexpected=()=>assert.fail('This platform must not inspect Android hardware');
+  for(const version of [24,29,30])assert.equal(proximitySupport('android',version,unexpected),'older-android');
+  assert.equal(proximitySupport('android',31,()=>true),'available');
+  assert.equal(proximitySupport('android',36,()=>false),'no-radio');
+  assert.equal(proximitySupport('ios','26.0',unexpected),'available');
+});
+test('an incapable device hides proximity routes and retains each account’s Nearby choices across an upgrade',async t=>{
+  const {catalog,disk}=await setup(t);
+  const [nearby]=await catalog.list(scope),[choice]=await catalog.updates.choices(scope);
+  await catalog.updates.setChoice(scope,choice.channelKey,'share',true);
+  await catalog.setNearbyEnabled(other,false);
+  const named=await catalog.create(scope,{name:'Friends'});
+  await catalog.close();
+  const unavailable=await make(disk,false);
+  const origin={...scope,sessionId:'platform-check',epoch:1,generation:'platform',fixture:'published',domains:['neighbor']};
+  const info=async(c:typeof catalog)=>{
+    const response=await runNeighborOperation(c,{type:'neighbor.info',id:'info'},origin,scope);
+    return (response.info as {features:string[]}).features;
+  };
+  assert.ok(!(await info(unavailable)).includes('nearby'));
+  assert.deepEqual(await unavailable.list(scope),[named]);
+  assert.deepEqual((await unavailable.updates.choices(scope)).map(room=>room.name),['Friends']);
+  await assert.rejects(unavailable.resolve(scope,nearby.address),/not found/);
+  await assert.rejects(unavailable.peers(scope,nearby.id),/not found/);
+  await assert.rejects(unavailable.setNearbyEnabled(scope,false),/unsupported/);
+  await assert.rejects(unavailable.setLink(scope,'phone','proximity','Test',{session:'p'}),/unsupported/);
+  assert.equal((await unavailable.management(scope)).proximityAvailable,false);
+  await unavailable.create(scope,{name:'Named offline'});
+  await unavailable.create(other,{name:'Elsewhere'});
+  await unavailable.close();
+  const capable=await make(disk);
+  assert.ok((await info(capable)).includes('nearby'));
+  assert.deepEqual((await capable.list(scope)).map(room=>room.name),['nearby','Friends','Named offline']);
+  assert.equal((await capable.resolve(scope,nearby.address)).wireKey,'nearby');
+  assert.ok((await capable.updates.choices(scope)).some(room=>room.name==='nearby' && room.share));
+  assert.deepEqual((await capable.list(other)).map(room=>room.name),['Elsewhere']);
+  assert.equal((await capable.management(other)).nearbyEnabled,false);
+  await capable.close();
 });

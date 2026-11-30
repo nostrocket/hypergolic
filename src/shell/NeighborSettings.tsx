@@ -10,7 +10,7 @@ import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
 async function allowBluetooth() {
   if (Platform.OS !== 'android') return true;
-  if (Number(Platform.Version) < 31) return false;
+  if (neighborLink.proximity() !== 'available') return false;
   const {BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN} = PermissionsAndroid.PERMISSIONS;
   const results = await PermissionsAndroid.requestMultiple([BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN]);
   return Object.values(results).every(result => result === PermissionsAndroid.RESULTS.GRANTED);
@@ -19,6 +19,7 @@ async function allowBluetooth() {
 export function NeighborSettings() {
   const {transition} = useIdentityOwner();
   const {styles} = useShellStyles(createStyles);
+  const proximity = neighborLink.proximity();
   const [state, setState] = useState<NeighborLinkState | null>(null);
   const [invite, setInvite] = useState('');
   const [failure, setFailure] = useState('');
@@ -39,7 +40,8 @@ export function NeighborSettings() {
   }
   const hosting = Platform.OS === 'android';
   const idle = state?.phase === 'idle';
-  const showWifi = idle && developerToolsEnabled;
+  const canPair = idle && proximity === 'available';
+  const showWifi = canPair && developerToolsEnabled;
   async function pairBluetooth() {
     setFailure('');
     setInvite('');
@@ -47,7 +49,7 @@ export function NeighborSettings() {
       const account=transition.sessionAuthority();
       account.assertActive();
       if (!await allowBluetooth()) {
-        setFailure('Bluetooth pairing requires Android 12 or later and Nearby devices permission.');
+        setFailure('Allow Nearby devices in Android Settings to pair a phone.');
         return;
       }
       account.assertActive();
@@ -70,8 +72,10 @@ export function NeighborSettings() {
     }
   }
   return <>
-    {idle && <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>}
-    {idle && <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={pairBluetooth} />}
+    {proximity === 'older-android' && <Text style={styles.detail}>Nearby pairing requires Android 12 or later.</Text>}
+    {proximity === 'no-radio' && <Text style={styles.detail}>Nearby pairing requires Bluetooth Low Energy hardware.</Text>}
+    {canPair && <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>}
+    {canPair && <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={pairBluetooth} />}
     {showWifi && !hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512} />}
     {showWifi && <SettingsPrimary label={hosting ? 'Invite over Wi-Fi' : 'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={pair} />}
     {state && !idle && <ActivePairing state={state} invite={invite} hosting={hosting} complete={complete} />}

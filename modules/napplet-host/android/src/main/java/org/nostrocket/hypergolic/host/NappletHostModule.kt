@@ -44,6 +44,9 @@ class NappletHostModule : Module() {
     }
     AsyncFunction("sendNeighborControl") { session: String, packet: String -> neighbor.control(session,packet) }
     AsyncFunction("sendNeighborEvent") { session: String, wireKey: String, scope: String, event: String -> neighbor.forward(session,wireKey,scope,event) }
+    Function("hasNeighborBluetoothLE") {
+      appContext.reactContext?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE) == true
+    }
     AsyncFunction("neighborStatus") { neighbor.status() }
     AsyncFunction("startBluetoothNeighbor") { account: String -> neighbor.startBluetooth(requireNotNull(appContext.reactContext), account) }
     AsyncFunction("hostNeighbor") { account: String -> neighbor.host(requireNotNull(appContext.reactContext), account) }

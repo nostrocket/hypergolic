@@ -2,7 +2,7 @@ import {updateSchema} from './update-catalog.ts';
 import {createConnection, type Access} from '../storage/connection.ts';
 import {configure} from '../storage/schema.ts';
 import {fail, ShellStorageError, type SQLiteModule} from '../storage/ports.ts';
-import {hexKey, initialCatalog, NeighborError, type CatalogState, type NeighborOwner} from './catalog-types.ts';
+import {hexKey, initialCatalog, NeighborError, type CatalogState, type StoredCatalog, type NeighborOwner} from './catalog-types.ts';
 
 export const NEIGHBOR_DATABASE = 'hypergolic-neighbor-v1.db';
 const maxBytes = 1024 * 1024;
@@ -12,7 +12,7 @@ const origins = 'CREATE TABLE neighbor_origins (object INTEGER NOT NULL REFERENC
 const erasures = 'CREATE TABLE neighbor_erasures (vault TEXT NOT NULL, user TEXT NOT NULL, PRIMARY KEY(vault,user)) WITHOUT ROWID';
 const channelKeys = (s:CatalogState) => [...s.rooms.map(r=>r.channelKey),...(s.nearbyEnabled?[s.nearby.channelKey]:[])];
 
-export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'|'ios', random:()=>string) {
+export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'|'ios', random:()=>string, proximityAvailable=true) {
   const db = await sqlite.openDatabaseAsync(NEIGHBOR_DATABASE,{useNewConnection:true,enableChangeListener:false});
   const connection = createConnection(db);
   try {
@@ -36,7 +36,8 @@ export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'
     try {
       return await lease.submit(undefined, check => connection.transaction(check,async io => {
         const [row] = await io.all<{payload:string}>('SELECT payload FROM neighbor_accounts WHERE user = ?',user);
-        const state:CatalogState = row ? JSON.parse(row.payload) : initialCatalog(random);
+        const stored:StoredCatalog = row ? JSON.parse(row.payload) : initialCatalog(random);
+        const state:CatalogState = {...stored,proximityAvailable};
         hexKey(state.namespace);
         const oldChannels=edit?channelKeys(state):[], oldPeers=edit?state.peers.map(p=>p.peerKey):[];
         let value:T;
@@ -46,7 +47,9 @@ export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'
           throw error;
         }
         if (!row || edit) {
-          const payload = JSON.stringify(state);
+          // Persist the user's choice across OS upgrades and hardware changes.
+          const {proximityAvailable: _deviceCapability, ...account} = state;
+          const payload = JSON.stringify(account);
           if (payload.length > maxBytes){domainFailure=new NeighborError('denied');fail('INVALID_INPUT');}
           if (await io.run('INSERT INTO neighbor_accounts (user,payload) VALUES (?,?) ON CONFLICT(user) DO UPDATE SET payload=excluded.payload',user,payload) !== 1) fail('STORAGE_FAILURE');
         }
@@ -86,6 +89,6 @@ export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'
       await io.run('DELETE FROM neighbor_erasures WHERE vault=? AND user=?',vault,hexKey(user));
     }));
   }
-  return {access, erase, markErasure, pendingErasures, finishErasure, close:connection.close};
+  return {proximityAvailable, access, erase, markErasure, pendingErasures, finishErasure, close:connection.close};
 }
 export type CatalogStorage = Awaited<ReturnType<typeof openCatalogStorage>>;

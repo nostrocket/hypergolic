@@ -1,4 +1,6 @@
 import {requireNativeModule} from 'expo';
+import {Platform} from 'react-native';
+import {proximitySupport} from './proximity.ts';
 
 export interface NeighborLinkState {
   phase:'idle'|'inviting'|'connecting'|'confirm'|'connected';
@@ -15,6 +17,7 @@ export interface NeighborPublished {
   session: string; peerKey: string; user: string; wireKey: string; scope: NeighborDelivery; event: string;
 }
 interface NeighborModule {
+  hasNeighborBluetoothLE():boolean;
   deleteNeighborIdentity(account:string):Promise<void>;
   neighborStatus():Promise<NeighborLinkState>;
   startBluetoothNeighbor(account:string):Promise<void>;
@@ -34,6 +37,7 @@ interface NeighborModule {
 }
 const native=()=>requireNativeModule<NeighborModule>('HypergolicNappletHost');
 export const neighborLink={
+  proximity:()=>proximitySupport(Platform.OS,Platform.Version,()=>native().hasNeighborBluetoothLE()),
   deleteIdentity:(account:string)=>native().deleteNeighborIdentity(account),
   status:()=>native().neighborStatus(),
   bluetooth:(account:string)=>native().startBluetoothNeighbor(account),

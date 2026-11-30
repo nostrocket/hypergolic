@@ -195,7 +195,7 @@ export function NeighborManagement({transition}:{transition:IdentityTransition})
     {!!state.error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.error}</Text>}
     {!directory && !!state.error && <Action label="Retry" onPress={reload}/>}
     {directory && <>
-      <Proximity enabled={directory.nearbyEnabled} choice={directory.nearbyChoice} act={act} busy={state.busy}/>
+      {directory.proximityAvailable && <Proximity enabled={directory.nearbyEnabled} choice={directory.nearbyChoice} act={act} busy={state.busy}/>}
       <Invitations rows={directory.invitations} act={act} busy={state.busy}/>
       <Phones directory={directory} act={act} busy={state.busy}/>
       <Text accessibilityRole="header" style={styles.title}>Neighborhoods</Text>

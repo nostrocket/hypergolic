@@ -69,7 +69,7 @@ function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
         links.delete(peerKey);if(!links.size)live.delete(user);
         const {namespace,events}=await storage.access(owner,false,async s=>{
           const events:CatalogChange[]=[];
-          if(old.nearby && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
+          if(old.nearby && s.proximityAvailable && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
           for(const room of s.rooms.filter(r=>r.carriers.includes(peerKey))){
             changePeer(events,room,peerKey,'unreachable');changeRoom(events,room,'changed');
           }
@@ -142,6 +142,7 @@ function guestChanges({random, services, edit, view, namedKey}: CatalogContext) 
     }),
     setNearbyEnabled:(owner:NeighborOwner,enabled:boolean)=>edit(owner,async(s,events)=>{
       if(typeof enabled!=='boolean') reject('invalid');
+      if(!s.proximityAvailable)reject('unsupported');
       if(s.nearbyEnabled===enabled)return;
       s.nearbyEnabled=enabled;changeRoom(events,s.nearby,enabled?'added':'removed');
       if(!enabled) s.nearby={...s.nearby,channelKey:random(),muted:[],shareUpdates:false,getUpdates:false};
@@ -186,7 +187,8 @@ function peerPresence({edit}: CatalogContext) {
         links.delete(peerKey);
       } else {
         if(!['proximity','local','internet'].includes(link))reject('invalid');
-        const ephemeral=options.ephemeral??false,nearby=options.nearby??link==='proximity';
+        if(link==='proximity' && !s.proximityAvailable)reject('unsupported');
+        const ephemeral=options.ephemeral??false,nearby=s.proximityAvailable && (options.nearby??link==='proximity');
         if(name!==undefined)validName(name);
         if(ephemeral && s.peers.some(p=>p.peerKey===peerKey))reject('denied');
         if(!ephemeral) {
@@ -211,7 +213,7 @@ function peerPresence({edit}: CatalogContext) {
 function managementOperations({random, read, edit, namedKey}: CatalogContext) {
   return {
     management:(owner:NeighborOwner)=>read(owner,async(s,links)=>({
-      nearbyEnabled:s.nearbyEnabled,nearbyChoice:updateChoice(s.nearby),
+      proximityAvailable:s.proximityAvailable,nearbyEnabled:s.nearbyEnabled,nearbyChoice:updateChoice(s.nearby),
       peers:s.peers.map(peer=>({
         peerKey:peer.peerKey,name:peer.nickname??peer.name??'Nearby phone',nickname:peer.nickname??'',
         session:links.get(peer.peerKey)?.session,link:links.get(peer.peerKey)?.link,
@@ -361,7 +363,7 @@ function invitationOperations({random, read, edit, verifyTicket}: CatalogContext
 export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, random:()=>string, services:readonly string[]=[], hashBytes:HashBytes=async()=>reject('unsupported'),readUpdateBody?:Parameters<typeof createUpdateCatalog>[2]) {
   const context = createCatalogContext(storage, hash, random, services, hashBytes, readUpdateBody);
   return {
-    content: context.content, updates: context.updates, close: context.close,
+    proximityAvailable: storage.proximityAvailable, content: context.content, updates: context.updates, close: context.close,
     ...linkOperations(context),
     ...guestQueries(context),
     ...guestChanges(context),

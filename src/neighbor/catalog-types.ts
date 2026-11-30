@@ -61,17 +61,18 @@ export interface RoomRecord extends NeighborInvitation {
 }
 export interface PeerRecord {peerKey:string; name?:string; nickname?:string; offers:Record<string, NeighborOffer>}
 export interface Ticket extends NeighborInvitation {peerKey:string; token:string}
-export interface CatalogState {
+export interface StoredCatalog {
   namespace:string; nearby:RoomRecord; nearbyEnabled:boolean; rooms:RoomRecord[]; peers:PeerRecord[];
   outgoing:Ticket[]; incoming:Ticket[]; replies:(Ticket & {accepted:boolean})[];
 }
+export interface CatalogState extends StoredCatalog {readonly proximityAvailable:boolean}
 export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean}
 export interface Route {
   channelKey:string; wireKey:string; peerKey?:string; offer:NeighborOffer; muted:string[];
   peers:{peerKey:string; session:string; link:LinkClass; offer?:NeighborOffer}[];
 }
 export const NEARBY = 'nearby';
-export function initialCatalog(random: () => string): CatalogState {
+export function initialCatalog(random: () => string): StoredCatalog {
   return {namespace:random(), nearby:{channelKey:random(),wireKey:NEARBY,name:NEARBY,autoAccept:true,carriers:[],offer:{...defaultOffer(),blobRead:true,blobWrite:true},muted:[]},
     nearbyEnabled:true, rooms:[], peers:[], outgoing:[], incoming:[], replies:[]};
 }

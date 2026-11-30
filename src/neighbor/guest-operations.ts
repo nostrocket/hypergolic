@@ -23,7 +23,7 @@ export async function runNeighborOperation(catalog: NeighborCatalog, request: Ne
     neighborReview.ask(origin, title, {title: heading, description, action}, scope.assertActive);
   switch (request.type) {
     case 'neighbor.info':
-      return {info: {features: ['nearby', 'create', 'invite', 'leave', 'offer', 'mute', 'napplet-updates'], services: []}};
+      return {info: {features: [...(catalog.proximityAvailable ? ['nearby'] : []), 'create', 'invite', 'leave', 'offer', 'mute', 'napplet-updates'], services: []}};
     case 'neighbor.list': return {neighborhoods: await catalog.list(scope)};
     case 'neighbor.peers': return {peers: await catalog.peers(scope, request.neighborhood)};
     case 'neighbor.create': {

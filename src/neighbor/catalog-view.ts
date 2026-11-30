@@ -6,7 +6,7 @@ export function opaque(value:unknown):string {
   return value;
 }
 export function carried(state:CatalogState):RoomRecord[] {
-  return state.nearbyEnabled ? [state.nearby,...state.rooms] : state.rooms;
+  return state.proximityAvailable && state.nearbyEnabled ? [state.nearby,...state.rooms] : state.rooms;
 }
 export function carriers(room:RoomRecord, live:ReadonlyMap<string,NeighborSession>):string[] {
   if (room.wireKey !== NEARBY) return room.carriers;
