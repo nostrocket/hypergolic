@@ -26,7 +26,12 @@ export function verifyReleasePermissions(aaptOutput, applicationId) {
     .map(match => match[1]).sort();
   const expected = [
     'android.permission.ACCESS_NETWORK_STATE',
+    'android.permission.BLUETOOTH_ADVERTISE',
+    'android.permission.BLUETOOTH_CONNECT',
+    'android.permission.BLUETOOTH_SCAN',
+    'android.permission.CAMERA',
     'android.permission.INTERNET',
+    'android.permission.NFC',
     'android.permission.USE_BIOMETRIC',
     'android.permission.USE_FINGERPRINT',
     `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`,

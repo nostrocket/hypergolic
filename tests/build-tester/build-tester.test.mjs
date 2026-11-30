@@ -6,6 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildTester, verifyReleasePermissions } from '../../scripts/build-tester.mjs';
 
+const permissionDump = [
+  'ACCESS_NETWORK_STATE', 'BLUETOOTH_ADVERTISE', 'BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN',
+  'CAMERA', 'INTERNET', 'NFC', 'USE_BIOMETRIC', 'USE_FINGERPRINT',
+].map(name => `uses-permission: name='android.permission.${name}'`)
+  .concat("uses-permission: name='org.example.tester.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'").join('\n');
+
 async function fixture(t, failure) {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), 'tester-build-')));
   t.after(() => rm(base, { recursive: true, force: true }));
@@ -33,7 +39,8 @@ async function fixture(t, failure) {
       if (failure === 'build') throw new Error('gradle failed');
       if (failure !== 'missing') writeFileSync(unsigned, 'fresh unsigned');
     }
-    if (name === 'aapt' && args[1] === 'permissions') return `package: org.example.tester\nuses-permission: name='android.permission.INTERNET'\nuses-permission: name='android.permission.USE_BIOMETRIC'\nuses-permission: name='android.permission.ACCESS_NETWORK_STATE'\nuses-permission: name='android.permission.USE_FINGERPRINT'\nuses-permission: name='org.example.tester.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n${failure === 'permission' ? "uses-permission: name='android.permission.VIBRATE'" : ''}`;
+    if (name === 'aapt' && args[1] === 'permissions') return permissionDump +
+      (failure === 'permission' ? "\nuses-permission: name='android.permission.VIBRATE'" : '');
     if (name === 'aapt') return `package: name='org.example.tester' versionCode='${failure === 'version' ? 1 : 2}' versionName='0.0.1'\nnative-code: 'arm64-v8a'\n${failure === 'debug' ? 'application-debuggable' : ''}`;
     if (name === 'zipalign' && args[0] !== '-c') writeFileSync(args.at(-1), 'aligned');
     if (name === 'apksigner' && args[0] === 'sign') {
@@ -112,11 +119,6 @@ test('A terminated packaging process releases its reservation for the next build
 });
 
 test('Final permission verifier rejects even a version-scoped unexpected request', () => {
-  const output = "uses-permission: name='android.permission.INTERNET'\n" +
-    "uses-permission: name='android.permission.USE_BIOMETRIC'\n" +
-    "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'\n" +
-    "uses-permission: name='android.permission.USE_FINGERPRINT'\n" +
-    "uses-permission: name='org.example.tester.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n" +
-    "uses-permission-sdk-23: name='android.permission.READ_EXTERNAL_STORAGE'\n";
+  const output = permissionDump + "\nuses-permission-sdk-23: name='android.permission.READ_EXTERNAL_STORAGE'";
   assert.throws(() => verifyReleasePermissions(output, 'org.example.tester'), /Review changed Android Release permissions/);
 });

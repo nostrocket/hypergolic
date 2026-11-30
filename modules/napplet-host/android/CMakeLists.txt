@@ -15,7 +15,8 @@ if(HYPERGOLIC_FIPS)
     COMMAND "${Python3_EXECUTABLE}" "${fips_root}/build-android.py"
             --abi "${ANDROID_ABI}" --api "${ANDROID_PLATFORM_LEVEL}" --tool-bin "${ndk_tools}" --out "${fips_archive}"
     DEPENDS ${fips_sources} "${fips_root}/Cargo.lock" "${fips_root}/Cargo.toml" "${fips_root}/mobile.patch"
-            "${fips_root}/build-android.py" "${fips_root}/prepare.py" VERBATIM)
+            "${fips_root}/build-android.py" "${fips_root}/prepare.py"
+            "${fips_root}/toolchain.py" "${fips_root}/rust-version" VERBATIM)
   add_custom_target(hypergolic_fips_archive DEPENDS "${fips_archive}")
   add_library(hypergolic_fips_jni SHARED src/main/cpp/fips_jni.cpp)
   add_dependencies(hypergolic_fips_jni hypergolic_fips_archive)

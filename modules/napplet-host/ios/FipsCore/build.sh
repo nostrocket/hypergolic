@@ -18,7 +18,7 @@ for arch in $ARCHS; do
     iphonesimulator/x86_64) target=x86_64-apple-ios ;;
     *) echo "Unsupported FIPS Apple build target $PLATFORM_NAME/$arch" >&2; exit 1 ;;
   esac
-  cargo +stable build $features --locked --release --target "$target" --lib --manifest-path "$manifest"
+  python3 "$root/native/fips/toolchain.py" cargo build $features --locked --release --target "$target" --lib --manifest-path "$manifest"
   targets="$targets $target"
   set -- "$@" "$CARGO_TARGET_DIR/$target/release/libhypergolic_fips.a"
 done

@@ -4,12 +4,14 @@ on:
     paths:
       - tools/conformance/gamepad/**
       - tools/conformance/neighbor/**
+      - native/fips/**
       - .github/workflows/gamepad-model.yml
   push:
     branches: [main]
     paths:
       - tools/conformance/gamepad/**
       - tools/conformance/neighbor/**
+      - native/fips/**
       - .github/workflows/gamepad-model.yml
   workflow_dispatch:
 permissions:
