@@ -11,8 +11,24 @@ internal data class NeighborDelivery(val channel: String, val scope: String, val
 }
 
 internal object NeighborBlePackets {
+  private val requestId = Regex("[0-9a-f]{64}")
+  private val inviteUri = Regex("""hypergolic:nearby/1#[0-9a-f]{64}\.[0-9a-f]{64}\.[1-9][0-9]{0,10}\.[A-Za-z0-9_-]+""")
+  private val catalogControls = setOf("channels", "invite", "decision", "receipt", "content")
+
   fun control(raw: JSONObject): String {
-    require(raw.get("type") in setOf("channels","invite","decision","receipt","content"))
+    when (val type = raw.opt("type")) {
+      "encounterClaim", "encounterResult" -> {
+        val request = raw.opt("request")
+        require(raw.length() == 3 && request is String && requestId.matches(request))
+        if (type == "encounterClaim") {
+          val invite = raw.opt("invite")
+          require(invite is String && invite.length <= 1024 && inviteUri.matches(invite))
+        } else {
+          require(raw.opt("accepted") is Boolean)
+        }
+      }
+      else -> require(type in catalogControls)
+    }
     val frame = JSONArray().put("CONTROL").put(raw).toString()
     require(frame.toByteArray(Charsets.UTF_8).size <= 16384)
     return frame
