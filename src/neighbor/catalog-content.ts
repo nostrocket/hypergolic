@@ -59,7 +59,13 @@ function filters(input:unknown) {
 }
 async function eventRows(c:Context):Promise<NostrEvent[]> {
   const rows=await c.io.all<{body:string}>('SELECT body FROM neighbor_objects WHERE user=? AND channel=? AND peer=? AND kind=? ORDER BY id DESC LIMIT 256',c.user,c.target.channelKey,c.target.peerKey??'','event');
-  return rows.map(r=>JSON.parse(r.body) as NostrEvent).filter(e=>!c.room.muted.includes(e.pubkey));
+  const muted = new Set(c.room.muted);
+  const events: NostrEvent[] = [];
+  for (const row of rows) {
+    const event = JSON.parse(row.body) as NostrEvent;
+    if (!muted.has(event.pubkey)) events.push(event);
+  }
+  return events;
 }
 function select(events:NostrEvent[],query:readonly QueryFilter[]):NostrEvent[] {
   const byId=new Map(events.map(e=>[e.id,e]));
@@ -107,7 +113,8 @@ export function createCatalogContent(access:ContentAccess, hash:HashBytes) {
         if(c.room.offer.relayOwn && readOwn){
           const extra=await readOwn(query);
           if(extra.length>200)reject('denied');
-          for(const row of extra){const event=validateEvent(row);if(!c.room.muted.includes(event.pubkey))events.push(event);}
+          const muted = new Set(c.room.muted);
+          for(const row of extra){const event=validateEvent(row);if(!muted.has(event.pubkey))events.push(event);}
         }
         return select(events,query);
       }),

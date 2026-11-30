@@ -33,13 +33,15 @@ export function parseOffer(value: unknown, services?: readonly string[]): Neighb
     result[key] = flag;
   }
   if ('services' in offer) {
-    if (!Array.isArray(offer.services) || offer.services.length > 32 || offer.services.some(s => typeof s !== 'string' || validName(s) !== s || (services && !services.includes(s)))) reject('invalid');
+    const allowedServices = services && new Set(services);
+    if (!Array.isArray(offer.services) || offer.services.length > 32 || offer.services.some(s => typeof s !== 'string' || validName(s) !== s || (allowedServices && !allowedServices.has(s)))) reject('invalid');
     result.services = [...new Set<string>(offer.services)];
   }
   return result;
 }
 export function widensOffer(current: NeighborOffer, next: NeighborOffer): boolean {
-  return flags.some(k => next[k] && !current[k]) || (next.services ?? []).some(s => !current.services?.includes(s));
+  const services = new Set(current.services);
+  return flags.some(k => next[k] && !current[k]) || (next.services ?? []).some(s => !services.has(s));
 }
 
 export interface Neighborhood {

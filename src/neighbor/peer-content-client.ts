@@ -17,9 +17,8 @@ async function transferChunks(size:number,step:(offset:number,end:number)=>Promi
   }
 }
 
-export function createPeerContent(send:SendControl, random:()=>string, hash:Hash, own?:OwnContent) {
-  const requests=createContentRequests(send,random), service=createContentService(send,hash,own);
-  async function download(catalog:NeighborCatalog,peer:ConnectedPeer,path:ContentPath,mode:'fetchBlob'|'fetchEvents'|'fetchUpdateFile',params:Message, verified?:()=>void|Promise<void>) {
+function createDownloader(requests:ReturnType<typeof createContentRequests>, hash:Hash) {
+  return async function download(catalog:NeighborCatalog,peer:ConnectedPeer,path:ContentPath,mode:'fetchBlob'|'fetchEvents'|'fetchUpdateFile',params:Message, verified?:()=>void|Promise<void>) {
     const active=()=>contentTarget(catalog,peer,{...path,mode,digest:typeof params.digest==='string'?params.digest:undefined},true);
     await active();
     return requests.transfer(peer,async call=>{
@@ -49,6 +48,11 @@ export function createPeerContent(send:SendControl, random:()=>string, hash:Hash
       return {bytes,target:await active()};
     });
   }
+}
+
+export function createPeerContent(send:SendControl, random:()=>string, hash:Hash, own?:OwnContent) {
+  const requests=createContentRequests(send,random), service=createContentService(send,hash,own);
+  const download = createDownloader(requests,hash);
   async function fetchBlob(catalog:NeighborCatalog,peer:ConnectedPeer,wireKey:string,scope:Delivery,digest:string) {
     const {bytes,target}=await download(catalog,peer,{wireKey,scope},'fetchBlob',{digest:hexKey(digest)});
     await catalog.content.acceptFetchedBlob(peer.owner,target,digest,bytes,peer);

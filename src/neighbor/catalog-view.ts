@@ -9,7 +9,10 @@ export function carried(state:CatalogState):RoomRecord[] {
   return state.nearbyEnabled ? [state.nearby,...state.rooms] : state.rooms;
 }
 export function carriers(room:RoomRecord, live:ReadonlyMap<string,NeighborSession>):string[] {
-  return room.wireKey === NEARBY ? Array.from(live).filter(([,v]) => v.nearby).map(([key])=>key) : room.carriers;
+  if (room.wireKey !== NEARBY) return room.carriers;
+  const keys: string[] = [];
+  for (const [key, session] of live) if (session.nearby) keys.push(key);
+  return keys;
 }
 export type HashText = (text:string)=>Promise<string>;
 export function scopedId(hash:HashText, scope:NeighborScope, namespace:string, channelKey:string, peerKey?:string) {
@@ -47,13 +50,15 @@ export class CatalogView {
     const remaining=Array.isArray(ids)?new Set(ids.map(opaque)):undefined;
     if (remaining?.size===0) return [];
     const matches=new Map<string,NeighborPeer>();
-    for (const room of carried(this.state)) {
-      if (room.channelKey === target.channelKey) continue;
-      for (const key of carriers(room,this.live)) {
-        const peer = await this.peer(room,key);
+    // Room precedence matters when a peer occurs more than once. Limit simultaneous hashes to one room.
+    const collect = async (room:RoomRecord) => {
+      if (room.channelKey === target.channelKey) return;
+      const peers = await Promise.all(carriers(room,this.live).map(async key => ({key, peer:await this.peer(room,key)})));
+      for (const {key,peer} of peers) {
         if ((!remaining || remaining.delete(peer.id)) && !matches.has(key)) matches.set(key,peer);
       }
-    }
+    };
+    await carried(this.state).reduce((prior,room) => prior.then(() => collect(room)),Promise.resolve());
     if (remaining?.size) reject('not found');
     return Array.from(matches, ([key,display]) => ({key,display}));
   }
