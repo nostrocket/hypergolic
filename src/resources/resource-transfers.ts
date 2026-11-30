@@ -65,7 +65,11 @@ export function createResourceTransfers(newId: () => string, now: () => number =
         const entry = typeof handle === 'string' ? transfers.get(handle) : undefined;
         if (entry?.value.revalidate) {
           try { await entry.value.revalidate(); }
-          catch { if (typeof handle === 'string') drop(handle); throw new ResourceError('blocked-by-policy'); }
+          catch {
+            if (typeof handle === 'string') drop(handle);
+            // This handle was issued only after its private address passed the initial check.
+            throw new ResourceError('revoked');
+          }
         }
         return read(value, entry);
       },

@@ -1,3 +1,4 @@
+import {NativeRequestRevoked} from './native-revocation.ts';
 import {MAX_HTML_BYTES} from '../../src/napplets/artifact-limits.ts';
 import {UPDATE_RESOURCE_CLIENT_MS, updateResourceMime} from '../../src/resources/resource-update.ts';
 import { mapResourceItems } from '../../src/resources/bounded-map.ts';
@@ -16,11 +17,12 @@ function object(value: unknown): Record<string, unknown> {
 }
 function privateRequest(request: ReturnType<typeof parseResourceRequest>): boolean {
   const items = request.type === 'resource.bytes' ? [request] : request.type === 'resource.bytesMany' ? request.requests : [];
-  return items.some(item => {
-    if ('error' in item || !item.url.startsWith('blossom:')) return false;
-    try {const source = parseResourceURL(item.url); return source.scheme === 'blossom' && Boolean(source.neighborhoods?.length);}
-    catch {return false;}
-  });
+  return items.some(item=>!('error' in item) && privateURL(item.url));
+}
+function privateURL(url:string) {
+  if (!url.startsWith('blossom:')) return false;
+  try {const source=parseResourceURL(url);return source.scheme==='blossom' && Boolean(source.neighborhoods?.length);}
+  catch {return false;}
 }
 function updateHash(descriptor:Record<string,unknown>, url:string, neighborGranted:boolean) {
   if(!Object.hasOwn(descriptor,'updateHash'))return undefined;
@@ -41,6 +43,7 @@ async function readBlob(native: NativeResourceClient, descriptor: unknown, activ
     active();
     const response = object(await requestResource(native, { type: 'resource.__chunk', id: crypto.randomUUID(), handle: transfer.handle, offset } as NappletMessage, owner, active));
     active();
+    if (neighborGranted && privateURL(url) && response.error==='revoked') throw new ResourceError('revoked');
     const raw = response.base64;
     if (Object.keys(response).length !== 3 || typeof raw !== 'string' || raw.length > Math.ceil(RESOURCE_LIMITS.chunkBytes / 3) * 4 ||
       raw.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new ResourceError('decode-failed');
@@ -61,7 +64,8 @@ async function project(native: NativeResourceClient, request: ReturnType<typeof 
   const result = object(response);
   if (typeof result.type !== 'string' || result.id !== request.id) throw new ResourceError('decode-failed');
   if (result.type === request.type + '.error') {
-    if (Object.keys(result).length !== 3 || !RESOURCE_ERRORS.includes(result.error as never)) throw new ResourceError('decode-failed');
+    if (Object.keys(result).length !== 3 || !(RESOURCE_ERRORS.includes(result.error as never) ||
+        result.error==='revoked' && neighborGranted && privateRequest(request))) throw new ResourceError('decode-failed');
     return { ...result, type: result.type };
   }
   if (request.type === 'resource.bytes') {
@@ -75,7 +79,8 @@ async function project(native: NativeResourceClient, request: ReturnType<typeof 
     const descriptors = result.items.map((value, index) => {
       const item = object(value);
       if (Object.keys(item).length !== 3 || item.url !== request.requests[index]?.url) throw new ResourceError('decode-failed');
-      if (item.ok === false && RESOURCE_ERRORS.includes(item.error as never)) return item;
+      if (item.ok === false && (RESOURCE_ERRORS.includes(item.error as never) ||
+          item.error==='revoked' && neighborGranted && privateURL(item.url as string))) return item;
       if (item.ok !== true) throw new ResourceError('decode-failed');
       const descriptor = object(item.transfer);
       const hash=updateHash(descriptor,item.url as string,neighborGranted),length=descriptor.length as number;
@@ -124,7 +129,9 @@ export function createResourceAdapter(native: NativeResourceClient, captureRecip
       active(); send(response);
     } catch (error) {
       if (!work.cancelled) cancelNative(request.id);
-      if (!work.cancelled && live()) send(resourceFailure(request, error instanceof ResourceError ? error.code : 'network-error')!);
+      const code=error instanceof ResourceError ? error.code :
+        error instanceof NativeRequestRevoked && neighborGranted && privateRequest(request) ? 'revoked' : 'network-error';
+      if (!work.cancelled && live()) send(resourceFailure(request,code)!);
     } finally { if (pending.get(request.id) === work) pending.delete(request.id); }
   };
 }

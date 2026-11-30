@@ -21,7 +21,7 @@ function replace(catalog: NeighborCatalog, binding: Binding) {
     const current = () => !binding.released && revision === binding.revision;
     if (!current()) return;
     binding.scope.assertActive();
-    const resolved=await Promise.all(Array.from(binding.addresses,async address=>{
+    async function resolve(address:string) {
       try {
         const target=destination(address,await catalog.resolve(binding.scope,address));
         return target.peers.length ? [target] : [];
@@ -30,8 +30,18 @@ function replace(catalog: NeighborCatalog, binding: Binding) {
         binding.addresses.delete(address);
         return [];
       }
-    }));
-    const routes=resolved.flat();
+    }
+    // A document can use many distinct addresses over its lifetime. Resolve bounded
+    // batches so a route refresh does not exhaust the shared SQLite work queue.
+    const rows=Array.from(binding.addresses);
+    const routes:Destination[]=[];
+    const collect=async(start:number):Promise<void>=>{
+      if (!current() || start>=rows.length) return;
+      const result=await Promise.all(rows.slice(start,start+8).map(resolve));
+      routes.push(...result.flat());
+      await collect(start+8);
+    };
+    await collect(0);
     if (!current()) return;
     binding.scope.assertActive();
     await neighborLink.setRoutes(JSON.stringify(binding.registration), JSON.stringify(routes));
@@ -41,8 +51,8 @@ function replace(catalog: NeighborCatalog, binding: Binding) {
 }
 
 /** Only the trusted catalog may install destinations for native signing and dispatch. */
-export async function rememberDestinations(catalog: NeighborCatalog, registration: NativeRegistration,
-  scope: NeighborScope, addresses: readonly string[]) {
+export async function bindPublicationDestination(catalog: NeighborCatalog, registration: NativeRegistration,
+  scope: NeighborScope, address:string) {
   if (!registration.domains.includes('outbox')) return;
   const key = registrationKey(registration);
   let binding = bindings.get(key);
@@ -52,9 +62,10 @@ export async function rememberDestinations(catalog: NeighborCatalog, registratio
     binding.stop = catalog.onChange(scope, () => { void replace(catalog, row).catch(() => releaseDestinations(registration)); });
     bindings.set(key, binding);
   }
-  for (const address of addresses) binding.addresses.add(address);
-  // The bound also applies at the native bridge. Keep all addresses already returned by this registration.
-  if (binding.addresses.size > 256) { releaseDestinations(registration); throw Error('denied'); }
+  // Keep recently used signing destinations. A saved address can be bound again on demand.
+  binding.addresses.delete(address);
+  binding.addresses.add(address);
+  if (binding.addresses.size>256) binding.addresses.delete(binding.addresses.values().next().value!);
   await flush(catalog, binding);
 }
 async function flush(catalog: NeighborCatalog, binding: Binding) {

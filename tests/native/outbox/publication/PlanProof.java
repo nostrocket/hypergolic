@@ -103,6 +103,14 @@ public final class PlanProof {
     NeighborRoutes.INSTANCE.replace(registration.toString(),routes);
     NeighborRoutes.INSTANCE.setCurrentPeer(()->live);
     NativeOutboxPlan captured = NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString());
+    options.put("toInboxes", new org.json.JSONArray());
+    snapshot.put("request", request.toString());
+    check(NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()) != null);
+    options.put("toInboxes", new org.json.JSONArray().put(user));
+    snapshot.put("request", request.toString());
+    denied(()->NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()));
+    options.remove("toInboxes");
+    snapshot.put("request", request.toString());
     String primary = fixture.getJSONObject("primary").toString();
     check(captured.reserve("primary",primary,address,1).getNeighbor().getPeer().equals(live));
     NativeOutboxPlan prior = NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString());

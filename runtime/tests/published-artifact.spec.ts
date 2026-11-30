@@ -83,7 +83,7 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
       reply(sequence: number, response: unknown) {
         for (const listener of listenerSet) listener({data: JSON.stringify({
           type: 'capability.result', sessionId: generation, sequence,
-          response: JSON.stringify(response),
+          response: response===null ? null : JSON.stringify(response),
         })});
       },
     };
@@ -1044,7 +1044,7 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
       {type:call.message.type+'.result',id:call.message.id,...fields}),{call,fields});
   }
   let previous=0;
-  for(const kind of ['valid','tampered','public'] as const){
+  for(const kind of ['valid','tampered','revoked','native-revoked','public'] as const){
     await guest.evaluate(url=>{
       (window as any).outcome='pending';
       void (window as any).napplet.resource.bytes(url).then(async(blob:Blob)=>{
@@ -1059,10 +1059,12 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
     await reply(read,{transfer:{handle, length:source.length, mime:'application/octet-stream',updateHash:hash}});
     if(kind!=='public'){
       const chunk=await next('resource.__chunk',read.sequence);
-      await reply(chunk,{base64:Buffer.from(kind==='tampered'?source.replace('Private','Forged!'):source).toString('base64')});
+      if(kind==='native-revoked')await page.evaluate(seq=>(window as any).__publishedTest.reply(seq,null),chunk.sequence);
+      else if(kind==='revoked')await reply(chunk,{error:'revoked'});
+      else await reply(chunk,{base64:Buffer.from(kind==='tampered'?source.replace('Private','Forged!'):source).toString('base64')});
       previous=chunk.sequence;
     }else previous=read.sequence;
-    await expect.poll(()=>guest.evaluate(()=>(window as any).outcome)).toEqual(kind==='valid'?{mime:'application/octet-stream',text:source}:'decode-failed');
+    await expect.poll(()=>guest.evaluate(()=>(window as any).outcome)).toEqual(kind==='valid'?{mime:'application/octet-stream',text:source}:kind.endsWith('revoked')?'revoked':'decode-failed');
   }
-  expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(2);
+  expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
 });

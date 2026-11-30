@@ -39,7 +39,7 @@ test('a private read cannot use a public response cached under the same hash, an
     const {transfer} = await read('private',url);
     assert.equal(publicCalls,1); assert.equal(privateCalls,1);
     member = false;
-    assert.equal(await broker.dispatch({type:'resource.__chunk',id:'c',handle:transfer.handle,offset:0},authority),null);
+    assert.deepEqual(JSON.parse((await broker.dispatch({type:'resource.__chunk',id:'c',handle:transfer.handle,offset:0},authority))!),{type:'resource.__chunk.result',id:'c',error:'revoked'});
     member = true; corrupt = true;
     assert.equal((await read('bad',url)).error,'decode-failed');
     const ungranted = host.service.bind({...registration,domains:['resource']}, () => {});
@@ -66,7 +66,7 @@ test('only a scoped, hash-verified update can return HTML as inert bytes up to t
     assert.equal(transfer.length,MAX_HTML_BYTES);assert.equal(transfer.mime,'application/octet-stream');assert.equal(transfer.updateHash,digest);
     const first=await broker.dispatch({type:'resource.__chunk',id:'first',handle:transfer.handle,offset:0},authority);
     assert.equal(Buffer.from(JSON.parse(first!).base64,'base64').subarray(0,head.length).toString(),new TextDecoder().decode(head));
-    active=false;assert.equal(await broker.dispatch({type:'resource.__chunk',id:'revoked',handle:transfer.handle,offset:256*1024},authority),null);
+    active=false;assert.deepEqual(JSON.parse((await broker.dispatch({type:'resource.__chunk',id:'revoked',handle:transfer.handle,offset:256*1024},authority))!),{type:'resource.__chunk.result',id:'revoked',error:'revoked'});
     active=true;trusted=false;assert.equal((await read('unverified',url)).error,'too-large');assert.equal(publicCalls,0);
     assert.equal((await read('public','blossom:'+digest)).error,'too-large');assert.equal(publicCalls,1);
   }finally{broker.revoke();host.service.revokeAll();}

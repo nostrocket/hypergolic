@@ -21,12 +21,13 @@ import type { RelayOutcome } from '../network/relay-service.ts';
 
 export type ApprovalOrigin = Readonly<{ sessionId: string; generation: string; epoch: number; user: string; publisher: string; appId: string; version: string; instanceId: string }>;
 export type NativeApprovalLease = object;
-export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; outboxRequest?:OutboxPublishRequest; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
+export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
 export interface NativeApprovalLeasePort {
   take(token: string): NativeTakenApproval | null;
   prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
   completeCommonNoop?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
   failCommon?(lease:NativeApprovalLease,error:string):void;
+  bindNeighborDestination?(registration:NativeRegistration,address:string,assertRegistered:()=>void):Promise<void>;
   prepareOutbox?(lease:NativeApprovalLease,plan:OutboxPublicationPlan):boolean;
   failOutbox?(lease:NativeApprovalLease,error:string):void;
   publishOutbox?(lease:NativeApprovalLease,group:'primary'|'relay-list',event:VerifiedSignedEvent,destinations:readonly string[],execution:EffectAuthority,settleAll?:true):Promise<readonly RelayOutcome[]>;

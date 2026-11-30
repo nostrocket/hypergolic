@@ -17,7 +17,15 @@ export function createResourceBroker(host: ResourceHost, owner: CapabilityOwner)
       let complete: ((ok: boolean) => void) | undefined;
       try {
         const type = value && typeof value === 'object' && 'type' in value ? value.type : null;
-        if (type === 'resource.__chunk') return JSON.stringify(await transfers.readAuthorized(value));
+        if (type === 'resource.__chunk') {
+          try {return JSON.stringify(await transfers.readAuthorized(value));}
+          catch (error) {
+            if (error instanceof ResourceError && error.code==='revoked' && value && typeof value==='object' && 'id' in value) {
+              return JSON.stringify({type:'resource.__chunk.result',id:value.id,error:'revoked'});
+            }
+            throw error;
+          }
+        }
         const request = parseResourceRequest(value);
         if (request.type === 'resource.cancel') transfers.cancel(request.id);
         if (request.type === 'resource.bytes' || request.type === 'resource.bytesMany') complete = owner.diagnostics?.resource();

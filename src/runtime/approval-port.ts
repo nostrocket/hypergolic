@@ -77,7 +77,7 @@ export function createNativeApprovalPort(module: ApprovalModule): NativeApproval
         const requestId = text(value.id, 128);
         const lease = Object.freeze({});
         tokens.set(lease, token);
-        return Object.freeze({ lease, origin: registration, requestId, event: value.event,...(outboxRequest?{outboxRequest}:{}),...(claimsAppDataTemplate(value.event)?{appDataRequest:Object.freeze({...value}),appDataRegistration:registration}:{}),...(commonRequest?{commonRequest,commonRegistration:registration}:{}) });
+        return Object.freeze({ lease, origin: registration, requestId, event: value.event,...(outboxRequest?{outboxRequest,outboxRegistration:registration}:{}),...(claimsAppDataTemplate(value.event)?{appDataRequest:Object.freeze({...value}),appDataRegistration:registration}:{}),...(commonRequest?{commonRequest,commonRegistration:registration}:{}) });
       } catch(error) {
         if(common&&module.failCommonApproval){try{module.failCommonApproval(token,error instanceof CommonError?error.message:'invalid-target');}catch{try{cancelCaptured(token);}catch{/* Cleanup was attempted; native lifecycle and expiry remain authoritative. */}}return null;}
         try { module.cancelApproval(token); } finally { module.finishApproval(token, null); }

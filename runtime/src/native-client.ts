@@ -1,3 +1,4 @@
+import {NativeRequestRevoked} from './native-revocation.ts';
 import {encryptedEvent} from '../../src/security/encrypted-event';
 import {RequestHistory} from '../../src/runtime/request-history';
 import {createMeshNative, type NativeMeshContext} from './mesh-native.ts';
@@ -82,7 +83,7 @@ function receiveControl(envelope:ControlEnvelope,generation:string,streams:Map<n
   return false;
 }
 /** Internal native revocation: settle transport bookkeeping without a guest receipt. */
-export class NativeRequestRevoked extends Error {}
+export {NativeRequestRevoked} from './native-revocation.ts';
 function uncertainWrite(type: string, id: string): {type:string; id:string; error:string; ok?:false} | null {
   if (type === 'storage.set' || type === 'storage.remove') return {type:type + '.result', id, error:'storage result uncertain'};
   const common = ['common.follow','common.unfollow','common.react','common.report'].includes(type);
@@ -102,6 +103,9 @@ function receiveOrdinary(envelope:{sequence:number;response:unknown},pending:Map
       const receipt = {type:request.type+'.result',id:request.id,error:'revoked'};
       request.resolve(receipt);
       return;
+    }
+    if (envelope.response===null && ['resource.__chunk','resource.bytes','resource.bytesMany'].includes(request.type)) {
+      throw new NativeRequestRevoked('Native resource delivery revoked');
     }
     if ((request.type === 'link.open' || request.type === 'routing.call') && envelope.response === null) throw new NativeRequestRevoked('Native request revoked');
     if (typeof envelope.response !== 'string') throw new Error('Native request denied');

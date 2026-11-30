@@ -9,7 +9,8 @@ export const RESOURCE_LIMITS = Object.freeze({ fileBytes: 10 * 1024 * 1024, urls
   chunkBytes: 256 * 1024 });
 export const RESOURCE_ERRORS = ['invalid-request', 'not-found', 'blocked-by-policy', 'timeout',
   'too-large', 'unsupported-scheme', 'decode-failed', 'network-error', 'quota-exceeded'] as const;
-export type ResourceErrorCode = typeof RESOURCE_ERRORS[number];
+// NAP-Neighbor specifies this additional terminal reason for an admitted private address.
+export type ResourceErrorCode = typeof RESOURCE_ERRORS[number] | 'revoked';
 export class ResourceError extends Error {
   readonly code: ResourceErrorCode;
   constructor(code: ResourceErrorCode) { super(code); this.name = 'ResourceError'; this.code = code; }

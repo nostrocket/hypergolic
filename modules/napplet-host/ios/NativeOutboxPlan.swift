@@ -126,7 +126,12 @@ final class NativeOutboxPlan: @unchecked Sendable {
     try fields(request,["type","id","event","options"])
     guard registration["fixture"] as? String == "published", request["type"] as? String == "outbox.publish", let grants=registration["domains"] as? [String], grants.contains("outbox"), grants.contains("neighbor"),
       let options, let flag=options["toOutbox"] as? NSNumber, CFGetTypeID(flag)==CFBooleanGetTypeID(), !flag.boolValue else { throw Failure.invalid }
-    try fields(options,["relays","toOutbox"])
+    if let inboxes = options["toInboxes"] {
+      guard let destinations = inboxes as? [Any], destinations.isEmpty else { throw Failure.invalid }
+      try fields(options,["relays","toOutbox","toInboxes"])
+    } else {
+      try fields(options,["relays","toOutbox"])
+    }
     guard requested.count == 1, requested == destinations, let address = requested.first else { throw Failure.invalid }
     return try NativeNeighborRoutes.shared.capture(NativeNeighborRoutes.Scope(registration), address: address)
   }

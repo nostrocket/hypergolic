@@ -58,19 +58,26 @@ export function createNeighborReader(sources:Sources) {
     const registered={...scope,assertActive:registrationActive},catalog=await sources.catalog();
     const routes=await Promise.all(addresses.map(address=>catalog.resolve(scope,address).catch(()=>{throw new ResourceError('blocked-by-policy');})));
     for(const [index,route] of routes.entries()){
-      // A signed version's HTML and icon may be requested even when this account does not install updates.
-      let found=await localUpdate(catalog,registered,route,hash);
-      if(!found){
+      const revalidateRoute=async()=>{
+        registrationActive();
+        const current=await catalog.resolve(registered,addresses[index]!).catch(()=>{throw new ResourceError('revoked');});
+        if(current.channelKey!==route.channelKey || current.peerKey!==route.peerKey)throw new ResourceError('revoked');
+      };
+      // A signed version can serve its declared files without a blanket file-sharing offer.
+      const read=async()=>{
+        const update=await localUpdate(catalog,registered,route,hash);
+        if (update) return update;
         const regular=await catalog.content.getBlob(scope,route,hash);
-        found=regular?{bytes:regular}:await viaPeer(sources,catalog,registered,route,hash,active,()=>verified?.(addresses[index]!));
-      }
+        return regular?{bytes:regular}:viaPeer(sources,catalog,registered,route,hash,active,()=>verified?.(addresses[index]!));
+      };
+      let found:Read|null;
+      try {found=await read();} finally {await revalidateRoute();}
       if(!found)continue;
       const validate=found.validate;
       const revalidate=async()=>{
+        await revalidateRoute();
+        if (validate) try {await validate();} catch {throw new ResourceError('revoked');}
         registrationActive();
-        const current=await catalog.resolve(registered,addresses[index]!);
-        if(current.channelKey!==route.channelKey || current.peerKey!==route.peerKey)throw new ResourceError('blocked-by-policy');
-        await validate?.();registrationActive();
       };
       active();await revalidate();active();
       return {bytes:found.bytes, ...(found.updateFile?{updateFile:true as const}:{}),revalidate};

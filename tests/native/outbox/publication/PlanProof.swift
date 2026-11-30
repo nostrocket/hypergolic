@@ -96,6 +96,13 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     let link = NativeNeighborRoutes.Link(user: user, session: session, peerKey: peer, lan: false)
     routes.updateLink(link); try routes.replace(scope, rows: rows)
     defer { routes.updateLink(nil); routes.clearHistory() }
+    var emptyInbox = envelope
+    request["options"] = ["toOutbox":false,"relays":[address],"toInboxes":[]] as [String:Any]
+    emptyInbox["request"] = try wire(request)
+    _ = try NativeOutboxPlan.capture(snapshot:wire(emptyInbox),raw:raw)
+    request["options"] = ["toOutbox":false,"relays":[address],"toInboxes":[user]] as [String:Any]
+    emptyInbox["request"] = try wire(request)
+    denied { _ = try NativeOutboxPlan.capture(snapshot:wire(emptyInbox),raw:raw) }
     let captured=try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw)
     check(try captured.reserve(group:"primary",wire:primary,relay:address).neighbor?.link.session == session)
     let prior=try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw)

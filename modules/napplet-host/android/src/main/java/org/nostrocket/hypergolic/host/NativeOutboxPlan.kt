@@ -45,7 +45,9 @@ internal class NativeOutboxPlan private constructor(
       require(request.getString("type")=="outbox.publish" && request.keys().asSequence().toSet()==setOf("type","id","event","options"))
       val grants=strings(registration.getJSONArray("domains"))
       require(registration.optString("fixture")=="published" && "neighbor" in grants && "outbox" in grants)
-      require(options!=null && options.keys().asSequence().toSet()==setOf("relays","toOutbox") && options.get("toOutbox")==false)
+      require(options!=null && options.get("toOutbox")==false)
+      require(options.keys().asSequence().all { it in setOf("relays", "toOutbox", "toInboxes") })
+      require(!options.has("toInboxes") || options.getJSONArray("toInboxes").length()==0)
       require(requested.size == 1 && destinations == requested)
       return NeighborRoutes.capture(registration, requested.single())
     }

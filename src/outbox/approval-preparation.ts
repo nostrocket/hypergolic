@@ -34,8 +34,17 @@ export class OutboxApprovalPreparation {
       const request = taken.outboxRequest!;
       const address = request.options.relays[0];
       // Private routing never enters public relay discovery. Native approval validates the live, scoped address.
-      const plan: OutboxPublicationPlan = isNeighborhoodAddress(address) && request.options.relays.length === 1 &&
-        !request.options.toOutbox && !request.options.toInboxes.length ? {
+      const privateOnly = isNeighborhoodAddress(address) && request.options.relays.length === 1 &&
+        !request.options.toOutbox && !request.options.toInboxes.length;
+      if (privateOnly) {
+        const registration=taken.outboxRegistration;
+        if (!registration || !this.native.bindNeighborDestination ||
+            registration.fixture!=='published' || !registration.domains.includes('neighbor') ||
+            !registration.domains.includes('outbox')) throw new Error('APPROVAL_DENIED');
+        await this.native.bindNeighborDestination(registration,address,()=>this.owner.assertActive(taken.origin,'outbox'));
+        this.active(row);
+      }
+      const plan: OutboxPublicationPlan = privateOnly ? {
         requestId:request.id, event:captureEventSnapshot(request.event,taken.origin.user,[address],true),
         destinations:[{relay:address,sources:[{kind:'explicit'}]}], requiredInboxes:[], ownSource:'skipped', ancillary:null,
       } : await this.planner!.plan(request,taken.origin.user,controller.signal,()=>this.active(row));

@@ -8,7 +8,7 @@ import {runNeighborOperation} from './guest-operations.ts';
 import {connectedNeighbor, nearbyReady, observeNeighborEvents, refreshNearbyConnections} from './link-service.ts';
 import {NeighborOutboxReads} from './outbox-reads.ts';
 import {fetchEvents} from './peer-content.ts';
-import {registrationKey, releaseDestinations, rememberDestinations} from './publication-routes.ts';
+import {registrationKey, releaseDestinations} from './publication-routes.ts';
 import {neighborOperations, parseNeighborRequest} from './wire.ts';
 
 export {beginNeighborPair} from './link-service.ts';
@@ -68,13 +68,6 @@ async function consume(doc: Document, catalog: NeighborCatalog, registration: Na
   if (typeof request.address!=='string') throw new NeighborError('invalid');
   return doc.relay.subscribe(catalog,doc.scope,id,parseQueryFilters(request.filters),[request.address],QUERY_LIMITS.events,active);
 }
-function addresses(result: Record<string,unknown>) {
-  const rows: unknown[] = [];
-  if (Array.isArray(result.neighborhoods)) rows.push(...result.neighborhoods);
-  if (Array.isArray(result.peers)) rows.push(...result.peers);
-  if (result.neighborhood) rows.push(result.neighborhood);
-  return rows.flatMap(row => row && typeof row === 'object' && 'address' in row && typeof row.address === 'string' ? [row.address] : []);
-}
 export async function dispatchNeighbor(registration: NativeRegistration, request: Record<string, unknown>,
   active: () => void, registrationActive: () => void, title?: string): Promise<Record<string,unknown>> {
   active();
@@ -98,8 +91,6 @@ export async function dispatchNeighbor(registration: NativeRegistration, request
     const operation = parseNeighborRequest(request);
     const result = await runNeighborOperation(catalog, operation, registration, {...doc.scope, assertActive:active}, title);
     active();
-    const destinations = addresses(result);
-    if (destinations.length) await rememberDestinations(catalog, registration, doc.scope, destinations);
     if (!['neighbor.info','neighbor.list','neighbor.peers'].includes(operation.type)) await refreshNearbyConnections(doc.scope);
     active();
     return result;
