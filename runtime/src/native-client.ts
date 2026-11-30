@@ -96,6 +96,13 @@ function receiveOrdinary(envelope:{sequence:number;response:unknown},pending:Map
   const request = pending.get(envelope.sequence);
   if (!request) return;
   try {
+    // A native registration may disappear during the initial read or a later poll.
+    if (envelope.response === null && ['neighbor.subscribe','neighbor.poll','neighbor.outboxRead',
+      'neighbor.outboxStart','neighbor.outboxPoll'].includes(request.type)) {
+      const receipt = {type:request.type+'.result',id:request.id,error:'revoked'};
+      request.resolve(receipt);
+      return;
+    }
     if ((request.type === 'link.open' || request.type === 'routing.call') && envelope.response === null) throw new NativeRequestRevoked('Native request revoked');
     if (typeof envelope.response !== 'string') throw new Error('Native request denied');
     const response = JSON.parse(envelope.response);

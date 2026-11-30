@@ -182,6 +182,49 @@ async function readReservedResource(signal: AbortSignal, authority: ResourceAuth
     scoped.signal.removeEventListener('abort', abort);
   }
 }
+function createSessionQuota(now: () => number) {
+  let windowStart = now(), requests = 0, deliveredBytes = 0;
+  function countURL(): void {
+    const time = now();
+    if (!Number.isFinite(time) || time < windowStart) throw new ResourceError('quota-exceeded');
+    if (time - windowStart >= 60_000) { windowStart = time; requests = 0; }
+    if (requests >= RESOURCE_LIMITS.perMinute) throw new ResourceError('quota-exceeded');
+    requests++;
+  }
+  function charge(value: ResourceBytes): ResourceBytes {
+    if (value.bytes.byteLength > RESOURCE_LIMITS.deliveredBytes - deliveredBytes) throw new ResourceError('quota-exceeded');
+    deliveredBytes += value.bytes.byteLength;
+    return Object.freeze({ ...value, bytes: new Uint8Array(value.bytes) });
+  }
+  return {countURL, charge};
+}
+function readScopedResource(resolvers: ResourceResolvers, captured: NativeRegistration, addresses: readonly string[], hash: string,
+  release: () => void, signal: AbortSignal, authority: ResourceAuthority, active: Active, assertOwner: () => void,
+  now: () => number, charge: (value: ResourceBytes) => ResourceBytes) {
+  const read = resolvers.neighborhood;
+  if (!captured.domains.includes('neighbor') || captured.fixture !== 'published' || !read) { release(); throw new ResourceError('blocked-by-policy'); }
+  return readReservedResource(signal, authority, active, release, async (scoped, extend) => {
+    let expires = now() + RESOURCE_LIMITS.urlMs;
+    const check = () => {
+      active(scoped, authority);
+      if (now() >= expires) throw new ResourceError('timeout');
+    };
+    const body = await read(captured, addresses, hash, check, assertOwner, address => {
+      check();
+      if (!addresses.includes(address) || !authority.extendUpdate ||
+          !resolvers.extendUpdate?.(authority.nativeToken, address, hash)) throw new ResourceError('blocked-by-policy');
+      const remaining = authority.extendUpdate();
+      expires = now() + remaining;
+      extend(remaining);
+    });
+    check();
+    if (await resolvers.sha256(body.bytes) !== hash) throw new ResourceError('decode-failed');
+    const prepared=body.updateFile ? {bytes:body.bytes,mime:updateResourceMime(body.bytes),updateHash:hash}
+      : await prepareResourceBytes(body.bytes, resolvers.rasterizeSvg);
+    await body.revalidate();
+    return {...prepared, revalidate: body.revalidate};
+  }, charge);
+}
 function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProcess, registration: NativeRegistration, assertOwner: () => void) {
   const { sessions, now } = process;
       const captured = Object.freeze({ ...registration, domains: Object.freeze([...registration.domains]) });
@@ -189,8 +232,8 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
       const pending = new Map<string, AbortController>();
       const seen = new RequestHistory(1024);
       const admission = process.scheduler.bind();
-      let disposed = false, cacheBytes = 0, deliveredBytes = 0;
-      let windowStart = now(), requests = 0;
+      let disposed = false, cacheBytes = 0;
+      const {countURL, charge} = createSessionQuota(now);
       const active = (signal?: AbortSignal, authority?: ResourceAuthority): void => {
         if (disposed || signal?.aborted) throw new ResourceError('timeout');
         assertOwner(); authority?.assertActive();
@@ -209,47 +252,13 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         process.cacheBytes -= cacheBytes; cacheBytes = 0; cache.clear(); sessions.delete(lifetime);
       }, evict, oldest: () => cache.values().next().value?.used ?? Infinity };
       sessions.add(lifetime);
-      function countURL(): void {
-        const time = now();
-        if (!Number.isFinite(time) || time < windowStart) throw new ResourceError('quota-exceeded');
-        if (time - windowStart >= 60_000) { windowStart = time; requests = 0; }
-        if (requests >= RESOURCE_LIMITS.perMinute) throw new ResourceError('quota-exceeded');
-        requests++;
-      }
-      function charge(value: ResourceBytes): ResourceBytes {
-        if (value.bytes.byteLength > RESOURCE_LIMITS.deliveredBytes - deliveredBytes) throw new ResourceError('quota-exceeded');
-        deliveredBytes += value.bytes.byteLength;
-        return Object.freeze({ ...value, bytes: new Uint8Array(value.bytes) });
-      }
       async function bytes(request: ResourceTarget, signal: AbortSignal, authority: ResourceAuthority): Promise<ResourceBytes> {
         active(signal, authority); countURL();
         const target = parseResourceURL(request.url);
         if (target.scheme === 'blossom' && target.neighborhoods) {
-          const read = resolvers.neighborhood;
-          if (!captured.domains.includes('neighbor') || captured.fixture !== 'published' || !read) throw new ResourceError('blocked-by-policy');
-          const addresses = target.neighborhoods;
           const release = await admission.acquire(signal, () => active(signal, authority));
-          return readReservedResource(signal, authority, active, release, async (scoped, extend) => {
-            let expires = now() + RESOURCE_LIMITS.urlMs;
-            const check = () => {
-              active(scoped, authority);
-              if (now() >= expires) throw new ResourceError('timeout');
-            };
-            const body = await read(captured, addresses, target.hash, check, assertOwner, address => {
-              check();
-              if (!addresses.includes(address) || !authority.extendUpdate ||
-                  !resolvers.extendUpdate?.(authority.nativeToken, address, target.hash)) throw new ResourceError('blocked-by-policy');
-              const remaining = authority.extendUpdate();
-              expires = now() + remaining;
-              extend(remaining);
-            });
-            check();
-            if (await resolvers.sha256(body.bytes) !== target.hash) throw new ResourceError('decode-failed');
-            const prepared=body.updateFile ? {bytes:body.bytes,mime:updateResourceMime(body.bytes),updateHash:target.hash}
-              : await prepareResourceBytes(body.bytes, resolvers.rasterizeSvg);
-            await body.revalidate();
-            return {...prepared, revalidate: body.revalidate};
-          }, charge);
+          return readScopedResource(resolvers, captured, target.neighborhoods, target.hash, release, signal,
+            authority, active, assertOwner, now, charge);
         }
         const configured = target.scheme === 'blossom' ? resolvers.servers() : [];
         if (target.scheme === 'blossom' && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
