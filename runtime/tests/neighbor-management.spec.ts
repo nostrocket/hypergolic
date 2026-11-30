@@ -24,7 +24,7 @@ type Room={id:string;address:string;name:string;offer?:Record<string,boolean>};
 type Peer={id:string;address:string;name:string};
 const operations=['info','list','peers','create','invite','leave','setOffer','mute'];
 
-async function open(page:Page, dispatch:ArtifactReply) {
+async function open(page:Page, dispatch:ArtifactReply, format:'nip-5d'|'path'='nip-5d', domains=origin.domains) {
   const html='<!doctype html><html><head><title>Neighbor check</title></head><body>Neighbor check</body></html>';
   const htmlHash=sha(html);
   await page.exposeFunction('neighborOperation',dispatch);
@@ -52,7 +52,7 @@ async function open(page:Page, dispatch:ArtifactReply) {
       },
     }});
   },{generation,html,metadata:{publisher:origin.publisher,appId:origin.appId,eventId:'a'.repeat(64),
-    htmlHash,version:sha(htmlHash+' /index.html\n'),manifestFormat:'nip-5d',domains:origin.domains}});
+    htmlHash,version:sha(htmlHash+' /index.html\n'),...(format==='nip-5d'?{manifestFormat:format}:{}),domains}});
   await page.goto('/assets/runtime/index.html?sessionId='+generation+'&source=published');
   await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Neighbor check');
   const frame=page.frames().find(frame=>frame.parentFrame()===page.mainFrame())!;
@@ -72,6 +72,37 @@ async function confirm<T>(operation:Promise<T>,title:string,selection:readonly s
   const result=await outcome;
   return {prompt,...result};
 }
+test('path manifests keep their existing window SDK and project only granted Neighbor methods',async({page})=>{
+  const calls:string[]=[];
+  const room={id:'test-room',name:'test',address:'neighborhood://'+'1'.repeat(64)};
+  const guest=await open(page,async row=>{
+    calls.push(row.type);
+    if (row.type==='neighbor.info') return {info:{features:['nearby'],services:[]}};
+    if (row.type==='neighbor.list') return {neighborhoods:[room]};
+    return {error:'unsupported'};
+  },'path');
+  const api=await guest.evaluate(() => {
+    const {neighbor,shell,relay,outbox}=(window as any).napplet;
+    return {granted:shell.supports('neighbor'),methods:Object.keys(neighbor).sort(),
+      relay:typeof relay.subscribe,outbox:typeof outbox.publish};
+  });
+  expect(api).toEqual({granted:true,methods:[...operations,'onEvent'].sort(),relay:'function',outbox:'function'});
+  expect(await call(guest,'info')).toEqual({features:['nearby'],services:[]});
+  expect(await call(guest,'list')).toEqual([room]);
+  expect(calls).toEqual(['neighbor.info','neighbor.list']);
+});
+
+test('path manifest without Neighbor permission keeps the namespace unavailable',async({page})=>{
+  const calls:string[]=[];
+  const guest=await open(page,async row=>{calls.push(row.type);return {};},'path',['relay']);
+  const result=await guest.evaluate(()=>{
+    const api=(window as any).napplet;
+    return {reported:api.shell.supports('neighbor'),method:typeof api.neighbor?.info,relay:typeof api.relay.subscribe};
+  });
+  expect(result).toEqual({reported:false,method:'undefined',relay:'function'});
+  expect(calls).toEqual([]);
+});
+
 test('published SDK performs eight Neighbor operations against trusted review and account-scoped SQLite',async({page})=>{
   const disk=new DiskSQLite();
   const catalog=createNeighborCatalog(await openCatalogStorage(disk,'ios',nonce),async s=>sha(s),nonce);
@@ -134,7 +165,7 @@ test('published SDK performs eight Neighbor operations against trusted review an
   }finally{neighborReview.snapshot()?.finish(null);await catalog.close();disk.cleanup();}
 });
 
-test('same SDK handler can subscribe twice and receive one coalesced change per live handle',async({page})=>{
+for (const format of ['nip-5d','path'] as const) test(`same SDK handler can subscribe twice and receive one coalesced change per live handle on ${format}`,async({page})=>{
   let publish!:(event:any)=>void, release!:()=>void, watched=0, unwatched=0;
   const gate=new Promise<void>(resolve=>{release=resolve;});
   const feed=new NeighborChanges(handler=>{publish=handler;return ()=>{};});
@@ -144,13 +175,15 @@ test('same SDK handler can subscribe twice and receive one coalesced change per 
       if(row.type!=='neighbor.changes')return {error:'invalid'};
       watched++;await gate;
       try {return {events:await feed.next(()=>{})};} catch {return {error:'denied'};}
-    });
+    },format);
     await guest.evaluate(()=>{
       const state=Object.assign(window,{updates:[] as unknown[]}), handler=(e:unknown)=>state.updates.push(e);
       const api=(window as any).napplet.neighbor;
       Object.assign(window,{first:api.onEvent(handler),second:api.onEvent(handler)});
     });
     await expect.poll(()=>watched).toBe(1);
+    await guest.evaluate(()=>window.postMessage({type:'neighbor.event',event:{type:'forged'}},'*'));
+    expect(await guest.evaluate(()=>(window as any).updates)).toEqual([]);
     const a={type:'neighborhood',neighborhood:'room',change:'changed'};
     const b={type:'peer',neighborhood:'room',peer:'p',change:'reachable'};
     publish(a);publish(a);publish(b);release();

@@ -1,6 +1,7 @@
 import type {GuestBindingTransport} from './guest-port';
+import {secureUuidV4} from './secure-random-compat';
 
-/** Installed inside the reviewed guest document, with only its scoped MessagePort. */
+/** Bound to the reviewed document’s transport. */
 export function installNeighborFacade(wire: GuestBindingTransport, newId: () => string) {
   const guest = window as Window & {napplet?: {neighbor?: object}};
   const pending = new Map<string, {type: string; field?: string; resolve(value: unknown): void;
@@ -62,4 +63,32 @@ export function installNeighborFacade(wire: GuestBindingTransport, newId: () => 
     for (const row of pending.values()) { clearTimeout(row.timer); row.reject(Error('cancelled')); }
     pending.clear();
   }, {once: true});
+}
+
+/** A path-manifest guest uses the original parent-window transport for its other domains. */
+function legacyNeighborTransport(): GuestBindingTransport {
+  const host = window.parent;
+  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}}};
+  let active = true;
+  return {
+    send(value) {
+      void guest.napplet?.shell?.ready().then(() => {
+        if (active) host.postMessage(value, '*');
+      }).catch(() => { /* Pending requests time out when the shell session closes. */ });
+    },
+    listen(callback) {
+      const receive = (event: MessageEvent) => {
+        if (event.isTrusted && event.source === host && !event.ports.length) callback(event.data);
+      };
+      window.addEventListener('message', receive);
+      return () => { active = false; window.removeEventListener('message', receive); };
+    },
+  };
+}
+
+export function injectNeighborFacade(html: string): string {
+  const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
+  if (!head.test(html)) throw Error('Neighbor binding requires host CSP');
+  const binding = '(' + installNeighborFacade.toString() + ')((' + legacyNeighborTransport.toString() + ')(),' + secureUuidV4.toString() + ');';
+  return html.replace(head, value => value + '<script>' + binding + '</script>');
 }

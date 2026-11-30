@@ -1,7 +1,7 @@
 import {UPDATE_RESOURCE_GUEST_MS} from '../../src/resources/resource-update';
 import {createRuntimeShellAdapter, type RuntimeMetadata} from './shell-adapter';
 import {createNeighborSession} from './neighbor-session';
-import {installNeighborFacade} from './neighbor-guest';
+import {injectNeighborFacade, installNeighborFacade} from './neighbor-guest';
 import {checkGamepadIsolation} from './gamepad-isolation';
 import {createGamepadSession} from './gamepad-session';
 import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
@@ -316,7 +316,8 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
     ],
     requestTimeoutsMs: approvalTimeouts(artifact),
   });
-  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(injected) : injected;
+  const withNeighbor = !privatePort && artifact.domains.includes('neighbor') ? injectNeighborFacade(injected) : injected;
+  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(withNeighbor) : withNeighbor;
   const withGamepad = privatePort ? withFiles : injectGamepad(withFiles, artifact.domains.includes('gamepad'));
   const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withGamepad) : withGamepad;
   const withCvm = !privatePort && artifact.published && artifact.domains.includes('cvm') ? injectCvmFacade(withMedia) : withMedia;
