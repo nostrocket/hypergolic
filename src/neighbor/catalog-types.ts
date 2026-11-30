@@ -70,6 +70,6 @@ export interface Route {
 }
 export const NEARBY = 'nearby';
 export function initialCatalog(random: () => string): CatalogState {
-  return {namespace:random(), nearby:{channelKey:random(),wireKey:NEARBY,name:NEARBY,autoAccept:true,carriers:[],offer:defaultOffer(),muted:[]},
+  return {namespace:random(), nearby:{channelKey:random(),wireKey:NEARBY,name:NEARBY,autoAccept:true,carriers:[],offer:{...defaultOffer(),blobRead:true,blobWrite:true},muted:[]},
     nearbyEnabled:true, rooms:[], peers:[], outgoing:[], incoming:[], replies:[]};
 }

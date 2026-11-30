@@ -1,3 +1,4 @@
+import {createCatalogContent, type HashBytes} from './catalog-content.ts';
 import type {CatalogStorage} from './catalog-storage.ts';
 import {CatalogView, carried, carriers, opaque, projectChange, type HashText} from './catalog-view.ts';
 import {defaultOffer, hexKey, NEARBY, parseOffer, reject, validName, type CatalogChange, type CatalogState,
@@ -51,7 +52,7 @@ function pairedPeer(state:CatalogState,links:ReadonlyMap<string,NeighborSession>
   const path=links.get(identityKey(peerKey));
   if (!path || path.session!==session || path.ephemeral || !state.peers.some(row=>row.peerKey===peerKey)) reject('denied');
 }
-export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, random:()=>string, services:readonly string[]=[]) {
+export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, random:()=>string, services:readonly string[]=[], hashBytes:HashBytes=async()=>reject('unsupported')) {
   const live=new Map<string,Map<string,NeighborSession>>();
   const observers=new Set<Listener>();
   let pending=0, closed=false, tail=Promise.resolve();
@@ -99,7 +100,40 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     validateTicket(ticket);
     if (ticket.autoAccept && (ticket.name===NEARBY || ticket.wireKey!==await namedKey(ticket.name))) reject('invalid');
   }
+  const content=createCatalogContent((owner,operation)=>serial(owner,()=>storage.access(owner,false,
+    (state,io)=>operation(state,live.get(owner.user)??new Map(),io))),hashBytes);
   return {
+    content,
+    // Teardown is tied to the old native session, even when its account lease has already expired.
+    retireLink:(user:string,peerKey:string,session:string)=>{
+      hexKey(user);identityKey(peerKey);opaque(session);
+      const owner={user,assertActive(){}};
+      return serial(owner,async()=>{
+        const links=live.get(user), old=links?.get(peerKey);
+        if(!links || !old || old.session!==session)return;
+        const {namespace,events}=await storage.access(owner,false,async s=>{
+          const events:CatalogChange[]=[];
+          if(old.nearby && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
+          for(const room of s.rooms.filter(r=>r.carriers.includes(peerKey))){
+            changePeer(events,room,peerKey,'unreachable');changeRoom(events,room,'changed');
+          }
+          return {namespace:s.namespace,events};
+        });
+        links.delete(peerKey);if(!links.size)live.delete(user);
+        notify(user,namespace,events);
+      });
+    },
+    forwardPeers:(owner:NeighborOwner,peerKey:string,session:string,wireKey:string,direct:boolean)=>read(owner,async(s,l)=>{
+      const source=l.get(peerKey), room=existing(carried(s).find(r=>r.wireKey===wireKey));
+      if(typeof direct!=='boolean')reject('invalid');
+      const keys=carriers(room,l);
+      if(!source || source.session!==session || !keys.includes(peerKey) || (source.ephemeral && room.wireKey!==NEARBY)) reject('denied');
+      if(direct)return [];
+      return keys.filter(key=>key!==peerKey).flatMap(key=>{
+        const path=l.get(key),offer=s.peers.find(p=>p.peerKey===key)?.offers[wireKey];
+        return path && (wireKey===NEARBY || offer?.relayWrite)?[{peerKey:key,session:path.session}]:[];
+      });
+    }),
     list:(scope:NeighborScope)=>read(scope,async(s,l)=>Promise.all(carried(s).map(room=>view(scope,s,l).describe(room)))),
     peers:(scope:NeighborScope,id:string)=>read(scope,async(s,l)=>{
       const v=view(scope,s,l), room=await v.room(id);

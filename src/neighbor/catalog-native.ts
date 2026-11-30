@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import {CryptoDigestAlgorithm,digestStringAsync,getRandomBytes} from 'expo-crypto';
+import {CryptoDigestAlgorithm,digest,digestStringAsync,getRandomBytes} from 'expo-crypto';
 import {Platform} from 'react-native';
 import {openCatalogStorage} from './catalog-storage.ts';
 import {createNeighborCatalog, type NeighborCatalog} from './catalog.ts';
@@ -9,7 +9,8 @@ const random=()=>Array.from(getRandomBytes(32),v=>v.toString(16).padStart(2,'0')
 export function getNeighborCatalog():Promise<NeighborCatalog> {
   if (!opening) {
     opening=openCatalogStorage(SQLite,Platform.OS==='ios'?'ios':'android',random)
-      .then(store=>createNeighborCatalog(store, input=>digestStringAsync(CryptoDigestAlgorithm.SHA256,input),random))
+      .then(store=>createNeighborCatalog(store, input=>digestStringAsync(CryptoDigestAlgorithm.SHA256,input),random,[], async bytes=>
+        Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256,bytes)),v=>v.toString(16).padStart(2,'0')).join('')))
       .catch(error=>{opening=undefined;throw error;});
   }
   return opening;
