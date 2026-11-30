@@ -25,7 +25,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
   s.frameworks = 'WebKit', 'CryptoKit', 'Network', 'Security', 'AVFoundation', 'GameController', 'CoreBluetooth'
-  s.script_phase = {
+  runtime_phase = {
     :name => 'Check reviewed Hypergolic runtime',
     :script => 'set -eu
 cd "$PODS_TARGET_SRCROOT/../../.."
@@ -38,6 +38,31 @@ export PATH="$(dirname "${NODE_BINARY:-node}"):$PATH"
   s.source_files = '**/*.swift', 'BodyVerifier/*.{cpp,h}'
   s.public_header_files = 'BodyVerifier/*.h'
   s.libraries = 'c++', 'sqlite3'
-  s.resource_bundles = { 'HypergolicNappletHostAssets' => ['Resources/runtime/*', 'Resources/svg/resource-svg.html', 'Resources/notices/*', 'Resources/shell-notices/*'] }
-  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17' }
+  bundles = { 'HypergolicNappletHostAssets' => ['Resources/runtime/*', 'Resources/svg/resource-svg.html', 'Resources/notices/*', 'Resources/shell-notices/*'] }
+  settings = { 'DEFINES_MODULE' => 'YES', 'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17' }
+  if ENV['HYPERGOLIC_FIPS'] == '1'
+    bundles['HypergolicFipsNotices'] = ['FipsCore/Attribution.txt']
+    settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) HYPERGOLIC_FIPS'
+    if ENV['HYPERGOLIC_MYCO_PROBE'] == '1'
+      settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] += ' HYPERGOLIC_MYCO_PROBE'
+      settings['HYPERGOLIC_MYCO_PROBE'] = '1'
+    end
+    settings['SWIFT_INCLUDE_PATHS'] = '$(inherited) "$(PODS_TARGET_SRCROOT)/FipsCore"'
+    s.script_phases = [runtime_phase, {
+      :name => 'Build the pinned FIPS iOS library',
+      :script => 'sh "$PODS_TARGET_SRCROOT/FipsCore/build.sh"',
+      :execution_position => :before_compile,
+      :always_out_of_date => '1',
+      :input_files => ['$(BUILT_PRODUCTS_DIR)/HypergolicFipsNotices.bundle/Info.plist'],
+      :output_files => ['$(BUILT_PRODUCTS_DIR)/libhypergolic_fips.a']
+    }]
+    s.user_target_xcconfig = {
+      'LIBRARY_SEARCH_PATHS' => '$(inherited) "$(PODS_CONFIGURATION_BUILD_DIR)/HypergolicNappletHost"',
+      'OTHER_LDFLAGS' => '$(inherited) -lhypergolic_fips'
+    }
+  else
+    s.script_phase = runtime_phase
+  end
+  s.resource_bundles = bundles
+  s.pod_target_xcconfig = settings
 end

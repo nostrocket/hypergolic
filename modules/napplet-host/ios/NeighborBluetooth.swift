@@ -10,6 +10,23 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
   static let service = CBUUID(string: "5689ba01-fab7-4f27-95f4-0b70785aef01")
   static let hello = CBUUID(string: "5689ba03-fab7-4f27-95f4-0b70785aef01")
   static let characteristic = CBUUID(string: "5689ba02-fab7-4f27-95f4-0b70785aef01")
+  #if HYPERGOLIC_FIPS
+  private var fips: FipsMobileNode?
+  #endif
+  private var fipsTransport = false
+  nonisolated static var supportsFips: Bool {
+    #if HYPERGOLIC_FIPS
+    true
+    #else
+    false
+    #endif
+  }
+  private var hasChannel: Bool {
+    #if HYPERGOLIC_FIPS
+    if let fips { return fips.hasStream }
+    #endif
+    return channel != nil
+  }
   private let maxFrame = 32792
   private var manager: CBCentralManager?
   private var advertiser: NeighborBlePeripheral?
@@ -46,7 +63,7 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
   @objc private func background() { NativeNeighborRoutes.shared.clearHistory(); if phase != "idle" { close() } }
 
   func status() -> [String: String] {
-    var state = ["transport": "bluetooth", "phase": phase, "detail": detail, "session": session, "code": code]
+    var state = ["transport": fipsTransport ? "fips" : "bluetooth", "phase": phase, "detail": detail, "session": session, "code": code]
     if phase == "connected" { state["peerKey"] = peerKey }
     return state
   }
@@ -61,22 +78,37 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     bundle == "space.hypergolic" || bundle == "org.nostrocket.hypergolic.dev"
   }
 
-  func start(account: String) throws {
+  func start(account: String, fips requestedFips: Bool = false) throws {
     guard Self.isSupported(bundle: Bundle.main.bundleIdentifier), UIApplication.shared.applicationState == .active else {
       throw NeighborLan.Failure("Open Hypergolic in the foreground to find a nearby phone.")
     }
     guard account.utf8.count == 64, account.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
       throw NeighborLan.Failure("Select an active account before pairing.")
     }
+    guard !requestedFips || Self.supportsFips else { throw NeighborLan.Failure("FIPS is unavailable in this build.") }
     if phase != "idle" { close() }
+    fipsTransport = requestedFips
     self.account = account
     session = UUID().uuidString
     let attempt = session
-    change("connecting", "Looking for a nearby phone advertising Hypergolic…")
-    startScan()
+    if requestedFips {
+      #if HYPERGOLIC_FIPS
+      change("connecting", "Looking for a nearby phone over FIPS…")
+      let driver = FipsMobileNode(opened: { [weak self] server in self?.startHandshake(peripheral: server) },
+                                  received: { [weak self] data in self?.receive(data) },
+                                  writable: { [weak self] in self?.flush() },
+                                  progress: { [weak self] detail in self?.change("connecting", detail) },
+                                  failed: { [weak self] reason in self?.close(reason) })
+      fips = driver
+      driver.start()
+      #endif
+    } else {
+      change("connecting", "Looking for a nearby phone advertising Hypergolic…")
+      startScan()
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
       guard let self, self.session == attempt, self.phase != "connected" else { return }
-      self.close("Bluetooth pairing expired.")
+      self.close(self.fipsTransport ? "FIPS discovery expired." : "Bluetooth pairing expired.")
     }
   }
 
@@ -132,6 +164,11 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
       }
     }
     channel = nil
+    #if HYPERGOLIC_FIPS
+    let node = fips
+    fips = nil
+    node?.stop()
+    #endif
     advertiser?.stop(); advertiser = nil
     roleEpoch = UUID()
     resetCentral()
@@ -315,6 +352,10 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
       stream.schedule(in: .main, forMode: .common)
       stream.open()
     }
+    startHandshake(peripheral: peripheral)
+  }
+
+  private func startHandshake(peripheral: Bool) {
     do {
       let exchange = try NeighborBleHandshake(peripheral: peripheral)
       handshake = exchange
@@ -336,7 +377,11 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     var buffer = [UInt8](repeating: 0, count: 4096)
     let count = input.read(&buffer, maxLength: buffer.count)
     guard count > 0 else { close("The private Bluetooth channel closed."); return }
-    inbox.append(buffer, count: count)
+    receive(Data(buffer.prefix(count)))
+  }
+
+  private func receive(_ bytes: Data) {
+    inbox.append(bytes)
     do {
       while inbox.count >= 4 {
         let size = inbox.prefix(4).reduce(0) { ($0 << 8) + Int($1) }
@@ -352,15 +397,26 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
   private var invalid: NeighborLan.Failure { NeighborLan.Failure("Invalid private Bluetooth frame.") }
 
   private func writeFrame(_ bytes: Data) throws {
-    guard channel != nil, (1...maxFrame).contains(bytes.count), output.count + bytes.count + 4 <= 5 * (maxFrame + 4) else { throw invalid }
+    guard hasChannel, (1...maxFrame).contains(bytes.count), output.count + bytes.count + 4 <= 5 * (maxFrame + 4) else { throw invalid }
     var size = UInt32(bytes.count).bigEndian
     withUnsafeBytes(of: &size) { output.append(contentsOf: $0) }
     output.append(bytes)
     flush()
-    guard channel != nil else { throw invalid }
+    guard hasChannel else { throw invalid }
   }
 
   private func flush() {
+    #if HYPERGOLIC_FIPS
+    if let fips {
+      while !output.isEmpty {
+        let count = fips.write(output)
+        if count < 0 { close("The private FIPS send failed."); return }
+        if count == 0 { return }
+        output.removeFirst(count)
+      }
+      return
+    }
+    #endif
     guard let stream = channel?.outputStream else { return }
     while !output.isEmpty, stream.hasSpaceAvailable {
       let count = output.withUnsafeBytes { bytes in stream.write(bytes.bindMemory(to: UInt8.self).baseAddress!, maxLength: bytes.count) }
@@ -395,7 +451,7 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
         peerKey = verified
         interval = .now
         frames = 0
-        change("connected", "Connected over Bluetooth")
+        change("connected", fipsTransport ? "Connected over FIPS" : "Connected over Bluetooth")
       }
       return
     }
