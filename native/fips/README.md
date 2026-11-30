@@ -12,4 +12,8 @@ From the repository root, install the pinned Rust release, its library notices a
 - On Android development builds set `HYPERGOLIC_FIPS=1` for Gradle and select the intended React Native architecture. Each selected ABI needs its matching Rust target.
 - For a desktop check, run `python3 native/fips/prepare.py` and `python3 -B native/fips/toolchain.py cargo test --locked --all-features --manifest-path native/fips/Cargo.toml --lib`. The two-node tests exchange application data over real FIPS sessions on loopback UDP and TCP. Device acceptance also needs the signed mobile apps and a physical Bluetooth connection.
 
+## Dependency review
+
+CI runs RustSec on the full Cargo lockfile and rejects known vulnerabilities and yanked releases. The current lock still attracts informational warnings for heapless 0.8.0, paste and unsafe-libyaml. On both mobile targets only faster-hex brings in heapless 0.8.0. Its sole source reference is behind `cfg(not(feature = "alloc"))`; the mobile builds enable `alloc`. The network stack uses the patched heapless 0.9.4. The paste dependency is part of the Linux netlink build. The upstream node brings in unsafe-libyaml through serde_yaml. Hypergolic constructs the mobile configuration in Rust. Recheck these paths when updating dependencies.
+
 The underlying projects are [FIPS](https://github.com/jmcorgan/fips/tree/14e4cfe9fd6c211e1a5288a373e0c61b6d5c9f95) and [Myco's app-owned network stack](https://github.com/Origami74/myco/tree/f18b5eacf38776a214cbf3d7779fe2207580cbee/fips-host).

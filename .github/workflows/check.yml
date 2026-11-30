@@ -68,6 +68,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run quality:install
+      - name: Audit the locked Rust libraries against RustSec
+        shell: bash
+        run: |
+          set -euo pipefail
+          auditor="$RUNNER_TEMP/fips-audit"
+          mkdir -p "$auditor"
+          name=cargo-audit-x86_64-unknown-linux-gnu-v0.23.0
+          curl --fail --location --retry 3 -o "$auditor/$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/$name.tgz"
+          (cd "$auditor" && echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  $name.tgz" | sha256sum --check)
+          tar -xzf "$auditor/$name.tgz" -C "$auditor" "$name/cargo-audit"
+          "$auditor/$name/cargo-audit" audit --deny yanked --file native/fips/Cargo.lock
       - name: Shared behavioral and packaging regressions
         run: |
           pnpm run test:shell
