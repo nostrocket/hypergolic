@@ -13,6 +13,7 @@ export const componentCases = [
   ['lists-add','LISTS','runtime/lists-preparation','standard list preparation accepts an ordinary published caller with both grants and authenticates its captured owner'],
   ['neighbor-outbox','NEIGHBOR','runtime/neighbor-outbox-reads','private Outbox resolves, merges, and deduplicates only addressed signed content; mixed reads never dial','addresses'],
   ['neighbor-relay','NEIGHBOR','runtime/neighbor-outbox-reads','Relay subscriptions include offered history, deduplicate live arrivals, and pull a reconnected session once','addresses'],
+  ['neighbor-proximity','NEIGHBOR','runtime/neighbor-catalog','an incapable device hides proximity routes and retains each account’s Nearby choices across an upgrade','proximity-extension'],
   ['neighbor-resource','NEIGHBOR','network/resource-neighbor','guest can read a peer’s scoped signed file with Get off, without leaking files to direct, foreign, or public destinations','napplet-updates-extension'],
   ['neighbor-upload','NEIGHBOR','network/upload-neighbor','approved direct and group uploads use only consenting carriers, require receipt, and preserve per-address provenance','addresses'],
   ['neighbor-update-exchange','NEIGHBOR','runtime/neighbor-peer-content','installed-version exchange sends the original manifest, fetches its two signed files and stages only an opted-in installed slot','napplet-updates-extension'],
