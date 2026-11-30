@@ -7,6 +7,9 @@ import Security
 final class NeighborBleHandshake {
   private static let domain = "hypergolic-neighbor-ble-v1|"
   private let key: P256.KeyAgreement.PrivateKey
+  private let peripheral: Bool
+  private var localRole: String { peripheral ? "android" : "ios" }
+  private var remoteRole: String { peripheral ? "ios" : "android" }
   private let localKey: String
   private let localNonce: String
   private var commitment: String?
@@ -16,13 +19,14 @@ final class NeighborBleHandshake {
   private(set) var code: String?
   enum Invalid: Error { case handshake, record }
 
-  convenience init() throws {
+  convenience init(peripheral: Bool = false) throws {
     var nonce = [UInt8](repeating: 0, count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, nonce.count, &nonce) == errSecSuccess else { throw Invalid.handshake }
-    try self.init(privateKey: P256.KeyAgreement.PrivateKey(), nonce: Data(nonce))
+    try self.init(privateKey: P256.KeyAgreement.PrivateKey(), nonce: Data(nonce), peripheral: peripheral)
   }
 
-  init(privateKey: P256.KeyAgreement.PrivateKey, nonce: Data) throws {
+  init(privateKey: P256.KeyAgreement.PrivateKey, nonce: Data, peripheral: Bool = false) throws {
+    self.peripheral = peripheral
     guard nonce.count == 32 else { throw Invalid.handshake }
     key = privateKey
     localKey = Self.hex(privateKey.publicKey.x963Representation)
@@ -30,31 +34,53 @@ final class NeighborBleHandshake {
   }
 
   func initial() throws -> Data {
-    try JSONEncoder().encode(["BC1", Self.commit("ios", localKey, localNonce)])
+    try JSONEncoder().encode(["BC2", Self.commit(localRole, localKey, localNonce)])
   }
 
   func advance(_ frame: Data) throws -> Data? {
     guard code == nil, frame.count <= 256, let parts = try? JSONDecoder().decode([String].self, from: frame) else { throw Invalid.handshake }
     if commitment == nil {
-      guard parts.count == 2, parts[0] == "BC1", Self.decode(parts[1], bytes: 32) != nil else { throw Invalid.handshake }
+      guard parts.count == 2, parts[0] == "BC2", Self.decode(parts[1], bytes: 32) != nil else { throw Invalid.handshake }
       commitment = parts[1]
       return try JSONEncoder().encode(["BR1", localKey, localNonce])
     }
     guard parts.count == 3, parts[0] == "BR1", parts[1] != localKey, let rawKey = Self.decode(parts[1], bytes: 65), rawKey.first == 4,
-          Self.decode(parts[2], bytes: 32) != nil, Self.commit("android", parts[1], parts[2]) == commitment else { throw Invalid.handshake }
+          Self.decode(parts[2], bytes: 32) != nil, Self.commit(remoteRole, parts[1], parts[2]) == commitment else { throw Invalid.handshake }
     let peer = try P256.KeyAgreement.PublicKey(x963Representation: rawKey)
     let secret = try key.sharedSecretFromKeyAgreement(with: peer)
-    let material = Self.domain + "session|" + parts[1] + "|" + parts[2] + "|" + localKey + "|" + localNonce
+    let values = peripheral ? [localKey, localNonce, parts[1], parts[2]] : [parts[1], parts[2], localKey, localNonce]
+    let material = Self.domain + "session|" + values.joined(separator: "|")
     let hash = Data(SHA256.hash(data: Data(material.utf8)))
     func derive(_ direction: String) -> SymmetricKey {
       secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: hash, sharedInfo: Data((Self.domain + direction).utf8), outputByteCount: 32)
     }
     transcript = hash
-    sender = derive("ios-to-android")
-    receiver = derive("android-to-ios")
+    sender = derive(localRole + "-to-" + remoteRole)
+    receiver = derive(remoteRole + "-to-" + localRole)
     let number = derive("compare").withUnsafeBytes { bytes in bytes.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } }
     code = String(format: "%06u", number % 1_000_000)
     return nil
+  }
+
+  func identityFrame(publicKey: Data, sign: (Data) throws -> Data) throws -> Data {
+    let key = Self.hex(publicKey)
+    let proof = try sign(identityMessage(role: localRole, publicHex: key))
+    return try JSONEncoder().encode(["BI1", key, Self.hex(proof)])
+  }
+
+  func authenticateIdentity(_ frame: [Any]) throws -> String {
+    guard let row = frame as? [String], row.count == 3, row[0] == "BI1", let bytes = Self.decode(row[1], bytes: 65),
+          bytes.first == 4, (16...144).contains(row[2].utf8.count),
+          let der = Self.decode(row[2], bytes: row[2].utf8.count / 2) else { throw Invalid.handshake }
+    let key = try P256.Signing.PublicKey(x963Representation: bytes)
+    let signature = try P256.Signing.ECDSASignature(derRepresentation: der)
+    guard key.isValidSignature(signature, for: try identityMessage(role: remoteRole, publicHex: row[1])) else { throw Invalid.handshake }
+    return Self.hex(SHA256.hash(data: bytes))
+  }
+
+  func identityMessage(role: String, publicHex: String) throws -> Data {
+    guard let transcript else { throw Invalid.handshake }
+    return Data((Self.domain + "identity|" + role + "|" + Self.hex(transcript) + "|" + publicHex).utf8)
   }
 
   func seal(_ plain: Data) throws -> Data {

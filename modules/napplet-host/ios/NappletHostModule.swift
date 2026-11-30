@@ -27,19 +27,34 @@ public final class NappletHostModule: Module {
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
     nonisolated(unsafe) weak let streamEmitter = self
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket")
-    AsyncFunction("ackNeighbor") { (session:String,id:String) async throws in try await neighbor.acknowledge(session,event:id) }
+    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
+      try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
+    }
+    AsyncFunction("setNeighborRoutes") { (registration: String, rows: String) async throws in
+      try await MainActor.run { try NativeNeighborRoutes.shared.replace(registration, rows: rows) }
+    }
+    AsyncFunction("sendNeighborControl") { (session: String, payload: String) async throws in
+      try await neighbor.control(session, payload: payload)
+    }
+    AsyncFunction("sendNeighborUpdate") { (session: String, wire: String, event: String) async throws -> Bool in
+      try await neighbor.update(session, wire: wire, event: event)
+    }
+    AsyncFunction("sendNeighborEvent") { (session: String, wire: String, scope: String, event: String) async throws in
+      try await neighbor.forward(session, wireKey: wire, scope: scope, event: event)
+    }
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
-    AsyncFunction("joinNeighbor") { (invite: String) async throws in try await neighbor.join(invite) }
-    AsyncFunction("startBluetoothNeighbor") { () async throws in try await neighbor.startBluetooth() }
-    AsyncFunction("approveNeighbor") { () async throws in try await neighbor.approve() }
+    AsyncFunction("joinNeighbor") { (invite: String, account: String) async throws in try await neighbor.join(invite, account: account) }
+    AsyncFunction("deleteNeighborIdentity") { (account: String) async throws in try await neighbor.deleteIdentity(account) }
+    AsyncFunction("startBluetoothNeighbor") { (account: String) async throws in try await neighbor.startBluetooth(account: account) }
+    AsyncFunction("approveNeighbor") { (session: String, code: String) async throws in try await neighbor.approve(session, code: code) }
+    AsyncFunction("closeNeighborSession") { (session: String) async in await neighbor.closeSession(session) }
     AsyncFunction("closeNeighbor") { () in neighbor.close() }
     AsyncFunction("copyDiagnostics") { (text: String) async in
       await MainActor.run { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true]) }
     }
     OnCreate {
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
-      NativeOutboxPlan.setNeighborLookup { neighbor.connectedSession() }
       OutboxPublicationOwner.shared.configureNearby { session, id, frame, ack in neighbor.enqueue(session,event:id,frame:frame,acknowledged:ack) }
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
@@ -92,6 +107,10 @@ public final class NappletHostModule: Module {
     Function("readUploadPreview") { (token: String, offset: Int) -> String? in UploadTransport.leases.preview(token, offset: offset)?.base64EncodedString() }
     Function("approveUpload") { (token: String) -> Bool in UploadTransport.leases.approve(token) }
     Function("isUploadApproved") { (token: String) -> Bool in UploadTransport.leases.isApproved(token) }
+    Function("neighborUploadProgress") { (token: String, sent: Int) in
+      Task { @MainActor in UploadTransport.neighborProgress(token, sent: sent) }
+    }
+    Function("claimNeighborUpload") { (token: String) -> Bool in UploadTransport.leases.claimNeighbor(token) }
     Function("claimUploadSigning") { (token: String) -> Bool in UploadTransport.leases.claimSigning(token) }
     Function("wasUploadDispatched") { (token: String) -> Bool in UploadTransport.leases.wasDispatched(token) }
     Function("cancelUpload") { (token: String) in UploadTransport.cancel(token) }
@@ -205,6 +224,9 @@ public final class NappletHostModule: Module {
     Function("routingReviewRevision") { (generation: String, revision: UInt64) -> Int64 in RoutingTransport.shared.reviewRevision(generation, revision: revision) }
     Function("mayDeliverRouting") { (generation: String, revision: UInt64, domain: String) -> Bool in RoutingTransport.shared.mayDeliver(generation, revision: revision, domain: domain) }
     Function("sendRouting") { (generation: String, revision: UInt64, response: String) -> Bool in RoutingTransport.shared.send(generation, revision: revision, raw: response) }
+    Function("extendNeighborResource") { (token: String, address: String, hash: String) -> Bool in
+      CapabilityTransport.leases.extendNeighborResource(token, address: address, hash: hash)
+    }
     Function("takeCapability") { (token: String) -> String? in CapabilityTransport.leases.take(token) }
     AsyncFunction("pickDeviceFile") { (token: String) async -> [String:String] in
       await DeviceDocumentPicker.choose(token)

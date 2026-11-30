@@ -6,7 +6,7 @@ final class OutboxPublicationOwner: @unchecked Sendable {
   static let shared = OutboxPublicationOwner()
   private let lock = NSLock()
   private var active = 0
-  typealias NearbySend = @Sendable (String,String,String,@escaping @Sendable (Bool)->Void)->Bool
+  typealias NearbySend = @Sendable (NativeNeighborRoutes.Binding,String,String,@escaping @Sendable (Bool)->Void)->Bool
   private var nearbySend: NearbySend?
   func configureNearby(_ sender: NearbySend?) { lock.withLock { nearbySend=sender } }
 #if HYPERGOLIC_NETWORK_PROOF

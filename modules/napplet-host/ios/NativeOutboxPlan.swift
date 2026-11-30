@@ -6,12 +6,7 @@ import CryptoKit
 /// Exact template/hash checks complement mandatory app Schnorr verification.
 final class NativeOutboxPlan: @unchecked Sendable {
   enum Failure: Error { case invalid, replay, revoked }
-  // Installed by the native development link. Without a paired session private destinations fail closed.
-  private static let neighborLock = NSLock()
-  private nonisolated(unsafe) static var neighborLookup: (@Sendable () -> String?)?
-  static func setNeighborLookup(_ lookup: (@Sendable ()->String?)?) { neighborLock.withLock { neighborLookup=lookup } }
-  private static func currentNeighbor() -> String? { neighborLock.withLock { neighborLookup }?() }
-  private let neighbor: String?
+  private let neighbor: NativeNeighborRoutes.Binding?
   let requestId: String
   let destinations: [String]
   private let template: String
@@ -25,7 +20,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
 
   final class Send: @unchecked Sendable {
     fileprivate let ownerId: UUID
-    let neighbor: String?
+    let neighbor: NativeNeighborRoutes.Binding?
     let relay: String
     let eventId: String
     let frame: String
@@ -34,19 +29,19 @@ final class NativeOutboxPlan: @unchecked Sendable {
     private var attempted = false
     var wasAttempted: Bool { lock.withLock { attempted } }
     func markAttempted() { lock.withLock { attempted = true } }
-    fileprivate init(_ ownerId: UUID, _ relay: String, _ id: String, _ frame: String, _ deadline: ContinuousClock.Instant, neighbor: String?) {
+    fileprivate init(_ ownerId: UUID, _ relay: String, _ id: String, _ frame: String, _ deadline: ContinuousClock.Instant, neighbor: NativeNeighborRoutes.Binding?) {
       self.neighbor=neighbor
       self.ownerId = ownerId; self.relay = relay; eventId = id; self.frame = frame; self.deadline = deadline
     }
   }
-  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, _ ancillary: String?, neighbor: String?) {
+  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, _ ancillary: String?, neighbor: NativeNeighborRoutes.Binding?) {
     self.neighbor=neighbor
     requestId = id; self.destinations = destinations; self.template = template
     self.identity = identity; self.hash = hash; self.ancillary = ancillary
   }
   func reserve(group: String, wire: String, relay: String) throws -> Send {
     guard destinations.contains(relay), ["primary", "relay-list"].contains(group) else { throw Failure.invalid }
-    guard neighbor == nil || (group == "primary" && neighbor == Self.currentNeighbor()) else { throw Failure.revoked }
+    if let neighbor { guard group == "primary", NativeNeighborRoutes.shared.current(neighbor) else { throw Failure.revoked } }
     let value = try Self.object(wire), signed = try Self.signed(value, identity: identity)
     if group == "primary" {
       guard Self.bytesEqual(try Self.unsigned(value), template), value["id"] as? String == hash,
@@ -122,7 +117,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
       ancillary == nil || ("[\"EVENT\"," + ancillary! + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
     return NativeOutboxPlan(id, destinations, template, identity, hash, ancillary, neighbor:neighbor)
   }
-  private static func validateDestinations(_ registration:[String:Any],_ request:[String:Any],_ destinations:[String],template:String) throws -> String? {
+  private static func validateDestinations(_ registration:[String:Any],_ request:[String:Any],_ destinations:[String],template:String) throws -> NativeNeighborRoutes.Binding? {
     guard template.range(of:"neighborhood://[0-9a-f]{64}",options:[.regularExpression,.caseInsensitive]) == nil else { throw Failure.invalid }
     let options=request["options"] as? [String:Any], requested=options?["relays"] as? [String] ?? []
     guard (requested+destinations).contains(where:{$0.lowercased().hasPrefix("neighborhood:")}) else {
@@ -130,14 +125,10 @@ final class NativeOutboxPlan: @unchecked Sendable {
     }
     try fields(request,["type","id","event","options"])
     guard registration["fixture"] as? String == "published", request["type"] as? String == "outbox.publish", let grants=registration["domains"] as? [String], grants.contains("outbox"), grants.contains("neighbor"),
-      let options, let flag=options["toOutbox"] as? NSNumber, CFGetTypeID(flag)==CFBooleanGetTypeID(), !flag.boolValue,
-      let user=registration["user"] as? String, let publisher=registration["publisher"] as? String, let app=registration["appId"] as? String,
-      let session=currentNeighbor() else { throw Failure.invalid }
+      let options, let flag=options["toOutbox"] as? NSNumber, CFGetTypeID(flag)==CFBooleanGetTypeID(), !flag.boolValue else { throw Failure.invalid }
     try fields(options,["relays","toOutbox"])
-    let material=[session,user,publisher,app].joined(separator:"\u{0}")
-    let address="neighborhood://"+SHA256.hash(data:Data(material.utf8)).map { String(format:"%02x",$0) }.joined()
-    guard requested == [address], destinations == requested else { throw Failure.invalid }
-    return session
+    guard requested.count == 1, requested == destinations, let address = requested.first else { throw Failure.invalid }
+    return try NativeNeighborRoutes.shared.capture(NativeNeighborRoutes.Scope(registration), address: address)
   }
   private static func bytesEqual(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
   static func object(_ raw: String) throws -> [String: Any] {
@@ -193,6 +184,19 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard value["id"] as? String == hash else { throw Failure.invalid }
     return "{\"id\":\(quote(hash)),\"pubkey\":\(quote(identity)),\"created_at\":\(try integer(value["created_at"], maximum: 9_007_199_254_740_991)),\"kind\":\(try integer(value["kind"], maximum: 65535)),\"tags\":\(try tags(value["tags"])),\"content\":\(quote(content)),\"sig\":\(quote(signature))}"
   }
+  static func publishedUpdate(_ raw: String) throws -> [String: Any] {
+    guard raw.utf8.count <= 32000 else { throw Failure.invalid }
+    let event = try object(raw)
+    guard let publisher = event["pubkey"] as? String, hex(publisher, 64),
+          try integer(event["kind"], maximum: 65535) == 35129,
+          let tags = event["tags"] as? [[String]], tags.contains(where: { $0.count > 1 && $0[0] == "d" && !$0[1].isEmpty }),
+          tags.contains(where: {
+            ($0.count == 2 && $0[0] == "x" && hex($0[1], 64)) ||
+            ($0.count == 3 && $0[0] == "path" && $0[1] == "/index.html" && hex($0[2], 64))
+          }),
+          !(try signed(event, identity: publisher)).lowercased().contains("neighborhood:") else { throw Failure.invalid }
+    return event
+  }
   static func hex(_ value: String, _ size: Int) -> Bool {
     value.utf8.count == size && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
   }
@@ -202,5 +206,143 @@ final class NativeOutboxPlan: @unchecked Sendable {
       let url = URLComponents(string: raw), url.scheme == "wss", url.user == nil, url.password == nil,
       url.query == nil, url.fragment == nil, let host = url.host, host.contains("."), !host.contains(":"),
       url.port == nil || (1...65535).contains(url.port!) else { throw Failure.invalid }
+  }
+}
+
+/// The trusted shell replaces a registration's routes when membership or grants change.
+/// An unchanged row keeps its revision. Removing then re-adding the same row invalidates old approvals.
+final class NativeNeighborRoutes: @unchecked Sendable {
+  static let shared = NativeNeighborRoutes()
+  struct Link: Equatable, Sendable {
+    let user, session, peerKey: String
+    let lan: Bool
+  }
+  struct Peer: Decodable, Hashable, Sendable { let peerKey, session: String }
+  struct Row: Decodable, Equatable, Sendable {
+    let address, wireKey: String
+    let peerKey: String?
+    var peers: [Peer]
+  }
+  struct Scope: Hashable, Sendable {
+    let user, publisher, app, version, session, generation, instance: String
+    let epoch: Int64
+    init(_ r: [String: Any]) throws {
+      guard r["fixture"] as? String == "published", let grants = r["domains"] as? [String], grants.contains("neighbor"),
+            let user = r["user"] as? String, NativeOutboxPlan.hex(user, 64),
+            let publisher = r["publisher"] as? String, NativeOutboxPlan.hex(publisher, 64),
+            let version = r["version"] as? String, NativeOutboxPlan.hex(version, 64),
+            let app = r["appId"] as? String, (1...1024).contains(app.utf8.count),
+            let session = r["sessionId"] as? String, let generation = r["generation"] as? String, let instance = r["instanceId"] as? String,
+            [session, generation, instance].allSatisfy({ (1...128).contains($0.utf8.count) }) else { throw NativeOutboxPlan.Failure.invalid }
+      self.user = user; self.publisher = publisher; self.app = app; self.version = version
+      self.session = session; self.generation = generation; self.instance = instance
+      epoch = try NativeOutboxPlan.integer(r["epoch"], maximum: 9_007_199_254_740_991)
+    }
+  }
+  struct Binding: Equatable, Sendable {
+    let scope: Scope
+    let row: Row
+    let revision: UUID
+    let link: Link
+    var mode: String { row.peerKey == nil ? "neighborhood" : "peer" }
+  }
+  private let lock = NSLock()
+  private var link: Link?
+  private struct Inbound: Hashable { let owner, wire, event: String }
+  private struct VerifiedEvent {
+    let origin: String
+    let canonical: Data
+    let expires: ContinuousClock.Instant
+    var forwarded = Set<String>()
+  }
+  private var history = [Inbound: VerifiedEvent]()
+  private var historyOwner: String?
+
+  private struct Entry { let row: Row; let revision: UUID }
+  private var registrations = [Scope: [String: Entry]]()
+
+  static func wireKey(_ value: String) -> Bool { value == "nearby" || NativeOutboxPlan.hex(value, 64) }
+
+  func updateLink(_ value: Link?) {
+    lock.withLock {
+      if link != value { registrations.removeAll(); link = value }
+      if let value, historyOwner != value.user { history.removeAll(); historyOwner = value.user }
+    }
+  }
+
+  func replace(_ rawRegistration: String, rows rawRows: String) throws {
+    guard rawRegistration.utf8.count <= 16384, rawRows.utf8.count <= 262144 else { throw NativeOutboxPlan.Failure.invalid }
+    let scope = try Scope(NativeOutboxPlan.object(rawRegistration))
+    var rows = try JSONDecoder().decode([Row].self, from: Data(rawRows.utf8))
+    guard rows.count <= 256, Set(rows.map(\.address)).count == rows.count else { throw NativeOutboxPlan.Failure.invalid }
+    for i in rows.indices {
+      let row = rows[i]
+      guard row.address.hasPrefix("neighborhood://"), NativeOutboxPlan.hex(String(row.address.dropFirst(15)), 64),
+            Self.wireKey(row.wireKey), row.peers.count <= 64, Set(row.peers.map(\.peerKey)).count == row.peers.count,
+            row.peers.allSatisfy({ NativeOutboxPlan.hex($0.peerKey, 64) && (1...128).contains($0.session.utf8.count) }) else {
+        throw NativeOutboxPlan.Failure.invalid
+      }
+      if let peer = row.peerKey {
+        guard NativeOutboxPlan.hex(peer, 64), row.peers.allSatisfy({ $0.peerKey == peer }) else { throw NativeOutboxPlan.Failure.invalid }
+      }
+      rows[i].peers.sort { $0.peerKey < $1.peerKey }
+    }
+    try lock.withLock {
+      if rows.isEmpty { registrations[scope] = nil; return }
+      guard link?.user == scope.user, registrations[scope] != nil || registrations.count < 64 else { throw NativeOutboxPlan.Failure.revoked }
+      var next = [String: Entry]()
+      for row in rows {
+        if let prior = registrations[scope]?[row.address], prior.row == row { next[row.address] = prior }
+        else { next[row.address] = Entry(row: row, revision: UUID()) }
+      }
+      registrations[scope] = next
+    }
+  }
+
+  func capture(_ scope: Scope, address: String) throws -> Binding {
+    try lock.withLock {
+      guard let link, link.user == scope.user, let entry = registrations[scope]?[address],
+            entry.row.peers.contains(Peer(peerKey: link.peerKey, session: link.session)),
+            !link.lan || (entry.row.wireKey == "nearby" && entry.row.peerKey == nil) else { throw NativeOutboxPlan.Failure.revoked }
+      return Binding(scope: scope, row: entry.row, revision: entry.revision, link: link)
+    }
+  }
+
+  func clearHistory() { lock.withLock { history.removeAll(); historyOwner = nil } }
+
+  func remember(_ canonical: Data, event: String, wire: String, mode: String, session: String) {
+    lock.withLock {
+      guard let link, !link.lan, link.session == session, mode == "neighborhood", Self.wireKey(wire),
+            canonical.count <= 32768 else { return }
+      let now = ContinuousClock.now
+      history = history.filter { $0.value.expires > now }
+      let key = Inbound(owner: link.user, wire: wire, event: event)
+      guard history[key] == nil else { return }
+      if history.count >= 64, let oldest = history.min(by: { $0.value.expires < $1.value.expires })?.key { history.removeValue(forKey: oldest) }
+      historyOwner = link.user
+      history[key] = VerifiedEvent(origin: link.peerKey, canonical: canonical, expires: now + .seconds(120))
+    }
+  }
+
+  func reserveForward(_ canonical: Data, event: String, wire: String, mode: String, session: String) throws -> Data {
+    try lock.withLock {
+      guard let link, !link.lan, link.session == session, mode == "neighborhood",
+            registrations.contains(where: { scope, rows in
+              scope.user == link.user && rows.values.contains {
+                $0.row.wireKey == wire && $0.row.peerKey == nil && $0.row.peers.contains(Peer(peerKey: link.peerKey, session: session))
+              }
+            }) else { throw NativeOutboxPlan.Failure.revoked }
+      let key = Inbound(owner: link.user, wire: wire, event: event)
+      guard var accepted = history[key], accepted.expires > .now, accepted.origin != link.peerKey,
+            accepted.canonical == canonical, accepted.forwarded.count < 64, accepted.forwarded.insert(link.peerKey).inserted else {
+        throw NativeOutboxPlan.Failure.revoked
+      }
+      history[key] = accepted
+      return accepted.canonical
+    }
+  }
+
+  func current(_ binding: Binding) -> Bool {
+    lock.withLock { link == binding.link && registrations[binding.scope]?[binding.row.address]?.revision == binding.revision }
   }
 }

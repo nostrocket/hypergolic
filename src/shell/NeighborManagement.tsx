@@ -16,6 +16,13 @@ type Write = (catalog:NeighborCatalog, owner:NeighborOwner)=>Promise<unknown>;
 type Act = (write:Write)=>Promise<boolean>;
 type Feedback = {directory:Directory|null; error:string; busy:boolean};
 
+async function readDirectory(owner: NeighborOwner) {
+  owner.assertActive();
+  const directory = await (await getNeighborCatalog()).management(owner);
+  owner.assertActive();
+  return directory;
+}
+
 function useDirectory(transition:IdentityTransition) {
   const [owner]=useState(()=>transition.sessionAuthority());
   const [state,setState]=useState<Feedback>({directory:null,error:'',busy:false});
@@ -24,15 +31,12 @@ function useDirectory(transition:IdentityTransition) {
     const token=lifetime.current;
     if(!token)return;
     const read=++token.read;
-    try {
-      owner.assertActive();
-      const directory=await (await getNeighborCatalog()).management(owner);
-      owner.assertActive();
+    await readDirectory(owner).then(directory => {
       if(lifetime.current===token && read===token.read)setState(old=>({...old,directory,
         error:old.error==='Nearby settings could not be loaded.'?'':old.error}));
-    } catch {
+    }, () => {
       if(lifetime.current===token && read===token.read)setState(old=>({...old,error:'Nearby settings could not be loaded.'}));
-    }
+    });
   },[owner]);
   useEffect(()=>{
     lifetime.current={pending:false,read:0};

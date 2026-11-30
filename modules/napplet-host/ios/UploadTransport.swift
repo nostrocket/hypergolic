@@ -67,7 +67,7 @@ import Network
     if let nativeIdentity, nativeIdentity != config.user { leases.revokeAll(); sweep() }
     nativeIdentity = config.user
     guard recoveryReads.register(generation, identity: config.user) else { return false }
-    if !config.domains.contains("upload") || leases.register(generation, identity: config.user, registration: config.snapshot, granted: true) { return true }
+    if !config.domains.contains("upload") || leases.register(generation, identity: config.user, registration: config.snapshot, granted: true, neighborGranted: config.domains.contains("neighbor")) { return true }
     recoveryReads.revoke(generation); return false
   }
   nonisolated static func foreground(_ value: Bool, retaining token: String? = nil) { recoveryReads.foreground(value); leases.foreground(value, retaining: token); Task { @MainActor in sweep() } }
@@ -105,7 +105,9 @@ import Network
       switch type {
       case "upload.info":
         try UploadWire.fields(value, ["type", "id"])
-        response["info"] = ["rails": [["rail": "blossom", "enabled": store.lock.withLock {store.server != nil}, "returns": ["https", "blossom"]], ["rail": "nip96", "enabled": false]], "maxBytes": NativeUploadAuthority.maxBytes] as [String: Any]
+        var rails: [[String: Any]] = [["rail": "blossom", "enabled": store.lock.withLock { store.server != nil }, "returns": ["https", "blossom"]], ["rail": "nip96", "enabled": false]]
+        if leases.canUploadNearby(generation) { rails.append(["rail": "blossom-neighborhood", "enabled": true, "returns": ["blossom"]]) }
+        response["info"] = ["rails": rails, "maxBytes": NativeUploadAuthority.maxBytes] as [String: Any]
       case "upload.status":
         try UploadWire.fields(value, ["type", "id", "uploadId"])
         let publicId = try UploadWire.text(value["uploadId"], 128)
@@ -113,10 +115,17 @@ import Network
         response["status"] = try UploadWire.object(status)
       case "upload.__begin":
         try UploadWire.fields(value, ["type", "id", "wireId", "byteLength", "request"])
-        guard let server = store.lock.withLock({store.server}) else { response["error"] = "no server configured"; return try UploadWire.json(response) }
         guard let header = value["request"] as? [String: Any] else { throw UploadWire.Invalid.value }
-        if let rail = header["rail"], rail as? String != "blossom" { response["error"] = "unsupported rail"; return try UploadWire.json(response) }
+        if let rail = header["rail"], !["blossom", "blossom-neighborhood"].contains(rail as? String ?? "") { response["error"] = "unsupported rail"; return try UploadWire.json(response) }
         let requestText = try UploadWire.header(header), length = Int(try UploadWire.integer(value["byteLength"], Int64(NativeUploadAuthority.maxBytes)))
+        let server: String
+        if header["rail"] as? String == "blossom-neighborhood" {
+          guard leases.canUploadNearby(generation), let address = header["destination"] as? String else { throw UploadWire.Invalid.value }
+          server = address
+        } else {
+          guard let configured = store.lock.withLock({ store.server }) else { response["error"] = "no server configured"; return try UploadWire.json(response) }
+          server = configured
+        }
         guard let token = leases.begin(generation, callerId: try UploadWire.text(value["wireId"], 128), requestText: requestText, length: length, destination: server) else {
           response["error"] = "quota exceeded"; return try UploadWire.json(response)
         }
@@ -131,12 +140,14 @@ import Network
         let token = try UploadWire.text(value["token"], 128)
         guard sealed else { response["error"] = "unsupported media type"; return try UploadWire.json(response) }
         guard let publicId = leases.publicId(generation, token: token), let review = leases.sealedReview(generation, token: token) else { throw UploadWire.Invalid.value }
-        guard let recovery else { leases.cancel(token); sweep(); throw UploadWire.Invalid.value }
-        if try recovery.blocks(identity: review.identity, destination: review.destination, sha256: review.sha256) {
-          leases.cancel(token); sweep(); response["error"] = "recovery required"; return try UploadWire.json(response)
+        if review.rail == "blossom" {
+          guard let recovery else { leases.cancel(token); sweep(); throw UploadWire.Invalid.value }
+          if try recovery.blocks(identity: review.identity, destination: review.destination, sha256: review.sha256) {
+            leases.cancel(token); sweep(); response["error"] = "recovery required"; return try UploadWire.json(response)
+          }
         }
         pending[token] = Pending(generation: generation, uploadId: publicId, sequence: sequence, review: review, push: push)
-        let status = UploadWire.status(publicId, "pending"); retain(generation, id: publicId, result: status)
+        let status = UploadWire.status(publicId, "pending", rail: review.rail); retain(generation, id: publicId, result: status)
         Task { @MainActor in if pending[token] != nil { onReview(token) } }
         Task { @MainActor in try? await Task.sleep(for: .seconds(600)); sweep() }
         response["result"] = status
@@ -264,30 +275,35 @@ import Network
     } onCancel: { transfer.authority.cancelGrant(transfer.grant); cancel(token) }
   }
   nonisolated static func finish(_ token: String, raw: String) {
-    guard let publicId = leases.publicIdForApp(token) else { return }
+    guard let publicId = leases.publicIdForApp(token), let review = leases.takenReview(token) else { return }
     let cached = store.lock.withLock { store.completed.removeValue(forKey: token) }
-    let captured = cached.flatMap {try? UploadWire.object($0)}
-    let result = try? UploadWire.terminal(raw, id: publicId)
+    let captured = review.rail == "blossom-neighborhood" && leases.wasDispatched(token)
+      ? UploadWire.neighborResult(review, id: publicId) : cached.flatMap { try? UploadWire.object($0) }
+    let result = try? UploadWire.terminal(raw, id: publicId, rail: review.rail)
     let success = result != nil && result?["status"] as? String == "complete" && captured != nil && UploadWire.sameCompletion(result!, captured!)
     let approved = leases.finish(token)
     let terminal: [String: Any]
     if success && approved { terminal = captured! }
     else if let result, result["status"] as? String != "complete" {
       let definitive = ["server rejected", "file too large", "quota exceeded"].contains(result["error"] as? String ?? "")
-      terminal = leases.wasDispatched(token) && !definitive ? UploadWire.status(publicId, "failed", error: "outcome unknown") : result
-    } else { terminal = UploadWire.status(publicId, "failed", error: leases.wasDispatched(token) ? "outcome unknown" : "policy denied") }
+      terminal = leases.wasDispatched(token) && !definitive ? UploadWire.status(publicId, "failed", error: "outcome unknown", rail: review.rail) : result
+    } else { terminal = UploadWire.status(publicId, "failed", error: leases.wasDispatched(token) ? "outcome unknown" : "policy denied", rail: review.rail) }
     guard let encoded = try? UploadWire.json(terminal) else { return }
     Task { @MainActor in
       if pending[token]?.uploadId == publicId, let decoded = try? UploadWire.object(encoded) { deliver(token, result: decoded) }
       sweep()
     }
   }
+  static func neighborProgress(_ token: String, sent: Int) {
+    guard leases.wasDispatched(token), pending[token]?.review.rail == "blossom-neighborhood" else { return }
+    progress(token, sent: sent)
+  }
   private static func progress(_ token: String, sent: Int) {
     guard var request = pending[token] else { return }
     guard leases.isApproved(token), sent >= request.sent, sent <= request.review.size else { sweep(); return }
     request.sent = sent; pending[token] = request
     store.lock.withLock {store.observer}?(ProgressEvent(token: token, bytesSent: sent, bytesTotal: request.review.size))
-    var result = UploadWire.status(request.uploadId, "uploading"); result["bytesSent"] = sent; result["bytesTotal"] = request.review.size
+    var result = UploadWire.status(request.uploadId, "uploading", rail: request.review.rail); result["bytesSent"] = sent; result["bytesTotal"] = request.review.size
     publish(token, request: request, result: result)
   }
   private static func retain(_ generation: String, id: String, result: [String: Any]) {
@@ -311,6 +327,6 @@ import Network
   }
   private static func sweep() {
     for invalid in leases.drainInvalid() { deliver(invalid.token, result: UploadWire.status(invalid.uploadId,
-      invalid.dispatched ? "failed" : "cancelled", error: invalid.dispatched ? "outcome unknown" : "user cancelled")) }
+      invalid.dispatched ? "failed" : "cancelled", error: invalid.dispatched ? "outcome unknown" : "user cancelled", rail: pending[invalid.token]?.review.rail ?? "blossom")) }
   }
 }
