@@ -26,7 +26,7 @@ const mocks = {
  export function useWindowDimensions() { return {width:390,height:844,scale:3,fontScale:1}; }
  export const Button='Button',FlatList='FlatList',TextInput='TextInput';
  export const View='View',Text='Text',Pressable='Pressable',ActivityIndicator='ActivityIndicator',Modal='Modal',ScrollView='ScrollView',StatusBar='StatusBar'; export const useColorScheme=()=> 'light'; export const StyleSheet={create:value=>value};`,
- 'expo-crypto': `import {forbidden} from 'test:fixture'; export const CryptoDigestAlgorithm={SHA256:'SHA-256'}; export const digest=()=>forbidden('artifact-digest'); export const digestStringAsync=()=>forbidden('config-digest'); export const randomUUID=()=>forbidden('random-id');`,
+ 'expo-crypto': `import {forbidden} from 'test:fixture'; export const CryptoDigestAlgorithm={SHA256:'SHA-256'}; export const digest=()=>forbidden('artifact-digest'); export const digestStringAsync=()=>forbidden('config-digest'); export const randomUUID=()=>forbidden('random-id'); export const getRandomBytes=()=>forbidden('random-bytes');`,
  'expo-sqlite': `import {forbidden} from 'test:fixture'; export const openDatabaseAsync=()=>forbidden('open-sqlite');`,
  'expo-secure-store': `import {forbidden} from 'test:fixture'; export const WHEN_UNLOCKED_THIS_DEVICE_ONLY='when-unlocked-device-only'; export const isAvailableAsync=()=>forbidden('secure-store'); export const getItemAsync=()=>forbidden('config-read'); export const setItemAsync=()=>forbidden('config-write'); export const deleteItemAsync=()=>forbidden('config-delete');`,
  'expo-image': `export const Image='Image';`,

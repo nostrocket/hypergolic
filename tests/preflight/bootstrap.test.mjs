@@ -6,7 +6,7 @@ const compiled = await buildPreflight();
 after(() => rm(compiled.directory, { recursive: true, force: true }));
 let next = 0;
 const fresh = () => import(`${compiled.url.href}?case=${next++}`);
-const noIdentityEffects = calls => assert(!calls.some(call => /sqlite|secure-store|open-native-vault|Inventory|Stage|Secret|generate-key|derive-key|random-id/.test(call)), calls.join(','));
+const noIdentityEffects = calls => assert(!calls.some(call => /sqlite|secure-store|open-native-vault|Inventory|Stage|Secret|generate-key|derive-key|random-(id|bytes)/.test(call)), calls.join(','));
 async function settled(module) {
  const completed = new Promise(resolve => {
   const stop=module.subscribeIdentity(()=>{if(module.getIdentityState().status!=='opening'){stop();resolve();}});
