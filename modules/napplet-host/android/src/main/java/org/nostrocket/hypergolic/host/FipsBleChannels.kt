@@ -24,7 +24,7 @@ internal class FipsBleChannels(
     }
   }
   fun dial(id: Long, peer: Long, device: BluetoothDevice?, psm: Int) {
-    if (device == null || psm !in 1..255 || !running || !slots.tryAcquire()) {
+    if (device == null || psm !in FipsPsm.range || !running || !slots.tryAcquire()) {
       FipsCore.dialFailed(node,id,peer); return
     }
     thread("dial") {

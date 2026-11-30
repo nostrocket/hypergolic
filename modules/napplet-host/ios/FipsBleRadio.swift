@@ -124,15 +124,8 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
     return fresh
   }
 
-  static func port(in data: Data?) -> UInt16? {
-    guard let data, data.count >= 2 else { return nil }
-    let start = data.startIndex
-    let port = UInt16(data[start]) | UInt16(data[data.index(after: start)]) << 8
-    return port == 0 ? nil : port
-  }
-
   func dial(_ id: Int64, peer: UInt64, psm requested: UInt16) {
-    guard let central, central.state == .poweredOn, pipes.count + dials.count < 8,
+    guard FipsPsm.range.contains(requested), let central, central.state == .poweredOn, pipes.count + dials.count < 8,
           let sight = sightings.values.first(where: { $0.handle == peer }), let device = sight.device,
           dials[device.identifier] == nil, !outbound.values.contains(where: { $0 === device }) else {
       events?.dialFailed(id, peer: peer); return
@@ -186,7 +179,7 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
 
   func peripheralManager(_ manager: CBPeripheralManager, didPublishL2CAPChannel PSM: CBL2CAPPSM, error: Error?) {
     guard manager === peripheral else { return }
-    guard error == nil, PSM != 0, psm == nil else { events?.radioFailed("Could not open the FIPS Bluetooth listener."); return }
+    guard error == nil, FipsPsm.range.contains(PSM), psm == nil else { events?.radioFailed("Could not open the FIPS Bluetooth listener."); return }
     psm = PSM
     let service = CBMutableService(type: Self.service, primary: true)
     let value = Data([UInt8(truncatingIfNeeded: PSM), UInt8(PSM >> 8)])
@@ -222,9 +215,11 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
   }
 
   func centralManager(_ manager: CBCentralManager, didDiscover device: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
-    guard manager === central, scanRequested, let peer = handle(device.identifier, device: device) else { return }
+    guard manager === central, scanRequested else { return }
     let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data]
-    let port = Self.port(in: serviceData?[Self.serviceData])
+    let advertised = serviceData?[Self.serviceData]
+    let port = FipsPsm.decode(advertised)
+    guard advertised == nil || port != nil, let peer = handle(device.identifier, device: device) else { return }
     sightings[device.identifier]?.advertised = port
     events?.sighted(peer: peer, psm: port ?? Self.defaultPsm, rssi: rssi.int16Value)
   }
@@ -253,7 +248,7 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
 
   func peripheral(_ device: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
     guard dials[device.identifier] != nil, characteristic.uuid == Self.psmCharacteristic else { return }
-    guard error == nil, let port = Self.port(in: characteristic.value) else { failDial(device); return }
+    guard error == nil, let port = FipsPsm.decode(characteristic.value) else { failDial(device); return }
     dials[device.identifier]?.psm = port
     device.openL2CAPChannel(port)
   }

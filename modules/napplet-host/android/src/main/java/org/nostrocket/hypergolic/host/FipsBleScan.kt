@@ -41,8 +41,11 @@ internal class FipsBleScan(
   }
   @Synchronized private fun observe(result: ScanResult) {
     if (!active) return
-    val psm = FipsPsm.decode(result.scanRecord?.getServiceData(FipsAdvertisement.psmData))
-    if (psm != null) { sighted(result.device, psm, result.rssi); return }
+    val advertised = result.scanRecord?.getServiceData(FipsAdvertisement.psmData)
+    if (advertised != null) {
+      FipsPsm.decode(advertised)?.let { sighted(result.device, it, result.rssi) }
+      return
+    }
     val now = SystemClock.elapsedRealtime()
     probed.entries.removeIf { now - it.value > 20_000 }
     if (reads.size >= 3 || probed.size >= 64 || probed.putIfAbsent(result.device, now) != null) return

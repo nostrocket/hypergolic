@@ -7,7 +7,13 @@ import org.json.JSONObject;
 /** Invoke the production control gate in each direction at its JSON boundary. */
 public final class NeighborControlCodec {
   public static void main(String[] args) throws Exception {
-    String input = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+    byte[] bytes = System.in.readAllBytes();
+    if ("psm".equals(args[0])) {
+      Integer port = FipsPsm.INSTANCE.decode(bytes);
+      System.out.print(port == null ? "invalid" : port.toString());
+      return;
+    }
+    String input = new String(bytes, StandardCharsets.UTF_8);
     if ("send".equals(args[0])) {
       System.out.print(NeighborBlePackets.INSTANCE.control(new JSONObject(input)));
     } else if ("receive".equals(args[0])) {
