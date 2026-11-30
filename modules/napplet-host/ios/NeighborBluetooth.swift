@@ -403,8 +403,9 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     if now - interval >= .seconds(1) { interval = now; frames = 0 }
     frames += 1
     guard frames <= 64 else { throw invalid }
-    if tag == "CONTROL", wire.count == 2 {
-      guard let object = wire[1] as? [String: Any], try validControl(object), let text = String(data: plain, encoding: .utf8) else { throw invalid }
+    if tag == "CONTROL" {
+      _ = try NeighborBluetoothControl.decode(plain)
+      guard let text = String(data: plain, encoding: .utf8) else { throw invalid }
       emit?("onNeighborPacket", ["session": session, "packet": text])
       return
     }
@@ -421,15 +422,10 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     } else { throw invalid }
   }
 
-  private func validControl(_ object: [String: Any]) throws -> Bool {
-    guard let type = object["type"] as? String, ["channels", "invite", "decision", "receipt", "content"].contains(type) else { return false }
-    return try JSONSerialization.data(withJSONObject: object).count <= 16384
-  }
-
   func control(_ id: String, payload: String) throws {
-    guard id == connectedSession(), let handshake, payload.utf8.count <= 16384,
-          let object = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any], try validControl(object) else { throw invalid }
-    try writeFrame(handshake.seal(JSONSerialization.data(withJSONObject: ["CONTROL", object] as [Any])))
+    guard id == connectedSession(), let handshake, payload.utf8.count <= 16_384,
+          let object = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { throw invalid }
+    try writeFrame(handshake.seal(NeighborBluetoothControl.frame(object)))
   }
 
   func approve(_ expectedSession: String, code expectedCode: String) throws {

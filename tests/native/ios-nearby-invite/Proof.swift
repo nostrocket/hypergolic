@@ -3,7 +3,36 @@ import ImageIO
 import Vision
 
 @main struct NearbyInviteProof {
+  static func testEncounterControls() throws {
+    let request = String(repeating: "a", count: 64)
+    let stem = NearbyInvitePayload.prefix + request + "." + request + ".1900000000."
+    let invite = stem + "Um9vbQ"
+    let claim: [String: Any] = ["type": "encounterClaim", "request": request, "invite": invite]
+    let result: [String: Any] = ["type": "encounterResult", "request": request, "accepted": true]
+    for control in [claim, result, result.merging(["accepted": false]) { $1 }] {
+      let frame = try NeighborBluetoothControl.frame(control)
+      let received = try NeighborBluetoothControl.decode(frame)
+      precondition((received as NSDictionary).isEqual(to: control))
+    }
+    let maximum = stem + String(repeating: "A", count: 1024 - stem.utf8.count)
+    precondition(NeighborBluetoothControl.accepts(claim.merging(["invite": maximum]) { $1 }))
+    let malformed: [[String: Any]] = [
+      ["type":"unknown"], ["type":"encounterClaim","request":request],
+      claim.merging(["extra":false]) { $1 }, claim.merging(["request":request.uppercased()]) { $1 },
+      claim.merging(["invite":invite+"\n"]) { $1 }, claim.merging(["invite":maximum+"A"]) { $1 },
+      claim.merging(["invite":72]) { $1 }, claim.merging(["invite":stem]) { $1 },
+      result.merging(["accepted":1]) { $1 }, result.merging(["accepted":"true"]) { $1 },
+      result.merging(["accepted":NSNull()]) { $1 }, result.merging(["request":4]) { $1 },
+    ]
+    for value in malformed {
+      precondition((try? NeighborBluetoothControl.frame(value)) == nil)
+      let bytes = try JSONSerialization.data(withJSONObject: ["CONTROL", value] as [Any])
+      precondition((try? NeighborBluetoothControl.decode(bytes)) == nil)
+    }
+  }
+
   static func main() throws {
+    try testEncounterControls()
     let prefix = NearbyInvitePayload.prefix
     let uri = prefix + "eyJyb29tIjoiY2FmZSJ9"
     let maximum = prefix + String(repeating: "ab_9-", count: 205).prefix(1024 - prefix.utf8.count)
