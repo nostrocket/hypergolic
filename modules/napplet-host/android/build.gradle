@@ -16,6 +16,10 @@ android {
   buildFeatures { buildConfig true }
   defaultConfig {
     versionCode 1; versionName '0.0.0'
+    if (System.getenv('HYPERGOLIC_FIPS') == '1' && project.hasProperty('reactNativeArchitectures')) {
+      ndk { abiFilters(*project.property('reactNativeArchitectures').split(',')) }
+    }
+    externalNativeBuild { cmake { arguments "-DHYPERGOLIC_FIPS=${System.getenv('HYPERGOLIC_FIPS') == '1' ? 'ON' : 'OFF'}" } }
     buildConfigField 'boolean', 'UPLOAD_NETWORK_PROOF', providers.gradleProperty('hypergolicUploadProof').getOrElse('false') == 'true' ? 'true' : 'false'
   }
 }
@@ -23,6 +27,26 @@ dependencies {
   implementation 'com.google.zxing:core:3.5.3'
   implementation 'androidx.webkit:webkit:1.17.0'
   implementation 'com.facebook.react:react-android'
+}
+
+if (System.getenv('HYPERGOLIC_FIPS') == '1') {
+  def nativeRoot = file('../../../native/fips')
+  def assetsDir = layout.buildDirectory.dir('generated/fips-licenses')
+  def architectures = project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a,armeabi-v7a,x86,x86_64'
+  def capture = tasks.register('generateHypergolicFipsNotices', Exec) {
+    workingDir nativeRoot
+    inputs.files(fileTree(nativeRoot) { include 'Cargo.lock', 'Cargo.toml', '*.py', 'mobile.patch', 'notice-sources/*' })
+    inputs.property('architectures', architectures)
+    outputs.dir(assetsDir)
+    // The compiler's standard library contributes its own notice material.
+    outputs.upToDateWhen { false }
+    doFirst {
+      project.delete(assetsDir.get().asFile)
+    }
+    commandLine(['python3', new File(nativeRoot, 'notices.py'), assetsDir.get().asFile] + architectures.split(',').collect { it.trim() })
+  }
+  android.sourceSets.main.assets.srcDir(assetsDir.get().asFile)
+  tasks.named('preBuild').configure { dependsOn(capture) }
 }
 
 def embedRuntime = tasks.register('embedHypergolicRuntime', Exec) {

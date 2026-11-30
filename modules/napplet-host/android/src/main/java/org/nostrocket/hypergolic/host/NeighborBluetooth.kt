@@ -18,7 +18,7 @@ import org.json.JSONObject
 /** A single foreground Bluetooth session. No incoming event reaches JS before both
  * users have approved the comparison bound to the session's ephemeral ECDH keys. */
 internal class NeighborBluetooth {
-  private class Link(val id:String, val radio:NeighborBleDiscovery, val user: String, val identity: NeighborBleIdentity) {
+  private class Link(val id:String, val radio:NeighborAppCarrier, val user: String, val identity: NeighborBleIdentity) {
     var peerKey: String? = null
     val pairing = NeighborBlePairingWindow(id, SystemClock.elapsedRealtime() + 180_000)
     val approval = NeighborBleApproval()
@@ -35,6 +35,7 @@ internal class NeighborBluetooth {
   private var emitter: ((String,Map<String,String>) -> Unit)? = null
   private var foreground = false
   private var link:Link? = null
+  private var transport = "bluetooth"
   private var phase = "idle"
   private var detail = ""
   @Synchronized fun observe(callback:((String,Map<String,String>)->Unit)?) { emitter=callback }
@@ -50,7 +51,7 @@ internal class NeighborBluetooth {
       close()
     }
   }
-  @Synchronized fun status() = mapOf("transport" to "bluetooth","phase" to phase,
+  @Synchronized fun status() = mapOf("transport" to transport,"phase" to phase,
     "session" to (link?.id ?: ""),"code" to (if (phase=="confirm") link?.records?.code.orEmpty() else ""),"detail" to detail) +
       (link?.peerKey?.takeIf { foreground && phase == "connected" }?.let { mapOf("peerKey" to it) } ?: emptyMap())
   private fun change(next:String, message:String="") { phase=next; detail=message; emitter?.invoke("onNeighborState",status()) }
@@ -71,12 +72,14 @@ internal class NeighborBluetooth {
     row.outgoing.clear(); row.incoming.clear()
     change("idle",reason)
   }
-  @Synchronized fun start(context:Context, account: String) {
+  @Synchronized fun start(context:Context, account: String, fips: Boolean = false) {
     check(foreground && NeighborBlePairingWindow.supportsShell(context.packageName) && link==null)
     val id=UUID.randomUUID().toString()
-    val radio=NeighborBleDiscovery(context.applicationContext) {
+    transport = if (fips) "fips" else "bluetooth"
+    val ready = {
       synchronized(this) { if (link?.id==id && phase=="inviting") change("inviting","Looking for a nearby phone.") }
     }
+    val radio = if (fips) FipsBleRadio(context.applicationContext,ready) else NeighborBleDiscovery(context.applicationContext,ready)
     val row=Link(id,radio,account,NeighborBleAccountKey.open(account))
     if (account != lastOwner) verified.clear()
     lastOwner = account
@@ -113,9 +116,8 @@ internal class NeighborBluetooth {
     var failure="The secure Bluetooth connection could not be opened."
     try {
       val connection=row.radio.accept()
-      val socket=connection.socket
-      val input=DataInputStream(socket.inputStream)
-      val output=DataOutputStream(socket.outputStream)
+      val input=DataInputStream(connection.input)
+      val output=DataOutputStream(connection.output)
       beginHandshakeInForeground(row)
       failure="The Bluetooth pairing exchange did not match."
       // Drop the ephemeral private key as soon as the two channel keys exist.
@@ -151,7 +153,7 @@ internal class NeighborBluetooth {
             require(phase == "connecting" && now < row.pairing.deadline && row.approval.ready() && row.peerKey == null)
             row.peerKey = row.identity.verify(records, wire.get(1) as String, wire.get(2) as String)
             check(row.approval.identify())
-            change("connected", "Connected over Bluetooth.")
+            change("connected", if (transport == "fips") "Connected over FIPS." else "Connected over Bluetooth.")
           } else {
             require(phase == "connected" && row.approval.canSend())
             applicationFrame(row, wire)

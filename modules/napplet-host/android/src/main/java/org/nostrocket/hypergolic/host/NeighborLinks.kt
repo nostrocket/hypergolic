@@ -20,10 +20,10 @@ internal object NeighborLinks {
     selectedBluetooth=false
     return lan.host(context, user)
   }
-  @Synchronized fun startBluetooth(context:Context, account: String) {
+  @Synchronized fun startBluetooth(context:Context, account: String, fips: Boolean = false) {
     require(status()["phase"]=="idle")
     selectedBluetooth=true
-    bluetooth.start(context, account)
+    bluetooth.start(context, account, fips)
   }
   fun status() = if (selectedBluetooth) bluetooth.status() else lan.status()
   fun approve(expectedSession: String, expectedCode: String) {
