@@ -44,7 +44,7 @@ test('approved direct and group uploads use only consenting carriers, require re
   const {c,origin,owner,room,route}=await fixture(t), deliveries:string[]=[],acks:number[]=[];
   let claims=0,granted=true,confirm=true;
   const port=createNeighborUploads(async()=>c,(o,peerKey,session)=>({owner:o,peerKey,session,ephemeral:false}),
-    async(_catalog,peer,wire,scope,digest,bytes,progress,active)=>{
+    async(_catalog,peer,{wireKey:wire,scope},digest,bytes,{progress,check:active})=>{
       active();assert.equal(wire,route.wireKey);assert.equal(hash(bytes),digest);
       deliveries.push(scope+'-'+peer.peerKey);progress(bytes.length);
       if(!confirm)throw Error('No commit receipt');

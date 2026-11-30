@@ -133,16 +133,19 @@ async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pe
   return JSON.stringify({type:LIST_PREPARE + '.result',id:row.id,result});
 }
 
-function createNeighborCapability(registration:NativeRegistration, title?:string) {
+function createNeighborCapability(registration:NativeRegistration, owner:CapabilityOwner, seen:RequestHistory) {
+  let revoked = false;
+  const registered = () => { if (revoked) throw Error('revoked'); owner.assertActive(); };
   let module: Promise<typeof import('../neighbor/broker.ts')> | undefined;
   return {
-    revoke() { void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
+    revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
     async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
       if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
+      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
       module ??= import('../neighbor/broker.ts');
       const service = await module;
       active();
-      const fields = await service.dispatchNeighbor(registration,row,active,title);
+      const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
       return JSON.stringify({...fields,type:type + '.result',id:row.id});
     },
   };
@@ -163,7 +166,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
   const seen = new RequestHistory(CAPABILITY_LIMITS.sessionRequests);
-  const neighbor = createNeighborCapability(registration,owner.title);
+  const neighbor = createNeighborCapability(registration,owner,seen);
   let disposed = false;
   const pending = new CapabilityReadAdmission();
   const assertActive = (token: string): void => {

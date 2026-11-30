@@ -1,3 +1,4 @@
+import {NeighborReview} from './NeighborReview';
 import {Configuration} from './Configuration';
 import {Notifications, NotificationReview} from './Notifications';
 import {RoutingReview} from './RoutingReview';
@@ -40,6 +41,7 @@ export function IdentityShell({ owner }: { owner: TrustedIdentityOwner }) {
       controller={state.session.workspace} approvals={owner.approvals} uploads={owner.uploads} cvm={owner.cvm} reviewSlot={owner.reviewSlot} epoch={state.session.epoch} blocked={state.phase === 'switching' || state.phase === 'deleting'} settingsComponent={IdentitySettings}
       footer={owner.notify && <Notifications service={owner.notify} blocked={state.phase !== 'ready'} />} />
     {owner.config && <Configuration service={owner.config} blocked={state.phase !== 'ready'} />}
+    <NeighborReview slot={owner.reviewSlot} workspace={state.session.workspace} blocked={state.phase !== 'ready'} />
     <RoutingReview service={owner.routing?.reviews ?? null} reviewSlot={owner.reviewSlot} blocked={state.phase !== 'ready'} />
     {owner.notify && <NotificationReview service={owner.notify} slot={owner.reviewSlot} blocked={state.phase !== 'ready'}/>}
     <IdentityListReview slot={owner.reviewSlot} service={owner.listAccess ?? null} blocked={state.phase !== 'ready'} />

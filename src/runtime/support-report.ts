@@ -11,12 +11,10 @@ const LIVE_MEDIA_SUPPORT_PROFILE = `${PROFILE_PREFIX}-media-live-mp3-v1`;
 const COMMON_SOCIAL_SUPPORT_PROFILE=`${PROFILE_PREFIX}-common-social-v1`;
 const CVM_SUPPORT_PROFILE=`${PROFILE_PREFIX}-cvm-free-foreground-v1`;
 const LISTS_SUPPORT_PROFILE = 'public-napplet-recommendations-v1';
-export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1`;
-const neighborDomains = Object.freeze([...SUPPORTED_CAPABILITY_DOMAINS, 'neighbor']);
-let developmentNeighbor = false;
-export function configureNeighborExperiment(development: boolean): void { developmentNeighbor = development; }
+export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1`;
+const beforeNeighborDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'neighbor'));
 export type ReviewedSupportProfile = 'current' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
-const beforeGamepadDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'gamepad'));
+const beforeGamepadDomains = Object.freeze(beforeNeighborDomains.filter(domain => domain !== 'gamepad'));
 const beforeFsDomains = Object.freeze(beforeGamepadDomains.filter(domain => domain !== 'fs'));
 const beforeListsDomains = Object.freeze(beforeFsDomains.filter(domain => domain !== 'lists'));
 const beforeCommonDomains = Object.freeze(beforeListsDomains.filter(domain => domain !== 'common' && domain !== 'cvm'));
@@ -27,7 +25,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   shell: 'Handshake and scoped discovery are implemented. Availability is not a full conformance assessment.',
   theme: 'Shell colours are delivered; the selected theme profile is bounded.',
   identity: 'Read-only public identity data; protected or encrypted data is unavailable.',
-  neighbor: 'Discover a nearby channel shared with the paired phone in this development build.',
+  neighbor: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
   gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
   fs: 'Open and save files in Documents for this napplet and account. Other apps and device folders are outside this scope.',
   storage: 'Scoped get, set, remove and keys; version and instance isolation apply.',
@@ -48,7 +46,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
 });
 
 export function supportForDomain(domain: string): Readonly<{status: SupportAvailability; detail: string}> {
-  const available = domain === 'shell' || developmentNeighbor && domain === 'neighbor' || SUPPORTED_CAPABILITY_DOMAINS.includes(domain);
+  const available = domain === 'shell' || SUPPORTED_CAPABILITY_DOMAINS.includes(domain);
   return Object.freeze({status: available ? 'available' : 'unavailable',
     detail: notes[domain] ?? 'This shell does not provide this NAP. No permission can enable it.'});
 }
@@ -72,7 +70,7 @@ function supportProfile(requested: readonly string[], policy: ReviewedSupportPro
   const lists = (policy === 'current' || policy === 'before-fs') && granted.includes('lists') && requested.includes('lists') ? `${cvm}/${LISTS_SUPPORT_PROFILE}` : cvm;
   const documents = policy === 'current' && granted.includes('fs') && requested.includes('fs') ? lists + '/private-documents-v1' : lists;
   const controllers = gamepad ? documents + '/focus-gamepad-v1' : documents;
-  return granted.includes('neighbor') && requested.includes('neighbor') ? controllers + '/experimental-nearby-v1' : controllers;
+  return granted.includes('neighbor') && requested.includes('neighbor') ? controllers + '/neighborhoods-v1' : controllers;
 }
 
 export function capabilityCompatibility(requested: readonly string[], available: readonly string[] = SUPPORTED_CAPABILITY_DOMAINS,
@@ -87,6 +85,6 @@ export function capabilityCompatibility(requested: readonly string[], available:
 }
 
 export function reviewedCapabilityCompatibility(requested: readonly string[], policy: ReviewedSupportProfile,combinedRequested:readonly string[]=requested) {
-  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : policy==='current' && developmentNeighbor ? neighborDomains : policy==='current' || policy === 'before-neighbor' ? SUPPORTED_CAPABILITY_DOMAINS : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
+  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : policy==='current' ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
   return capabilityCompatibility(requested, available, policy,combinedRequested);
 }

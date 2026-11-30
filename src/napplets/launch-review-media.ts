@@ -8,6 +8,7 @@ import { isLaunchIconMime, type PublishedLaunchIcon } from './verified-launch-me
 export type LaunchReviewMedia = Readonly<{
   readProfile: TrustedIdentityDataPort['readProfile'];
   readAvatar: ProfileAvatarReader;
+  cachedIcon?(icon: PublishedLaunchIcon): Uint8Array|undefined;
   readIcon(icon: PublishedLaunchIcon, signal: AbortSignal): Promise<string>;
 }>;
 
@@ -20,6 +21,11 @@ export function createLaunchReviewMedia(profiles: Pick<TrustedIdentityDataPort, 
   return Object.freeze({
     readProfile: profiles.readProfile,
     readAvatar,
+    cachedIcon(icon: PublishedLaunchIcon) {
+      const key = JSON.stringify([icon.mime, icon.hash, [...new Set(icon.serverHints)]]);
+      const uri = icons.get(key);
+      return uri ? base64.decode(uri.slice(uri.indexOf(',') + 1)) : undefined;
+    },
     async readIcon(icon: PublishedLaunchIcon, signal: AbortSignal) {
       if (signal.aborted || !isLaunchIconMime(icon.mime) || !icon.serverHints.length) throw new Error('Icon unavailable');
       const mirrors = [...new Set(icon.serverHints)];

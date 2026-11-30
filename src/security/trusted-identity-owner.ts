@@ -1,3 +1,4 @@
+import {bindNeighborUpdates} from '../neighbor/update-runtime';
 import {neighborUploads} from '../neighbor/upload-native';
 import {getNeighborCatalog} from '../neighbor/catalog-native';
 import {neighborLink} from '../neighbor/native';
@@ -170,6 +171,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
+        neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
         networkRelays: () => relaySettings?.getSettings().networkRelays ?? [] },
       queries,

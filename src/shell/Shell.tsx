@@ -59,7 +59,7 @@ export interface SettingsActions {
   publishedSessions: readonly NappletDescriptor[];
   checkPublishedUpdate: (session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>) => Promise<boolean>;
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean) => Promise<boolean>;
 }
 export interface ShellProps {
   views?: WorkspaceViews;

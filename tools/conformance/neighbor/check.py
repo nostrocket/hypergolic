@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Replay Hypergolic's BLE pairing oracle and known-answer vectors, without a radio."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,10 +23,10 @@ def plan_fixture():
     fixture = json.loads((ROOT / 'tests/native/outbox/publication/fixtures.json').read_text())
     snapshot, plan = json.loads(fixture['snapshot']), fixture['plan']
     registration = snapshot['registration']
-    registration.update(publisher='a' * 64, appId='test', fixture='published')
+    registration.update(publisher='a' * 64, appId='test', fixture='published', epoch=1, generation='gen',
+                        sessionId='app-session', instanceId='instance', version='b' * 64)
     registration['domains'].append('neighbor')
-    material = '\0'.join(['test-channel', registration['user'], registration['publisher'], registration['appId']])
-    address = 'neighborhood://' + hashlib.sha256(material.encode()).hexdigest()
+    address = 'neighborhood://' + 'c' * 64
     request = json.loads(snapshot['request'])
     request['options'] = {'relays': [address], 'toOutbox': False}
     snapshot['request'] = json.dumps(request, ensure_ascii=False)
@@ -56,7 +55,7 @@ def android(out, args):
 
 
 def ios(out, args):
-    sources = ['NeighborBleApproval', 'NeighborBleHandshake', 'NativeOutboxPlan', 'NativeCommonPlan',
+    sources = ['NeighborBleApproval', 'NeighborBleHandshake', 'NeighborBleRecovery', 'NativeOutboxPlan', 'NativeCommonPlan',
                'NativeCommonNpub', 'NativeCanonicalJSON', 'NativeAppDataPolicy', 'PublishedRelayWebSocketClientFrames']
     binary = out / 'neighbor-proof'
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
@@ -71,6 +70,9 @@ def main():
     options = parser.parse_args()
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
+    for model, replay in [('NeighborIsolation', 'replay-isolation'), ('NeighborPolicy', 'replay-policy')]:
+        cases = subprocess.check_output([options.lean, '--run', HERE / (model + '.lean')])
+        subprocess.run(['node', '--experimental-strip-types', HERE / (replay + '.mts')], input=cases, cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix='hypergolic-neighbor-proof-') as temp:
         out = Path(temp)
         plan = out / 'plan.json'

@@ -67,9 +67,9 @@ export function publishedSettingsActions({ runtime, blocked, getWorkspace, posit
   };
   const checkPublishedUpdate = async (session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>) => {
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false) => {
     if (!runtime || blocked || signal.aborted) throw new Error('Published update unavailable');
-    const descriptor = await runtime.preparePublishedUpdate(session, signal, reviewUpdate, reviewConsent);
+    const descriptor = await runtime.preparePublishedUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly);
     if (!descriptor) return false;
     await commit(descriptor, signal, session);
     return true;

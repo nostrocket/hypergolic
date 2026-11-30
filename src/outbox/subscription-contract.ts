@@ -13,12 +13,12 @@ function correlation(value:unknown):string {
   if (/[\u0000-\u001f\u007f]/.test(result)) throw new OutboxQueryError();
   return result;
 }
-export function parseOutboxSubscribe(input:unknown):OutboxSubscribeRequest {
+export function parseOutboxSubscribe(input:unknown, relay?: (value: unknown) => string):OutboxSubscribeRequest {
   try {
     const source=outboxRecord(input);
     if(source.type!=='outbox.subscribe'||Object.keys(source).some(key=>!['type','id','subId','filters','options'].includes(key)))throw new OutboxQueryError();
     const subId=correlation(source.subId),id=correlation(source.id);
-    const query=parseOutboxQuery({type:'outbox.query',id,filters:source.filters,...(Object.hasOwn(source,'options')?{options:source.options}:{})},QUERY_LIMITS.filters,false);
+    const query=parseOutboxQuery({type:'outbox.query',id,filters:source.filters,...(Object.hasOwn(source,'options')?{options:source.options}:{})},QUERY_LIMITS.filters,false,relay);
     if(query.filters.some(filter=>Array.isArray(filter.kinds)&&filter.kinds.some(encryptedEventKind)))throw new OutboxQueryError('policy denied');
     const result=Object.freeze({...query,type:'outbox.subscribe' as const,subId});
     if(utf8Bytes(JSON.stringify(result))>16*1024)throw new OutboxQueryError();

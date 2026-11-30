@@ -1,91 +1,110 @@
-import {CryptoDigestAlgorithm, digestStringAsync} from 'expo-crypto';
-import {parseQueryFilters, queryMatches, verifyQueryEvent, type QueryFilter} from '../network/relay-query-contract.ts';
+import {parseQueryFilters, QUERY_LIMITS} from '../network/relay-query-contract.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
-import type {IdentityTransition} from '../security/identity-transition.ts';
-import {utf8Bytes} from '../storage/codec.ts';
-import {neighborLink} from './native.ts';
+import type {NeighborCatalog} from './catalog.ts';
+import {getNeighborCatalog} from './catalog-native.ts';
+import {NeighborError, type NeighborScope} from './catalog-types.ts';
+import {NeighborChanges} from './change-feed.ts';
+import {runNeighborOperation} from './guest-operations.ts';
+import {connectedNeighbor, nearbyReady, observeNeighborEvents, refreshNearbyConnections} from './link-service.ts';
+import {NeighborOutboxReads} from './outbox-reads.ts';
+import {fetchEvents} from './peer-content.ts';
+import {registrationKey, releaseDestinations, rememberDestinations} from './publication-routes.ts';
+import {neighborOperations, parseNeighborRequest} from './wire.ts';
 
-type SignedEvent = ReturnType<typeof verifyQueryEvent>;
-interface Subscription { session: string; filters: readonly QueryFilter[]; queue: SignedEvent[] }
-const subscriptions = new Map<string, Map<string, Subscription>>();
-let owner: {user: string; epoch: number; release(): void} | undefined;
-let currentSession = '';
-const recent = new Map<string, SignedEvent>();
-
-function registrationKey(r: NativeRegistration) { return JSON.stringify([r.user, r.epoch, r.sessionId, r.generation]); }
-export function revokeNeighbor(r: NativeRegistration) { subscriptions.delete(registrationKey(r)); }
-function reset(session: string) { currentSession = session; recent.clear(); subscriptions.clear(); }
-function endPair() { owner?.release(); owner = undefined; reset(''); }
-
-// Pairing applies to the active account for exactly one foreground connection.
-export function beginNeighborPair(transition: IdentityTransition) {
-  endPair();
-  const account = transition.sessionAuthority();
-  account.assertActive();
-  const stopAccount = transition.subscribe(() => {
-    try { account.assertActive(); } catch { endPair(); void neighborLink.close().catch(() => {}); }
-  });
-  // Switching transports can report the previous transport closing before the new one starts.
-  let started = false;
-  const stopState = neighborLink.observeState(state => {
-    if (state.phase === 'idle') {
-      if (started) endPair();
-      return;
-    }
-    started = true;
-    if (state.phase === 'connected' && currentSession !== state.session) reset(state.session);
-  });
-  const stopPackets = neighborLink.observePacket(({session, packet}) => {
-    if (!session || session !== currentSession || packet.length > 16_384) return;
-    try {
-      account.assertActive();
-      const frame: unknown = JSON.parse(packet);
-      if (!Array.isArray(frame) || frame.length !== 2 || frame[0] !== 'EVENT') return;
-      const event = verifyQueryEvent(frame[1], [{}], 'live');
-      if (JSON.stringify(event).includes('neighborhood:')) return;
-      void neighborLink.acknowledge(session,event.id).catch(() => {});
-      if (recent.has(event.id)) return;
-      if (recent.size >= 64) recent.delete(recent.keys().next().value!);
-      recent.set(event.id, event);
-      for (const rows of subscriptions.values()) for (const row of rows.values()) {
-        if (row.session === session && row.filters.some(filter => queryMatches(event, filter, 'live'))) {
-          if (row.queue.length >= 32) row.queue.shift();
-          row.queue.push(event);
-        }
-      }
-    } catch { /* Ignore invalid or unsigned peer input. */ }
-  });
-  owner = {user:account.user, epoch:account.epoch, release() { stopAccount(); stopState(); stopPackets(); }};
+export {beginNeighborPair} from './link-service.ts';
+interface Document {
+  outbox:NeighborOutboxReads; relay:NeighborOutboxReads; scope:NeighborScope; listener?:{id:string;feed:NeighborChanges};
 }
-
-export async function dispatchNeighbor(r: NativeRegistration, request: Record<string, unknown>, active: () => void, _title?: string): Promise<Record<string,unknown>> {
-  active();
-  if (r.fixture !== 'published' || !r.domains.includes('neighbor')) return {error:'denied'};
-  if (request.type === 'neighbor.info') return {info:{features:['nearby'],services:[]}};
-  const state = await neighborLink.status(); active();
-  if (state.phase !== 'connected' || state.session !== currentSession || owner?.user !== r.user || owner.epoch !== r.epoch) {
-    return request.type === 'neighbor.list' ? {neighborhoods:[]} : {error:'not-found'};
+const documents=new Map<string,Document>();
+observeNeighborEvents((user, target, event) => {
+  for (const doc of documents.values()) {
+    if (doc.scope.user !== user) continue;
+    try { doc.scope.assertActive(); } catch { continue; }
+    doc.outbox.observe(target,event);
+    doc.relay.observe(target,event);
   }
-  const digest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, [state.session,r.user,r.publisher,r.appId].join('\u0000'));
-  active();
-  if (state.session !== currentSession || !owner) return {error:'not-found'};
-  const address = 'neighborhood://' + digest;
-  if (request.type === 'neighbor.list') return {neighborhoods:[{id:digest,name:'nearby',autoAccept:true,peers:1,reachable:1,address}]};
-  if (!r.domains.includes('relay') || typeof request.subId !== 'string' || !request.subId || request.subId.length > 128) return {error:'denied'};
-  const key = registrationKey(r), rows = subscriptions.get(key) ?? new Map<string, Subscription>();
-  const sub = rows.get(request.subId);
-  if (request.type === 'neighbor.close') { rows.delete(request.subId); if (!rows.size) subscriptions.delete(key); return {ok:true}; }
-  if (request.type === 'neighbor.poll') {
-    if (!sub || sub.session !== currentSession) return {error:'not-found'};
-    const events: SignedEvent[] = []; let bytes = 0;
-    while (sub.queue.length && bytes + utf8Bytes(JSON.stringify(sub.queue[0])) < 48_000) {
-      const event = sub.queue.shift()!; events.push(event); bytes += utf8Bytes(JSON.stringify(event));
+});
+export function revokeNeighbor(registration: NativeRegistration) {
+  const key = registrationKey(registration);
+  documents.get(key)?.listener?.feed.close();
+  documents.get(key)?.outbox.close();
+  documents.get(key)?.relay.close();
+  documents.delete(key);
+  releaseDestinations(registration);
+}
+function handle(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 128) throw new NeighborError('invalid');
+  return value;
+}
+async function consume(doc: Document, catalog: NeighborCatalog, registration: NativeRegistration,
+  request: Record<string,unknown>, active: () => void) {
+  if (request.type === 'neighbor.changes' || request.type === 'neighbor.unwatch') {
+    const id = handle(request.listener);
+    if (request.type === 'neighbor.unwatch') {
+      if (doc.listener?.id === id) { doc.listener.feed.close(); delete doc.listener; }
+      return {};
     }
-    return {events};
+    if (doc.listener && doc.listener.id !== id) throw new NeighborError('denied');
+    doc.listener ??= {id, feed: new NeighborChanges(cb => catalog.onChange(doc.scope, cb))};
+    return {events: await doc.listener.feed.next(active)};
   }
-  if (request.type !== 'neighbor.subscribe' || request.address !== address || sub || rows.size >= 8 || (!rows.size && subscriptions.size >= 16)) return {error:'denied'};
-  const filters = parseQueryFilters(request.filters);
-  const queue = [...recent.values()].filter(event => filters.some(filter => queryMatches(event, filter, 'stored'))).slice(-32);
-  rows.set(request.subId,{session:state.session,filters,queue}); subscriptions.set(key,rows);
-  return {ok:true};
+  if (typeof request.type === 'string' && request.type.startsWith('neighbor.outbox')) {
+    if (!registration.domains.includes('outbox')) throw new NeighborError('denied');
+    return await doc.outbox.dispatch(catalog, doc.scope, request, active);
+  }
+  if (!registration.domains.includes('relay')) throw new NeighborError('denied');
+  const id = handle(request.subId);
+  if (request.type==='neighbor.close') return doc.relay.stop(id);
+  if (request.type==='neighbor.poll') {
+    try { return await doc.relay.poll(catalog,doc.scope,id,active); }
+    catch (error) {
+      if (error instanceof NeighborError && error.code==='not found') {
+        doc.relay.stop(id); return {error:'revoked'};
+      }
+      throw error;
+    }
+  }
+  if (request.type!=='neighbor.subscribe') return {error:'unsupported'};
+  if (typeof request.address!=='string') throw new NeighborError('invalid');
+  return doc.relay.subscribe(catalog,doc.scope,id,parseQueryFilters(request.filters),[request.address],QUERY_LIMITS.events,active);
+}
+function addresses(result: Record<string,unknown>) {
+  const rows: unknown[] = [];
+  if (Array.isArray(result.neighborhoods)) rows.push(...result.neighborhoods);
+  if (Array.isArray(result.peers)) rows.push(...result.peers);
+  if (result.neighborhood) rows.push(result.neighborhood);
+  return rows.flatMap(row => row && typeof row === 'object' && 'address' in row && typeof row.address === 'string' ? [row.address] : []);
+}
+export async function dispatchNeighbor(registration: NativeRegistration, request: Record<string, unknown>,
+  active: () => void, registrationActive: () => void, title?: string): Promise<Record<string,unknown>> {
+  active();
+  if (registration.fixture !== 'published' || !registration.domains.includes('neighbor')) return {error:'denied'};
+  const key = registrationKey(registration);
+  let doc = documents.get(key);
+  if (!doc) {
+    const {user, publisher, appId} = registration;
+    const remote:ConstructorParameters<typeof NeighborOutboxReads>[0]=(catalog,scope,source,wire,mode,filters)=>{
+      const peer = connectedNeighbor(scope,source.peerKey,source.session);
+      return peer && !peer.ephemeral ? fetchEvents(catalog,peer,wire,mode,filters) : undefined;
+    };
+    doc={outbox:new NeighborOutboxReads(remote),relay:new NeighborOutboxReads(remote),scope:{user,publisher,appId,assertActive:registrationActive}};
+    documents.set(key, doc);
+  }
+  try {
+    const catalog = await getNeighborCatalog();
+    await nearbyReady(registration.user);
+    active();
+    if (!neighborOperations.has(String(request.type))) return await consume(doc, catalog, registration, request, active);
+    const operation = parseNeighborRequest(request);
+    const result = await runNeighborOperation(catalog, operation, registration, {...doc.scope, assertActive:active}, title);
+    active();
+    const destinations = addresses(result);
+    if (destinations.length) await rememberDestinations(catalog, registration, doc.scope, destinations);
+    if (!['neighbor.info','neighbor.list','neighbor.peers'].includes(operation.type)) await refreshNearbyConnections(doc.scope);
+    active();
+    return result;
+  } catch (error) {
+    if (error instanceof NeighborError) return {error:error.code};
+    return {error:error instanceof Error && error.message === 'invalid' ? 'invalid' : 'denied'};
+  }
 }

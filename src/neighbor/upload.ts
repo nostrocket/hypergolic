@@ -12,8 +12,8 @@ export interface NeighborUploadPort {
   review(target:Address,revoked:()=>void):Promise<{label:string;stop():void}>;
   put(upload:NeighborUpload):Promise<void>;
 }
-type Send = (catalog:NeighborCatalog, peer:ConnectedPeer, wireKey:string, scope:'neighborhood'|'peer',
-  digest:string, bytes:Uint8Array, progress:(acknowledged:number)=>void, check:()=>void)=>Promise<void>;
+type Send = (catalog:NeighborCatalog, peer:ConnectedPeer, path:{wireKey:string;scope:'neighborhood'|'peer'},
+  digest:string, bytes:Uint8Array, callbacks:{progress:(acknowledged:number)=>void;check:()=>void})=>Promise<void>;
 type Connected = (owner:NeighborOwner,peerKey:string,session:string)=>ConnectedPeer|undefined;
 export function createNeighborUploads(open:()=>Promise<NeighborCatalog>, connected:Connected, send:Send,
   checkRegistration:(origin:ApprovalOrigin)=>void):NeighborUploadPort {
@@ -59,7 +59,7 @@ export function createNeighborUploads(open:()=>Promise<NeighborCatalog>, connect
         active();
         const checked={...peer,owner:{user:owner.user,assertActive:active}};
         try {
-          await send(catalog,checked,route.wireKey,route.peerKey?'peer':'neighborhood',upload.digest,upload.bytes,progress,active);
+          await send(catalog,checked,{wireKey:route.wireKey,scope:route.peerKey?'peer':'neighborhood'},upload.digest,upload.bytes,{progress,check:active});
           confirmed=true;
         } catch {owner.assertActive();}
         await transferNext();
