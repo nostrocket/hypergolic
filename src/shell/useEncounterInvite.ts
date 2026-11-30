@@ -93,11 +93,15 @@ export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<
     });
   }
   function present() {
-    if (screen.kind !== 'show') return;
+    if (screen.kind !== 'show' || screen.presenting) return;
     const shown = screen;
     return run('present', async active => {
-      await carriers.present(shown.invite.uri);
-      if (active()) setScreen({...shown, presenting: true});
+      setScreen({...shown, presenting: true});
+      try {
+        await carriers.present(shown.invite.uri);
+      } finally {
+        if (active()) setScreen(shown);
+      }
     });
   }
   return {screen, error, status, reset, chooseRoom, show, read, proceed, present};

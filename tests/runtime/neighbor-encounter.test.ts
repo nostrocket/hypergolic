@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {dirname, join} from 'node:path';
 import {base64urlnopad} from '@scure/base';
 import {encounterLifetime, makeEncounterInvite, parseEncounterInvite} from '../../src/neighbor/encounter-invite.ts';
 import {EncounterSession} from '../../src/neighbor/encounter-session.ts';
@@ -110,4 +112,12 @@ test('an interrupted or switched receiver never resends a bearer to another sess
   assert.equal(state.matchesPeer(owner.user,secret),false);
   state.cancel(owner.user);
   assert.equal(state.matchesPeer(owner.user,secret),true);
+});
+
+test('Android NFC expiry and cancellation release the same QR and stale replies preserve a new presentation', t => {
+  assert.ok(t.filePath);
+  const worker = join(dirname(t.filePath), 'neighbor-invite-presentation-worker.mts');
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', worker], {encoding:'utf8', timeout:20_000});
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
 });

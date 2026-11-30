@@ -4,6 +4,8 @@ import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
 import android.os.SystemClock
 
+internal const val INVITE_CARRIER_WINDOW_MS = 120_000L
+
 class NeighborInviteNfcService : HostApduService() {
   private var active: NeighborInvitePresentation.Tag? = null
   private var reader: NeighborInviteTag? = null
@@ -24,7 +26,7 @@ class NeighborInviteNfcService : HostApduService() {
 internal object NeighborInvitePresentation {
   class Tag(val file:ByteArray,val expires:Long)
   private var active:Tag? = null
-  @Synchronized fun offer(file:ByteArray) { clear(); active=Tag(file, SystemClock.elapsedRealtime()+120_000L) }
+  @Synchronized fun offer(file:ByteArray) { clear(); active=Tag(file, SystemClock.elapsedRealtime()+INVITE_CARRIER_WINDOW_MS) }
   @Synchronized fun clear() { active?.file?.fill(0); active=null }
   @Synchronized fun <T> withLive(read:(Tag)->T):T? {
     val current=active ?: return null

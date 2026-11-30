@@ -44,8 +44,7 @@ class NearbyInvitesModule : Module() {
       start(promise) {activity,_->
         nfc=NeighborInviteNfc(activity)
         nfc!!.present(payload)
-        pending=null
-        promise.resolve(null)
+        // Keep the promise until timeout, cancellation or foreground loss clears the HCE service.
       }
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("cancel") {cancel()}.runOnQueue(Queues.MAIN)
@@ -63,7 +62,7 @@ class NearbyInvitesModule : Module() {
     val token=Any()
     current=token
     pending=promise
-    timeout=Runnable {finish(token,"ERR_CANCELED","The invitation session expired.")}.also {main.postDelayed(it,120_000L)}
+    timeout=Runnable {finish(token,"ERR_CANCELED","The invitation session expired.")}.also {main.postDelayed(it,INVITE_CARRIER_WINDOW_MS)}
     try {work(activity,token)} catch(error:Exception) {
       finish(token,"ERR_UNAVAILABLE",error.message ?: "The invitation carrier is unavailable.")
     }
