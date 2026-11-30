@@ -37,6 +37,27 @@ def plan_fixture():
             'event': json.dumps(fixture['primary'], ensure_ascii=False), 'address': address}
 
 
+def android_codec(out, json_jar, kotlin_jar):
+    paths = [out, ANDROID / 'build/tmp/kotlin-classes/release', json_jar, kotlin_jar]
+    cp = os.pathsep.join(map(str, paths))
+    subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', cp, '-d', out, HERE / 'NeighborControlCodec.java'], check=True)
+    return {'name': 'Android', 'command': ['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborControlCodec']}
+
+
+def ios_codec(out):
+    codec = out / 'neighbor-control-codec'
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
+                    IOS / 'NeighborBluetoothControl.swift', HERE / 'NeighborControlCodec.swift', '-o', codec], check=True)
+    return {'name': 'iOS', 'command': [str(codec)]}
+
+
+def replay_wire(out, codecs):
+    config = out / 'codecs.json'
+    config.write_text(json.dumps(codecs))
+    subprocess.run(['node', '--experimental-test-module-mocks', HERE / 'replay-encounter-wire.mts', config],
+                   cwd=ROOT, check=True, timeout=120)
+
+
 def android(out, args):
     # The host-JVM proof needs class files only. Leave both phones' runtime bundles intact.
     subprocess.run(['./gradlew', ':hypergolic-napplet-host:compileReleaseJavaWithJavac',
@@ -45,15 +66,16 @@ def android(out, args):
                    env={**os.environ, 'HYPERGOLIC_VARIANT': 'development'}, check=True)
     gradle = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
     jars = gradle / 'caches/modules-2/files-2.1'
+    json_jar = next((jars / 'org.json/json/20180813').glob('*/*.jar'))
+    kotlin_jar = next((jars / 'org.jetbrains.kotlin/kotlin-stdlib/2.1.20').glob('*/*.jar'))
     cp = os.pathsep.join(str(p) for p in [
         out, ANDROID / 'build/tmp/kotlin-classes/release',
         ANDROID / 'build/intermediates/javac/release/compileReleaseJavaWithJavac/classes',
-        next((jars / 'org.json/json/20180813').glob('*/*.jar')),
-        next((jars / 'com.google.zxing/core/3.5.3').glob('*/*.jar')),
-        next((jars / 'org.jetbrains.kotlin/kotlin-stdlib/2.1.20').glob('*/*.jar'))])
+        json_jar, kotlin_jar, next((jars / 'com.google.zxing/core/3.5.3').glob('*/*.jar'))])
     subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', cp, '-d', out, HERE / 'NeighborProof.java', HERE / 'NeighborInviteCarrierProof.java'], check=True)
     subprocess.run(['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborProof', *args], check=True)
     subprocess.run(['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborInviteCarrierProof'], check=True)
+    return android_codec(out, json_jar, kotlin_jar)
 
 
 def ios(out, args):
@@ -64,6 +86,7 @@ def ios(out, args):
                     *[IOS / (name + '.swift') for name in sources], HERE / 'NeighborProof.swift', '-o', binary], check=True)
     subprocess.run([binary, *args], check=True)
     subprocess.run(['python3', '-B', ROOT / 'tests/native/ios-nearby-invite/runner.py'], cwd=ROOT, check=True)
+    return ios_codec(out)
 
 
 def main():
@@ -71,7 +94,23 @@ def main():
     parser.add_argument('--lean', default='lean', help='Lean 4.36.0 executable')
     parser.add_argument('--platform', choices=['android', 'ios', 'both'], default='both')
     parser.add_argument('--models-only', action='store_true', help='verify generated fixtures without native toolchains or package installs')
+    parser.add_argument('--wire-only', action='store_true', help='replay checked-in Lean outcomes using the selected native codec')
+    parser.add_argument('--json-jar', type=Path, help='host org.json JAR for an already-built Android release')
     options = parser.parse_args()
+    if options.wire_only:
+        with tempfile.TemporaryDirectory(prefix='hypergolic-neighbor-wire-') as temp:
+            out = Path(temp)
+            codecs = []
+            if options.platform in ('ios', 'both'):
+                codecs.append(ios_codec(out))
+            if options.platform in ('android', 'both'):
+                if not options.json_jar:
+                    parser.error('Android --wire-only requires --json-jar')
+                inventory = json.loads((ANDROID / 'build/notice-review/selected-artifacts.json').read_text())
+                stdlib = next(row['file'] for row in inventory if row['component'].startswith('org.jetbrains.kotlin:kotlin-stdlib:'))
+                codecs.append(android_codec(out, options.json_jar, stdlib))
+            replay_wire(out, codecs)
+        return
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
     for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy'), ('NeighborEncounter', 'encounter')]:
@@ -86,10 +125,12 @@ def main():
         plan = out / 'plan.json'
         plan.write_text(json.dumps(plan_fixture()))
         args = [HERE / 'trace.json', HERE / 'vectors.json', plan]
+        codecs = []
         if options.platform in ('ios', 'both'):
-            ios(out, args)
+            codecs.append(ios(out, args))
         if options.platform in ('android', 'both'):
-            android(out, args)
+            codecs.append(android(out, args))
+        replay_wire(out, codecs)
 
 
 if __name__ == '__main__':
