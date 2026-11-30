@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import UIKit
 import ExpoModulesCore
 
@@ -46,6 +47,10 @@ public final class NappletHostModule: Module {
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
     AsyncFunction("joinNeighbor") { (invite: String, account: String) async throws in try await neighbor.join(invite, account: account) }
     AsyncFunction("deleteNeighborIdentity") { (account: String) async throws in try await neighbor.deleteIdentity(account) }
+    AsyncFunction("neighborIdentityFingerprint") { (account: String) throws -> String in
+      let key = try NeighborBleIdentity(account: account)
+      return SHA256.hash(data: key.publicKey).map { String(format: "%02x", $0) }.joined()
+    }
     AsyncFunction("startBluetoothNeighbor") { (account: String) async throws in try await neighbor.startBluetooth(account: account) }
     AsyncFunction("approveNeighbor") { (session: String, code: String) async throws in try await neighbor.approve(session, code: code) }
     AsyncFunction("closeNeighborSession") { (session: String) async in await neighbor.closeSession(session) }
