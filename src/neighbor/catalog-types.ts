@@ -55,7 +55,7 @@ export type CatalogChange = {type:'neighborhood'; change:'added'|'removed'|'chan
   | {type:'peer'; change:'added'|'removed'|'reachable'|'unreachable'|'changed'; channelKey:string; peerKey:string};
 export interface NeighborInvitation {wireKey:string; name:string; autoAccept:boolean}
 export interface RoomRecord extends NeighborInvitation {
-  channelKey:string; offer:NeighborOffer; muted:string[]; carriers:string[];
+  channelKey:string; shareUpdates?:boolean; getUpdates?:boolean; offer:NeighborOffer; muted:string[]; carriers:string[];
 }
 export interface PeerRecord {peerKey:string; name?:string; nickname?:string; offers:Record<string, NeighborOffer>}
 export interface Ticket extends NeighborInvitation {peerKey:string; token:string}

@@ -1,3 +1,4 @@
+import {updateSchema} from './update-catalog.ts';
 import {createConnection, type Access} from '../storage/connection.ts';
 import {configure} from '../storage/schema.ts';
 import {fail, ShellStorageError, type SQLiteModule} from '../storage/ports.ts';
@@ -17,17 +18,15 @@ export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'
   try {
     await configure(db,platform);
     await connection.transaction(connection.assertOpen,async io => {
-      const rows = await io.all<{sql:string}>("SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'");
-      const [version] = await io.all<{user_version:number}>('PRAGMA user_version');
-      if (!rows.length && version?.user_version === 0) {
-        await db.execAsync(schema); await db.execAsync(objects); await db.execAsync(origins); await db.execAsync(erasures);
-        await db.execAsync('PRAGMA user_version = 3');
-      } else if (version?.user_version===1 && rows.length===1 && rows[0].sql===schema) {
-        await db.execAsync(objects); await db.execAsync(origins); await db.execAsync(erasures); await db.execAsync('PRAGMA user_version = 3');
-      } else if (version?.user_version===2 && rows.length===3 && [schema,objects,origins].every(expected=>rows.some(row=>row.sql===expected))) {
-        await db.execAsync(erasures); await db.execAsync('PRAGMA user_version = 3');
-      } else if (version?.user_version!==3 || rows.length!==4 || [schema,objects,origins,erasures].some(expected=>!rows.some(row=>row.sql===expected))) {
-        fail('CORRUPT_STORAGE');
+      const [rows,[version]]=await Promise.all([
+        io.all<{sql:string}>("SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"),io.all<{user_version:number}>('PRAGMA user_version'),
+      ]);
+      const revisions=[[],[schema],[schema,objects,origins],[schema,objects,origins,erasures],[schema,objects,origins,erasures,updateSchema]];
+      const installed=revisions[version?.user_version??-1];
+      if(!installed || rows.length!==installed.length || installed.some(def=>!rows.some(row=>row.sql===def)))fail('CORRUPT_STORAGE');
+      if(version?.user_version!==4){
+        const ddl=[...revisions[4]!.slice(installed.length),'PRAGMA user_version = 4'];
+        await db.execAsync(ddl.join('; '));
       }
     });
   } catch (error) {await connection.abort(); throw error;}
@@ -53,8 +52,13 @@ export async function openCatalogStorage(sqlite:SQLiteModule, platform:'android'
         }
         if (edit) {
           const permitted=new Set(channelKeys(state)), peers=new Set(state.peers.map(p=>p.peerKey));
-          for(const key of oldChannels) if(!permitted.has(key)) await io.run('DELETE FROM neighbor_objects WHERE user=? AND channel=?',user,key);
-          for(const key of oldPeers) if(!peers.has(key)) await io.run('DELETE FROM neighbor_objects WHERE user=? AND peer=?',user,key);
+          const removed=oldChannels.filter(key=>!permitted.has(key)), forgotten=oldPeers.filter(key=>!peers.has(key));
+          if(removed.length){
+            const condition=' WHERE user=? AND channel IN ('+removed.map(()=>'?').join(',')+')';
+            await io.run('DELETE FROM neighbor_objects'+condition,user,...removed);
+            await io.run('DELETE FROM neighbor_updates'+condition,user,...removed);
+          }
+          if(forgotten.length)await io.run('DELETE FROM neighbor_objects WHERE user=? AND peer IN ('+forgotten.map(()=>'?').join(',')+')',user,...forgotten);
         }
         return value;
       }));

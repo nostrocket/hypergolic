@@ -1,3 +1,4 @@
+import {createUpdateCatalog,updateChoice} from './update-catalog.ts';
 import {createCatalogContent, type HashBytes} from './catalog-content.ts';
 import type {CatalogStorage} from './catalog-storage.ts';
 import {CatalogView, carried, carriers, opaque, projectChange, type HashText} from './catalog-view.ts';
@@ -25,7 +26,7 @@ function changePeer(changes:CatalogChange[], room:RoomRecord, peerKey:string, ch
 }
 function leaveRoom(state:CatalogState, room:RoomRecord, random:()=>string, changes:CatalogChange[]) {
   if (room.wireKey===NEARBY) {
-    state.nearbyEnabled=false;state.nearby={...room,channelKey:random(),muted:[]};
+    state.nearbyEnabled=false;state.nearby={...room,channelKey:random(),muted:[],shareUpdates:false,getUpdates:false};
   } else {
     state.rooms=state.rooms.filter(r=>r.channelKey!==room.channelKey);trimTickets(state,room.wireKey);
     for (const peer of state.peers) delete peer.offers[room.wireKey];
@@ -57,11 +58,14 @@ function admitRoom(state:CatalogState, invitation:NeighborInvitation, random:()=
   const room={...invitation,channelKey:random(),offer:defaultOffer(),carriers:[],muted:[]};
   state.rooms.push(room); changeRoom(changes,room,'added'); return room;
 }
+function carriesPeer(room:RoomRecord,links:ReadonlyMap<string,NeighborSession>,key:string) {
+  return room.wireKey===NEARBY ? links.get(key)?.nearby===true : room.carriers.includes(key);
+}
 function pairedPeer(state:CatalogState,links:ReadonlyMap<string,NeighborSession>,peerKey:string,session:string) {
   const path=links.get(identityKey(peerKey));
   if (!path || path.session!==session || path.ephemeral || !state.peers.some(row=>row.peerKey===peerKey)) reject('denied');
 }
-export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, random:()=>string, services:readonly string[]=[], hashBytes:HashBytes=async()=>reject('unsupported')) {
+export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, random:()=>string, services:readonly string[]=[], hashBytes:HashBytes=async()=>reject('unsupported'),readUpdateBody?:Parameters<typeof createUpdateCatalog>[2]) {
   const live=new Map<string,Map<string,NeighborSession>>();
   const observers=new Set<Listener>();
   let pending=0, closed=false, tail=Promise.resolve();
@@ -81,11 +85,12 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     return new CatalogView(state,scope,links,hash);
   }
   function notify(user:string,namespace:string,changes:CatalogChange[]) {
+    for(const event of changes)if(event.type==='neighborhood' && event.change==='removed')revokeUpdates(user,event.channelKey);
     for (const observer of observers) {
       if (observer.scope.user!==user) continue;
       observer.tail=observer.tail.then(async()=>{
-        for (const change of changes) {
-          const event=await projectChange(hash,observer.scope,namespace,change);
+        const events=await Promise.all(changes.map(change=>projectChange(hash,observer.scope,namespace,change)));
+        for (const event of events) {
           if (!observers.has(observer)) return;
           observer.scope.assertActive(); observer.handler(event);
         }
@@ -111,8 +116,9 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
   }
   const content=createCatalogContent((owner,operation)=>serial(owner,()=>storage.access(owner,false,
     (state,io)=>operation(state,live.get(owner.user)??new Map(),io))),hashBytes);
+  const {revoke:revokeUpdates,...updates}=createUpdateCatalog((owner,change,run)=>serial(owner,()=>storage.access(owner,change,run)),hashBytes,readUpdateBody);
   return {
-    content,
+    content,updates,
     // Teardown is tied to the old native session, even when its account lease has already expired.
     retireLink:(user:string,peerKey:string,session:string)=>{
       hexKey(user);identityKey(peerKey);opaque(session);
@@ -138,7 +144,8 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       const keys=carriers(room,l);
       if(!source || source.session!==session || !keys.includes(peerKey) || (source.ephemeral && room.wireKey!==NEARBY)) reject('denied');
       if(direct)return [];
-      return keys.filter(key=>key!==peerKey).flatMap(key=>{
+      return keys.flatMap(key=>{
+        if(key===peerKey)return [];
         const path=l.get(key),offer=s.peers.find(p=>p.peerKey===key)?.offers[wireKey];
         return path && (wireKey===NEARBY || offer?.relayWrite)?[{peerKey:key,session:path.session}]:[];
       });
@@ -159,7 +166,8 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       const v=view(scope,s,l), room=await v.room(id);
       if(room.wireKey===NEARBY) reject('unsupported');
       const selected=await v.candidates(room,candidateIds);
-      return selected.filter(({key})=>s.peers.some(peer=>peer.peerKey===key) && !room.carriers.includes(key)).map(c=>c.display);
+      const durable=new Set(s.peers.map(peer=>peer.peerKey)), current=new Set(room.carriers);
+      return selected.flatMap(({key,display})=>durable.has(key) && !current.has(key)?[display]:[]);
     }),
     preview:(scope:NeighborScope,id:string,candidates:string[]=[])=>read(scope,async(s,l)=>{
       const v=view(scope,s,l), room=await v.room(id);
@@ -186,7 +194,7 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       if(typeof enabled!=='boolean') reject('invalid');
       if(s.nearbyEnabled===enabled)return;
       s.nearbyEnabled=enabled;changeRoom(events,s.nearby,enabled?'added':'removed');
-      if(!enabled) s.nearby={...s.nearby,channelKey:random(),muted:[]};
+      if(!enabled) s.nearby={...s.nearby,channelKey:random(),muted:[],shareUpdates:false,getUpdates:false};
     }),
     setOffer:(scope:NeighborScope,id:string,offer:NeighborOffer)=>edit(scope,async(s,events,l)=>{
       const room=await view(scope,s,l).room(id); if(room.wireKey===NEARBY)reject('unsupported');
@@ -202,12 +210,11 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     invite:(scope:NeighborScope,id:string,candidates:string[])=>edit(scope,async(s,_events,l)=>{
       const v=view(scope,s,l),room=await v.room(id); if(room.wireKey===NEARBY)reject('unsupported');
       const selected=await v.candidates(room,candidates);
-      for(const {key} of selected) {
-        if(!s.peers.some(p=>p.peerKey===key)) reject('denied');
-      }
+      const durable=new Set(s.peers.map(p=>p.peerKey)),current=new Set(room.carriers);
+      if(selected.some(candidate=>!durable.has(candidate.key)))reject('denied');
       let count=0;
       for(const {key} of selected) {
-        if(room.carriers.includes(key)) continue;
+        if(current.has(key)) continue;
         if(!s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===key)) {
           if(s.outgoing.length>=maxTickets)reject('denied');
           s.outgoing.push({peerKey:key,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token:random()});
@@ -244,15 +251,15 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       }
     }),
     management:(owner:NeighborOwner)=>read(owner,async(s,links)=>({
-      nearbyEnabled:s.nearbyEnabled,
+      nearbyEnabled:s.nearbyEnabled,nearbyChoice:updateChoice(s.nearby),
       peers:s.peers.map(peer=>({
         peerKey:peer.peerKey,name:peer.nickname??peer.name??'Nearby phone',nickname:peer.nickname??'',
         session:links.get(peer.peerKey)?.session,link:links.get(peer.peerKey)?.link,
       })),
-      encounters:[...links.values()].filter(link=>link.ephemeral).map(link=>({session:link.session,name:link.name??'Nearby phone'})),
-      rooms:s.rooms.map(room=>({channelKey:room.channelKey,name:room.name,autoAccept:room.autoAccept,
+      encounters:[...links.values()].flatMap(link=>link.ephemeral?[{session:link.session,name:link.name??'Nearby phone'}]:[]),
+      rooms:s.rooms.map(room=>({...updateChoice(room),autoAccept:room.autoAccept,
         carriers:[...room.carriers],reachable:room.carriers.filter(k=>links.has(k)).length,
-        invited:s.outgoing.filter(ticket=>ticket.wireKey===room.wireKey).map(ticket=>ticket.peerKey)})),
+        invited:s.outgoing.flatMap(ticket=>ticket.wireKey===room.wireKey?[ticket.peerKey]:[])})),
       invitations:s.incoming.map(ticket=>({token:ticket.token,peerKey:ticket.peerKey,name:ticket.name,
         peerName:s.peers.find(p=>p.peerKey===ticket.peerKey)?.nickname??s.peers.find(p=>p.peerKey===ticket.peerKey)?.name??'Nearby phone'})),
     })),
@@ -273,17 +280,17 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     }),
     listConnections:(owner:NeighborOwner)=>read(owner,async (s,links)=>s.peers.map(peer=>({
       peerKey:peer.peerKey, name:peer.nickname??peer.name, reachable:links.has(peer.peerKey),
-      neighborhoods:s.rooms.filter(room=>room.carriers.includes(peer.peerKey)).map(r=>r.name),
+      neighborhoods:s.rooms.flatMap(room=>room.carriers.includes(peer.peerKey)?[room.name]:[]),
     }))),
     renamePeer:(owner:NeighborOwner,peerKey:string,name:string|null)=>edit(owner,async(s,events,l)=>{
       const peer=existing(s.peers.find(p=>p.peerKey===peerKey));
       if(name===null) delete peer.nickname; else peer.nickname=validName(name);
-      for(const room of carried(s)) if(carriers(room,l).includes(peerKey)) changePeer(events,room,peerKey,'changed');
+      for(const room of carried(s)) if(carriesPeer(room,l,peerKey)) changePeer(events,room,peerKey,'changed');
     }),
     forgetPeer:(owner:NeighborOwner,peerKey:string)=>edit(owner,async(s,events,l)=>{
       existing(s.peers.find(p=>p.peerKey===peerKey));
       for(const room of carried(s)) {
-        if(!carriers(room,l).includes(peerKey))continue;
+        if(!carriesPeer(room,l,peerKey))continue;
         room.carriers=room.carriers.filter(k=>k!==peerKey);
         changePeer(events,room,peerKey,'removed'); changeRoom(events,room,'changed');
       }
@@ -296,7 +303,7 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     // Advertise only auto-accepted channels or those explicitly shared with this peer.
     channelsForPeer:(owner:NeighborOwner,peerKey:string,session:string)=>read(owner,async(s,l)=>{
       pairedPeer(s,l,peerKey,session);
-      return s.rooms.filter(r=>r.autoAccept || r.carriers.includes(peerKey)).map(r=>({wireKey:r.wireKey,offer:r.offer}));
+      return s.rooms.flatMap(r=>r.autoAccept || r.carriers.includes(peerKey)?[{wireKey:r.wireKey,offer:r.offer}]:[]);
     }),
     // The authenticated remote replaces its complete advertised channel list atomically.
     // An unknown unlisted channel cannot gain a carrier through an announcement.
@@ -382,24 +389,25 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
     reconcileIdentityErasures:async(vault:string,accounts:readonly string[],nativePending:string|null,eraseKey:(account:string)=>Promise<void>)=>{
       const present=new Set(accounts.map(hexKey));
       if(!present.size)reject('invalid');
-      for(const {user} of await storage.pendingErasures(vault)) {
-        if(nativePending===user)continue;
+      const pending=await storage.pendingErasures(vault);
+      await Promise.all(pending.map(async({user})=>{
+        if(nativePending===user)return;
         if(!present.has(user)){
           const owner={user,assertActive(){}};
           await serial(owner,async()=>{
             // Native key erasure and local data cleanup are idempotent. Retain the marker until both succeed.
-            await eraseKey(user);await storage.erase(owner);live.delete(user);
+            await eraseKey(user);await storage.erase(owner);live.delete(user);revokeUpdates(user);
             for(const observer of observers)if(observer.scope.user===user)observers.delete(observer);
           });
         }
         await storage.finishErasure(vault,user);
-      }
+      }));
     },
     clearAccount:(owner:NeighborOwner)=>serial(owner,async()=>{
-      await storage.erase(owner);live.delete(owner.user);
+      await storage.erase(owner);live.delete(owner.user);revokeUpdates(owner.user);
       for(const listener of observers)if(listener.scope.user===owner.user)observers.delete(listener);
     }),
-    close:async()=>{closed=true;await tail;observers.clear();live.clear();await storage.close();},
+    close:async()=>{closed=true;revokeUpdates();await tail;revokeUpdates();observers.clear();live.clear();await storage.close();},
   };
 }
 export type NeighborCatalog = ReturnType<typeof createNeighborCatalog>;

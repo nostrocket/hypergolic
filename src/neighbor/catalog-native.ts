@@ -1,3 +1,6 @@
+import {requireNativeModule} from 'expo';
+import type {NativePublishedBodyPort} from '../napplets/native-published-body.ts';
+import {readUpdateBody} from './update-body.ts';
 import * as SQLite from 'expo-sqlite';
 import {CryptoDigestAlgorithm,digest,digestStringAsync,getRandomBytes} from 'expo-crypto';
 import {Platform} from 'react-native';
@@ -10,7 +13,7 @@ export function getNeighborCatalog():Promise<NeighborCatalog> {
   if (!opening) {
     opening=openCatalogStorage(SQLite,Platform.OS==='ios'?'ios':'android',random)
       .then(store=>createNeighborCatalog(store, input=>digestStringAsync(CryptoDigestAlgorithm.SHA256,input),random,[], async bytes=>
-        Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256,bytes)),v=>v.toString(16).padStart(2,'0')).join('')))
+        Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256,bytes)),v=>v.toString(16).padStart(2,'0')).join(''),readUpdateBody(SQLite,()=>requireNativeModule<NativePublishedBodyPort>('HypergolicNappletHost'))))
       .catch(error=>{opening=undefined;throw error;});
   }
   return opening;

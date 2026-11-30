@@ -75,7 +75,20 @@ function Confirm({label,detail,onConfirm,disabled=false}:{label:string;detail:st
   </View></View>;
 }
 
-function Proximity({enabled,act,busy}:{enabled:boolean;act:Act;busy:boolean}) {
+function UpdateChoices({choice,act,busy}:{choice:Directory['nearbyChoice'];act:Act;busy:boolean}) {
+  const {styles}=useShellStyles(createStyles);
+  return <>
+    <View style={styles.heading}><Text style={styles.detail}>Share napplet updates</Text>
+      <Switch accessibilityLabel={'Share napplet updates in '+choice.name} value={choice.share} disabled={busy}
+        onValueChange={enabled=>{void act((catalog,owner)=>catalog.updates.setChoice(owner,choice.channelKey,'share',enabled));}}/>
+    </View>
+    <View style={styles.heading}><Text style={styles.detail}>Get napplet updates</Text>
+      <Switch accessibilityLabel={'Get napplet updates in '+choice.name} value={choice.get} disabled={busy}
+        onValueChange={enabled=>{void act((catalog,owner)=>catalog.updates.setChoice(owner,choice.channelKey,'get',enabled));}}/>
+    </View>
+  </>;
+}
+function Proximity({enabled,choice,act,busy}:{enabled:boolean;choice:Directory['nearbyChoice'];act:Act;busy:boolean}) {
   const {styles}=useShellStyles(createStyles),[confirm,setConfirm]=useState(false);
   async function set(value:boolean) {
     const saved=await act((catalog,owner)=>catalog.setNearbyEnabled(owner,value));
@@ -87,6 +100,7 @@ function Proximity({enabled,act,busy}:{enabled:boolean;act:Act;busy:boolean}) {
         onValueChange={value=>{if(value)void set(true);else setConfirm(true);}}/>
     </View>
     <Text style={styles.detail}>Share events and files with phones in proximity.</Text>
+    {enabled && <UpdateChoices choice={choice} act={act} busy={busy}/>}
     {confirm && enabled && <>
       <Text style={styles.detail}>Turning this off clears the Nearby events and files stored on this phone.</Text>
       <View style={styles.actions}><Action label="Turn off Nearby" disabled={busy} onPress={()=>{void set(false);}}/>
@@ -160,6 +174,7 @@ function RoomSettings({room,peers,act,busy,index}:{room:Directory['rooms'][numbe
   const {styles}=useShellStyles(createStyles);
   const carrying=new Set(room.carriers), pending=new Set(room.invited);
   return <SettingsSection id={'nearby-room-'+index} title={room.name} detail={room.reachable+' reachable · '+(room.autoAccept?'Joined by name':'By invitation')}>
+    <UpdateChoices choice={room} act={act} busy={busy}/>
     {peers.map(peer=>carrying.has(peer.peerKey)
       ? <Text key={peer.peerKey} style={styles.detail}>{peer.name} · {peer.session?'Connected':'Offline'}</Text>
       : pending.has(peer.peerKey)
@@ -176,7 +191,7 @@ export function NeighborManagement({transition}:{transition:IdentityTransition})
     {!!state.error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.error}</Text>}
     {!directory && !!state.error && <Action label="Retry" onPress={reload}/>}
     {directory && <>
-      <Proximity enabled={directory.nearbyEnabled} act={act} busy={state.busy}/>
+      <Proximity enabled={directory.nearbyEnabled} choice={directory.nearbyChoice} act={act} busy={state.busy}/>
       <Invitations rows={directory.invitations} act={act} busy={state.busy}/>
       <Phones directory={directory} act={act} busy={state.busy}/>
       <Text accessibilityRole="header" style={styles.title}>Neighborhoods</Text>
