@@ -1,3 +1,4 @@
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 
 export const RESOURCE_SPEC = '8c0645d32ceb159bc3e8bcec1107a92862b7e86a';
@@ -17,9 +18,9 @@ export type ResourceTarget = Readonly<{ url: string; servers?: readonly string[]
 export type ResourceRequest = Readonly<{ type: 'resource.info'; id: string }> | Readonly<{ type: 'resource.cancel'; id: string }>
   | (Readonly<{ type: 'resource.bytes'; id: string }> & ResourceTarget)
   | Readonly<{ type: 'resource.bytesMany'; id: string; requests: readonly (ResourceTarget | Readonly<{url:string; error:ResourceErrorCode}>)[] }>;
-export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string }>;
+export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string; revalidate?: () => Promise<void> }>;
 export type ResourceURL = Readonly<{ scheme: 'https'; url: string }>
-  | Readonly<{ scheme: 'blossom'; hash: string; servers?: readonly string[] }>
+  | Readonly<{ scheme: 'blossom'; hash: string; servers?: readonly string[]; neighborhoods?: readonly string[] }>
   | Readonly<{ scheme: 'nostr'; reference: string }>
   | Readonly<{ scheme: 'data'; url: string }>;
 const fail = (code: ResourceErrorCode = 'invalid-request'): never => { throw new ResourceError(code); };
@@ -122,6 +123,7 @@ function blossomURL(value: string): Extract<ResourceURL, {scheme: 'blossom'}> {
   const query = match[3];
   if (query === undefined) return Object.freeze({scheme: 'blossom', hash});
   const servers = new Set<string>();
+  const neighborhoods = new Set<string>();
   let count = 0;
   // Split only once at '='. Decode each selected field independently on both engines.
   for (const field of query.split('&')) {
@@ -131,12 +133,27 @@ function blossomURL(value: string): Extract<ResourceURL, {scheme: 'blossom'}> {
     if (name !== 'xs') continue;
     if (++count > RESOURCE_LIMITS.blossomHints) return fail('too-large');
     if (equals < 0) continue;
-    try {
-      const hint = decodeURIComponent(field.slice(equals + 1));
-      if (!hint || utf8Bytes(hint) > RESOURCE_LIMITS.blossomHintBytes) continue;
-      servers.add(resourceServerOrigin(hint.includes('://') ? hint : 'https://' + hint));
-    } catch { /* A URI is still usable by hash when a discovery hint is unusable. */ }
+    let hint: string;
+    const encoded = field.slice(equals + 1);
+    try { hint = decodeURIComponent(encoded); }
+    catch {
+      // Preserve ignored malformed public hints without treating a broken private address as public.
+      const scheme = encoded.split(/:|%3a/i, 1)[0]!;
+      let name: string;
+      try { name = decodeURIComponent(scheme); } catch { continue; }
+      if (name.toLowerCase() === 'neighborhood') return fail('blocked-by-policy');
+      continue;
+    }
+    if (/^neighborhood:/i.test(hint)) {
+      if (!isNeighborhoodAddress(hint)) return fail('blocked-by-policy');
+      neighborhoods.add(hint);
+      continue;
+    }
+    if (!hint || utf8Bytes(hint) > RESOURCE_LIMITS.blossomHintBytes) continue;
+    try { servers.add(resourceServerOrigin(hint.includes('://') ? hint : 'https://' + hint)); }
+    catch { /* Invalid public discovery hints carry no routing authority. */ }
   }
+  if (neighborhoods.size) return Object.freeze({scheme: 'blossom', hash, neighborhoods: Object.freeze([...neighborhoods])});
   return Object.freeze({scheme: 'blossom', hash, ...(servers.size ? {servers: Object.freeze([...servers])} : {})});
 }
 

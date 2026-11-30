@@ -27,6 +27,20 @@ export function createResourceTransfers(newId: () => string, now: () => number =
       sessionBytes -= entry.value.bytes.length; processBytes -= entry.value.bytes.length;
     };
     const prune = (): void => { for (const [handle, entry] of transfers) if (now() >= entry.expiry) drop(handle); };
+    function read(value: unknown, authorized?: Transfer) {
+        active(); prune();
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ResourceError('invalid-request');
+        const request = value as Record<string, unknown>;
+        if (Object.keys(request).length !== 4 || request.type !== 'resource.__chunk' || typeof request.id !== 'string' ||
+          !request.id || request.id.length > 128 || typeof request.handle !== 'string' || !uuid.test(request.handle) ||
+          !Number.isSafeInteger(request.offset)) throw new ResourceError('invalid-request');
+        const entry = transfers.get(request.handle);
+        if (!entry || (entry.value.revalidate && entry !== authorized) || request.offset !== entry.offset) throw new ResourceError('blocked-by-policy');
+        const end = Math.min(entry.offset + RESOURCE_LIMITS.chunkBytes, entry.value.bytes.length);
+        const encoded = base64(entry.value.bytes.subarray(entry.offset, end)); entry.offset = end;
+        if (end === entry.value.bytes.length) drop(request.handle);
+        active(); return { type: 'resource.__chunk.result', id: request.id, base64: encoded };
+      }
     return Object.freeze({
       stage(root: string, value: ResourceBytes) {
         active(); prune();
@@ -42,19 +56,16 @@ export function createResourceTransfers(newId: () => string, now: () => number =
         if (value.bytes.length === 0) drop(handle);
         return Object.freeze({ handle, length: value.bytes.length, mime: value.mime });
       },
-      read(value: unknown) {
+      read: (value: unknown) => read(value),
+      async readAuthorized(value: unknown) {
         active(); prune();
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ResourceError('invalid-request');
-        const request = value as Record<string, unknown>;
-        if (Object.keys(request).length !== 4 || request.type !== 'resource.__chunk' || typeof request.id !== 'string' ||
-          !request.id || request.id.length > 128 || typeof request.handle !== 'string' || !uuid.test(request.handle) ||
-          !Number.isSafeInteger(request.offset)) throw new ResourceError('invalid-request');
-        const entry = transfers.get(request.handle);
-        if (!entry || request.offset !== entry.offset) throw new ResourceError('blocked-by-policy');
-        const end = Math.min(entry.offset + RESOURCE_LIMITS.chunkBytes, entry.value.bytes.length);
-        const encoded = base64(entry.value.bytes.subarray(entry.offset, end)); entry.offset = end;
-        if (end === entry.value.bytes.length) drop(request.handle);
-        active(); return { type: 'resource.__chunk.result', id: request.id, base64: encoded };
+        const handle = value && typeof value === 'object' && 'handle' in value ? value.handle : null;
+        const entry = typeof handle === 'string' ? transfers.get(handle) : undefined;
+        if (entry?.value.revalidate) {
+          try { await entry.value.revalidate(); }
+          catch { if (typeof handle === 'string') drop(handle); throw new ResourceError('blocked-by-policy'); }
+        }
+        return read(value, entry);
       },
       cancel(root: string): void { active(); for (const [handle, entry] of transfers) if (entry.root === root) drop(handle); },
       revoke(): void { disposed = true; for (const handle of transfers.keys()) drop(handle); },

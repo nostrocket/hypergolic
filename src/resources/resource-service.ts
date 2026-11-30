@@ -14,6 +14,8 @@ export type ResourceAuthority = Readonly<{ nativeToken: string; assertActive(): 
 export interface ResourceResolvers {
   /** App-only native port: DNS/pinned TLS/body bound and captured native lease are mandatory. */
   https(url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string): Promise<Uint8Array<ArrayBuffer>>;
+  neighborhood?(registration: NativeRegistration, addresses: readonly string[], hash: string, active: () => void, registrationActive: () => void):
+    Promise<{bytes: Uint8Array<ArrayBuffer>; revalidate: () => Promise<void>}>;
   rasterizeSvg?(svg: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
   servers(): readonly string[];
   query?: RelayQueryService;
@@ -181,11 +183,25 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
       function charge(value: ResourceBytes): ResourceBytes {
         if (value.bytes.byteLength > RESOURCE_LIMITS.deliveredBytes - deliveredBytes) throw new ResourceError('quota-exceeded');
         deliveredBytes += value.bytes.byteLength;
-        return Object.freeze({ mime: value.mime, bytes: new Uint8Array(value.bytes) });
+        return Object.freeze({ ...value, bytes: new Uint8Array(value.bytes) });
       }
       async function bytes(request: ResourceTarget, signal: AbortSignal, authority: ResourceAuthority): Promise<ResourceBytes> {
         active(signal, authority); countURL();
         const target = parseResourceURL(request.url);
+        if (target.scheme === 'blossom' && target.neighborhoods) {
+          const read = resolvers.neighborhood;
+          if (!captured.domains.includes('neighbor') || captured.fixture !== 'published' || !read) throw new ResourceError('blocked-by-policy');
+          const addresses = target.neighborhoods;
+          const release = await admission.acquire(signal, () => active(signal, authority));
+          return readReservedResource(signal, authority, active, release, async scoped => {
+            const body = await read(captured, addresses, target.hash, () => active(scoped, authority), assertOwner);
+            active(scoped, authority);
+            if (await resolvers.sha256(body.bytes) !== target.hash) throw new ResourceError('decode-failed');
+            const prepared = await prepareResourceBytes(body.bytes, resolvers.rasterizeSvg);
+            await body.revalidate();
+            return {...prepared, revalidate: body.revalidate};
+          }, charge);
+        }
         const configured = target.scheme === 'blossom' ? resolvers.servers() : [];
         if (target.scheme === 'blossom' && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');
