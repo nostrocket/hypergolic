@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
   <application>
     <provider android:name="org.nostrocket.hypergolic.host.SelectedFileProvider"
       android:authorities="${applicationId}.selected-files" android:exported="false"

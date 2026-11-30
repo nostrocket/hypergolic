@@ -29,9 +29,15 @@ internal object UploadWire {
     require(value is Number && value !is Float && value !is Double)
     return value.toLong().also { require(it in 0..maximum) }
   }
-  fun header(value: JSONObject): String {
-    fields(value, emptySet(), setOf("rail", "mimeType", "filename", "caption", "noTransform", "metadata"))
-    if (value.has("rail")) require(value.get("rail") == "blossom")
+  const val NEIGHBOR_RAIL = "blossom-neighborhood"
+  fun rail(review: NativeUploadAuthority.Review) = if (NativeUploadAuthority.neighborDestination(review.destination)) NEIGHBOR_RAIL else "blossom"
+
+  fun header(value: JSONObject, allowNeighbor: Boolean = false): String {
+    val nearby = value.opt("rail") == NEIGHBOR_RAIL
+    val optional = setOf("rail", "mimeType", "filename", "caption", "noTransform", "metadata")
+    fields(value, if (nearby) setOf("destination") else emptySet(), optional)
+    if (nearby) require(allowNeighbor && NativeUploadAuthority.neighborDestination(value.get("destination") as String))
+    else if (value.has("rail")) require(value.get("rail") == "blossom")
     if (value.has("mimeType")) require(text(value.get("mimeType"), 128).matches(Regex("[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*")))
     if (value.has("filename")) text(value.get("filename"), 256, true)
     if (value.has("caption")) text(value.get("caption"), 4096, true)
@@ -65,20 +71,20 @@ internal object UploadWire {
   fun review(value: NativeUploadAuthority.Review): JSONObject = JSONObject().put("purpose", value.purpose)
     .put("identity", value.identity).put("destination", value.destination).put("sha256", value.sha256)
     .put("size", value.size).put("mimeType", value.mimeType).put("metadataPolicy", value.metadataPolicy)
-  fun status(id: String, state: String, error: String? = null): JSONObject = JSONObject()
-    .put("ok", state != "failed" && state != "cancelled").put("uploadId", id).put("status", state).put("rail", "blossom")
+  fun status(id: String, state: String, error: String? = null, rail: String = "blossom"): JSONObject = JSONObject()
+    .put("ok", state != "failed" && state != "cancelled").put("uploadId", id).put("status", state).put("rail", rail)
     .also { if (error != null) it.put("error", error) }
   val errors = setOf("invalid request", "unsupported rail", "policy denied", "no server configured", "file too large",
     "unsupported media type", "user cancelled", "server rejected", "upload failed", "quota exceeded", "outcome unknown")
-  fun terminal(raw: String, id: String): JSONObject {
+  fun terminal(raw: String, id: String, rail: String = "blossom"): JSONObject {
     require(raw.toByteArray(Charsets.UTF_8).size <= 32 * 1024)
     val value = objectValue(raw, 32 * 1024)
     fields(value, setOf("ok", "uploadId", "status", "rail"), setOf("url", "sha256", "size", "mimeType", "error", "bytesSent", "bytesTotal"))
-    require(value.get("uploadId") == id && value.get("rail") == "blossom")
+    require(value.get("uploadId") == id && value.get("rail") == rail)
     val state = value.get("status")
     require(state in setOf("complete", "failed", "cancelled") && value.get("ok") == (state == "complete"))
     if (state != "complete") require(value.get("error") in errors && !value.has("url"))
-    return if (state == "complete") value else status(id, state as String, value.getString("error"))
+    return if (state == "complete") value else status(id, state as String, value.getString("error"),rail)
   }
   fun receipt(bytes: ByteArray, review: NativeUploadAuthority.Review, id: String): Pair<JSONObject, JSONObject> {
     require(bytes.size <= 32 * 1024)

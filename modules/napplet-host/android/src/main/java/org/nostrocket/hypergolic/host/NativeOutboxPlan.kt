@@ -7,7 +7,7 @@ import java.security.MessageDigest
 /** Immutable app-only review capture. App Schnorr verification is still mandatory. */
 internal class NativeOutboxPlan private constructor(
   val requestId: String, private val template: String, private val identity: String,
-  private val hash: String, val destinations: List<String>, private val ancillary: String?, private val neighbor: String?
+  private val hash: String, val destinations: List<String>, private val ancillary: String?, private val neighbor: NeighborRoutes.Lease?
 ) {
   private val consumed = mutableSetOf<String>()
   private var primary: String? = null
@@ -15,7 +15,7 @@ internal class NativeOutboxPlan private constructor(
   fun reserve(group: String, wire: String, relay: String, now: Long): Send {
     require(relay in destinations && group in listOf("primary", "relay-list"))
     require(UploadJsonBounds.accepts(wire, NativeApprovalAuthority.MAX_BYTES))
-    require(neighbor == null || group == "primary" && neighbor == currentNeighbor())
+    require(neighbor == null || group == "primary" && NeighborRoutes.live(neighbor))
     val signed = signed(JSONObject(wire), identity)
     if (group == "primary") {
       val event = JSONObject(wire)
@@ -28,13 +28,12 @@ internal class NativeOutboxPlan private constructor(
     return Send(relay, JSONObject(wire).getString("id"), "[\"EVENT\",$signed]", deadline!!,neighbor)
   }
   internal fun matchesSigning(event: JSONObject,user: String,relays: List<String>,eventId: String): Boolean =
-    identity==user && template==unsigned(event,true) && destinations==relays && hash==eventId && (neighbor==null || neighbor==currentNeighbor())
-  class Send(val relay: String, val eventId: String, val frame: String, val deadline: Long,val neighbor:String?) {
+    identity==user && template==unsigned(event,true) && destinations==relays && hash==eventId && (neighbor==null || NeighborRoutes.live(neighbor))
+  class Send(val relay: String, val eventId: String, val frame: String, val deadline: Long,val neighbor:NeighborRoutes.Lease?) {
     @Volatile var attempted = false
   }
   companion object {
-    @Volatile var currentNeighbor: () -> String? = { null }
-    fun validateDestinations(registration:JSONObject,request:JSONObject,destinations:List<String>,template:String): String? {
+    fun validateDestinations(registration:JSONObject,request:JSONObject,destinations:List<String>,template:String): NeighborRoutes.Lease? {
       require(!Regex("neighborhood://[0-9a-f]{64}",RegexOption.IGNORE_CASE).containsMatchIn(template))
       val options=request.optJSONObject("options")
       val raw=options?.optJSONArray("relays")
@@ -47,11 +46,17 @@ internal class NativeOutboxPlan private constructor(
       val grants=strings(registration.getJSONArray("domains"))
       require(registration.optString("fixture")=="published" && "neighbor" in grants && "outbox" in grants)
       require(options!=null && options.keys().asSequence().toSet()==setOf("relays","toOutbox") && options.get("toOutbox")==false)
-      val session=checkNotNull(currentNeighbor())
-      val owner=listOf(session,registration.getString("user"),registration.getString("publisher"),registration.getString("appId"))
-      val address="neighborhood://" + MessageDigest.getInstance("SHA-256").digest(owner.joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-      require(requested==listOf(address) && destinations==requested)
-      return session
+      require(requested.size == 1 && destinations == requested)
+      return NeighborRoutes.capture(registration, requested.single())
+    }
+    fun sharedUpdate(raw: String): JSONObject {
+      require(UploadJsonBounds.accepts(raw, 32_000) && !raw.contains("neighborhood:", ignoreCase=true))
+      val event = JSONObject(raw)
+      val author = event.get("pubkey") as String
+      require(author.matches(Regex("[0-9a-f]{64}")) && event.get("kind") == 35129)
+      val captured = signed(event, author)
+      require(!captured.contains("neighborhood:", ignoreCase=true))
+      return JSONObject(captured)
     }
     internal fun signingTemplate(event: JSONObject): String = unsigned(event,true)
     internal fun signingHash(event: JSONObject,user: String): String = eventHash(event,user)

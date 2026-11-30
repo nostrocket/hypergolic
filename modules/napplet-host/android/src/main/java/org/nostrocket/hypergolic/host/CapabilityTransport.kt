@@ -43,9 +43,15 @@ internal object CapabilityTransport {
   }
   private fun remember(token: String, request: Pending, lifetimeMs: Long) {
     pending[token] = request
+    scheduleCleanup(token, lifetimeMs)
+  }
+  private fun scheduleCleanup(token: String, lifetimeMs: Long) {
     main.postDelayed({
       // The registry's elapsedRealtime deadline is authoritative, including device sleep.
-      if (!leases.retained(token)) pending.remove(token)?.reply?.invoke(null)
+      if (leases.retained(token)) {
+        val remaining = leases.remaining(token)
+        if (remaining > 0) scheduleCleanup(token, remaining)
+      } else pending.remove(token)?.reply?.invoke(null)
       drain()
     }, lifetimeMs)
   }

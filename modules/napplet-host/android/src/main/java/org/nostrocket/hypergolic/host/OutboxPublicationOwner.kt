@@ -11,7 +11,8 @@ import java.net.Socket
 
 /** App-only native sender. No guest URL, event or read-query token grants publication. */
 internal object OutboxPublicationOwner {
-  @Volatile var enqueueNearby: ((String,String,String)->java.util.concurrent.CompletableFuture<Boolean>)? = null
+  @Volatile var enqueueNearby: ((NeighborRoutes.Lease,String,String)->java.util.concurrent.CompletableFuture<Boolean>)? = null
+  @Volatile var onNeighborPublished: ((Map<String,String>) -> Unit)? = null
   private val slots = Semaphore(4)
   private val deadlineCloser = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "outbox-write-deadline").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
   fun publish(token: String, group: String, wire: String, relay: String, job: () -> Boolean): String {
@@ -36,7 +37,14 @@ internal object OutboxPublicationOwner {
           ApprovalTransport.markDispatched(token)
         }
         val remaining=(operation.deadline-SystemClock.elapsedRealtime()).coerceIn(1,7000)
-        if (ack?.get(remaining,TimeUnit.MILLISECONDS)==true) { status="accepted"; reason="paired phone accepted the event" }
+        if (ack?.get(remaining,TimeUnit.MILLISECONDS)==true) {
+          status="accepted"
+          reason="paired phone accepted the event"
+          val route = operation.neighbor
+          val peer = route.peer
+          runCatching { onNeighborPublished?.invoke(mapOf("session" to peer.session, "peerKey" to peer.peerKey,
+            "user" to peer.user, "wireKey" to route.wireKey, "scope" to route.scope, "event" to wire)) }
+        }
         else { status="unknown"; reason="peer acknowledgement unavailable" }
       } catch (_:Exception) {
         status=if(operation.attempted) "unknown" else "cancelled-before-send"

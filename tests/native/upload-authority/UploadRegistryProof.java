@@ -8,8 +8,30 @@ public final class UploadRegistryProof {
   private static int checks;
   private static final String ID = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", SERVER = "https://files.example.com";
   private static void check(boolean value) { checks++; if (!value) throw new AssertionError("Registry check " + checks); }
+  static void nearbyRail(byte[] png) {
+    var clock = new AtomicLong(1);
+    var registry = new UploadLeaseRegistry(clock::get);
+    String address = "neighborhood://" + "c".repeat(64);
+    registry.foreground(true);
+    check(registry.register("ordinary",ID,"registered without neighbor",true));
+    registry.focus("ordinary",true);
+    check(registry.begin("ordinary","blocked","request",png.length,address) == null);
+    check(registry.register("near",ID,"published upload + neighbor",true,true));
+    registry.focus("near",true);
+    var token = registry.begin("near","private","request",png.length,address);
+    check(token != null && registry.append("near",token,0,png) == png.length && registry.seal("near",token));
+    var taken = registry.take(token);
+    check(taken != null && taken.review.destination.equals(address) && registry.claimNeighbor(token) == null);
+    check(registry.approve(token));
+    check(!registry.claimSigning(token) && registry.signingCapture(token) == null && registry.transfer(token,"none",10) == null);
+    check(registry.claimNeighbor(token) != null && registry.claimNeighbor(token) == null && registry.wasDispatched(token));
+    registry.foreground(false);
+    check(!registry.isApproved(token) && registry.claimNeighbor(token) == null);
+  }
+
   public static void main(String[] args) throws Exception {
     byte[] png = Files.readAllBytes(Path.of(args[0], "valid.png")); var clock = new AtomicLong(0);
+    nearbyRail(png);
     var registry = new UploadLeaseRegistry(clock::get);
     check(!registry.register("denied", ID, "native denied origin", false));
     check(registry.register("a", ID, "native origin a", true)); check(registry.register("b", ID, "native origin b", true));

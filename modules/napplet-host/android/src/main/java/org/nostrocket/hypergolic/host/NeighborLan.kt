@@ -32,7 +32,7 @@ internal class NeighborLan private constructor() {
   private var emitter: ((String, Map<String,String>) -> Unit)? = null
   @Synchronized fun observe(callback: ((String, Map<String,String>) -> Unit)?) { emitter = callback }
   private data class LanAddress(val address:InetAddress, val prefixLength:Int)
-  private class Link(val address: LanAddress, val listener: SSLServerSocket, val token: ByteArray) {
+  private class Link(val user: String, val address: LanAddress, val listener: SSLServerSocket, val token: ByteArray) {
     val id = UUID.randomUUID().toString()
     val deadline = SystemClock.elapsedRealtime() + 180_000
     val writer = Any()
@@ -48,7 +48,15 @@ internal class NeighborLan private constructor() {
   private var detail = ""
   private var foreground = false
 
-  @Synchronized fun status() = mapOf("phase" to phase,"session" to (link?.id ?: ""),"code" to code,"detail" to detail)
+  @Synchronized fun connectedPeer(): NeighborRoutes.Peer? {
+    val row = link ?: return null
+    return connectedSession()?.let { session ->
+      val key = NeighborBleKeys.hex(MessageDigest.getInstance("SHA-256").digest(("neighbor-lan|" + session).toByteArray(Charsets.US_ASCII)))
+      NeighborRoutes.Peer(row.user, key, session, true)
+    }
+  }
+  @Synchronized fun status() = mapOf("phase" to phase,"session" to (link?.id ?: ""),"code" to code,"detail" to detail) +
+    (connectedPeer()?.let { mapOf("peerKey" to it.peerKey) } ?: emptyMap())
   private fun change(next: String, message: String = "") {
     phase = next
     detail = message
@@ -58,6 +66,7 @@ internal class NeighborLan private constructor() {
     foreground = value
     if (!value) close()
   }
+  @Synchronized fun closeSession(session: String) { if (link?.id == session) close() }
   @Synchronized fun close() {
     val row = link ?: return
     link = null
@@ -117,7 +126,8 @@ internal class NeighborLan private constructor() {
   }
   private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
-  @Synchronized fun host(ctx: Context): String {
+  @Synchronized fun host(ctx: Context, user: String): String {
+    require(user.matches(Regex("[0-9a-f]{64}")))
     check(ctx.packageName == "org.nostrocket.hypergolic.dev" && foreground) { "Open the development app in the foreground." }
     close()
     val address = wifiAddress(ctx)
@@ -148,7 +158,7 @@ internal class NeighborLan private constructor() {
     try {
       server.enabledProtocols = arrayOf("TLSv1.3")
       server.bind(InetSocketAddress(address.address, 0), 1)
-      val row = Link(address, server, ByteArray(32).also(random::nextBytes))
+      val row = Link(user,address, server, ByteArray(32).also(random::nextBytes))
       link = row
       change("inviting")
       val invite = JSONObject().put("v",1).put("host",address.address.hostAddress).put("port",server.localPort)
@@ -234,30 +244,32 @@ internal class NeighborLan private constructor() {
       closeIfCurrent(row,problem)
     }
   }
-  @Synchronized fun approve() {
+  @Synchronized fun approve(expectedSession: String, expectedCode: String) {
     val row = checkNotNull(link)
-    check(foreground && phase == "confirm" && SystemClock.elapsedRealtime() < row.deadline)
+    check(foreground && phase == "confirm" && SystemClock.elapsedRealtime() < row.deadline &&
+      expectedSession == row.id && expectedCode == code)
     write(row,checkNotNull(row.socket),"paired")
     change("connected")
   }
   @Synchronized fun connectedSession():String? = link?.id?.takeIf { foreground && phase == "connected" }
-  @Synchronized fun enqueue(session:String,id:String,frame:String):java.util.concurrent.CompletableFuture<Boolean> {
+  @Synchronized fun enqueue(lease:NeighborRoutes.Lease,id:String,frame:String):java.util.concurrent.CompletableFuture<Boolean> {
     val row=checkNotNull(link)
-    check(session==connectedSession() && row.outgoing.size < 4 && !row.outgoing.containsKey(id))
+    val session = lease.peer.session
+    check(NeighborRoutes.live(lease, connectedPeer()) && row.outgoing.size < 4 && !row.outgoing.containsKey(id))
     val ack=java.util.concurrent.CompletableFuture<Boolean>()
     row.outgoing[id]=ack
     ack.whenComplete { _, _ -> synchronized(this) { if (row.outgoing[id]===ack) row.outgoing.remove(id) } }
-    Thread({ try { send(session,frame) } catch (_:Exception) { ack.complete(false) } }, "Neighbor-LAN-send").apply { isDaemon=true;start() }
+    Thread({ try { send(session,frame,lease) } catch (_:Exception) { ack.complete(false) } }, "Neighbor-LAN-send").apply { isDaemon=true;start() }
     return ack
   }
   fun acknowledge(session:String,id:String) {
     synchronized(this) { check(session==connectedSession() && link?.incoming?.remove(id)==true) }
     send(session,org.json.JSONArray().put("OK").put(id).toString())
   }
-  private fun send(session: String, packet: String) {
+  private fun send(session: String, packet: String, lease: NeighborRoutes.Lease? = null) {
     val (row,socket) = synchronized(this) {
       val row = checkNotNull(link)
-      check(foreground && phase=="connected" && row.id==session)
+      check(foreground && phase=="connected" && row.id==session && (lease == null || NeighborRoutes.live(lease,connectedPeer())))
       row to checkNotNull(row.socket)
     }
     try { write(row,socket,packet) } catch (failure: Exception) { closeIfCurrent(row, "The local link closed."); throw failure }

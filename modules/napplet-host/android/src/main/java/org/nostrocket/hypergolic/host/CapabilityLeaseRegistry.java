@@ -46,11 +46,12 @@ public final class CapabilityLeaseRegistry {
   private static final class Request {
     final String generation;
     final String snapshot;
-    final long expires;
+    final long admitted;
+    long expires;
     final int waitingBytes;
     boolean claimed = false;
-    Request(String generation, String snapshot, long expires, int waitingBytes) {
-      this.generation = generation; this.snapshot = snapshot; this.expires = expires; this.waitingBytes = waitingBytes;
+    Request(String generation, String snapshot, long admitted, long expires, int waitingBytes) {
+      this.generation = generation; this.snapshot = snapshot; this.admitted = admitted; this.expires = expires; this.waitingBytes = waitingBytes;
     }
   }
   /** Android supplies SystemClock.elapsedRealtime, which includes device sleep. */
@@ -80,7 +81,7 @@ public final class CapabilityLeaseRegistry {
     long now = elapsedRealtime.getAsLong();
     if (now < 0 || now > Long.MAX_VALUE - lifetimeMs) return null;
     String token = UUID.randomUUID().toString();
-    requests.put(token, new Request(generation, snapshot, now + lifetimeMs, 0));
+    requests.put(token, new Request(generation, snapshot, now, now + lifetimeMs, 0));
     return token;
   }
   /** A waiting ID cannot be taken or authorize an effect before promotion. */
@@ -94,7 +95,7 @@ public final class CapabilityLeaseRegistry {
     long now = elapsedRealtime.getAsLong();
     if (now < 0 || now > Long.MAX_VALUE - LIFETIME_MS) return null;
     String token = UUID.randomUUID().toString();
-    waiting.put(token, new Request(generation, snapshot, now + LIFETIME_MS, bytes));
+    waiting.put(token, new Request(generation, snapshot, now, now + LIFETIME_MS, bytes));
     return token;
   }
   public synchronized List<String> promote() {
@@ -144,6 +145,21 @@ public final class CapabilityLeaseRegistry {
     prune();
     Request request = requests.get(token);
     return request != null && request.claimed && sessions.containsKey(request.generation) ? request.snapshot : null;
+  }
+  /** Called only after native verification of the immutable private Resource target. All items
+   * in a batch share one deadline measured from its original admission, including queue time. */
+  synchronized boolean extendNeighborResource(String token, String verifiedSnapshot) {
+    prune();
+    Request request = requests.get(token);
+    if (!foreground || request == null || !request.claimed || !request.snapshot.equals(verifiedSnapshot) ||
+        request.admitted > Long.MAX_VALUE - 310_000L) return false;
+    request.expires = request.admitted + 310_000L;
+    return true;
+  }
+  synchronized long remaining(String token) {
+    prune();
+    Request request = requests.get(token);
+    return request == null ? 0L : Math.max(0L, request.expires - elapsedRealtime.getAsLong());
   }
   /** Consumes exactly this request. Delivery must still recheck its generation on the UI thread. */
   public synchronized boolean finish(String token) {

@@ -2,6 +2,7 @@ package org.nostrocket.hypergolic.host
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import expo.modules.kotlin.exception.CodedException
 import com.facebook.react.common.LifecycleState
 import android.util.Base64
@@ -33,15 +34,27 @@ class NappletHostModule : Module() {
     }
   }
 
+  private fun ModuleDefinitionBuilder.registerNeighborFunctions() {
+    AsyncFunction("ackNeighbor") { session: String, wireKey: String, scope: String, id: String -> neighbor.acknowledge(session,wireKey,scope,id) }
+    AsyncFunction("closeNeighborSession") { session: String -> neighbor.closeSession(session) }
+    AsyncFunction("deleteNeighborIdentity") { account: String -> neighbor.eraseAccount(account) }
+    AsyncFunction("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
+    AsyncFunction("sendNeighborUpdate") Coroutine { session: String, wireKey: String, event: String ->
+      withContext(Dispatchers.IO) { neighbor.update(session,wireKey,event).get(8,java.util.concurrent.TimeUnit.SECONDS) }
+    }
+    AsyncFunction("sendNeighborControl") { session: String, packet: String -> neighbor.control(session,packet) }
+    AsyncFunction("sendNeighborEvent") { session: String, wireKey: String, scope: String, event: String -> neighbor.forward(session,wireKey,scope,event) }
+    AsyncFunction("neighborStatus") { neighbor.status() }
+    AsyncFunction("startBluetoothNeighbor") { account: String -> neighbor.startBluetooth(requireNotNull(appContext.reactContext), account) }
+    AsyncFunction("hostNeighbor") { account: String -> neighbor.host(requireNotNull(appContext.reactContext), account) }
+    AsyncFunction("approveNeighbor") { session: String, code: String -> neighbor.approve(session, code) }
+    AsyncFunction("closeNeighbor") { neighbor.close() }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket")
-    AsyncFunction("ackNeighbor") { session:String, id:String -> neighbor.acknowledge(session,id) }
-    AsyncFunction("neighborStatus") { neighbor.status() }
-    AsyncFunction("startBluetoothNeighbor") { neighbor.startBluetooth(requireNotNull(appContext.reactContext)) }
-    AsyncFunction("hostNeighbor") { neighbor.host(requireNotNull(appContext.reactContext)) }
-    AsyncFunction("approveNeighbor") { neighbor.approve() }
-    AsyncFunction("closeNeighbor") { neighbor.close() }
+    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    registerNeighborFunctions()
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
@@ -49,8 +62,9 @@ class NappletHostModule : Module() {
     }.runOnQueue(Queues.MAIN)
     OnCreate {
       neighbor.observe { name, data -> sendEvent(name,data) }
-      NativeOutboxPlan.currentNeighbor = neighbor::connectedSession
+      NeighborRoutes.currentPeer = neighbor::connectedPeer
       OutboxPublicationOwner.enqueueNearby = neighbor::enqueue
+      OutboxPublicationOwner.onNeighborPublished = { event -> sendEvent("onNeighborPublished",event) }
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
@@ -114,7 +128,7 @@ class NappletHostModule : Module() {
     OnActivityDestroys {
       NativeTransportTickets.revokeAll()
       SelectedFilePicker.cancel()
-      neighbor.foreground(false)
+      neighbor.destroy()
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)
@@ -146,12 +160,13 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
       PublishedBodyStore.foreground(false)
       SelectedFilePicker.cancel()
       RoutingTransport.observeLifecycle(null)
       UploadTransport.observeProgress(null)
-      neighbor.foreground(false)
+      neighbor.destroy()
       SelectedFilePicker.foreground(false)
       UploadTransport.foreground(false)
       CvmTransport.foreground(false)
@@ -188,6 +203,8 @@ class NappletHostModule : Module() {
     Function("readUploadPreview") { token: String, offset: Int -> UploadTransport.leases.preview(token, offset)?.let { Base64.encodeToString(it, Base64.NO_WRAP) } }
     Function("approveUpload") { token: String -> UploadTransport.leases.approve(token) }
     Function("isUploadApproved") { token: String -> UploadTransport.leases.isApproved(token) }
+    Function("claimNeighborUpload") { token: String -> UploadTransport.claimNeighbor(token) }
+    Function("neighborUploadProgress") { token: String, sent: Int -> UploadTransport.neighborProgress(token,sent) }
     Function("claimUploadSigning") { token: String -> UploadTransport.leases.claimSigning(token) }
     Function("wasUploadDispatched") { token: String -> UploadTransport.leases.wasDispatched(token) }
     Function("cancelUpload") { token: String -> UploadTransport.cancel(token) }
@@ -372,6 +389,9 @@ class NappletHostModule : Module() {
     Function("routingReviewRevision") { generation: String, revision: Long -> RoutingTransport.reviewRevision(generation, revision) }
     Function("mayDeliverRouting") { generation: String, revision: Long, domain: String -> RoutingTransport.mayDeliver(generation, revision, domain) }
     Function("sendRouting") { generation: String, revision: Long, response: String -> RoutingTransport.send(generation, revision, response) }
+    Function("extendNeighborResource") { token: String, address: String, hash: String ->
+      ResourceCapability.extendNeighbor(token, address, hash)
+    }
     Function("takeCapability") { token: String -> CapabilityTransport.leases.take(token) }
     AsyncFunction("pickDeviceFile") { token: String, promise: expo.modules.kotlin.Promise ->
       SelectedFilePicker.document(appContext.currentActivity, token) { result -> promise.resolve(result) }

@@ -34,9 +34,11 @@ final class UploadLeaseRegistry {
   }
   private static final class Session {
     final String generation, registration;
+    final boolean neighbor;
     final NativeUploadAuthority.SessionHandle handle;
     final HashSet<String> callerIds = new HashSet<>();
-    Session(String generation, String registration, NativeUploadAuthority.SessionHandle handle) {
+    Session(String generation, String registration, NativeUploadAuthority.SessionHandle handle, boolean neighbor) {
+      this.neighbor = neighbor;
       this.generation = generation; this.registration = registration; this.handle = handle;
     }
   }
@@ -61,10 +63,14 @@ final class UploadLeaseRegistry {
   UploadLeaseRegistry(LongSupplier clock) { this(clock, UploadFileProfile::prepare); }
   UploadLeaseRegistry(LongSupplier clock, java.util.function.Function<byte[], UploadFileProfile.Prepared> prepare) { authority = new NativeUploadAuthority(clock, prepare); }
   synchronized boolean register(String generation, String identity, String registration, boolean granted) {
+    return register(generation,identity,registration,granted,false);
+  }
+  synchronized boolean register(String generation, String identity, String registration, boolean granted, boolean neighbor) {
     if (!granted || registration == null || registration.length() > 8192 || sessions.containsKey(generation)) return false;
     var handle = authority.register(generation, identity); if (handle == null) return false;
-    sessions.put(generation, new Session(generation, registration, handle)); return true;
+    sessions.put(generation, new Session(generation, registration, handle, neighbor)); return true;
   }
+  synchronized boolean allowsNeighbor(String generation) { Session row=sessions.get(generation); return row!=null && row.neighbor; }
   synchronized boolean isRegistered(String generation) { return sessions.containsKey(generation); }
   synchronized void foreground(boolean active) { authority.setForeground(active); }
   synchronized void focus(String generation, boolean active) {
@@ -76,7 +82,10 @@ final class UploadLeaseRegistry {
     if (session == null || callerId == null || callerId.isEmpty() || callerId.length() > 128 || requestText == null ||
       requestText.length() > 32 * 1024 || rows.size() >= 10 || session.callerIds.size() >= 1024 ||
       session.callerIds.contains(callerId) || rows.values().stream().anyMatch(row -> row.session == session)) return null;
-    var request = authority.admit(session.handle, length, destination, "application/octet-stream"); if (request == null) return null;
+    boolean nearby = NativeUploadAuthority.neighborDestination(destination);
+    if (nearby && !session.neighbor) return null;
+    var request = nearby ? authority.admitNeighbor(session.handle,length,destination,"application/octet-stream")
+      : authority.admit(session.handle,length,destination,"application/octet-stream"); if (request == null) return null;
     String token = UUID.randomUUID().toString();
     Row row = new Row(session, requestText, request);
     if (token.equals(row.uploadId) || rows.containsKey(token)) { authority.cancel(request); return null; }
@@ -109,11 +118,11 @@ final class UploadLeaseRegistry {
     row.claimed = true; return new Taken(row);
   }
   synchronized Taken signingCapture(String token) {
-    Row row=rows.get(token);return row!=null && isApproved(token) && !row.nativeSigned?new Taken(row):null;
+    Row row=rows.get(token);return row!=null && isApproved(token) && !row.nativeSigned && !NativeUploadAuthority.neighborDestination(row.review.destination)?new Taken(row):null;
   }
   synchronized boolean signingCurrent(String token,Object marker) { return rows.get(token)==marker && isApproved(token); }
   synchronized boolean claimNativeSigning(String token,Object marker) {
-    Row row=rows.get(token);if(row!=marker || !isApproved(token) || row.nativeSigned)return false;row.nativeSigned=true;return true;
+    Row row=rows.get(token);if(row!=marker || !isApproved(token) || row.nativeSigned || NativeUploadAuthority.neighborDestination(row.review.destination))return false;row.nativeSigned=true;return true;
   }
   synchronized NativeSigningHold holdSigning(String token, Object marker, long deadline) {
     Row row = rows.get(token);
@@ -145,8 +154,17 @@ final class UploadLeaseRegistry {
   synchronized boolean claimSigning(String token) {
     Row row = rows.get(token); return row != null && row.claimed && authority.claimSigning(row.grant) == row.review && row.review != null;
   }
+  synchronized boolean isNeighbor(String token) {
+    Row row = rows.get(token);
+    return row != null && row.review != null && row.session.neighbor && NativeUploadAuthority.neighborDestination(row.review.destination);
+  }
+  synchronized Taken claimNeighbor(String token) {
+    Row row = rows.get(token);
+    if (!isNeighbor(token) || !isApproved(token) || !authority.dispatchNeighbor(row.grant)) return null;
+    return new Taken(row);
+  }
   synchronized Transfer transfer(String token, String credential, long now) {
-    Row row = rows.get(token); if (row == null || !isApproved(token)) return null;
+    Row row = rows.get(token); if (row == null || !isApproved(token) || isNeighbor(token)) return null;
     var permit = NativeBlossomPermit.capture(row.review, credential, now);
     return permit == null ? null : new Transfer(authority, row.grant, permit, row.session.registration, row.uploadId);
   }

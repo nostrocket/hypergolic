@@ -13,7 +13,36 @@ public final class ResourceOwnerProof {
     catch (ResourceHttpsRequestOwner.Failure failure) { check(code.equals(failure.code)); }
   }
   private interface Action { void run() throws Exception; }
+  private static void neighborResourceLease() {
+    String hash = "b".repeat(64), address = "neighborhood://" + "a".repeat(64);
+    String url = "blossom:sha256:" + hash + "?xs=neighborhood%3A%2F%2F" + "a".repeat(64);
+    check(NeighborResourceTarget.matches(url, address, hash));
+    check(NeighborResourceTarget.matches("blossom:" + hash + ".html?x%73=" + address, address, hash));
+    check(!NeighborResourceTarget.matches(url + "#ignored", address, hash));
+    check(!NeighborResourceTarget.matches(url + "&xs=neighborhood%3Ainvalid", address, hash));
+    check(!NeighborResourceTarget.matches(url, address, "c".repeat(64)));
+    check(!NeighborResourceTarget.matches(url, "neighborhood://" + "b".repeat(64), hash));
+    check(!NeighborResourceTarget.matches("blossom:" + hash + "?xs=public.example", address, hash));
+    AtomicLong clock = new AtomicLong(100);
+    CapabilityLeaseRegistry leases = new CapabilityLeaseRegistry(clock::get);
+    leases.register("view");
+    String token = leases.admit("view", 1, "reviewed");
+    check(!leases.extendNeighborResource(token, "reviewed"));
+    leases.take(token);
+    check(!leases.extendNeighborResource(token, "foreign"));
+    clock.addAndGet(24_999);
+    check(leases.extendNeighborResource(token, "reviewed"));
+    check(leases.remaining(token) == 285_001);
+    clock.addAndGet(285_000);
+    check(leases.extendNeighborResource(token, "reviewed") && leases.remaining(token) == 1);
+    clock.incrementAndGet();
+    check(!leases.extendNeighborResource(token, "reviewed") && !leases.finish(token));
+    String denied = leases.admit("view", 2, "reviewed");
+    leases.take(denied); leases.setForeground(false);
+    check(!leases.extendNeighborResource(denied, "reviewed"));
+  }
   public static void main(String[] args) throws Exception {
+    neighborResourceLease();
     AtomicLong time = new AtomicLong(100);
     CapabilityLeaseRegistry leases = new CapabilityLeaseRegistry(time::get);
     check(leases.register("generation"));

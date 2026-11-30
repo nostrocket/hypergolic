@@ -2,8 +2,36 @@ package org.nostrocket.hypergolic.host
 import org.json.JSONObject
 import java.io.File
 internal object Proof {
+ private fun privateResourceExtension(): Int {
+  val hash="a".repeat(64); val address="neighborhood://"+"b".repeat(64)
+  val url="blossom:sha256:"+hash+"?xs="+address
+  val registry=CapabilityTransport.leases
+  check(registry.register("nearby-reads"))
+  val cases=listOf(
+   Triple("resource.bytes", JSONObject().put("url",url), true),
+   Triple("resource.bytesMany", JSONObject().put("urls",org.json.JSONArray(listOf(url))), true),
+   Triple("resource.bytesMany", JSONObject().put("requests",org.json.JSONArray(listOf(JSONObject().put("url",url)))), true),
+   Triple("resource.bytes", JSONObject().put("url","https://cdn.example.com/"+hash), false),
+   Triple("resource.info", JSONObject().put("url",url), false))
+  var count=0
+  var sequence=0L
+  for ((type,fields,eligible) in cases) {
+   for ((fixture,grants) in listOf("published" to listOf("resource","neighbor"),"published" to listOf("resource"),"published" to listOf("neighbor"),"other" to listOf("resource","neighbor"))) {
+    val reg=JSONObject().put("fixture",fixture).put("domains",org.json.JSONArray(grants))
+    val captured=JSONObject().put("registration",reg).put("request",fields.put("type",type).put("id","asset").toString()).toString()
+    val token=registry.admit("nearby-reads",++sequence,captured)!!
+    check(!ResourceCapability.extendNeighbor(token,address,hash));registry.take(token)
+    check(ResourceCapability.extendNeighbor(token,address,hash) == (eligible && fixture=="published" && grants.size==2))
+    check(!ResourceCapability.extendNeighbor(token,address,"d".repeat(64)))
+    check(registry.finish(token));check(!ResourceCapability.extendNeighbor(token,address,hash));count+=5
+   }
+  }
+  registry.revoke("nearby-reads")
+  return count
+ }
  @JvmStatic fun main(args: Array<String>) {
   val input = JSONObject(File(args[0]).readText()); var count=0
+  count += privateResourceExtension()
   val configs=input.getJSONArray("configs")
   for(i in 0 until configs.length()) { val c=configs.getJSONObject(i); val config=runCatching {CapabilityConfiguration(c.getJSONObject("value").toString(),"generation",true)}.getOrNull();check((config!=null)==c.getBoolean("ok")){c.getString("name")}; count++ }
   val config=CapabilityConfiguration(input.getJSONObject("base").toString(),"generation",true)
