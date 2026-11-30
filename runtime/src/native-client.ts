@@ -84,10 +84,23 @@ function receiveControl(envelope:ControlEnvelope,generation:string,streams:Map<n
 }
 /** Internal native revocation: settle transport bookkeeping without a guest receipt. */
 export {NativeRequestRevoked} from './native-revocation.ts';
+const socialApprovals = new Set(['common.follow', 'common.unfollow', 'common.react', 'common.report']);
+function usesNativeApproval(type: string): boolean {
+  return type === 'relay.publish' || type === 'outbox.publish' || socialApprovals.has(type);
+}
+
+// The native approval authority holds its own four requests per document.
+// All receipts still share generation, sequence, timeout and teardown checks.
+function ordinaryReceiptCount(pending: ReadonlyMap<number, PendingRequest>): number {
+  let ordinary = 0;
+  for (const request of pending.values()) if (!usesNativeApproval(request.type)) ordinary++;
+  return ordinary;
+}
+
 function uncertainWrite(type: string, id: string): {type:string; id:string; error:string; ok?:false} | null {
   if (type === 'storage.set' || type === 'storage.remove') return {type:type + '.result', id, error:'storage result uncertain'};
-  const common = ['common.follow','common.unfollow','common.react','common.report'].includes(type);
-  if (common || type === 'relay.publish' || type === 'outbox.publish') {
+  if (usesNativeApproval(type)) {
+    const common = socialApprovals.has(type);
     return {type:type + '.result', id, ok:false, error:common ? 'publication-result-unknown' : 'publication result unknown'};
   }
   return null;
@@ -230,7 +243,9 @@ function createCapabilityRequester(native: NativeHost, generation: string, pendi
   state: {active(): boolean; next(): number; reserve(): void; released(): void; timeouts: NativeClientOptions['requestTimeoutsMs']}) {
   return (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> => {
     const deferred = deferredRequest(message);
-    if (!state.active() || pending.size >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
+    const ordinary = ordinaryReceiptCount(pending);
+    const approvalFull = usesNativeApproval(message.type) && pending.size - ordinary >= 4;
+    if (!state.active() || approvalFull || ordinary >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
     if (upload && (message.type !== 'upload.__seal' || uploads.size >= 2 || typeof upload.uploadId !== 'string' ||
       upload.uploadId.length === 0 || upload.uploadId.length > 128)) return Promise.reject(new Error('Native upload unavailable'));
     const counter = state.next(), id = message.id;
@@ -386,7 +401,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const admission = createStreamAdmission(streams, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, startStream);
   const postRequest = createCapabilityRequester(native, generation, pending, uploads, {active: () => !disposed && sequence < Number.MAX_SAFE_INTEGER,
     next: () => sequence + 1, reserve: () => { sequence++; }, released: () => resources.released(), timeouts: options.requestTimeoutsMs});
-  const resources = createResourceAdmission(() => !disposed && pending.size < 4 && sequence < Number.MAX_SAFE_INTEGER,
+  const resources = createResourceAdmission(() => !disposed && ordinaryReceiptCount(pending) < 4 && sequence < Number.MAX_SAFE_INTEGER,
     (message, remaining) => postRequest(message, undefined, remaining));
   const resourceRequest = (message: NappletMessage, owner: string, assertActive?: () => void, timeoutMs = options.requestTimeoutsMs?.[message.type] ?? ordinaryTimeoutMs): Promise<NappletMessage> => {
     if (message.type === 'resource.cancel' && resources.cancel(owner)) return Promise.resolve({type: 'resource.cancel.result', id: owner} as NappletMessage);

@@ -192,3 +192,32 @@ test('writes with a lost native response return an uncertain outcome with origin
     expect(h.calls()).toHaveLength(2);
   } finally { h.restore(); }
 });
+
+
+// Signing receipts can outlive many neighborhood polls. Test the production
+// native client with both native limits full in one document.
+test('pending approval receipts leave four ordinary slots for Nearby and resources', async () => {
+  const h = harness();
+  const request = (type: string, id: string) => h.client.request({type, id} as NappletMessage);
+  try {
+    const types = ['outbox.publish', 'relay.publish', 'common.follow', 'common.react'];
+    const approvals = types.map((type, index) => request(type, 'approval-'+index));
+    await expect(request('common.report', 'overflow')).rejects.toThrow('unavailable');
+    const reads = ['neighbor.changes', 'neighbor.list', 'neighbor.poll'].map(type => request(type, type));
+    const resource = h.client.resourceRequest(message('blob'), 'blob');
+    await expect(request('neighbor.list', 'fifth-read')).rejects.toThrow('unavailable');
+    expect(h.calls().map(call => call.id)).toEqual([
+      'approval-0', 'approval-1', 'approval-2', 'approval-3',
+      'neighbor.changes', 'neighbor.list', 'neighbor.poll', 'blob',
+    ]);
+    for (const id of ['neighbor.changes', 'neighbor.list', 'neighbor.poll', 'blob']) h.reply(id);
+    await Promise.all([...reads, resource]);
+    expect(h.client.idleForCheckpoint()).toBe(false);
+    h.reply('approval-0', {ok:false, error:'user denied'});
+    expect(await approvals[0]).toMatchObject({ok:false, error:'user denied'});
+    const replacement = request('common.unfollow', 'replacement');
+    for (const id of ['approval-1', 'approval-2', 'approval-3', 'replacement']) h.reply(id, {ok:false});
+    await Promise.all([...approvals, replacement]);
+    expect(h.client.idleForCheckpoint()).toBe(true);
+  } finally { h.restore(); }
+});
