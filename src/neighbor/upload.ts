@@ -1,8 +1,7 @@
-import {NeighborError} from './catalog-types.ts';
 import type {ApprovalOrigin} from '../security/approval-service.ts';
 import {UploadError} from '../uploads/upload-contract.ts';
 import type {NeighborCatalog} from './catalog.ts';
-import {NEARBY, type NeighborOwner} from './catalog-types.ts';
+import {NEARBY, NeighborError, type NeighborOwner} from './catalog-types.ts';
 import type {ConnectedPeer} from './control.ts';
 
 type Address = {origin:ApprovalOrigin; destination:string; assertActive():void};

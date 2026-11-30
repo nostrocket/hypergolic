@@ -16,10 +16,7 @@ async function allowBluetooth() {
   return Object.values(results).every(result => result === PermissionsAndroid.RESULTS.GRANTED);
 }
 
-export function NeighborSettings() {
-  const {transition} = useIdentityOwner();
-  const {styles} = useShellStyles(createStyles);
-  const proximity = neighborLink.proximity();
+function usePairingStatus() {
   const [state, setState] = useState<NeighborLinkState | null>(null);
   const [invite, setInvite] = useState('');
   const [failure, setFailure] = useState('');
@@ -34,6 +31,14 @@ export function NeighborSettings() {
     void neighborLink.status().then(observe).catch(() => { if (live) setFailure('Local pairing is unavailable.'); });
     return () => { live = false; stop(); };
   }, []);
+  return {state,invite,setInvite,failure,setFailure};
+}
+
+export function NeighborSettings() {
+  const {transition} = useIdentityOwner();
+  const {styles} = useShellStyles(createStyles);
+  const proximity = neighborLink.proximity();
+  const {state,invite,setInvite,failure,setFailure}=usePairingStatus();
   async function complete(action: Promise<void>) {
     setFailure('');
     try { await action; } catch { setFailure('The connection changed. Start pairing again on both phones.'); }
