@@ -16,7 +16,7 @@ export async function sendEncounterClaim(owner:NeighborOwner, peerKey:string, se
   const claim = encounter.claim(owner.user, peerKey, session);
   if (!claim) return;
   try { await neighborLink.control(session, claim); }
-  catch { encounter.result(owner.user, peerKey, session, claim.request, false); }
+  catch { encounter.finishClaim(owner.user, peerKey, session, claim.request, 'unconfirmed'); }
 }
 
 // Only called for a live, mutually approved Bluetooth peer. No napplet or public route can redeem a code.
@@ -27,7 +27,7 @@ export async function receiveEncounter(catalog:NeighborCatalog, peer:ConnectedPe
   owner.assertActive();
   const request = hexKey(frame.request);
   if (frame.type === 'encounterResult') {
-    if (typeof frame.accepted === 'boolean') encounter.result(owner.user, peerKey, session, request, frame.accepted);
+    if (typeof frame.accepted === 'boolean') encounter.finishClaim(owner.user, peerKey, session, request, frame.accepted ? 'received' : 'rejected');
     return true;
   }
   const accepted = await encounter.redeem(owner, frame.invite, (lease, channelKey) =>

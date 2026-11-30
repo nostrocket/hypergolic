@@ -1,7 +1,8 @@
 import type {NeighborOwner} from './catalog-types.ts';
 import type {EncounterInvite} from './encounter-invite.ts';
 
-type EncounterPhase = 'showing' | 'waiting' | 'requested' | 'received' | 'consumed' | 'rejected' | 'expired' | 'mismatch';
+type ClaimOutcome = 'received' | 'rejected' | 'unconfirmed';
+type EncounterPhase = 'showing' | 'waiting' | 'requested' | 'consumed' | 'expired' | 'mismatch' | ClaimOutcome;
 export interface EncounterStatus {role: 'sender' | 'receiver'; phase: EncounterPhase}
 type Offer = {role:'sender'; channelKey:string};
 type Claim = {role:'receiver'; request:string; session?:string};
@@ -68,7 +69,7 @@ export class EncounterSession {
     const active = this.#live(user);
     if (!active) {
       const last = this.status(user);
-      return last?.role !== 'receiver' || !['mismatch','expired','rejected'].includes(last.phase);
+      return last?.role !== 'receiver' || last.phase === 'received';
     }
     if (active.role !== 'receiver' || active.invite.issuer === peerKey) return true;
     this.#finish(active, 'mismatch');
@@ -82,14 +83,14 @@ export class EncounterSession {
     this.#set(active, 'requested');
     return {type:'encounterClaim', request:active.request, invite:active.invite.uri};
   }
-  result(user:string, peerKey:string, session:string, request:unknown, accepted:boolean) {
+  finishClaim(user:string, peerKey:string, session:string, request:unknown, outcome:ClaimOutcome) {
     const active = this.#live(user);
     if (active?.role === 'receiver' && active.invite.issuer === peerKey &&
-        active.session === session && active.request === request) this.#finish(active, accepted ? 'received' : 'rejected');
+        active.session === session && active.request === request) this.#finish(active, outcome);
   }
   disconnected(user:string, session:string) {
     const active = this.#live(user);
-    if (active?.role === 'receiver' && active.session === session) this.#finish(active, 'rejected');
+    if (active?.role === 'receiver' && active.session === session) this.#finish(active, 'unconfirmed');
   }
 
   #busy?: Active;

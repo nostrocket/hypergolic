@@ -16,6 +16,7 @@ const terminalMessages = {
   received: 'Invitation received. Choose Join or Decline below.',
   expired: 'This invitation expired. Ask for a new code.',
   mismatch: 'This code is from a different phone. Disconnect and pair with the inviting phone.',
+  unconfirmed: 'Couldn’t confirm delivery over Bluetooth. Check Invitations below before scanning again.',
   rejected: 'This invitation is no longer available. Ask for a new code.',
 };
 

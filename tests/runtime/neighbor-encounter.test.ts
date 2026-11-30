@@ -34,15 +34,29 @@ test('only a response for the claimed session, issuer, owner and request resolve
   t.after(stop);
   assert.equal(state.claim(owner.user,issuer,'session')?.invite,original.uri);
   assert.equal(state.claim(owner.user,issuer,'session'),undefined);
-  state.result(owner.user,issuer,'another session','request',true);
-  state.result(owner.user,issuer,'session','another request',true);
-  state.result(owner.user,'other','session','request',true);
-  state.result('other user',issuer,'session','request',true);
+  state.finishClaim(owner.user,issuer,'another session','request','received');
+  state.finishClaim(owner.user,issuer,'session','another request','received');
+  state.finishClaim(owner.user,'other','session','request','received');
+  state.finishClaim('other user',issuer,'session','request','received');
   assert.equal(state.status(owner.user)?.phase,'requested');
-  state.result(owner.user,issuer,'session','request',true);
+  state.finishClaim(owner.user,issuer,'session','request','received');
   assert.deepEqual(observers,['requested','received']);
   assert.equal(state.status('other user'),null);
   stop();
+});
+
+test('a late transport failure cannot reject a new scan on the same connection', t => {
+  const state = new EncounterSession(()=>now);
+  t.after(()=>state.cancel(owner.user));
+  for (const request of ['first', 'next']) {
+    state.start(owner, original, {role:'receiver', request});
+    assert.ok(state.claim(owner.user, issuer, 'session'));
+  }
+  state.finishClaim(owner.user, issuer, 'session', 'first', 'unconfirmed');
+  assert.equal(state.status(owner.user)?.phase, 'requested');
+  state.finishClaim(owner.user, issuer, 'session', 'next', 'unconfirmed');
+  assert.equal(state.status(owner.user)?.phase, 'unconfirmed');
+  assert.equal(state.claim(owner.user, issuer, 'session'), undefined);
 });
 
 test('concurrent claims are reserved once and cancellation revokes an outstanding transaction lease', async t => {
@@ -87,7 +101,7 @@ test('an interrupted or switched receiver never resends a bearer to another sess
   state.disconnected(owner.user,'different session');
   assert.equal(state.status(owner.user)?.phase,'requested');
   state.disconnected(owner.user,'first');
-  assert.equal(state.status(owner.user)?.phase,'rejected');
+  assert.equal(state.status(owner.user)?.phase,'unconfirmed');
   assert.equal(state.claim(owner.user,issuer,'second'),undefined);
   state.start(owner,original,{role:'receiver',request:'new'});
   assert.equal(state.matchesPeer(owner.user,secret),false);
