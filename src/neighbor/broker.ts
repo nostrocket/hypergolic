@@ -25,9 +25,15 @@ export function beginNeighborPair(transition: IdentityTransition) {
   const stopAccount = transition.subscribe(() => {
     try { account.assertActive(); } catch { endPair(); void neighborLink.close().catch(() => {}); }
   });
+  // Switching transports can report the previous transport closing before the new one starts.
+  let started = false;
   const stopState = neighborLink.observeState(state => {
+    if (state.phase === 'idle') {
+      if (started) endPair();
+      return;
+    }
+    started = true;
     if (state.phase === 'connected' && currentSession !== state.session) reset(state.session);
-    if (state.phase === 'idle') endPair();
   });
   const stopPackets = neighborLink.observePacket(({session, packet}) => {
     if (!session || session !== currentSession || packet.length > 16_384) return;

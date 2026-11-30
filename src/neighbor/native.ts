@@ -2,6 +2,8 @@ import {requireNativeModule} from 'expo';
 
 export interface NeighborLinkState {
   phase:'idle'|'inviting'|'connecting'|'confirm'|'connected';
+  transport?:'bluetooth'|'wifi';
+  canConfirm?:boolean;
   session:string;
   code:string;
   detail:string;
@@ -9,6 +11,7 @@ export interface NeighborLinkState {
 interface NeighborPacket {session:string;packet:string}
 interface NeighborModule {
   neighborStatus():Promise<NeighborLinkState>;
+  startBluetoothNeighbor():Promise<void>;
   hostNeighbor():Promise<string>;
   joinNeighbor(invitation:string):Promise<void>;
   approveNeighbor():Promise<void>;
@@ -20,6 +23,7 @@ interface NeighborModule {
 const native=()=>requireNativeModule<NeighborModule>('HypergolicNappletHost');
 export const neighborLink={
   status:()=>native().neighborStatus(),
+  bluetooth:()=>native().startBluetoothNeighbor(),
   host:()=>native().hostNeighbor(),
   join:(invitation:string)=>native().joinNeighbor(invitation),
   approve:()=>native().approveNeighbor(),

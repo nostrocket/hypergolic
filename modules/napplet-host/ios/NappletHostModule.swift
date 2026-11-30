@@ -21,7 +21,7 @@ public final class NappletHostModule: Module {
     let publishedBodyQueue = DispatchQueue(label: "hypergolic.published-body", qos: .userInitiated)
     let publishedHTTPS = self.publishedHTTPS
     let publishedRelay = self.publishedRelay
-    let neighbor = NeighborLan.shared
+    let neighbor = NeighborLinks.shared
     let relayStreams = self.relayStreams
     // Matches Expo 57's EventEmitter adapter: this captured identity is used only by emit,
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
@@ -31,6 +31,8 @@ public final class NappletHostModule: Module {
     AsyncFunction("ackNeighbor") { (session:String,id:String) async throws in try await neighbor.acknowledge(session,event:id) }
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
     AsyncFunction("joinNeighbor") { (invite: String) async throws in try await neighbor.join(invite) }
+    AsyncFunction("startBluetoothNeighbor") { () async throws in try await neighbor.startBluetooth() }
+    AsyncFunction("approveNeighbor") { () async throws in try await neighbor.approve() }
     AsyncFunction("closeNeighbor") { () in neighbor.close() }
     AsyncFunction("copyDiagnostics") { (text: String) async in
       await MainActor.run { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true]) }

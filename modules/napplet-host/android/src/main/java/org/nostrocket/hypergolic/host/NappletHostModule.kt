@@ -16,7 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
-  private val neighbor = NeighborLan.shared
+  private val neighbor = NeighborLinks
   private var workspaceFullscreen = false
   private val publishedBodyIO = Dispatchers.IO.limitedParallelism(2)
 
@@ -38,6 +38,7 @@ class NappletHostModule : Module() {
     Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket")
     AsyncFunction("ackNeighbor") { session:String, id:String -> neighbor.acknowledge(session,id) }
     AsyncFunction("neighborStatus") { neighbor.status() }
+    AsyncFunction("startBluetoothNeighbor") { neighbor.startBluetooth(requireNotNull(appContext.reactContext)) }
     AsyncFunction("hostNeighbor") { neighbor.host(requireNotNull(appContext.reactContext)) }
     AsyncFunction("approveNeighbor") { neighbor.approve() }
     AsyncFunction("closeNeighbor") { neighbor.close() }

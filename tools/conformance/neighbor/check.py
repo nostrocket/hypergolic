@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Replay Hypergolic's BLE pairing oracle and known-answer vectors, without a radio."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+ANDROID = ROOT / 'modules/napplet-host/android'
+IOS = ROOT / 'modules/napplet-host/ios'
+
+
+def check_fixture(command, path):
+    result = subprocess.check_output(command, cwd=ROOT)
+    if result != path.read_bytes():
+        raise RuntimeError(f'{path.name} differs from its generator')
+
+
+def plan_fixture():
+    fixture = json.loads((ROOT / 'tests/native/outbox/publication/fixtures.json').read_text())
+    snapshot, plan = json.loads(fixture['snapshot']), fixture['plan']
+    registration = snapshot['registration']
+    registration.update(publisher='a' * 64, appId='test', fixture='published')
+    registration['domains'].append('neighbor')
+    material = '\0'.join(['test-channel', registration['user'], registration['publisher'], registration['appId']])
+    address = 'neighborhood://' + hashlib.sha256(material.encode()).hexdigest()
+    request = json.loads(snapshot['request'])
+    request['options'] = {'relays': [address], 'toOutbox': False}
+    snapshot['request'] = json.dumps(request, ensure_ascii=False)
+    plan['event']['destinations'] = [address]
+    plan.update(ownSource='skipped', requiredInboxes=[], ancillary=None,
+                destinations=[{'relay': address, 'sources': [{'kind': 'explicit'}]}])
+    return {'snapshot': json.dumps(snapshot, ensure_ascii=False), 'plan': json.dumps(plan, ensure_ascii=False),
+            'event': json.dumps(fixture['primary'], ensure_ascii=False), 'address': address}
+
+
+def android(out, args):
+    # The host-JVM proof needs class files only. Leave both phones' runtime bundles intact.
+    subprocess.run(['./gradlew', ':hypergolic-napplet-host:compileReleaseJavaWithJavac',
+                    '-x', ':hypergolic-napplet-host:embedHypergolicRuntime',
+                    '--offline', '--console=plain', '--quiet'], cwd=ROOT / 'android',
+                   env={**os.environ, 'HYPERGOLIC_VARIANT': 'development'}, check=True)
+    gradle = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
+    jars = gradle / 'caches/modules-2/files-2.1'
+    cp = os.pathsep.join(str(p) for p in [
+        out, ANDROID / 'build/tmp/kotlin-classes/release',
+        ANDROID / 'build/intermediates/javac/release/compileReleaseJavaWithJavac/classes',
+        next((jars / 'org.json/json/20180813').glob('*/*.jar')),
+        next((jars / 'org.jetbrains.kotlin/kotlin-stdlib/2.1.20').glob('*/*.jar'))])
+    subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', cp, '-d', out, HERE / 'NeighborProof.java'], check=True)
+    subprocess.run(['java', '-cp', cp, 'org.nostrocket.hypergolic.host.NeighborProof', *args], check=True)
+
+
+def ios(out, args):
+    sources = ['NeighborBleApproval', 'NeighborBleHandshake', 'NativeOutboxPlan', 'NativeCommonPlan',
+               'NativeCommonNpub', 'NativeCanonicalJSON', 'NativeAppDataPolicy', 'PublishedRelayWebSocketClientFrames']
+    binary = out / 'neighbor-proof'
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
+                    *[IOS / (name + '.swift') for name in sources], HERE / 'NeighborProof.swift', '-o', binary], check=True)
+    subprocess.run([binary, *args], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--lean', default='lean', help='Lean 4.36.0 executable')
+    parser.add_argument('--platform', choices=['android', 'ios', 'both'], default='both')
+    options = parser.parse_args()
+    check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
+    check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
+    with tempfile.TemporaryDirectory(prefix='hypergolic-neighbor-proof-') as temp:
+        out = Path(temp)
+        plan = out / 'plan.json'
+        plan.write_text(json.dumps(plan_fixture()))
+        args = [HERE / 'trace.json', HERE / 'vectors.json', plan]
+        if options.platform in ('ios', 'both'):
+            ios(out, args)
+        if options.platform in ('android', 'both'):
+            android(out, args)
+
+
+if __name__ == '__main__':
+    main()
