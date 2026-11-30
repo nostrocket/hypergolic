@@ -149,6 +149,12 @@ export function createNeighborCatalog(storage:CatalogStorage, hash:HashText, ran
       return Promise.all(carriers(room,l).map(key=>v.peer(room,key)));
     }),
     resolve:(scope:NeighborScope,address:string)=>read(scope,(s,l)=>view(scope,s,l).resolve(address)),
+    destinationLabel:(scope:NeighborScope,address:string)=>read(scope,async(s,l)=>{
+      const route=await view(scope,s,l).resolve(address),room=existing(carried(s).find(r=>r.channelKey===route.channelKey));
+      if(!route.peerKey)return room.name;
+      const peer=s.peers.find(p=>p.peerKey===route.peerKey);
+      return (peer?.nickname??peer?.name??l.get(route.peerKey)?.name??'Nearby phone')+' · '+room.name;
+    }),
     inviteChoices:(scope:NeighborScope,id:string,candidateIds?:string[])=>read(scope,async(s,l)=>{
       const v=view(scope,s,l), room=await v.room(id);
       if(room.wireKey===NEARBY) reject('unsupported');

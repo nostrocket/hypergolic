@@ -1,3 +1,4 @@
+import {neighborUploads} from '../neighbor/upload-native';
 import {getNeighborCatalog} from '../neighbor/catalog-native';
 import {neighborLink} from '../neighbor/native';
 import { developerToolsEnabled } from '../config/build-info';
@@ -197,6 +198,10 @@ function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTra
       current.assertPublishedUpload(origin);
     }), {
       handoffState: source => vault.signingHandoffState(source),
+      neighbor:neighborUploads(origin=>{
+        const current=runtime();if(!current)throw new Error('APPROVAL_DENIED');
+        current.assertPublishedUpload(origin,true);
+      }),
       currentIdentity: () => transition.getSnapshot().phase === 'ready' ? transition.getSnapshot().session.vault.selectedPubkey : null,
       sha256: async bytes => Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes)), byte => byte.toString(16).padStart(2, '0')).join(''),
       nowSeconds: () => Math.floor(Date.now() / 1000),

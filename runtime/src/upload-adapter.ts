@@ -1,7 +1,7 @@
 import { RequestHistory } from '../../src/runtime/request-history';
 import type { HostOperationContext, NappletMessage } from '@kehto/runtime';
-import { captureUploadBytes, parseUploadRequest, captureUploadResult, UploadError, UPLOAD_ERRORS, UPLOAD_LIMITS } from '../../src/uploads/upload-contract';
-type NativeUploadClient = {request(message: NappletMessage, upload?: Readonly<{uploadId: string; onStatus(message: NappletMessage): void}>): Promise<NappletMessage>};
+import { type UploadRail, captureUploadBytes, parseUploadRequest, captureUploadResult, UploadError, UPLOAD_ERRORS, UPLOAD_LIMITS } from '../../src/uploads/upload-contract';
+type NativeUploadClient = {request(message: NappletMessage, upload?: Readonly<{uploadId: string; rail:UploadRail; onStatus(message: NappletMessage): void}>): Promise<NappletMessage>};
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new UploadError('upload failed');
   return value as Record<string, unknown>;
@@ -37,7 +37,7 @@ export function createUploadAdapter(native: NativeUploadClient, captureRecipient
     let token: string | null = null, sealed = false;
     let bytes: Uint8Array<ArrayBuffer> | null = null;
     const active = (): void => {if (!live()) throw new UploadError('user cancelled');};
-    const call = async (type: string, fields: Record<string, unknown>, upload?: Readonly<{uploadId: string; onStatus(message: NappletMessage): void}>) => {
+    const call = async (type: string, fields: Record<string, unknown>, upload?: Readonly<{uploadId: string; rail:UploadRail; onStatus(message: NappletMessage): void}>) => {
       active(); const id = crypto.randomUUID();
       const response = object(await native.request({type, id, ...fields} as NappletMessage, upload)); active();
       if (response.type !== type + '.result' || response.id !== id) throw new UploadError('upload failed');
@@ -58,9 +58,9 @@ export function createUploadAdapter(native: NativeUploadClient, captureRecipient
         const response = await call('upload.__append', {token, offset, base64: base64(bytes!.subarray(offset, offset + UPLOAD_LIMITS.chunkBytes))});
         if (Object.keys(response).length !== 3 || response.cursor !== Math.min(bytes!.length, offset + UPLOAD_LIMITS.chunkBytes)) throw new UploadError('upload failed');
       }), Promise.resolve());
-      const response = await call('upload.__seal', {token}, {uploadId: begin.uploadId, onStatus: status => {if (live()) send({...status});}});
+      const response = await call('upload.__seal', {token}, {uploadId: begin.uploadId, rail:request.request.rail, onStatus: status => {if (live()) send({...status});}});
       if (Object.keys(response).length !== 3) throw new UploadError('upload failed');
-      const result = captureUploadResult(response.result, begin.uploadId);
+      const result = captureUploadResult(response.result, begin.uploadId, request.request.rail);
       sealed = true; if (live()) send({type: 'upload.upload.result', id: request.id, result});
     } catch (error) {
       if (live()) send({type: 'upload.upload.result', id: request.id, error: error instanceof UploadError ? error.code : 'upload failed'});

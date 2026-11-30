@@ -11,7 +11,7 @@ import {captureConfigPush, captureConfigReply, type ConfigMessage} from '../../s
 import { captureNotifyPush, captureNotifyReply, type NotifyMessage } from '../../src/presentation/notify-contract';
 import { captureRoutingPush, captureRoutingReply } from './routing-adapter';
 import type { RoutingMessage } from '../../src/routing/routing-contract';
-import { captureUploadResult } from '../../src/uploads/upload-contract';
+import { type UploadRail, captureUploadResult } from '../../src/uploads/upload-contract';
 import { parseRelaySubscribe, parseRelayClose, SUBSCRIPTION_LIMITS } from '../../src/network/relay-subscription-contract';
 import { verifyQueryEvent } from '../../src/network/relay-query-contract';
 import type { QueryFilter } from '../../src/network/relay-query-contract';
@@ -110,7 +110,7 @@ function receiveOrdinary(envelope:{sequence:number;response:unknown},pending:Map
 }
 // A seal may wait for a ten-minute review followed by one minute of transfer.
 const uploadListenerLifetimeMs = 11 * 60_000 + 5_000;
-type UploadState = {expiry: number; uploadId: string; delivery: number; bytesSent: number; onStatus(message: NappletMessage): void};
+type UploadState = {expiry: number; uploadId: string; rail:UploadRail|undefined; delivery: number; bytesSent: number; onStatus(message: NappletMessage): void};
 function releaseUpload(uploads: Map<number, UploadState>, sequence: number): void {
   const listener = uploads.get(sequence);
   if (listener) window.clearTimeout(listener.expiry);
@@ -144,7 +144,7 @@ function receiveNative(raw: unknown, state: NativeReceiveState): void {
           typeof envelope.response !== 'string' || new TextEncoder().encode(envelope.response).length > 32 * 1024) return;
         const message = JSON.parse(envelope.response);
         if (!message || Object.keys(message).length !== 2 || message.type !== 'upload.status.changed') return;
-        const status = captureUploadResult(message.status, upload.uploadId);
+        const status = captureUploadResult(message.status, upload.uploadId,upload.rail);
         const terminal = ['complete', 'failed', 'cancelled'].includes(status.status);
         if (!terminal && envelope.delivery !== upload.delivery + 1) return;
         if (status.bytesSent !== undefined && status.bytesSent < upload.bytesSent) return;
@@ -182,7 +182,7 @@ function createRoutingReceiver(generation: string, deliver: NativeClientOptions[
   return routing;
 }
 
-type NativeUploadRequest = Readonly<{uploadId: string; onStatus(message: NappletMessage): void}>;
+type NativeUploadRequest = Readonly<{uploadId: string; rail?:UploadRail; onStatus(message: NappletMessage): void}>;
 function enqueueRequest(native: NativeHost, pending: Map<number, PendingRequest>, uploads: Map<number, UploadState>, released: () => void,
   request: Readonly<{counter: number; encoded: string; id: string; type: string; timeoutMs: number; upload?: NativeUploadRequest}>): Promise<NappletMessage> {
   const {counter, encoded, id, type, timeoutMs, upload} = request;
@@ -190,7 +190,7 @@ function enqueueRequest(native: NativeHost, pending: Map<number, PendingRequest>
         const reject = (reason?: Error): void => { releaseUpload(uploads, counter); rejectPromise(reason ?? new Error('Native capability unavailable')); };
         if (upload) uploads.set(counter, {
           expiry: window.setTimeout(() => releaseUpload(uploads, counter), uploadListenerLifetimeMs),
-          uploadId: upload.uploadId, delivery: 0, bytesSent: 0, onStatus: upload.onStatus,
+          uploadId: upload.uploadId, rail:upload.rail, delivery: 0, bytesSent: 0, onStatus: upload.onStatus,
         });
         const timer = window.setTimeout(() => {
           pending.delete(counter);
@@ -203,7 +203,7 @@ function enqueueRequest(native: NativeHost, pending: Map<number, PendingRequest>
             // Only a correlated nonterminal seal needs to keep its status listener.
             let pendingStatus = false;
             if ('result' in response) {
-              const result = captureUploadResult(response.result, upload.uploadId);
+              const result = captureUploadResult(response.result, upload.uploadId,upload.rail);
               pendingStatus = result.status === 'pending' || result.status === 'uploading';
             }
             if (!pendingStatus) releaseUpload(uploads, counter);

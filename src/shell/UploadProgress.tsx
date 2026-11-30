@@ -64,6 +64,10 @@ function Recovery({service, blocked}: {service: UploadRecoveryService; blocked: 
   </>;
 }
 function outcomeText(item: UploadPresentation['outcomes'][number]): string {
+  if(item.result.rail==='blossom-neighborhood'){
+    if(item.result.status==='complete')return 'File received by a phone at the selected destination.';
+    if(item.result.error==='outcome unknown')return 'Transfer interrupted. A phone may have received a copy.';
+  }
   if (item.result.status === 'complete') return 'Upload confirmed by server.';
   if (item.result.error === 'outcome unknown') return 'Upload outcome unknown. A copy may remain on the server. Check the same server before retrying.';
   if (item.signingFailure === 'SIGNER_UNCERTAIN') return 'Your signer may have signed the upload authorization, but this file was not sent.';
@@ -77,7 +81,7 @@ export function UploadProgress({service, snapshot, workspace, blocked, reviewing
   const outcome = snapshot.outcomes.at(-1);
   return <View pointerEvents="box-none" style={styles.progress}>
     {snapshot.active.map(item => <View key={item.id} testID="upload-progress" style={styles.card}>
-      <Text accessibilityLiveRegion="polite" style={styles.text}>Upload from {workspace?.sessions.find(session => session.id === item.origin.sessionId)?.title ?? 'Napplet'}: {item.phase === 'authorizing' ? 'Waiting for authorization.' : `${item.bytesSent.toLocaleString()} / ${item.bytesTotal.toLocaleString()} bytes sent.${item.bytesSent === item.bytesTotal ? ' Waiting for server confirmation.' : ''}`}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.text}>Upload from {workspace?.sessions.find(session => session.id === item.origin.sessionId)?.title ?? 'Napplet'}: {item.phase === 'authorizing' ? 'Waiting for authorization.' : `${item.bytesSent.toLocaleString()} / ${item.bytesTotal.toLocaleString()} bytes sent.${item.bytesSent === item.bytesTotal ? ' Waiting for confirmation.' : ''}`}</Text>
       <Pressable testID="upload-cancel" accessibilityRole="button" accessibilityLabel="Cancel upload" onPress={() => service?.cancel(item.id)} style={styles.cancel}><Text style={styles.cancelText}>Cancel upload</Text></Pressable>
     </View>)}
     {outcome && !blocked && !reviewing && <Pressable testID="upload-outcome" accessibilityRole="button" accessibilityLabel={outcomeText(outcome)} accessibilityHint="Dismiss upload result" onPress={() => service?.dismissOutcome(outcome.id)}>

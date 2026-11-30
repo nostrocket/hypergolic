@@ -444,3 +444,50 @@ test('upload authorization status: cancelling the transfer-stage announcement ca
   assert.equal(result.status, 'cancelled'); assert.equal(result.error, 'user cancelled');
   assert.equal(native.puts, 0); assert.deepEqual(native.results, [result]);
 });
+
+class PrivateNative extends Native {
+  claims=0;
+  async issuePrivate(address:string) {
+    const taken=await this.issue('one');
+    const reviewed={...taken,request:{...taken.request,rail:'blossom-neighborhood' as const,destination:address},
+      review:{...taken.review,destination:address}};
+    this.tokens.set('one',reviewed);this.state(taken.lease).taken=reviewed;
+    return reviewed;
+  }
+  claimNeighbor(lease:UploadLease) {
+    const state=this.state(lease);
+    if(!this.isApproved(lease) || state.dispatched)return false;
+    this.claims++;state.dispatched=true;return true;
+  }
+}
+test('private upload review binds the scoped destination and native one-shot claim without a public signature or PUT',async()=>{
+  const native=new PrivateNative(), address='neighborhood://'+'a'.repeat(64),taken=await native.issuePrivate(address);
+  let stopped=false,transfers=0;
+  const service=make(native,{sign:async()=>assert.fail('Private upload asked for public authorization'),
+    neighbor:{
+      review:async target=>{assert.equal(target.destination,address);return {label:'Kitchen',stop:()=>{stopped=true;}};},
+      async put(target){target.assertActive();assert.equal(target.destination,address);assert.equal(target.digest,taken.review.sha256);
+        assert.deepEqual([...target.bytes],[1,2,3]);assert.ok(target.claim());assert.equal(target.claim(),false);transfers++;}
+    }});
+  const id=await ready(service,native);
+  assert.equal(service.getSnapshot().current?.destinationLabel,'Kitchen');
+  assert.equal(native.claims,0);
+  const result=await service.approve(id);
+  assert.equal(native.claims,1);assert.equal(transfers,1);assert.equal(native.puts,0);assert.ok(stopped);
+  assert.equal(result.url,'blossom:sha256:'+taken.review.sha256);assert.equal(result.rail,'blossom-neighborhood');
+  await assert.rejects(service.approve(id));
+});
+test('private upload rejects a substituted native destination and terminates a pending review when its address is left',async()=>{
+  const native=new PrivateNative(), address='neighborhood://'+'d'.repeat(64),taken=await native.issuePrivate(address);
+  let revoke=()=>{};
+  const service=make(native,{neighbor:{review:async(_target,revoked)=>{revoke=revoked;return {label:'Friends',stop(){}};},
+    put:async()=>assert.fail('Revoked review dispatched')}});
+  native.tokens.set('one',{...taken,review:{...taken.review,destination:'neighborhood://'+'e'.repeat(64)}});
+  assert.equal(service.enqueue('one',owner('one')),false);
+  await native.issuePrivate(address);
+  const id=await ready(service,native);
+  revoke();assert.equal(service.getSnapshot().current,null);
+  await assert.rejects(service.approve(id));
+  assert.equal(native.results.at(-1)?.error,'policy denied');
+  assert.equal(native.claims,0);assert.equal(native.puts,0);
+});

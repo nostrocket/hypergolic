@@ -1,3 +1,4 @@
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 import { publicResourceHttps } from '../resources/resource-contract.ts';
 
@@ -17,7 +18,8 @@ export class UploadError extends Error {
 }
 export type UploadState = 'pending' | 'uploading' | 'complete' | 'failed' | 'cancelled';
 export type UploadJSON = null | boolean | number | string | readonly UploadJSON[] | Readonly<{ [key: string]: UploadJSON }>;
-export type UploadPayload = Readonly<{ rail: 'blossom'; data: Blob | ArrayBuffer; mimeType?: string;
+export type UploadRail = 'blossom' | 'blossom-neighborhood';
+export type UploadPayload = Readonly<{ rail: UploadRail; destination?:string; data: Blob | ArrayBuffer; mimeType?: string;
   filename?: string; caption?: string; noTransform?: boolean; metadata?: Readonly<Record<string, UploadJSON>> }>;
 export type UploadRequest = Readonly<{ type: 'upload.info'; id: string }>
   | Readonly<{ type: 'upload.status'; id: string; uploadId: string }>
@@ -85,7 +87,7 @@ function metadata(value: unknown): Readonly<Record<string, UploadJSON>> {
   if (utf8Bytes(JSON.stringify(result)) > UPLOAD_LIMITS.metadataBytes) return fail();
   return result;
 }
-/** Select the public draft shape only; caller-supplied destination, auth and private handles are rejected. */
+/** Only the neighborhood rail accepts a destination. Public servers are selected by the shell. */
 export function parseUploadRequest(value: unknown): UploadRequest {
   try {
     const input = record(value), id = text(input.id, UPLOAD_LIMITS.idBytes);
@@ -97,12 +99,14 @@ export function parseUploadRequest(value: unknown): UploadRequest {
     if (input.type !== 'upload.upload') return fail();
     fields(input, ['type', 'id', 'request']);
     const payload = record(input.request);
-    fields(payload, ['data'], ['rail', 'mimeType', 'filename', 'caption', 'noTransform', 'metadata']);
-    if (Object.hasOwn(payload, 'rail') && payload.rail !== 'blossom') return fail('unsupported rail');
+    fields(payload, ['data'], ['rail', 'destination', 'mimeType', 'filename', 'caption', 'noTransform', 'metadata']);
+    const rail = Object.hasOwn(payload, 'rail') ? payload.rail : 'blossom';
+    if (rail !== 'blossom' && rail !== 'blossom-neighborhood') return fail('unsupported rail');
+    if (rail === 'blossom-neighborhood' ? !isNeighborhoodAddress(payload.destination) : Object.hasOwn(payload, 'destination')) return fail();
     const data = payload.data;
     if (!(data instanceof Blob) && !(data instanceof ArrayBuffer)) return fail();
     if (Object.hasOwn(payload, 'noTransform') && typeof payload.noTransform !== 'boolean') return fail();
-    const request: UploadPayload = Object.freeze({rail: 'blossom', data,
+    const request: UploadPayload = Object.freeze({rail, data, ...(isNeighborhoodAddress(payload.destination) ? {destination:payload.destination} : {}),
       ...(Object.hasOwn(payload, 'mimeType') ? {mimeType: uploadMime(payload.mimeType)} : {}),
       ...(Object.hasOwn(payload, 'filename') ? {filename: text(payload.filename, UPLOAD_LIMITS.filenameBytes, true)} : {}),
       ...(Object.hasOwn(payload, 'caption') ? {caption: text(payload.caption, UPLOAD_LIMITS.captionBytes, true)} : {}),
@@ -163,21 +167,22 @@ export function captureBlobDescriptor(value: unknown, hash: string, size: number
     return Object.freeze({...captured, url, sha256: hash, size, type: uploadMime(input.type), uploaded: input.uploaded as number});
   } catch { return fail('upload failed'); }
 }
-export function uploadInfo() {
+export function uploadInfo(neighborGranted=false) {
   return Object.freeze({rails: Object.freeze([Object.freeze({rail: 'blossom', enabled: true, returns: Object.freeze(['https', 'blossom'])}),
+    ...(neighborGranted ? [Object.freeze({rail:'blossom-neighborhood',enabled:true,returns:Object.freeze(['blossom'])})] : []),
     Object.freeze({rail: 'nip96', enabled: false})]), maxBytes: UPLOAD_LIMITS.fileBytes});
 }
 
-export type UploadResult = Readonly<{ok: boolean; uploadId: string; status: UploadState; rail: 'blossom';
+export type UploadResult = Readonly<{ok: boolean; uploadId: string; status: UploadState; rail: UploadRail;
   url?: string; sha256?: string; size?: number; mimeType?: string; error?: UploadErrorCode; bytesSent?: number; bytesTotal?: number}>;
 /** Selected wire projection. Native credentials, private handles and provider extras never reach the guest. */
-export function captureUploadResult(value: unknown, expectedUploadId: string): UploadResult {
+export function captureUploadResult(value: unknown, expectedUploadId: string, expectedRail?:UploadRail): UploadResult {
   const input = record(value);
   fields(input, ['ok', 'uploadId', 'status', 'rail'], ['url', 'sha256', 'size', 'mimeType', 'error', 'bytesSent', 'bytesTotal']);
-  if (input.uploadId !== text(expectedUploadId, UPLOAD_LIMITS.idBytes) || input.rail !== 'blossom' || typeof input.ok !== 'boolean' ||
+  if (input.uploadId !== text(expectedUploadId, UPLOAD_LIMITS.idBytes) || (input.rail !== 'blossom' && input.rail !== 'blossom-neighborhood') || (expectedRail!==undefined && input.rail!==expectedRail) || typeof input.ok !== 'boolean' ||
     !['pending', 'uploading', 'complete', 'failed', 'cancelled'].includes(input.status as string) ||
     input.ok !== !['failed', 'cancelled'].includes(input.status as string)) return fail('upload failed');
-  const result: Record<string, unknown> = {ok: input.ok, uploadId: expectedUploadId, status: input.status, rail: 'blossom'};
+  const result: Record<string, unknown> = {ok: input.ok, uploadId: expectedUploadId, status: input.status, rail: input.rail};
   if (Object.hasOwn(input, 'error')) {
     if (!UPLOAD_ERRORS.includes(input.error as never) || input.ok) return fail('upload failed'); result.error = input.error;
   }
@@ -190,8 +195,13 @@ export function captureUploadResult(value: unknown, expectedUploadId: string): U
   if (Object.hasOwn(input, 'bytesSent') && (!Object.hasOwn(input, 'bytesTotal') || (input.bytesSent as number) > (input.bytesTotal as number))) return fail('upload failed');
   if (Object.hasOwn(input, 'url')) {
     if (input.status !== 'complete' || typeof result.sha256 !== 'string' || typeof result.size !== 'number' || typeof result.mimeType !== 'string') return fail('upload failed');
-    const descriptor = captureBlobDescriptor({url: input.url, sha256: result.sha256, size: result.size, type: result.mimeType, uploaded: 0}, result.sha256, result.size);
-    result.url = descriptor.url;
+    if(input.rail==='blossom-neighborhood'){
+      if(input.url!=='blossom:sha256:'+result.sha256)return fail('upload failed');
+      result.url=input.url;
+    } else {
+      const descriptor = captureBlobDescriptor({url: input.url, sha256: result.sha256, size: result.size, type: result.mimeType, uploaded: 0}, result.sha256, result.size);
+      result.url = descriptor.url;
+    }
   }
   if (input.status === 'complete' && !Object.hasOwn(result, 'url') || !input.ok && !Object.hasOwn(result, 'error')) return fail('upload failed');
   return Object.freeze(result) as UploadResult;

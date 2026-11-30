@@ -93,3 +93,18 @@ test('a missing terminal push cannot retain both upload slots past the native li
   await page.clock.fastForward(12 * 60_000);
   expect((await upload()).status).toBe('pending');
 });
+
+test('genuine SDK retains the scoped neighborhood rail, address and final hash reference',async({page})=>{
+  const frame=await open(page),address='neighborhood://'+'c'.repeat(64),hash='1'.repeat(64);
+  const result=await frame.evaluate(async destination=>{
+    (window as any).updates=[];
+    const upload=(window as any).napplet.upload;
+    upload.onStatus((status:unknown)=>(window as any).updates.push(status));
+    return upload.upload({rail:'blossom-neighborhood',destination,data:new Uint8Array([5]).buffer});
+  },address);
+  expect(result.rail).toBe('blossom-neighborhood');
+  expect(await page.evaluate(()=>(window as any).lab.uploadState.requests[0].request)).toEqual({rail:'blossom-neighborhood',destination:address});
+  const complete={ok:true,uploadId:result.uploadId,status:'complete',rail:result.rail,sha256:hash,size:1,mimeType:'application/octet-stream',url:'blossom:sha256:'+hash};
+  await page.evaluate(status=>(window as any).lab.uploadPush(status),complete);
+  await expect.poll(()=>frame.evaluate(()=>(window as any).updates[0])).toEqual(complete);
+});
