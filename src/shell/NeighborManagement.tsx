@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {StyleSheet, Switch, Text, View} from 'react-native';
 import {getNeighborCatalog} from '../neighbor/catalog-native';
 import type {NeighborCatalog} from '../neighbor/catalog';
@@ -6,6 +6,7 @@ import type {NeighborOwner} from '../neighbor/catalog-types';
 import {refreshNearbyConnections, subscribeNearbySettings} from '../neighbor/link-service';
 import {neighborLink} from '../neighbor/native';
 import type {IdentityTransition} from '../security/identity-transition';
+import {NeighborEncounterInvites} from './NeighborEncounterInvites';
 import {ShellPressable} from './ShellPressable';
 import {SettingsField, SettingsPrimary} from './SettingsRoom';
 import {SettingsSection} from './SettingsSection';
@@ -61,7 +62,7 @@ function useDirectory(transition:IdentityTransition) {
     }
     return saved;
   }
-  return {state,act,reload};
+  return {owner,state,act,reload};
 }
 
 function Action({label,onPress,id,disabled=false}:{label:string;onPress():void;id?:string;disabled?:boolean}) {
@@ -188,15 +189,17 @@ function RoomSettings({room,peers,act,busy,index}:{room:Directory['rooms'][numbe
       onConfirm={()=>act((c,o)=>c.leaveManaged(o,room.channelKey))}/>
   </SettingsSection>;
 }
-export function NeighborManagement({transition}:{transition:IdentityTransition}) {
-  const {styles}=useShellStyles(createStyles), {state,act,reload}=useDirectory(transition);
+export function NeighborManagement({transition, connect, pairing}:{transition:IdentityTransition; connect():Promise<void>; pairing:ReactNode}) {
+  const {styles}=useShellStyles(createStyles), {owner,state,act,reload}=useDirectory(transition);
   const directory=state.directory;
   return <>
+    {directory?.proximityAvailable && <NeighborEncounterInvites owner={owner} rooms={directory.rooms} connect={connect}/>}
+    {pairing}
     {!!state.error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.error}</Text>}
     {!directory && !!state.error && <Action label="Retry" onPress={reload}/>}
     {directory && <>
-      {directory.proximityAvailable && <Proximity enabled={directory.nearbyEnabled} choice={directory.nearbyChoice} act={act} busy={state.busy}/>}
       <Invitations rows={directory.invitations} act={act} busy={state.busy}/>
+      {directory.proximityAvailable && <Proximity enabled={directory.nearbyEnabled} choice={directory.nearbyChoice} act={act} busy={state.busy}/>}
       <Phones directory={directory} act={act} busy={state.busy}/>
       <Text accessibilityRole="header" style={styles.title}>Neighborhoods</Text>
       {directory.rooms.map((room,index)=><RoomSettings key={room.channelKey} room={room} peers={directory.peers} act={act} busy={state.busy} index={index}/>)}

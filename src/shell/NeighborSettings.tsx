@@ -46,22 +46,25 @@ export function NeighborSettings() {
   const hosting = Platform.OS === 'android';
   const idle = state?.phase === 'idle';
   const canPair = idle && proximity === 'available';
+  async function connectBluetooth() {
+    const account = transition.sessionAuthority();
+    account.assertActive();
+    const existing = await neighborLink.status();
+    account.assertActive();
+    if (existing.phase !== 'idle') {
+      if (existing.transport === 'bluetooth') return;
+      throw Error('Disconnect the existing connection before pairing.');
+    }
+    if (!await allowBluetooth()) throw Error('Bluetooth permission required.');
+    account.assertActive();
+    beginNeighborPair(transition);
+    await neighborLink.bluetooth(account.user);
+  }
   async function pairBluetooth() {
     setFailure('');
     setInvite('');
-    try {
-      const account=transition.sessionAuthority();
-      account.assertActive();
-      if (!await allowBluetooth()) {
-        setFailure('Allow Nearby devices in Android Settings to pair a phone.');
-        return;
-      }
-      account.assertActive();
-      beginNeighborPair(transition);
-      await neighborLink.bluetooth(account.user);
-    } catch {
-      setFailure('Could not start Bluetooth pairing. Check Bluetooth is on and try again.');
-    }
+    try { await connectBluetooth(); }
+    catch { setFailure('Could not start pairing. Check Bluetooth is on and Nearby devices access is allowed.'); }
   }
   async function pair() {
     setFailure('');
@@ -78,11 +81,11 @@ export function NeighborSettings() {
   return <>
     {proximity === 'older-android' && <Text style={styles.detail}>Nearby pairing requires Android 12 or later.</Text>}
     {proximity === 'no-radio' && <Text style={styles.detail}>Nearby pairing requires Bluetooth Low Energy hardware.</Text>}
-    {canPair && <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>}
     {state && !idle && <ActivePairing state={state} invite={invite} hosting={hosting} complete={complete} />}
     {idle && !!state.detail && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.detail}</Text>}
     {!!failure && <Text accessibilityLiveRegion="polite" style={styles.detail}>{failure}</Text>}
-    <NeighborManagement transition={transition} />
+    <NeighborManagement transition={transition} connect={connectBluetooth}
+      pairing={canPair && <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>}/>
   </>;
 }
 

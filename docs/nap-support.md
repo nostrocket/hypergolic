@@ -75,6 +75,13 @@ A new pairing and a new invitation to a named neighborhood each have their own
 confirmation. The foreground Bluetooth transport works without a shared Wi-Fi
 network. Android's discovery flow requires Android 12 or later.
 
+In **Settings → Nearby**, either phone can show a QR invite for a named
+neighborhood or scan an invite. An NFC-capable Android phone can also present
+the same invite as a tag for a supported reader. Both paths work locally and
+require the same Bluetooth peer check and Join or Decline review. Closing the
+invite invalidates it. It can be redeemed once and expires after 15 minutes.
+Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.
+
 A napplet uses Relay and Outbox for events, Resource for hash-verified files, and
 Upload for reviewed transfers. Each requires its own grant. An address can name
 a whole neighborhood or a single peer. Group traffic can be forwarded to other

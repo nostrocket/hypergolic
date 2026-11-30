@@ -1,10 +1,10 @@
 {
   "platforms": ["android", "apple"],
   "android": {
-    "modules": ["org.nostrocket.hypergolic.host.NappletHostModule"]
+    "modules": ["org.nostrocket.hypergolic.host.NappletHostModule", "org.nostrocket.hypergolic.host.NearbyInvitesModule"]
   },
   "apple": {
-    "modules": ["NappletHostModule"],
+    "modules": ["NappletHostModule", "NearbyInvitesModule"],
     "podspecPath": "ios/HypergolicNappletHost.podspec"
   }
 }

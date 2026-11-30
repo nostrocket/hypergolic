@@ -19,9 +19,15 @@ module.exports = ({ config }) => {
     },
     ios: {
       ...config.ios,
+      entitlements: {
+        ...config.ios.entitlements,
+        'com.apple.developer.nfc.readersession.formats': ['TAG'],
+      },
       infoPlist: {
         ...config.ios.infoPlist,
         ...(development ? { NSLocalNetworkUsageDescription: 'Connect directly to the nearby phone you pair with Hypergolic.' } : {}),
+        NSCameraUsageDescription: 'Scan a nearby phone’s neighborhood invitation.',
+        NFCReaderUsageDescription: 'Read a neighborhood invitation from the phone you tap.',
         NSBluetoothAlwaysUsageDescription: 'Find and connect to the nearby phone you choose in Hypergolic.',
       },
       bundleIdentifier: variant === 'production' ? release.applicationId : config.ios.bundleIdentifier,
