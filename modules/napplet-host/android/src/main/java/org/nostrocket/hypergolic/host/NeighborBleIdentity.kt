@@ -10,8 +10,12 @@ import java.security.interfaces.ECPublicKey
 internal class NeighborBleIdentity(private val keys: KeyPair) {
   private val local = keys.public as ECPublicKey
   val publicHex = NeighborBleKeys.publicHex(local)
+  val fingerprint: String get() = fingerprint(publicHex)
 
   companion object {
+    private fun fingerprint(publicHex: String) =
+      NeighborBleKeys.hex(MessageDigest.getInstance("SHA-256").digest(bytes(publicHex)))
+
     private fun bytes(value: String): ByteArray = ByteArray(value.length / 2) { index ->
       value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
     }
@@ -38,6 +42,6 @@ internal class NeighborBleIdentity(private val keys: KeyPair) {
       verify(bytes(der))
     }
     require(valid)
-    return NeighborBleKeys.hex(MessageDigest.getInstance("SHA-256").digest(bytes(peerPublic)))
+    return fingerprint(peerPublic)
   }
 }

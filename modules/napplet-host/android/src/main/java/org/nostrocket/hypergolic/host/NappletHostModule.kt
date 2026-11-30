@@ -35,6 +35,7 @@ class NappletHostModule : Module() {
   }
 
   private fun ModuleDefinitionBuilder.registerNeighborFunctions() {
+    AsyncFunction("neighborIdentityFingerprint") { account: String -> NeighborBleAccountKey.open(account).fingerprint }
     AsyncFunction("ackNeighbor") { session: String, wireKey: String, scope: String, id: String -> neighbor.acknowledge(session,wireKey,scope,id) }
     AsyncFunction("closeNeighborSession") { session: String -> neighbor.closeSession(session) }
     AsyncFunction("deleteNeighborIdentity") { account: String -> neighbor.eraseAccount(account) }
