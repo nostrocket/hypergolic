@@ -82,7 +82,8 @@ struct CapabilityConfiguration {
     case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      let supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad"]
+      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad"]
+      if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {
         throw Invalid.configuration
@@ -210,6 +211,13 @@ enum CapabilityTransport {
     DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) {
       // ContinuousClock in the registry, not this cleanup timer, controls expiry during sleep.
       if !leases.retained(token) { pending.removeValue(forKey: token)?.reply(nil) }
+      else if let remaining = leases.remaining(token), remaining > .zero {
+        Task { @MainActor in
+          try? await Task.sleep(for: remaining)
+          if !leases.retained(token) { pending.removeValue(forKey: token)?.reply(nil) }
+          drain()
+        }
+      }
       drain()
     }
   }

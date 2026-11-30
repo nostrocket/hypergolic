@@ -1,3 +1,6 @@
+import {NeighborError} from '../neighbor/catalog-types.ts';
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
+import type {NeighborUploadPort} from '../neighbor/upload.ts';
 import { SigningForeground, signingHandoffState, type SigningHandoffReader } from '../security/signing-handoff.ts';
 import type { NativeSigningSource } from '../security/native-vault-contract.ts';
 import { VaultError } from '../security/identity-vault-model.ts';
@@ -27,6 +30,8 @@ export interface UploadNativePort {
   readPreview(lease: UploadLease, offset: number): Uint8Array<ArrayBuffer>;
   approveOnce(lease: UploadLease): boolean;
   isApproved(lease: UploadLease): boolean;
+  claimNeighbor?(lease:UploadLease):boolean;
+  neighborProgress?(lease:UploadLease,sent:number):void;
   claimSigning(lease: UploadLease): boolean;
   put(lease: UploadLease, credential: string): Promise<unknown>;
   wasDispatched(lease: UploadLease): boolean;
@@ -34,17 +39,18 @@ export interface UploadNativePort {
   finish(lease: UploadLease, result: UploadResult): void;
 }
 export interface UploadEffects extends SigningHandoffReader {
+  readonly neighbor?:NeighborUploadPort;
   currentIdentity?(): string | null;
   sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
   sign(snapshot: UploadSnapshot, authority: EffectAuthority): Promise<unknown>;
   nowSeconds(): number;
 }
 export type UploadItem = Readonly<{id: string; origin: ApprovalOrigin; uploadId: string; filename: string;
-  caption: string; request: Readonly<Omit<UploadPayload, 'data'>>; review: UploadReview; previewReady: boolean; copyPreview(maxBytes?: number): Uint8Array<ArrayBuffer> | null}>;
+  caption: string; request: Readonly<Omit<UploadPayload, 'data'>>; review: UploadReview; destinationLabel?:string; previewReady: boolean; copyPreview(maxBytes?: number): Uint8Array<ArrayBuffer> | null}>;
 export type UploadPresentation = Readonly<{current: UploadItem | null; pending: number;
   pendingSessionIds: readonly string[]; active: readonly Readonly<{id: string; origin: ApprovalOrigin; review: UploadReview; phase: 'authorizing' | 'transferring'; bytesSent: number; bytesTotal: number}>[];
   outcomes: readonly Readonly<{id: string; origin: ApprovalOrigin; review: UploadReview; result: UploadResult; signingFailure: SignerFailureCode | null}>[]}>;
-type Entry = TakenUpload & {id: string; body: Uint8Array<ArrayBuffer> | null; preparing: boolean; signingPending: boolean; signingFailure: SignerFailureCode | null; phase: 'authorizing' | 'transferring'; controller: AbortController | null; bytesSent: number; detachProgress: (() => void) | null};
+type Entry = TakenUpload & {id: string; destinationLabel?:string; stopWatching?:()=>void; body: Uint8Array<ArrayBuffer> | null; preparing: boolean; signingPending: boolean; signingFailure: SignerFailureCode | null; phase: 'authorizing' | 'transferring'; controller: AbortController | null; bytesSent: number; detachProgress: (() => void) | null};
 let nextId = 0;
 function denied(): never { throw new UploadError('policy denied'); }
 function origin(value: ApprovalOrigin): ApprovalOrigin {
@@ -52,12 +58,14 @@ function origin(value: ApprovalOrigin): ApprovalOrigin {
     user: publicKey(value.user), publisher: publicKey(value.publisher), appId: text(value.appId, 1024),
     version: publicKey(value.version), instanceId: text(value.instanceId, 80)});
 }
-function review(value: UploadReview, identity: string): UploadReview {
+function review(value: UploadReview, identity: string, request: Omit<UploadPayload,'data'>): UploadReview {
   if (value.purpose !== 'blossom-upload' || value.identity !== identity || !Number.isSafeInteger(value.size) ||
     value.size < 0 || value.size > UPLOAD_LIMITS.fileBytes || !['photo-stripped', 'attachment-unchanged'].includes(value.metadataPolicy)) denied();
   const mimeType = uploadMime(value.mimeType);
   if (mimeType.startsWith('image/') && value.metadataPolicy !== 'photo-stripped') denied();
-  return Object.freeze({purpose: 'blossom-upload', identity, destination: normalizeUploadServer(value.destination),
+  const local=request.rail==='blossom-neighborhood';
+  if(local && (!isNeighborhoodAddress(request.destination) || request.destination!==value.destination))denied();
+  return Object.freeze({purpose: 'blossom-upload', identity, destination:local?value.destination:normalizeUploadServer(value.destination),
     sha256: uploadHash(value.sha256), size: value.size, mimeType, metadataPolicy: value.metadataPolicy});
 }
 
@@ -90,7 +98,7 @@ export class UploadService {
       entry.controller === null && this.safe(() => this.native.mayReview(entry.lease)));
     const previous = this.snapshot.current;
     const current = shown ? previous?.id === shown.id && previous.previewReady === (shown.body !== null) ? previous : Object.freeze({id: shown.id, origin: shown.origin, uploadId: shown.uploadId,
-      filename: shown.filename, caption: shown.caption, request: shown.request, review: shown.review, previewReady: shown.body !== null,
+      filename: shown.filename, caption: shown.caption, request: shown.request, review: shown.review, destinationLabel:shown.destinationLabel, previewReady: shown.body !== null,
       copyPreview: (maxBytes?: number) => this.entries.includes(shown!) && this.safe(() => this.native.mayReview(shown!.lease)) && shown!.body ?
         new Uint8Array(shown!.body.subarray(0, maxBytes)) : null}) : null;
     const next: UploadPresentation = Object.freeze({current, pending: this.entries.filter(entry => entry.controller === null).length,
@@ -134,10 +142,11 @@ export class UploadService {
         this.entries.length >= UPLOAD_LIMITS.pendingReviews + UPLOAD_LIMITS.processConcurrent || this.entries.filter(entry => entry.controller === null).length >= UPLOAD_LIMITS.pendingReviews || this.entries.some(entry => entry.origin.generation === captured.generation) ||
         !Number.isSafeInteger(captured.epoch) || captured.epoch < 0 || nextId >= Number.MAX_SAFE_INTEGER) denied();
       this.owner.assertActive(captured);
-      const item = review(taken.review, captured.user);
       const checked = parseUploadRequest({type: 'upload.upload', id: 'native-header', request: {...taken.request, data: new ArrayBuffer(0)}});
       if (checked.type !== 'upload.upload') denied();
       const {data: _data, ...header} = checked.request;
+      const item = review(taken.review, captured.user, header);
+      if(header.rail==='blossom-neighborhood' && !this.effects.neighbor)denied();
       const entry: Entry = {lease: taken.lease, origin: captured, uploadId: text(taken.uploadId, UPLOAD_LIMITS.idBytes),
         filename: text(taken.filename, UPLOAD_LIMITS.filenameBytes, true), caption: text(taken.caption, UPLOAD_LIMITS.captionBytes, true),
         request: Object.freeze(header), review: item, id: 'upload-review-' + ++nextId, body: null, preparing: false, signingPending: false, signingFailure: null, phase: 'authorizing', controller: null, bytesSent: 0, detachProgress: null};
@@ -150,7 +159,7 @@ export class UploadService {
       this.publish(); void this.prepareCurrent(); return true;
     } catch {
       try { this.native.cancel(taken.lease); } catch { /* Finish still owns terminal cleanup. */ }
-      try { this.native.finish(taken.lease, Object.freeze({ok: false, uploadId: taken.uploadId, status: 'failed', rail: 'blossom', error: 'policy denied'})); } catch { /* Native denial is terminal. */ }
+      try { this.native.finish(taken.lease, Object.freeze({ok: false, uploadId: taken.uploadId, status: 'failed', rail: taken.request.rail==='blossom-neighborhood'?'blossom-neighborhood':'blossom', error: 'policy denied'})); } catch { /* Native denial is terminal. */ }
       return false;
     }
   }
@@ -166,6 +175,15 @@ export class UploadService {
         const chunk = this.native.readPreview(entry.lease, offset);
         if (!(chunk instanceof Uint8Array) || chunk.length !== Math.min(UPLOAD_LIMITS.chunkBytes, body.length - offset)) denied();
         body.set(chunk, offset); offset += chunk.length; chunk.fill(0);
+      }
+      if(entry.request.rail==='blossom-neighborhood'){
+        const target=await this.effects.neighbor!.review({origin:entry.origin,destination:entry.review.destination,
+          assertActive:()=>this.active(entry,false)},()=>{
+            if(this.entries.includes(entry)){this.end(entry,'revoked');this.publish();void this.prepareCurrent();}
+          });
+        if(!this.entries.includes(entry)){target.stop();denied();}
+        entry.stopWatching=target.stop;
+        entry.destinationLabel=target.label;
       }
       const hash = await this.effects.sha256(new Uint8Array(body));
       this.active(entry, false);
@@ -205,15 +223,16 @@ export class UploadService {
   }
   dismissOutcome(id: string): void { this.outcomes = Object.freeze(this.outcomes.filter(item => item.id !== id)); this.publish(); }
   private end(entry: Entry, error: UploadErrorCode | null, success?: UploadResult): UploadResult {
-    if (!this.entries.includes(entry)) return Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: 'blossom', error: 'user cancelled'});
+    if (!this.entries.includes(entry)) return Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: entry.request.rail, error: 'user cancelled'});
     let dispatched = true;
     try { dispatched = this.native.wasDispatched(entry.lease) !== false; } catch { /* Loss of dispatch evidence must remain uncertain. */ }
-    const code = error === 'user cancelled' && dispatched ? 'outcome unknown' : error;
+    const code = (error==='user cancelled' || ((error==='policy denied' || error==='revoked') && entry.request.rail==='blossom-neighborhood')) && dispatched ? 'outcome unknown' : error;
     const result: UploadResult = success ?? Object.freeze({ok: false, uploadId: entry.uploadId,
-      status: code === 'user cancelled' ? 'cancelled' : 'failed', rail: 'blossom', error: code ?? 'upload failed'});
+      status: code === 'user cancelled' ? 'cancelled' : 'failed', rail: entry.request.rail, error: code ?? 'upload failed'});
     if (result.error === 'outcome unknown') this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
     try { this.native.finish(entry.lease, result); }
     catch { try {this.native.cancel(entry.lease);} catch { /* Native loss still requires app cleanup. */ } }
+    entry.stopWatching?.();
     try {entry.detachProgress?.();} catch { /* Progress observers cannot prevent native cleanup. */ }
     entry.detachProgress = null;
     entry.controller?.abort(); entry.body?.fill(0); entry.body = null;
@@ -221,6 +240,25 @@ export class UploadService {
     const signingFailure = entry.signingFailure ?? (entry.signingPending ? 'SIGNER_UNCERTAIN' : null);
     this.outcomes = Object.freeze([...this.outcomes, Object.freeze({id: entry.id, origin: entry.origin, review: entry.review, result, signingFailure})].slice(-UPLOAD_LIMITS.retainedStatuses));
     return result;
+  }
+  private async approveNeighbor(entry:Entry,execution:EffectAuthority):Promise<UploadResult>{
+    const body=entry.body, rail=this.effects.neighbor;
+    if(!body || !rail || !this.native.claimNeighbor)denied();
+    if(await this.effects.sha256(body)!==entry.review.sha256 || body.length!==entry.review.size)denied();
+    execution.assertActive();
+    await rail.put({origin:entry.origin,destination:entry.review.destination,digest:entry.review.sha256,bytes:body,
+      assertActive:execution.assertActive,claim:()=>{
+        execution.assertActive();
+        if(!this.native.claimNeighbor!(entry.lease))return false;
+        entry.phase='transferring';this.publish();return true;
+      },progress:sent=>{execution.assertActive();this.native.neighborProgress?.(entry.lease,sent);}}).catch(error=>{
+        // Only this approved, previously resolved target can become a revoked address.
+        if(error instanceof NeighborError && error.code==='not found')throw new UploadError('revoked');
+        throw error;
+      });
+    execution.assertActive();
+    return this.end(entry,null,Object.freeze({ok:true,uploadId:entry.uploadId,status:'complete',rail:'blossom-neighborhood',
+      url:'blossom:sha256:'+entry.review.sha256,sha256:entry.review.sha256,size:entry.review.size,mimeType:entry.review.mimeType}));
   }
   async approve(id: string): Promise<UploadResult> {
     this.refresh();
@@ -231,6 +269,7 @@ export class UploadService {
       if (!this.native.mayReview(entry.lease) || !this.native.approveOnce(entry.lease)) denied();
       entry.controller = new AbortController(); this.publish();
       const execution: EffectAuthority = Object.freeze({nativeSource: this.native.signingSource?.(entry.lease), signal: entry.controller.signal, awaitForeground: () => this.awaitForeground(entry), assertActive: () => this.active(entry, true)});
+      if(entry.request.rail==='blossom-neighborhood')return await this.approveNeighbor(entry,execution);
       const now = this.effects.nowSeconds();
       if (!Number.isSafeInteger(now) || now < 2) denied();
       const snapshot = await captureUploadSnapshot(entry.body, entry.origin.user, entry.review.destination, entry.review.mimeType,
@@ -255,7 +294,7 @@ export class UploadService {
       if (entry.signingPending && error instanceof VaultError && isSignerFailureCode(error.code)) entry.signingFailure = error.code;
       entry.signingPending = false;
       if (!this.entries.includes(entry)) return this.outcomes.find(value => value.id === entry.id)?.result ??
-        Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: 'blossom', error: 'user cancelled'});
+        Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: entry.request.rail, error: 'user cancelled'});
       let dispatched = true;
       try { dispatched = this.native.wasDispatched(entry.lease) !== false; } catch { /* Lost native evidence cannot prove no dispatch. */ }
       const definitive = error instanceof UploadError && ['server rejected', 'file too large', 'quota exceeded'].includes(error.code);

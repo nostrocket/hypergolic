@@ -593,6 +593,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       val config = if (names.contains("configuration")) {
         val rawConfig = data.get("configuration") as? String ?: return null
         val parsed = CapabilityConfiguration(rawConfig, generation, allowPublished = true, expectedSnapshot = snapshot?.toWire())
+        if ("neighbor" in parsed.grantedDomains && !NeighborBlePairingWindow.supportsShell(context.packageName)) return null
         if (!PublishedCapabilityBinding.matches(parsed.fixture, parsed.sessionId,
             parsed.publisher, parsed.appId, parsed.version, session, values[1], values[2], values[4])) return null
         if (parsed.legacyReadOnly?.matches(values[3], values[5]) == false) return null

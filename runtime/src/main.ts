@@ -1,3 +1,7 @@
+import {UPDATE_RESOURCE_GUEST_MS} from '../../src/resources/resource-update';
+import {createRuntimeShellAdapter, type RuntimeMetadata} from './shell-adapter';
+import {createNeighborSession} from './neighbor-session';
+import {injectNeighborFacade, installNeighborFacade} from './neighbor-guest';
 import {checkGamepadIsolation} from './gamepad-isolation';
 import {createGamepadSession} from './gamepad-session';
 import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
@@ -15,17 +19,12 @@ import {supportsMappletsTouchSelection} from './reviewed-mapplets-touch';
 import {createGuestPort} from './guest-port';
 import {installPortLiveness} from './port-lifetime';
 import {validEnvelope, rejectEnvelope} from './guest-envelope';
-import {commonFailure} from '../../src/common/common-contract';
-import {parseOutboxClose} from '../../src/outbox/subscription-contract';
-import {parseRelayClose} from '../../src/network/relay-subscription-contract';
 import {createLegacyDocumentGuard} from './legacy-lifecycle';
-import type {LegacyReadOnlyContext} from '../../src/napplets/legacy-read-only.ts';
 import {createLegacyMount} from './legacy-mount';
 import {injectLegacyReadOnly, injectLegacyLongformLayout} from './legacy-guest';
 import {injectLegacyRecipeModules} from './legacy-modules';
-import {createMeshGuestReceiver, isNativeMeshContext, type NativeMeshContext} from './mesh-native.ts';
+import {createMeshGuestReceiver, isNativeMeshContext} from './mesh-native.ts';
 import {injectMeshFacade, meshBinding} from './mesh-guest.ts';
-import type {AppDataPolicy} from '../../src/app-data/app-data-context';
 import {createCvmGuestReceiver} from './cvm-native';
 import {injectCvmFacade, installCvmFacade} from './cvm-guest';
 import './legacy-webview';
@@ -34,24 +33,15 @@ import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiv
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
 import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
 import { injectSupportReport } from './support-report';
-import {createConfigAdapter} from './config-adapter';
-import {createNotifyAdapter} from './notify-adapter';
-import { createRoutingAdapter } from './routing-adapter';
 import { createGuestRouting } from './intent-delivery';
-import {createListsAdapter} from './lists-adapter';
-import { createLinkAdapter } from './link-adapter';
-import { createUploadAdapter } from './upload-adapter';
 import { bindResourceMedia, injectResourceMediaGate, isRuntimeGamepadFocused, isRuntimeInputActive } from './resource-media';
 import { createKeysSession } from './keys-adapter';
-import { createResourceAdapter } from './resource-adapter';
 import {
   createShellBridge, injectNappletNamespacePrelude, originRegistry,
   resolveShellEnvironment, type ShellAdapter,
 } from '@kehto/shell';
-import type { ThemeService } from '@kehto/services';
 import { createShellTheme } from './shell-theme';
-import type { HostOperationContext, NappletMessage, ServiceRuntimeContext } from '@kehto/runtime';
-import { createIdentityAdapter, createSessionAccount } from './identity-adapter';
+import { createSessionAccount } from './identity-adapter';
 import { createNativeClient, type NativeHost } from './native-client';
 import { publishedCspParts, readPublishedArtifact } from './published-artifact';
 import { ensureSecureRandomUuid, secureUuidV4 } from './secure-random-compat';
@@ -66,10 +56,6 @@ const sessionId = parameters.get('sessionId') ?? '';
 const source = parameters.get('source');
 const fixtureName = parameters.get('fixture') ?? '';
 const fixture = source === null && Object.prototype.hasOwnProperty.call(__BUNDLED_FIXTURES__, fixtureName) ? __BUNDLED_FIXTURES__[fixtureName] : undefined;
-type RuntimeMetadata = Readonly<{
-  manifestFormat?: 'nip-5d'; aggregateHash: string; identityHash?: string; eventId?: string; appId: string; title: string;
-  journalCheckpoint?: boolean; domains: readonly string[]; appData?:AppDataPolicy; mesh?:NativeMeshContext; legacyReadOnly?:LegacyReadOnlyContext; publishTimeoutMs?: number; published: boolean;
-}>;
 let stopped = false;
 let cleanup: (() => void) | undefined;
 function stop(): boolean {
@@ -118,87 +104,10 @@ async function digest(value: string): Promise<string> {
   return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function makeHooks(native: ReturnType<typeof createNativeClient>, captureRecipient: () => () => boolean,
-  artifact: RuntimeMetadata, readAccount: (id: string) => Promise<string | undefined>, theme: ThemeService, registerRouting: (context: ServiceRuntimeContext | null) => void): ShellAdapter {
-  const unavailable = (): never => { throw new Error('Capability unavailable'); };
-  const supported = new Set(artifact.domains.filter(domain => domain !== 'mesh' || artifact.published && isNativeMeshContext(artifact.mesh, sessionId)));
-  const routing = createRoutingAdapter(native, captureRecipient);
-  const notify = createNotifyAdapter(native, captureRecipient);
-  const config = createConfigAdapter(native, captureRecipient);
-  const resource = createResourceAdapter(native, captureRecipient);
-  const upload = createUploadAdapter(native, captureRecipient);
-  const capability = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
-  const relayPublish = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
-  const relaySubscribe = ({message,send}:HostOperationContext):void => {
-    const live=captureRecipient();
-    try { native.subscribe(message,response=>{if(live())send({...response});}); }
-    catch { if(live()){const outbox=message.type==='outbox.subscribe';const request=outbox?parseOutboxClose({type:'outbox.close',id:message.id,subId:message.subId}):parseRelayClose({type:'relay.close',id:message.id,subId:message.subId});send({type:outbox?'outbox.closed':'relay.closed',subId:request.subId,reason:'relay subscription unavailable'});} }
-  };
-  const relayClose = ({message}:HostOperationContext):void => { native.close(message); };
-  const common = {descriptor: {name: 'common', version: '1.0.0'},
-    handleMessage(_windowId: string, message: NappletMessage, send: (message: NappletMessage) => void): void {
-      const live = captureRecipient();
-      void native.request(message).then(response => {if (live()) send(response);}).catch(() => {
-        const failure = commonFailure(message, 'relay-timeout');
-        if (live() && failure) send(failure as NappletMessage);
-      });
-    },
-  };
-  const identity = createIdentityAdapter(native, captureRecipient, readAccount);
-  return {
-    relayPool: {
-      getRelayPool: () => null, trackSubscription: unavailable,
-      untrackSubscription: () => {}, openScopedRelay: unavailable,
-      closeScopedRelay: () => {}, publishToScopedRelay: () => false,
-      selectRelayTier: () => [],
-    },
-    relayConfig: { addRelay: unavailable, removeRelay: unavailable,
-      getRelayConfig: () => ({ discovery: [], super: [], outbox: [] }),
-      getNip66Suggestions: () => null },
-    windowManager: { createWindow: () => null },
-    auth: { getUserPubkey: () => null, getSigner: () => null },
-    config: { getNappUpdateBehavior: () => 'banner' },
-    hotkeys: { executeHotkeyFromForward: unavailable },
-    workerRelay: { getWorkerRelay: () => null },
-    crypto: { verifyEvent: async () => false },
-    intent: {isAvailable: () => supported.has('intent')},
-    lists: {isAvailable: () => supported.has('lists') && supported.has('relay')},
-    link: {isAvailable: () => supported.has('link')},
-    common: {isAvailable: () => supported.has('common')},
-    services: { theme: theme.handler,
-      ...(supported.has('config') ? {config: {descriptor: {name: 'config', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
-      ...(supported.has('notify') ? {notify: {descriptor: {name: 'notify', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
-      ...(supported.has('intent') ? {intent: {descriptor: {name: 'intent', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
-      ...(supported.has('inc') ? {inc: {descriptor: {name: 'inc', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
-      ...(supported.has('lists') && supported.has('relay') ? {lists:createListsAdapter(native,captureRecipient)} : {}),
-      ...(supported.has('link') ? {link: createLinkAdapter(native, captureRecipient)} : {}),
-      ...(supported.has('upload') ? { upload: { descriptor: { name: 'upload', version: '1.0.0' }, handleMessage: unavailable } } : {}), ...(supported.has('identity') ? { identity } : {}),
-      ...(supported.has('resource') ? { resource: { descriptor: { name: 'resource', version: '1.0.0' }, handleMessage: unavailable } } : {}),
-      ...(supported.has('common') ? {common} : {}),
-      ...(supported.has('cvm')?{cvm:{descriptor:{name:'cvm',version:'1.0.0'},handleMessage:unavailable}}:{}),
-      ...(supported.has('outbox') ? {outbox: {descriptor: {name: 'outbox', version: '1.0.0'}, handleMessage: unavailable}} : {}),
-      ...(supported.has('relay') ? { relay: { descriptor: { name: 'relay', version: '1.0.0' }, handleMessage: unavailable } } : {}) },
-    ...((supported.has('storage') || supported.has('relay') || supported.has('resource') || supported.has('upload') || supported.has('intent') || supported.has('inc') || supported.has('notify') || supported.has('config') || supported.has('outbox') || supported.has('common')) ? { operationOverrides: {
-      ...(supported.has('config') ? {'config.registerSchema': config, 'config.get': config, 'config.subscribe': config, 'config.unsubscribe': config, 'config.openSettings': config} : {}),
-      ...(supported.has('notify') ? {'notify.send': notify, 'notify.dismiss': notify, 'notify.badge': notify, 'notify.channel.register': notify, 'notify.permission.request': notify} : {}),
-      ...(supported.has('intent') ? { 'intent.invoke': routing, 'intent.available': routing, 'intent.handlers': routing } : {}),
-      ...(supported.has('inc') ? { 'inc.subscribe': routing, 'inc.unsubscribe': routing, 'inc.emit': routing, 'inc.channel.open': routing, 'inc.channel.list': routing, 'inc.channel.emit': routing, 'inc.channel.broadcast': routing, 'inc.channel.close': routing } : {}),
-      ...(supported.has('upload') ? { 'upload.info': upload, 'upload.upload': upload, 'upload.status': upload } : {}),
-      ...(supported.has('resource') ? { 'resource.info': resource, 'resource.bytes': resource, 'resource.bytesMany': resource, 'resource.cancel': resource } : {}),
-      ...(supported.has('storage') ? { 'storage.get': capability, 'storage.set': capability, 'storage.remove': capability, 'storage.keys': capability } : {}),
-      ...(supported.has('outbox') ? {'outbox.query': relayPublish, 'outbox.getEvent': relayPublish, 'outbox.resolveRelays': relayPublish, 'outbox.publish': relayPublish, 'outbox.subscribe': relaySubscribe, 'outbox.close': relayClose} : {}),
-      ...(supported.has('relay') ? { 'relay.publish': relayPublish, 'relay.query': relayPublish, 'relay.subscribe': relaySubscribe, 'relay.close': relayClose } : {}),
-    } } : {}),
-    capabilities: {
-      ...(artifact.appData?{appData:artifact.appData}:{}),
-      disabledDomains: ['lists','link', 'upload', 'resource', 'relay', 'identity', 'storage', 'intent', 'inc', 'keys', 'media', 'notify', 'config', 'outbox', 'common', 'cvm', 'mesh'].filter(domain => !supported.has(domain)),
-      resolveEnvironment: () => ({ domains: [...supported], services: ['theme', ...(supported.has('identity') ? ['identity'] : [])] }),
-    },
-  };
-}
-
 function approvalTimeouts(artifact: RuntimeMetadata): Readonly<Record<string, number>> {
   return Object.freeze({
+    ...(artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource')
+      ? {'resource.neighborUpdate': UPDATE_RESOURCE_GUEST_MS} : {}),
     ...(artifact.domains.includes('fs') ? {'fs.pickFile':122_000} : {}),
     ...(artifact.domains.includes('link') ? {'link.openNapplet': NAPPLET_LINK_LEASE_MS + 5_000} : {}),
     ...(artifact.domains.includes('relay')
@@ -216,7 +125,7 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
   // Mesh uses the private native lane, outside the SDK's fixed domain catalogue.
   const nativeMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
   const environment = {...resolved, capabilities: {...resolved.capabilities,
-    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
+    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad', 'neighbor'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
     services: [...resolved.services, CLOSE_CHECK_SERVICE]};
   const frame = createGuestFrame(artifact.title);
   const source = frame.contentWindow;
@@ -302,7 +211,7 @@ function mount(artifact: RuntimeMetadata) {
   const account = createSessionAccount(message => native.request(message), live, pubkey => sendGuest({type:'identity.changed', pubkey}));
   const native = nativeGuestServices(artifact, live, sendGuest, account, routing);
   const shellTheme = createShellTheme(theme => bridge.publishTheme(theme));
-  const hooks = makeHooks(native, () => {
+  const hooks = createRuntimeShellAdapter(sessionId, native, () => {
     const entry = bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId);
     return () => !stopped && entry !== undefined && bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId) === entry;
   }, artifact, account.read, shellTheme.theme, routing.setContext);
@@ -334,12 +243,13 @@ function mount(artifact: RuntimeMetadata) {
   };
   const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest,native.cvm,live) : null;
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
+  const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+    {enforcePrivateChannel, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
     domains: artifact.domains, routing, keys, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
-    cvm, files, gamepad:gamepad?.receive,
+    cvm, files, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     dispatch: runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
   });
@@ -353,6 +263,7 @@ function mount(artifact: RuntimeMetadata) {
     receive(event);
   }, loaded, failed);
   cleanup = (): void => {
+    neighbor.close();
     gamepad?.close();
     guestPort?.close();
     shellTheme.close();
@@ -396,6 +307,7 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
     guestBindings: [
       [installPortLiveness],
       [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
+      ...(artifact.domains.includes('neighbor') ? [[installNeighborFacade, secureUuidV4] as const] : []),
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
@@ -404,7 +316,8 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
     ],
     requestTimeoutsMs: approvalTimeouts(artifact),
   });
-  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(injected) : injected;
+  const withNeighbor = !privatePort && artifact.domains.includes('neighbor') ? injectNeighborFacade(injected) : injected;
+  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(withNeighbor) : withNeighbor;
   const withGamepad = privatePort ? withFiles : injectGamepad(withFiles, artifact.domains.includes('gamepad'));
   const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withGamepad) : withGamepad;
   const withCvm = !privatePort && artifact.published && artifact.domains.includes('cvm') ? injectCvmFacade(withMedia) : withMedia;

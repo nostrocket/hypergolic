@@ -14,6 +14,8 @@ export interface UploadModule {
   approveUpload(token: string): boolean;
   isUploadApproved(token: string): boolean;
   claimUploadSigning(token: string): boolean;
+  claimNeighborUpload?(token:string):boolean;
+  neighborUploadProgress?(token:string,sent:number):void;
   putUpload(token: string, credential: string): Promise<string>;
   wasUploadDispatched(token: string): boolean;
   cancelUpload(token: string): void;
@@ -44,6 +46,8 @@ function decode(raw: string): Omit<TakenUpload, 'lease'> {
   if (review.purpose !== 'blossom-upload' || review.identity !== captured.user || typeof review.destination !== 'string' ||
     typeof review.sha256 !== 'string' || !Number.isSafeInteger(review.size) || (review.size as number) < 0 || (review.size as number) > UPLOAD_LIMITS.fileBytes ||
     typeof review.mimeType !== 'string' || !['photo-stripped','attachment-unchanged'].includes(review.metadataPolicy as string)) throw new UploadError('policy denied');
+  if(request.request.rail==='blossom-neighborhood' &&
+      (!captured.domains.includes('neighbor') || request.request.destination!==review.destination)) throw new UploadError('policy denied');
   const {data: _data, ...capturedHeader} = request.request;
   return Object.freeze({origin: captured, request: Object.freeze(capturedHeader), uploadId: text(value.uploadId, UPLOAD_LIMITS.idBytes),
     filename: request.request.filename ?? '', caption: request.request.caption ?? '', review: Object.freeze({...review}) as UploadReview});
@@ -113,6 +117,8 @@ export function createNativeUploadPort(module: UploadModule): UploadNativePort {
       return bytes(module.readUploadPreview(tokenFor(lease), offset));
     },
     approveOnce: lease => module.approveUpload(tokenFor(lease)), isApproved: lease => module.isUploadApproved(tokenFor(lease)),
+    claimNeighbor: lease => module.claimNeighborUpload?.(tokenFor(lease))===true,
+    neighborProgress: (lease,sent) => module.neighborUploadProgress?.(tokenFor(lease),sent),
     claimSigning: lease => module.claimUploadSigning(tokenFor(lease)),
     async put(lease, credential) {
       const raw = await module.putUpload(tokenFor(lease), credential);

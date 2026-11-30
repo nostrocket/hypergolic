@@ -19,9 +19,11 @@ final class UploadLeaseRegistry: @unchecked Sendable {
   private final class Session {
     let generation: String
     let registration: String
+    let neighborGranted: Bool
     let handle: NativeUploadAuthority.Session
     var callerIds = Set<String>()
-    init(_ generation: String, _ registration: String, _ handle: NativeUploadAuthority.Session) {
+    init(_ generation: String, _ registration: String, _ handle: NativeUploadAuthority.Session, _ neighborGranted: Bool) {
+      self.neighborGranted = neighborGranted
       self.generation = generation; self.registration = registration; self.handle = handle
     }
   }
@@ -47,13 +49,14 @@ final class UploadLeaseRegistry: @unchecked Sendable {
   private var dispatchedHistory: [String: Bool] = [:]
   private var historyOrder: [String] = []
   init(clock: @escaping @Sendable () -> Int64, prepare: @escaping @Sendable (Data) -> UploadFileProfile.Prepared? = UploadFileProfile.prepare) { authority = NativeUploadAuthority(clock: clock, prepare: prepare) }
-  func register(_ generation: String, identity: String, registration: String, granted: Bool) -> Bool {
+  func register(_ generation: String, identity: String, registration: String, granted: Bool, neighborGranted: Bool = false) -> Bool {
     lock.withLock {
       guard granted, registration.utf8.count <= 8192, sessions[generation] == nil,
         let handle = authority.register(generation, identity: identity) else { return false }
-      sessions[generation] = Session(generation, registration, handle); return true
+      sessions[generation] = Session(generation, registration, handle, neighborGranted); return true
     }
   }
+  func canUploadNearby(_ generation: String) -> Bool { lock.withLock { sessions[generation]?.neighborGranted == true } }
   func isRegistered(_ generation: String) -> Bool { lock.withLock {sessions[generation] != nil} }
   private var suspendedPrompt: String?
   func foreground(_ active: Bool, retaining token: String? = nil) {
@@ -70,7 +73,7 @@ final class UploadLeaseRegistry: @unchecked Sendable {
       guard let session = sessions[generation], (1...128).contains(callerId.utf8.count), requestText.utf8.count <= 32 * 1024,
         rows.count < 10, session.callerIds.count < 1024, !session.callerIds.contains(callerId),
         !rows.values.contains(where: {$0.session === session}),
-        let request = authority.admit(session.handle, length: length, destination: destination, mimeType: "application/octet-stream") else { return nil }
+        let request = authority.admit(session.handle, length: length, destination: destination, mimeType: "application/octet-stream", neighborGranted: session.neighborGranted) else { return nil }
       let token = UUID().uuidString.lowercased(), row = Row(session, requestText, request)
       guard token != row.uploadId, rows[token] == nil else { authority.cancel(request); return nil }
       session.callerIds.insert(callerId); rows[token] = row; return token
@@ -107,14 +110,14 @@ final class UploadLeaseRegistry: @unchecked Sendable {
   func signingCapture(_ token: String) -> Taken? {
     lock.withLock {
       guard let row = rows[token], row.claimed, !row.nativeSigningClaimed,
-        let review = row.review, approved(token) else { return nil }
+        let review = row.review, review.rail == "blossom", approved(token) else { return nil }
       return Taken(registration: row.session.registration, request: row.requestText, uploadId: row.uploadId, review: review)
     }
   }
   func claimNativeSigning(_ token: String, expected: NativeUploadAuthority.Review) -> Bool {
     lock.withLock {
       guard let row = rows[token], row.claimed, !row.nativeSigningClaimed,
-        row.review === expected, approved(token) else { return false }
+        row.review === expected, expected.rail == "blossom", approved(token) else { return false }
       row.nativeSigningClaimed = true; return true
     }
   }
@@ -149,10 +152,19 @@ final class UploadLeaseRegistry: @unchecked Sendable {
       return authority.claimSigning(grant) === review
     }
   }
+  func claimNeighbor(_ token: String) -> Bool {
+    lock.withLock {
+      guard let row = rows[token], row.claimed, row.session.neighborGranted, let grant = row.grant else { return false }
+      return authority.claimNeighborTransfer(grant)
+    }
+  }
+  func takenReview(_ token: String) -> NativeUploadAuthority.Review? {
+    lock.withLock { guard let row = rows[token], row.claimed else { return nil }; return row.review }
+  }
   func transfer(_ token: String, credential: String, now: Int64) -> Transfer? {
     lock.withLock {
       guard let row = rows[token], approved(token), let grant = row.grant, let review = row.review,
-        let permit = NativeBlossomPermit.capture(review, token: credential, now: now) else { return nil }
+        review.rail == "blossom", let permit = NativeBlossomPermit.capture(review, token: credential, now: now) else { return nil }
       return Transfer(authority: authority, grant: grant, permit: permit, registration: row.session.registration, uploadId: row.uploadId)
     }
   }

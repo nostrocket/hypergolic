@@ -111,9 +111,15 @@ public final class NativeUploadAuthority {
   }
   /** Destination is an independently checked canonical public HTTPS origin; final DNS/TLS checks belong to the PUT owner. */
   public synchronized RequestHandle admit(SessionHandle session, int length, String destination, String mimeType) {
+    return admit(session,length,destination,mimeType,false);
+  }
+  synchronized RequestHandle admitNeighbor(SessionHandle session, int length, String destination, String mimeType) {
+    return admit(session,length,destination,mimeType,true);
+  }
+  private RequestHandle admit(SessionHandle session, int length, String destination, String mimeType, boolean nearby) {
     prune();
     if (clockFailed || !foreground || !registered(session) || length < 0 || length > MAX_BYTES ||
-      !validDestination(destination) || mimeType == null || !mimeType.matches("[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*") || mimeType.length() > 128 ||
+      !(nearby ? neighborDestination(destination) : validDestination(destination)) || mimeType == null || !mimeType.matches("[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*") || mimeType.length() > 128 ||
       requests.size() >= 10 || requests.values().stream().filter(row -> row.grant == null).count() >= 8 || requests.values().stream().anyMatch(row -> row.session == session) || lastTime > Long.MAX_VALUE - REVIEW_MS) return null;
     RequestHandle request = new RequestHandle(); requests.put(request, new Row(session, destination, mimeType, length, lastTime + REVIEW_MS)); return request;
   }
@@ -179,14 +185,15 @@ public final class NativeUploadAuthority {
     Row row = requests.get(request); return Arrays.copyOfRange(row.body, offset, Math.min(row.body.length, offset + CHUNK_BYTES));
   }
   public synchronized Grant approve(RequestHandle request, Review expected) {
-    if (!mayReview(request, expected) || requests.values().stream().filter(row -> row.grant != null).count() >= 2 || lastTime > Long.MAX_VALUE - TRANSFER_MS) return null;
-    Row row = requests.get(request); row.grant = new Grant(request, this); row.expires = lastTime + TRANSFER_MS; return row.grant;
+    long transferMs = expected != null && neighborDestination(expected.destination) ? 300_000 : TRANSFER_MS;
+    if (!mayReview(request, expected) || requests.values().stream().filter(row -> row.grant != null).count() >= 2 || lastTime > Long.MAX_VALUE - transferMs) return null;
+    Row row = requests.get(request); row.grant = new Grant(request, this); row.expires = lastTime + transferMs; return row.grant;
   }
   public synchronized Review approvedReview(Grant grant) { prune(); Row row = approved(grant); return row == null ? null : row.review; }
   public synchronized boolean isApproved(Grant grant) { prune(); return approved(grant) != null; }
   /** One signing claim for this purpose. The protected signer must also verify Review's exact server/hash/identity template. */
   public synchronized Review claimSigning(Grant grant) {
-    prune(); Row row = approved(grant); if (row == null || row.signingClaimed) return null; row.signingClaimed = true; return row.review;
+    prune(); Row row = approved(grant); if (row == null || neighborDestination(row.destination) || row.signingClaimed) return null; row.signingClaimed = true; return row.review;
   }
   public synchronized boolean claimTransfer(Grant grant) {
     prune(); Row row = approved(grant); if (row == null || !row.signingClaimed || row.transferClaimed) return false;
@@ -237,6 +244,16 @@ public final class NativeUploadAuthority {
     final long now = sampled;
     if (now < 0 || now < lastTime) clockFailed = true; if (!clockFailed) lastTime = now;
     requests.entrySet().removeIf(entry -> { Row row = entry.getValue(); if (!clockFailed && now < row.expires && registered(row.session) && (row.handoff == null || retained(row))) return false; row.clear(); return true; });
+  }
+  static boolean neighborDestination(String value) {
+    return value != null && value.matches("neighborhood://[0-9a-f]{64}");
+  }
+  synchronized boolean dispatchNeighbor(Grant grant) {
+    prune();
+    Row row = approved(grant);
+    if (row == null || row.dispatched || !neighborDestination(row.destination) || row.signingClaimed || row.transferClaimed) return false;
+    row.transferClaimed = true; row.dispatched = true; grant.dispatched = true;
+    return true;
   }
   static boolean validDestination(String value) {
     try {

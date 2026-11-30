@@ -1,5 +1,7 @@
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {OutboxPublicationPlan,createOutboxPublicationPlanner} from './publication-plan.ts';
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
+import {captureEventSnapshot} from '../security/event-snapshot.ts';
 import {OutboxPublicationError} from './publication-contract.ts';
 export type OutboxPublicationPlanner=ReturnType<typeof createOutboxPublicationPlanner>;
 type Preparing=Readonly<{taken:NativeTakenApproval;controller:AbortController}>;
@@ -28,7 +30,25 @@ export class OutboxApprovalPreparation {
   private async resolve(row:Preparing):Promise<void>{
     const {taken,controller}=row,watch=setInterval(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===taken.origin);}},25);
     try {
-      this.active(row);const plan=await this.planner!.plan(taken.outboxRequest,taken.origin.user,controller.signal,()=>this.active(row));this.active(row);
+      this.active(row);
+      const request = taken.outboxRequest!;
+      const address = request.options.relays[0];
+      // Private routing never enters public relay discovery. Native approval validates the live, scoped address.
+      const privateOnly = isNeighborhoodAddress(address) && request.options.relays.length === 1 &&
+        !request.options.toOutbox && !request.options.toInboxes.length;
+      if (privateOnly) {
+        const registration=taken.outboxRegistration;
+        if (!registration || !this.native.bindNeighborDestination ||
+            registration.fixture!=='published' || !registration.domains.includes('neighbor') ||
+            !registration.domains.includes('outbox')) throw new Error('APPROVAL_DENIED');
+        await this.native.bindNeighborDestination(registration,address,()=>this.owner.assertActive(taken.origin,'outbox'));
+        this.active(row);
+      }
+      const plan: OutboxPublicationPlan = privateOnly ? {
+        requestId:request.id, event:captureEventSnapshot(request.event,taken.origin.user,[address],true),
+        destinations:[{relay:address,sources:[{kind:'explicit'}]}], requiredInboxes:[], ownSource:'skipped', ancillary:null,
+      } : await this.planner!.plan(request,taken.origin.user,controller.signal,()=>this.active(row));
+      this.active(row);
       if(!this.native.prepareOutbox!(taken.lease,plan))throw new Error('APPROVAL_DENIED');this.active(row);
       this.ready(taken,plan);
     } catch(error) {

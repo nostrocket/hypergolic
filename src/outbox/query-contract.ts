@@ -31,7 +31,7 @@ export function outboxUint(value: unknown, min: number, max: number): number {
   return value;
 }
 /** Bounded NIP-01 and one-shot search filters. Options never select a native owner. */
-export function parseOutboxQuery(input: unknown, maximumFilters: number = OUTBOX_QUERY_FILTERS, oneShot = true): OutboxQueryRequest {
+export function parseOutboxQuery(input: unknown, maximumFilters: number = OUTBOX_QUERY_FILTERS, oneShot = true, relay: (value: unknown) => string = normalizeRelayUrl): OutboxQueryRequest {
   try {
     const source = outboxRecord(input);
     if (source.type !== 'outbox.query' || !Object.hasOwn(source, 'filters') || Object.keys(source).some(key => !['type','id','filters','options'].includes(key))) return fail();
@@ -40,7 +40,7 @@ export function parseOutboxQuery(input: unknown, maximumFilters: number = OUTBOX
     const defaultLimit = oneShot ? OUTBOX_QUERY_COUNTS.events : QUERY_LIMITS.events;
     const filters = parseQueryFilters(Array.isArray(source.filters) ? source.filters : [source.filters],
       Number.MAX_SAFE_INTEGER, maximumFilters, oneShot, defaultLimit);
-    const relays = Object.hasOwn(options,'relays') ? outboxList(options.relays, OUTBOX_LIST_LIMITS.relays, normalizeRelayUrl) : Object.freeze([]);
+    const relays = Object.hasOwn(options,'relays') ? outboxList(options.relays, OUTBOX_LIST_LIMITS.relays, relay) : Object.freeze([]);
     const search = filters[0]?.search !== undefined;
     if (search && (relays.length !== 1 || !Array.isArray(options.relays) || options.relays.length !== 1)) return fail();
     if (search || filters.length > QUERY_LIMITS.filters) relayQueryWire('query_' + '0'.repeat(32), capOutboxFilters(filters, defaultLimit));
@@ -69,7 +69,7 @@ export type OutboxEventRequest = Readonly<{type: 'outbox.getEvent'; id: string; 
 export type OutboxResolveRequest = Readonly<{type: 'outbox.resolveRelays'; id: string;
   target: Readonly<{authors: readonly string[]; direction: 'read' | 'write'}>}>;
 export type OutboxReadRequest = OutboxQueryRequest | OutboxEventRequest | OutboxResolveRequest;
-export function parseOutboxEvent(input: unknown): OutboxEventRequest {
+export function parseOutboxEvent(input: unknown, relay: (value: unknown) => string = normalizeRelayUrl): OutboxEventRequest {
   try {
     const source = outboxRecord(input);
     if (source.type !== 'outbox.getEvent' || Object.keys(source).some(key => !['type','id','eventId','options'].includes(key))) return fail();
@@ -77,7 +77,7 @@ export function parseOutboxEvent(input: unknown): OutboxEventRequest {
     if (Object.keys(options).some(key => !['author','relays','timeoutMs'].includes(key))) return fail();
     return Object.freeze({type:'outbox.getEvent', id:text(source.id,128), eventId:publicKey(source.eventId),
       options:Object.freeze({...(Object.hasOwn(options,'author') ? {author:publicKey(options.author)} : {}),
-        relays:Object.hasOwn(options,'relays') ? outboxList(options.relays,OUTBOX_LIST_LIMITS.relays,normalizeRelayUrl) : Object.freeze([]),
+        relays:Object.hasOwn(options,'relays') ? outboxList(options.relays,OUTBOX_LIST_LIMITS.relays,relay) : Object.freeze([]),
         timeoutMs:Object.hasOwn(options,'timeoutMs') ? outboxUint(options.timeoutMs,1,QUERY_LIMITS.timeoutMs) : QUERY_LIMITS.timeoutMs})});
   } catch {return fail();}
 }

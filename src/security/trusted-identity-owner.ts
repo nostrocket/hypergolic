@@ -1,3 +1,7 @@
+import {bindNeighborUpdates} from '../neighbor/update-runtime';
+import {neighborUploads} from '../neighbor/upload-native';
+import {getNeighborCatalog} from '../neighbor/catalog-native';
+import {neighborLink} from '../neighbor/native';
 import { developerToolsEnabled } from '../config/build-info';
 import { createLaunchReviewMedia, type LaunchReviewMedia } from '../napplets/launch-review-media';
 import { createPublicPreferenceImport } from '../routing/public-preference-import';
@@ -167,6 +171,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
+        neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
         networkRelays: () => relaySettings?.getSettings().networkRelays ?? [] },
       queries,
@@ -195,6 +200,10 @@ function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTra
       current.assertPublishedUpload(origin);
     }), {
       handoffState: source => vault.signingHandoffState(source),
+      neighbor:neighborUploads(origin=>{
+        const current=runtime();if(!current)throw new Error('APPROVAL_DENIED');
+        current.assertPublishedUpload(origin,true);
+      }),
       currentIdentity: () => transition.getSnapshot().phase === 'ready' ? transition.getSnapshot().session.vault.selectedPubkey : null,
       sha256: async bytes => Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes)), byte => byte.toString(16).padStart(2, '0')).join(''),
       nowSeconds: () => Math.floor(Date.now() / 1000),
@@ -211,7 +220,11 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   const available = await native.isNativeVaultAvailableAsync();
   if (available === false && platform === 'ios') throw new IdentityDeviceRequired();
   if (available !== true) throw new VaultError('STORAGE_FAILURE');
-  const vault = new NativeIdentityVault(native);
+  const vault = new NativeIdentityVault(native, {
+    prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
+    reconcile: async snapshot => (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
+      snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity),
+  });
   const actions = createNativeIdentityActions(vault);
   try {
     await vault.open(waitForVaultRetry);

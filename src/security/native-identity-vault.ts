@@ -88,7 +88,13 @@ export class NativeIdentityVault implements IdentityVaultPort {
   private readonly androidCandidates = new WeakSet<NativeAndroidSignerCandidate>();
   private remotePreparation: Readonly<{ vaultId: string; revision: number; attemptId: string }> | null = null;
   readonly module: NativeVaultModule;
-  constructor(module: NativeVaultModule) { this.module = module; }
+  private readonly erasedData?: {
+    prepare(vault:string,account:string):Promise<void>;
+    reconcile(snapshot:VaultSnapshot):Promise<void>;
+  };
+  constructor(module:NativeVaultModule, erasedData?:NativeIdentityVault['erasedData']) {
+    this.module=module;this.erasedData=erasedData;
+  }
   getSnapshot(): VaultSnapshot { if (!this.snapshot) throw new VaultError('NOT_READY'); return this.snapshot; }
   private activate(): void { if (this.module.activateNativeVault() !== true) denied(); }
   private async operation<T>(work: () => Promise<T>, readOnly = false): Promise<T> {
@@ -111,7 +117,11 @@ export class NativeIdentityVault implements IdentityVaultPort {
   }
   async open(waitForRetry?: () => Promise<void>): Promise<VaultSnapshot> {
     for (;;) {
-      try { return await this.operation(async () => this.accept(await this.module.openNativeVaultAsync())); }
+      try { return await this.operation(async () => {
+        const snapshot=this.accept(await this.module.openNativeVaultAsync());
+        await this.erasedData?.reconcile(snapshot);
+        return snapshot;
+      }); }
       catch (error) {
         if (!(error instanceof VaultError) || error.code !== 'VAULT_READ_UNAVAILABLE' || !waitForRetry) throw error;
         await waitForRetry();
@@ -289,8 +299,13 @@ export class NativeIdentityVault implements IdentityVaultPort {
       const before = this.getSnapshot();
       assertActive?.();
       if (pubkey === before.selectedPubkey) throw new VaultError('DELETE_SELECTED');
+      if (!before.identities.some(identity=>identity.pubkey===pubkey)) throw new VaultError('NOT_FOUND');
+      // Mark cleanup before native confirmation. If deletion is declined, the verified account stays present.
+      await this.erasedData?.prepare(before.vaultId,pubkey);
+      assertActive?.();
       const raw = await this.module.deleteNativeIdentityAsync(pubkey, before.vaultId, before.revision);
       const next = this.accept(raw, before);
+      await this.erasedData?.reconcile(next);
       assertActive?.();
       return next;
     });

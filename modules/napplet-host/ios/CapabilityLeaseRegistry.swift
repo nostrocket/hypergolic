@@ -10,7 +10,8 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
   private struct Request {
     let generation: String
     let snapshot: String
-    let expires: ContinuousClock.Instant
+    let admitted: ContinuousClock.Instant
+    var expires: ContinuousClock.Instant
     var claimed = false
   }
   private struct Waiting {
@@ -68,7 +69,8 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
       guard consumeSequenceLocked(generation, sequence: sequence) else { return nil }
       guard foreground, snapshot.utf8.count <= Self.maxBytes, canAdmit(generation) else { return nil }
       let token = UUID().uuidString.lowercased()
-      requests[token] = Request(generation: generation, snapshot: snapshot, expires: now().advanced(by: .seconds(userSelection ? 120 : 25)))
+      let admitted = now()
+      requests[token] = Request(generation: generation, snapshot: snapshot, admitted: admitted, expires: admitted.advanced(by: .seconds(userSelection ? 120 : 25)))
       return token
     }
   }
@@ -82,7 +84,8 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
       let bytes = snapshot.utf8.count
       guard bytes <= Self.maxBytes - waiting.reduce(0, { $0 + $1.bytes }) else { return nil }
       let token = UUID().uuidString.lowercased()
-      let request = Request(generation: generation, snapshot: snapshot, expires: now().advanced(by: .seconds(25)))
+      let admitted = now()
+      let request = Request(generation: generation, snapshot: snapshot, admitted: admitted, expires: admitted.advanced(by: .seconds(25)))
       waiting.append(Waiting(token: token, request: request, bytes: bytes))
       return token
     }
@@ -134,6 +137,52 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
       prune()
       guard let request = requests[token] else { return false }
       return request.claimed && sessions[request.generation] != nil
+    }
+  }
+  /// An authenticated signed-update source can use the fixed private-transfer budget.
+  func extendNeighborResource(_ token: String, address: String, hash: String) -> Bool {
+    lock.withLock {
+      prune()
+      guard var request = requests[token], request.claimed, foreground,
+            sessions[request.generation] != nil, Self.permitsResource(request.snapshot, address: address, hash: hash) else { return false }
+      request.expires = request.admitted.advanced(by: .seconds(310))
+      requests[token] = request
+      return true
+    }
+  }
+
+  private static func permitsResource(_ snapshot: String, address: String, hash: String) -> Bool {
+    func hex(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
+    guard address.hasPrefix("neighborhood://"), hex(String(address.dropFirst(15))), hex(hash),
+          let envelope = (try? JSONSerialization.jsonObject(with: Data(snapshot.utf8))) as? [String: Any],
+          let registration = envelope["registration"] as? [String: Any], registration["fixture"] as? String == "published",
+          let domains = registration["domains"] as? [String], domains.contains("resource"), domains.contains("neighbor"),
+          let raw = envelope["request"] as? String, let body = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] else { return false }
+    let urls: [String]
+    switch body["type"] as? String {
+    case "resource.bytes": guard let url = body["url"] as? String else { return false }; urls = [url]
+    case "resource.bytesMany":
+      if let requests = body["requests"] as? [[String: Any]] { urls = requests.compactMap { $0["url"] as? String } }
+      else if let list = body["urls"] as? [String] { urls = list } else { return false }
+    default: return false
+    }
+    return urls.count <= 8 && urls.contains { url in
+      guard url.utf8.count <= 8192, !url.contains("#"), let q = url.firstIndex(of: "?") else { return false }
+      let path = String(url[..<q]), bare = "blossom:" + hash
+      let file = path.hasPrefix(bare + ".") ? String(path.dropFirst(bare.count + 1)) : ""
+      let extensionOK = (1...12).contains(file.utf8.count) && file.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+      guard path == "blossom:sha256:" + hash || path == bare || extensionOK else { return false }
+      return url[url.index(after: q)...].split(separator: "&").contains { item in
+        let field = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        return field.count == 2 && String(field[0]).removingPercentEncoding == "xs" && String(field[1]).removingPercentEncoding == address
+      }
+    }
+  }
+
+  func remaining(_ token: String) -> Duration? {
+    lock.withLock {
+      prune()
+      return requests[token].map { now().duration(to: $0.expires) }
     }
   }
   /// Read-only native borrowing after the one-use claim; this never grants or extends a lease.

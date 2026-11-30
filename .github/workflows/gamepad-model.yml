@@ -1,13 +1,15 @@
-name: Gamepad model
+name: Gamepad and Neighbor models
 on:
   pull_request:
     paths:
       - tools/conformance/gamepad/**
+      - tools/conformance/neighbor/**
       - .github/workflows/gamepad-model.yml
   push:
     branches: [main]
     paths:
       - tools/conformance/gamepad/**
+      - tools/conformance/neighbor/**
       - .github/workflows/gamepad-model.yml
   workflow_dispatch:
 permissions:
@@ -17,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Check the Gamepad proofs and reproduce the browser trace with Lean 4.36.0
+      - name: Check Gamepad and Neighbor proofs and reproduce their fixtures with Lean 4.36.0
         shell: bash
         run: |
           set -euo pipefail
@@ -28,3 +30,4 @@ jobs:
           (cd "$compiler" && echo '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  archive' | sha256sum --check)
           tar --zstd -xf "$compiler/archive" --strip-components=1 -C "$compiler"
           "$compiler/bin/lean" --run tools/conformance/gamepad/Gamepad.lean | diff - tools/conformance/gamepad/trace.json
+          python3 -B tools/conformance/neighbor/check.py --models-only --lean "$compiler/bin/lean"

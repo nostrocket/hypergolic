@@ -7,6 +7,11 @@ import {parseOutboxPublish} from '../../src/outbox/publication-contract.ts';
 import {parseOutboxRelayList} from '../../src/outbox/relay-list.ts';
 import type {OutboxAuthorResolver} from '../../src/outbox/author-resolver.ts';
 import type {RelayOutcome} from '../../src/network/relay-service.ts';
+import {randomBytes,createHash} from 'node:crypto';
+import {DiskSQLite} from '../storage/harness.ts';
+import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
+import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
+import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
 const secret=new Uint8Array(32).fill(37),recipientSecret=new Uint8Array(32).fill(38),user=getPublicKey(secret),recipient=getPublicKey(recipientSecret);
 const template={kind:1,created_at:2,tags:[],content:'exact review'};
 const own=parseOutboxRelayList(JSON.parse(JSON.stringify(finalizeEvent({kind:10002,created_at:1,tags:[['r','wss://own.nostr.net','write']],content:''},secret))),user);
@@ -14,9 +19,10 @@ const inbox=parseOutboxRelayList(JSON.parse(JSON.stringify(finalizeEvent({kind:1
 const origin=(sessionId:string):ApprovalOrigin=>({sessionId,generation:sessionId,epoch:1,user,publisher:'a'.repeat(64),appId:'fixture',version:'b'.repeat(64),instanceId:sessionId});
 const sign=(event:any)=>JSON.parse(JSON.stringify(finalizeEvent({...event,tags:event.tags.map((tag:string[])=>[...tag])},secret)));
 class Native implements NativeApprovalLeasePort {
+ bindNeighborDestination?:NativeApprovalLeasePort['bindNeighborDestination'];
  states=new Map<NativeApprovalLease,{live:boolean;approved:boolean;plan?:OutboxPublicationPlan}>();requests=new Map<string,NativeTakenApproval>();responses:(string|null)[]=[];sent:{group:string;event:any;relays:readonly string[]}[]=[];allowPrepare=true;
  primary:RelayOutcome['status']='accepted';ancillary:RelayOutcome['status']='rejected';malformed=false;ancillaryFailure=false;
- issue(token:string,options:unknown={toInboxes:[recipient]}){const lease={},request=parseOutboxPublish({type:'outbox.publish',id:token,event:template,options},user);this.states.set(lease,{live:true,approved:false});this.requests.set(token,{lease,origin:origin(token),requestId:token,event:request.event,outboxRequest:request});return lease;}
+ issue(token:string,options:unknown={toInboxes:[recipient]},registration?:NativeRegistration){const lease={},request=parseOutboxPublish({type:'outbox.publish',id:token,event:template,options},user,registration?.domains.includes('neighbor'));this.states.set(lease,{live:true,approved:false});this.requests.set(token,{lease,origin:registration??origin(token),requestId:token,event:request.event,outboxRequest:request,outboxRegistration:registration});return lease;}
  state(lease:NativeApprovalLease){return this.states.get(lease)!;}
  take(token:string){const taken=this.requests.get(token)??null;this.requests.delete(token);return taken;}
  isLive(lease:NativeApprovalLease){return this.state(lease).live;}
@@ -81,4 +87,39 @@ test('native bridge hooks are mandatory; no legacy JS transport fallback is perm
 test('ancillary bridge failure preserves primary ACKs and records uncertain list receipts without retrying',async()=>{
  const h=harness();h.native.ancillaryFailure=true;h.native.issue('one');const item=await settled(h),rows=await h.service.approve(item!.id),receipt=h.service.outboxReceipt(rows)!;
  assert.equal(receipt.primary.ok,true);assert.equal(JSON.parse(h.native.responses[0]!).ok,true);assert.equal(h.signs(),1);assert.equal(h.native.sent.length,2);assert.ok(receipt.ancillary?.outcomes.every(row=>row.status==='unknown'));
+});
+
+test('a reopened napplet can publish to its saved address without another list request or public relay discovery',async t=>{
+  const disk=new DiskSQLite(),random=()=>randomBytes(32).toString('hex');
+  const open=async()=>createNeighborCatalog(await openCatalogStorage(disk,'android',random),async v=>createHash('sha256').update(v).digest('hex'),random);
+  const registration:NativeRegistration={...origin('resume'),fixture:'published',domains:['outbox','neighbor']};
+  const owner={...registration,assertActive(){}};
+  const first=await open();
+  const room=await first.create(owner,{name:'Workshop',autoAccept:true});
+  const wire=(await first.resolve(owner,room.address)).wireKey;
+  await first.close();
+  const catalog=await open();t.after(async()=>{await catalog.close();disk.cleanup();});
+  const peer='d'.repeat(64);
+  await catalog.setLink(owner,peer,'proximity','Other phone',{session:'reconnected'});
+  const offer={relayRead:true,relayWrite:true,relayOwn:false,blobRead:false,blobWrite:false,blobOwn:false};
+  await catalog.receiveChannels(owner,peer,'reconnected',[{wireKey:wire,offer}]);
+  const h=harness(async()=>assert.fail('Private publication contacted the public resolver'));
+  const bound:string[]=[];
+  h.native.bindNeighborDestination=async(captured,address,active)=>{
+    active();assert.equal(captured,registration);
+    const route=await catalog.resolve({...captured,assertActive:active},address);
+    assert.deepEqual(route.peers.map(p=>p.peerKey),[peer]);bound.push(address);active();
+  };
+  const options={relays:[room.address],toOutbox:false,toInboxes:[]};
+  h.native.issue('resume',options,registration);
+  await settled(h,'resume');
+  assert.deepEqual(bound,[room.address]);assert.deepEqual(h.discoveries,[]);
+  assert.equal(h.service.getSnapshot().current?.outbox?.destinations[0]?.relay,room.address);
+  h.service.close('resume');
+  const other={...registration,appId:'different',sessionId:'foreign',generation:'foreign',instanceId:'foreign'};
+  h.native.bindNeighborDestination=async(reg,address,active)=>{await catalog.resolve({...reg,assertActive:active},address);};
+  const lease=h.native.issue('foreign',options,other);
+  h.service.enqueue('foreign',[]);h.service.focus('foreign');
+  for(let i=0;i<25 && h.native.isLive(lease);i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(h.native.isLive(lease),false);assert.equal(h.service.getSnapshot().current,null);assert.equal(h.signs(),0);assert.deepEqual(h.discoveries,[]);
 });

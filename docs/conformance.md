@@ -49,3 +49,11 @@ To run the published Controller Tester against that reader, provide the original
 ```sh
 node --input-type=module -e 'import {observeControllerTester} from "./tools/conformance/gamepad.mjs"; for (const engine of ["chromium", "webkit"]) console.log(engine, await observeControllerTester(engine, process.argv[1]));' controller-tester.html
 ```
+
+## Neighbor
+
+The reference is the [pinned NAP-Neighbor draft](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md).
+Run the [Neighbor proof and native replays](../tools/conformance/neighbor/README.md) alongside
+the runtime and guest tests. Physical acceptance covers comparison on both phones, delivery in both
+directions with Wi-Fi and cellular off, loss of reachability and reconnect. Record the receiving
+guest's visible bell or message text for each direction.

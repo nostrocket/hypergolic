@@ -1,3 +1,5 @@
+import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
+import {UPDATE_RESOURCE_MS, updateResourceMime} from './resource-update.ts';
 import { RequestHistory } from '../runtime/request-history.ts';
 import { createResourceScheduler } from './resource-scheduler.ts';
 import { mapResourceItems } from './bounded-map.ts';
@@ -10,10 +12,13 @@ import {prepareResourceBytes} from './resource-image.ts';
 import { ResourceError, RESOURCE_LIMITS, parseResourceURL, resourceServerOrigin, resourceInfo,
   type ResourceRequest, type ResourceTarget, type ResourceURL, type ResourceBytes, type ResourceErrorCode } from './resource-contract.ts';
 
-export type ResourceAuthority = Readonly<{ nativeToken: string; assertActive(): void }>;
+export type ResourceAuthority = Readonly<{ nativeToken: string; assertActive(): void; extendUpdate?(): number }>;
 export interface ResourceResolvers {
   /** App-only native port: DNS/pinned TLS/body bound and captured native lease are mandatory. */
   https(url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string): Promise<Uint8Array<ArrayBuffer>>;
+  neighborhood?(registration: NativeRegistration, addresses: readonly string[], hash: string, active: () => void, registrationActive: () => void, verified: (address: string) => void):
+    Promise<{bytes: Uint8Array<ArrayBuffer>; updateFile?:boolean; revalidate: () => Promise<void>}>;
+  extendUpdate?(token: string, address: string, hash: string): boolean;
   rasterizeSvg?(svg: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
   servers(): readonly string[];
   query?: RelayQueryService;
@@ -33,31 +38,60 @@ if (request.type === 'resource.cancel') { pending.get(request.id)?.abort(); retu
 const rejected = seen.claim(request.id);
 if (rejected) throw new ResourceError(rejected === 'quota' ? 'quota-exceeded' : 'invalid-request');
 if (request.type === 'resource.info') return { type: 'resource.info.result', id: request.id, info: info() };
-const start = now(), deadline = start + RESOURCE_LIMITS.requestMs;
+const start = now();
+let deadline = start + RESOURCE_LIMITS.requestMs;
+const controller = new AbortController();
+let timer = setTimeout(() => controller.abort(), RESOURCE_LIMITS.requestMs);
 const original = authority;
 authority = {nativeToken: original.nativeToken, assertActive() {
   original.assertActive();
   const time = now();
   if (!Number.isFinite(time) || time < start || time >= deadline) throw new ResourceError('timeout');
+}, extendUpdate() {
+  this.assertActive();
+  deadline = start + UPDATE_RESOURCE_MS;
+  const remaining = deadline - now();
+  clearTimeout(timer);
+  timer = setTimeout(() => controller.abort(), remaining);
+  return remaining;
 }};
-const controller = new AbortController(); pending.set(request.id, controller);
-const timer = setTimeout(() => controller.abort(), RESOURCE_LIMITS.requestMs);
+pending.set(request.id, controller);
 const watcher = setInterval(() => { try { active(undefined, authority); } catch { controller.abort(); } }, 25);
 try {
-  if (request.type === 'resource.bytes') return { type: 'resource.bytes.result', id: request.id, value: await bytes(request, controller.signal, authority) };
+  // A verified sibling may keep the batch alive. Each item keeps its own original
+  // deadline unless this item independently proves a signed, scoped version file.
+  const readItem = (target: ResourceTarget) => {
+    let verified = false;
+    const item: ResourceAuthority = {
+      nativeToken: authority.nativeToken,
+      assertActive() {
+        authority.assertActive();
+        if (!verified && now() >= start + RESOURCE_LIMITS.requestMs) throw new ResourceError('timeout');
+      },
+      extendUpdate() {
+        this.assertActive();
+        const remaining = authority.extendUpdate!();
+        verified = true;
+        return remaining;
+      },
+    };
+    return bytes(target, controller.signal, item);
+  };
+  if (request.type === 'resource.bytes') return { type: 'resource.bytes.result', id: request.id, value: await readItem(request) };
   const resolved = await mapResourceItems(request.requests, async item => {
     const {url} = item;
     active(controller.signal, authority);
     if ('error' in item) return {url, ok:false, error:item.error} as const;
-    try { return {url, ok:true, value:await bytes(item, controller.signal, authority)} as const; }
+    try { return {url, ok:true, value:await readItem(item)} as const; }
     catch(error) { active(controller.signal, authority); return {url, ok:false,
       error:error instanceof ResourceError ? error.code : 'network-error'} as const; }
   });
-  let aggregate = 0;
+  const batchLimit=resolved.some(item=>item.ok && item.value.updateHash)?MAX_HTML_BYTES:RESOURCE_LIMITS.fileBytes;
+  let publicBytes=0,aggregate=0;
   const items: Item[] = resolved.map(item => {
     if (!item.ok) return item;
-    if (item.value.bytes.byteLength > RESOURCE_LIMITS.fileBytes - aggregate) return {url:item.url,ok:false,error:'quota-exceeded'};
-    aggregate += item.value.bytes.byteLength; return item;
+    if (item.value.bytes.byteLength > batchLimit - aggregate || (!item.value.updateHash && item.value.bytes.byteLength>RESOURCE_LIMITS.fileBytes-publicBytes)) return {url:item.url,ok:false,error:'quota-exceeded'};
+    aggregate += item.value.bytes.byteLength;if(!item.value.updateHash)publicBytes+=item.value.bytes.byteLength;return item;
   });
   return { type: 'resource.bytesMany.result', id: request.id, items };
 } finally { controller.abort(); clearTimeout(timer); clearInterval(watcher); pending.delete(request.id); }
@@ -118,13 +152,17 @@ async function resolve(resolvers: ResourceResolvers, active: Active, target: Res
   throw new ResourceError(failure);
 }
 async function readReservedResource(signal: AbortSignal, authority: ResourceAuthority, active: Active, release: () => void,
-  read: (signal: AbortSignal) => Promise<ResourceBytes>, publish: (value: ResourceBytes) => ResourceBytes): Promise<ResourceBytes> {
+  read: (signal: AbortSignal, extend: (remaining: number) => void) => Promise<ResourceBytes>, publish: (value: ResourceBytes) => ResourceBytes): Promise<ResourceBytes> {
   const scoped = new AbortController();
   const cancelURL = () => scoped.abort();
   signal.addEventListener('abort', cancelURL, { once: true });
   if (signal.aborted) cancelURL();
-  const timeout = setTimeout(cancelURL, RESOURCE_LIMITS.urlMs);
-  const work = read(scoped.signal);
+  let timeout = setTimeout(cancelURL, RESOURCE_LIMITS.urlMs);
+  const work = read(scoped.signal, remaining => {
+    active(scoped.signal, authority);
+    clearTimeout(timeout);
+    timeout = setTimeout(cancelURL, remaining);
+  });
   const settled = work.then(body => {
     active(signal, authority); active(scoped.signal, authority);
     return publish(body);
@@ -144,6 +182,49 @@ async function readReservedResource(signal: AbortSignal, authority: ResourceAuth
     scoped.signal.removeEventListener('abort', abort);
   }
 }
+function createSessionQuota(now: () => number) {
+  let windowStart = now(), requests = 0, deliveredBytes = 0;
+  function countURL(): void {
+    const time = now();
+    if (!Number.isFinite(time) || time < windowStart) throw new ResourceError('quota-exceeded');
+    if (time - windowStart >= 60_000) { windowStart = time; requests = 0; }
+    if (requests >= RESOURCE_LIMITS.perMinute) throw new ResourceError('quota-exceeded');
+    requests++;
+  }
+  function charge(value: ResourceBytes): ResourceBytes {
+    if (value.bytes.byteLength > RESOURCE_LIMITS.deliveredBytes - deliveredBytes) throw new ResourceError('quota-exceeded');
+    deliveredBytes += value.bytes.byteLength;
+    return Object.freeze({ ...value, bytes: new Uint8Array(value.bytes) });
+  }
+  return {countURL, charge};
+}
+function readScopedResource(resolvers: ResourceResolvers, captured: NativeRegistration, addresses: readonly string[], hash: string,
+  release: () => void, signal: AbortSignal, authority: ResourceAuthority, active: Active, assertOwner: () => void,
+  now: () => number, charge: (value: ResourceBytes) => ResourceBytes) {
+  const read = resolvers.neighborhood;
+  if (!captured.domains.includes('neighbor') || captured.fixture !== 'published' || !read) { release(); throw new ResourceError('blocked-by-policy'); }
+  return readReservedResource(signal, authority, active, release, async (scoped, extend) => {
+    let expires = now() + RESOURCE_LIMITS.urlMs;
+    const check = () => {
+      active(scoped, authority);
+      if (now() >= expires) throw new ResourceError('timeout');
+    };
+    const body = await read(captured, addresses, hash, check, assertOwner, address => {
+      check();
+      if (!addresses.includes(address) || !authority.extendUpdate ||
+          !resolvers.extendUpdate?.(authority.nativeToken, address, hash)) throw new ResourceError('blocked-by-policy');
+      const remaining = authority.extendUpdate();
+      expires = now() + remaining;
+      extend(remaining);
+    });
+    check();
+    if (await resolvers.sha256(body.bytes) !== hash) throw new ResourceError('decode-failed');
+    const prepared=body.updateFile ? {bytes:body.bytes,mime:updateResourceMime(body.bytes),updateHash:hash}
+      : await prepareResourceBytes(body.bytes, resolvers.rasterizeSvg);
+    await body.revalidate();
+    return {...prepared, revalidate: body.revalidate};
+  }, charge);
+}
 function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProcess, registration: NativeRegistration, assertOwner: () => void) {
   const { sessions, now } = process;
       const captured = Object.freeze({ ...registration, domains: Object.freeze([...registration.domains]) });
@@ -151,8 +232,8 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
       const pending = new Map<string, AbortController>();
       const seen = new RequestHistory(1024);
       const admission = process.scheduler.bind();
-      let disposed = false, cacheBytes = 0, deliveredBytes = 0;
-      let windowStart = now(), requests = 0;
+      let disposed = false, cacheBytes = 0;
+      const {countURL, charge} = createSessionQuota(now);
       const active = (signal?: AbortSignal, authority?: ResourceAuthority): void => {
         if (disposed || signal?.aborted) throw new ResourceError('timeout');
         assertOwner(); authority?.assertActive();
@@ -171,21 +252,14 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         process.cacheBytes -= cacheBytes; cacheBytes = 0; cache.clear(); sessions.delete(lifetime);
       }, evict, oldest: () => cache.values().next().value?.used ?? Infinity };
       sessions.add(lifetime);
-      function countURL(): void {
-        const time = now();
-        if (!Number.isFinite(time) || time < windowStart) throw new ResourceError('quota-exceeded');
-        if (time - windowStart >= 60_000) { windowStart = time; requests = 0; }
-        if (requests >= RESOURCE_LIMITS.perMinute) throw new ResourceError('quota-exceeded');
-        requests++;
-      }
-      function charge(value: ResourceBytes): ResourceBytes {
-        if (value.bytes.byteLength > RESOURCE_LIMITS.deliveredBytes - deliveredBytes) throw new ResourceError('quota-exceeded');
-        deliveredBytes += value.bytes.byteLength;
-        return Object.freeze({ mime: value.mime, bytes: new Uint8Array(value.bytes) });
-      }
       async function bytes(request: ResourceTarget, signal: AbortSignal, authority: ResourceAuthority): Promise<ResourceBytes> {
         active(signal, authority); countURL();
         const target = parseResourceURL(request.url);
+        if (target.scheme === 'blossom' && target.neighborhoods) {
+          const release = await admission.acquire(signal, () => active(signal, authority));
+          return readScopedResource(resolvers, captured, target.neighborhoods, target.hash, release, signal,
+            authority, active, assertOwner, now, charge);
+        }
         const configured = target.scheme === 'blossom' ? resolvers.servers() : [];
         if (target.scheme === 'blossom' && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');

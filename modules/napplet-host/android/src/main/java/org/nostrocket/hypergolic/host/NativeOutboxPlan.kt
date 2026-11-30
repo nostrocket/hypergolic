@@ -7,7 +7,7 @@ import java.security.MessageDigest
 /** Immutable app-only review capture. App Schnorr verification is still mandatory. */
 internal class NativeOutboxPlan private constructor(
   val requestId: String, private val template: String, private val identity: String,
-  private val hash: String, val destinations: List<String>, private val ancillary: String?
+  private val hash: String, val destinations: List<String>, private val ancillary: String?, private val neighbor: NeighborRoutes.Lease?
 ) {
   private val consumed = mutableSetOf<String>()
   private var primary: String? = null
@@ -15,6 +15,7 @@ internal class NativeOutboxPlan private constructor(
   fun reserve(group: String, wire: String, relay: String, now: Long): Send {
     require(relay in destinations && group in listOf("primary", "relay-list"))
     require(UploadJsonBounds.accepts(wire, NativeApprovalAuthority.MAX_BYTES))
+    require(neighbor == null || group == "primary" && NeighborRoutes.live(neighbor))
     val signed = signed(JSONObject(wire), identity)
     if (group == "primary") {
       val event = JSONObject(wire)
@@ -24,14 +25,41 @@ internal class NativeOutboxPlan private constructor(
     } else require(ancillary != null && signed == ancillary && primary != null)
     require(consumed.add("$group\n$relay")) { "Publication pair already consumed" }
     if (deadline == null) deadline = now + 15_000
-    return Send(relay, JSONObject(wire).getString("id"), "[\"EVENT\",$signed]", deadline!!)
+    return Send(relay, JSONObject(wire).getString("id"), "[\"EVENT\",$signed]", deadline!!,neighbor)
   }
   internal fun matchesSigning(event: JSONObject,user: String,relays: List<String>,eventId: String): Boolean =
-    identity==user && template==unsigned(event,true) && destinations==relays && hash==eventId
-  class Send(val relay: String, val eventId: String, val frame: String, val deadline: Long) {
+    identity==user && template==unsigned(event,true) && destinations==relays && hash==eventId && (neighbor==null || NeighborRoutes.live(neighbor))
+  class Send(val relay: String, val eventId: String, val frame: String, val deadline: Long,val neighbor:NeighborRoutes.Lease?) {
     @Volatile var attempted = false
   }
   companion object {
+    fun validateDestinations(registration:JSONObject,request:JSONObject,destinations:List<String>,template:String): NeighborRoutes.Lease? {
+      require(!Regex("neighborhood://[0-9a-f]{64}",RegexOption.IGNORE_CASE).containsMatchIn(template))
+      val options=request.optJSONObject("options")
+      val raw=options?.optJSONArray("relays")
+      val requested=raw?.let(::strings) ?: emptyList()
+      if ((destinations + requested).none { it.startsWith("neighborhood:",ignoreCase=true) }) {
+        destinations.forEach { PublishedRelayWssQuery.parseUrl(transportUrl(it)) }
+        return null
+      }
+      require(request.getString("type")=="outbox.publish" && request.keys().asSequence().toSet()==setOf("type","id","event","options"))
+      val grants=strings(registration.getJSONArray("domains"))
+      require(registration.optString("fixture")=="published" && "neighbor" in grants && "outbox" in grants)
+      require(options!=null && options.get("toOutbox")==false)
+      require(options.keys().asSequence().all { it in setOf("relays", "toOutbox", "toInboxes") })
+      require(!options.has("toInboxes") || options.getJSONArray("toInboxes").length()==0)
+      require(requested.size == 1 && destinations == requested)
+      return NeighborRoutes.capture(registration, requested.single())
+    }
+    fun sharedUpdate(raw: String): JSONObject {
+      require(UploadJsonBounds.accepts(raw, 32_000) && !raw.contains("neighborhood:", ignoreCase=true))
+      val event = JSONObject(raw)
+      val author = event.get("pubkey") as String
+      require(author.matches(Regex("[0-9a-f]{64}")) && event.get("kind") == 35129)
+      val captured = signed(event, author)
+      require(!captured.contains("neighborhood:", ignoreCase=true))
+      return JSONObject(captured)
+    }
     internal fun signingTemplate(event: JSONObject): String = unsigned(event,true)
     internal fun signingHash(event: JSONObject,user: String): String = eventHash(event,user)
     fun transportUrl(relay: String): String = if (java.net.URI(relay).rawPath == "/") relay.dropLast(1) else relay
@@ -63,7 +91,8 @@ internal class NativeOutboxPlan private constructor(
       require(("[\"EVENT\"," + signed(dummy, identity) + "]").toByteArray(Charsets.UTF_8).size <= PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES)
       val destinations = strings(event.getJSONArray("destinations"))
       require(destinations.size in 1..16 && destinations.toSet().size == destinations.size)
-      for (relay in destinations) PublishedRelayWssQuery.parseUrl(transportUrl(relay))
+      val neighbor=validateDestinations(registration,request,destinations,template)
+      if(neighbor!=null) require(derived==null && plan.isNull("ancillary") && plan.getJSONArray("requiredInboxes").length()==0 && plan.getString("ownSource")=="skipped")
       val reviewed = plan.getJSONArray("destinations")
       require(reviewed.length() == destinations.size)
       for (index in destinations.indices) require(reviewed.getJSONObject(index).getString("relay") == destinations[index])
@@ -83,7 +112,7 @@ internal class NativeOutboxPlan private constructor(
         require(!skipped && plan.getJSONObject("ancillary").getInt("kind") == 10002)
       }
       require(ancillary == null || ("[\"EVENT\",$ancillary]").toByteArray(Charsets.UTF_8).size <= PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES)
-      return NativeOutboxPlan(plan.getString("requestId"), template, identity, hash, destinations.toList(), ancillary)
+      return NativeOutboxPlan(plan.getString("requestId"), template, identity, hash, destinations.toList(), ancillary,neighbor)
     }
     private fun fields(value: JSONObject, expected: Set<String>) { require(value.keys().asSequence().toSet() == expected) }
     private fun string(value: JSONObject, key: String): String = value.get(key) as? String ?: error("Invalid string")

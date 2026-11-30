@@ -36,7 +36,7 @@ export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; 
 export interface RuntimeBinding { readonly configuration: string; receive(event: NativeCapabilityEvent): void; revoke(): void }
 type PublishedCapabilities = Readonly<{requiredDomains: readonly string[]; optionalDomains: readonly string[]}>;
 export interface PublishedRuntimeBinding { diagnostics?(): DiagnosticEntry[]; readonly publishedArtifact: string; readonly requestedDomains: PublishedCapabilities; readonly checkpoint: SessionCheckpoint | null;
-  ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin): void; revoke(): void }
+  ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void; revoke(): void }
 export interface RuntimeNativePort extends NativeCapabilityPort { checkpointAvailable?(generation: string, id: string, consume: boolean): boolean; newInstanceId(): string; subscriptions?: NativeRelaySubscriptionPort }
 export interface RuntimeOwner {
   diagnostics?(sessionId: string): DiagnosticEntry[];
@@ -51,16 +51,17 @@ export interface RuntimeOwner {
   open(session: NappletDescriptor): RuntimeBinding;
   descriptor(variant: Exclude<BundledVariant, 'ux-lab'>, number: number): NappletDescriptor;
   openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor>;
+  nearbyUpdateAvailable?(session:NappletDescriptor):Promise<string|undefined>;
   preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor | null>;
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean): Promise<NappletDescriptor | null>;
   openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<PublishedRuntimeBinding>;
   prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor>;
   commitPublishedUpdate(previous: NappletDescriptor, next: NappletDescriptor, assertActive: () => void): Promise<void>;
   discardPublished(sessionId: string): void;
   revokeAllPublished(): void;
   assertPublishedApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void;
-  assertPublishedUpload(origin: ApprovalOrigin): void;
+  assertPublishedUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void;
 }
 
 function configurationUser(ready: PreparedPublishedSession): string {
@@ -205,9 +206,9 @@ export function createRuntimeOwner(database: ShellDatabase,
             origin.appId !== configuration.appId || origin.version !== configuration.version ||
             origin.instanceId !== configuration.instanceId) throw new ShellStorageError('REVOKED');
       },
-      assertUpload(origin: ApprovalOrigin): void {
+      assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void {
         assertActive(); receiver.assertGeneration(origin.generation);
-        if (!configuration.domains.includes('upload') || origin.sessionId !== configuration.sessionId || origin.epoch !== configuration.epoch ||
+        if (!configuration.domains.includes('upload') || (requireNeighbor && !configuration.domains.includes('neighbor')) || origin.sessionId !== configuration.sessionId || origin.epoch !== configuration.epoch ||
           origin.user !== configuration.user || origin.publisher !== configuration.publisher || origin.appId !== configuration.appId ||
           origin.version !== configuration.version || origin.instanceId !== configuration.instanceId) throw new ShellStorageError('REVOKED');
       },
@@ -279,12 +280,16 @@ export function createRuntimeOwner(database: ShellDatabase,
       exactSession(session);
       return running.get(session.id)?.requestedDomains ?? prepared.get(session.id)?.artifact.manifest ?? null;
     },
+    async nearbyUpdateAvailable(session: NappletDescriptor) {
+      exactSession(session);
+      return published?.neighborUpdates?.available(identity.sessionAuthority(),session);
+    },
     async preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
       reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-      reviewConsent: (request: NappletConsentReview) => Promise<boolean>) {
+      reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false) {
       if (!coordinator || session.source !== 'published') throw new ShellStorageError('INVALID_INPUT');
       exactSession(session);
-      const ready = await coordinator.prepareUpdate(session, signal, reviewUpdate, reviewConsent);
+      const ready = await coordinator.prepareUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly);
       if (!ready) { exactSession(session); return null; }
       try {
         exactSession(session);
@@ -335,8 +340,10 @@ export function createRuntimeOwner(database: ShellDatabase,
     async commitPublishedUpdate(previous: NappletDescriptor, next: NappletDescriptor, assertActive: () => void) {
       const ready = prepared.get(next.id);
       const workspace = identity.getSnapshot().session.workspace;
+      const account = identity.sessionAuthority();
       const check = () => {
         assertActive();
+        ready?.assertUpdateSource?.();
         exactSession(previous);
         const source = ready && updateSources.get(ready);
         if (!ready || !source || !samePublishedPin(source, previous) || prepared.get(next.id) !== ready || !samePublishedPin(ready.descriptor, next)) throw new ShellStorageError('CONFLICT');
@@ -347,7 +354,11 @@ export function createRuntimeOwner(database: ShellDatabase,
       check();
       if (updating.has(previous.id)) throw new ShellStorageError('BUSY');
       updating.add(previous.id);
-      try { await workspace.acceptUpdate({previous, next, assertActive: check}); }
+      try {
+        await workspace.acceptUpdate({previous, next, assertActive: check});
+        // Sharing follows a successful install. A disconnected peer cannot undo the local commit.
+        void published?.neighborUpdates?.installed(account,next,ready?.assertUpdateSource ? 'neighborhood' : 'published').catch(()=>{});
+      }
       finally { updating.delete(previous.id); }
     },
     discardPublished(sessionId: string) {
@@ -361,10 +372,10 @@ export function createRuntimeOwner(database: ShellDatabase,
       for (const binding of running.values()) binding.revoke();
       prepared.clear(); running.clear();
     },
-    assertPublishedUpload(origin: ApprovalOrigin) {
+    assertPublishedUpload(origin: ApprovalOrigin, requireNeighbor?:boolean) {
       const binding = running.get(origin.sessionId);
       if (!binding) throw new ShellStorageError('REVOKED');
-      binding.assertUpload(origin);
+      binding.assertUpload(origin,requireNeighbor);
     },
     assertPublishedApproval(origin: ApprovalOrigin,domain?:'outbox'|'common') {
       const binding = running.get(origin.sessionId);

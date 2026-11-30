@@ -78,8 +78,66 @@ public final class PlanProof {
     acknowledgementGrammar("0".repeat(64));
     System.out.println(new JSONObject().put("status", "passed").put("proof", "ack-grammar").put("assertions", assertions));
   }
+  private static void neighborPlans(JSONObject fixture) throws Exception {
+    JSONObject snapshot = new JSONObject(fixture.getString("snapshot"));
+    JSONObject registration = snapshot.getJSONObject("registration");
+    String user = registration.getString("user"), publisher = "a".repeat(64), app = "test", session = "local-session";
+    String address = "neighborhood://" + "c".repeat(64);
+    registration.put("publisher",publisher).put("appId",app).put("fixture","published")
+      .put("epoch",1).put("generation","gen").put("version","b".repeat(64)).put("sessionId","app-session").put("instanceId","instance");
+    registration.getJSONArray("domains").put("neighbor");
+    JSONObject options = new JSONObject().put("toOutbox",false).put("relays",new org.json.JSONArray().put(address));
+    JSONObject request = new JSONObject(snapshot.getString("request")).put("options", options);
+    snapshot.put("request",request.toString());
+    JSONObject plan = new JSONObject(fixture.getJSONObject("plan").toString());
+    plan.getJSONObject("event").put("destinations",new org.json.JSONArray().put(address));
+    plan.put("ownSource","skipped").put("requiredInboxes",new org.json.JSONArray()).put("ancillary",JSONObject.NULL);
+    plan.getJSONArray("destinations").remove(1);
+    plan.getJSONArray("destinations").getJSONObject(0).put("relay",address);
+    var live = new NeighborRoutes.Peer(user,"d".repeat(64),session,false);
+    var endpoint = new JSONObject().put("peerKey",live.getPeerKey()).put("session",session);
+    var route = new JSONObject().put("address",address).put("wireKey","nearby").put("peers",new org.json.JSONArray().put(endpoint));
+    var second = new NeighborRoutes.Peer(user,"e".repeat(64),"second-channel",false);
+    route.getJSONArray("peers").put(new JSONObject().put("peerKey",second.getPeerKey()).put("session",second.getSession()));
+    String routes = new org.json.JSONArray().put(route).toString();
+    NeighborRoutes.INSTANCE.replace(registration.toString(),routes);
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->live);
+    NativeOutboxPlan captured = NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString());
+    options.put("toInboxes", new org.json.JSONArray());
+    snapshot.put("request", request.toString());
+    check(NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()) != null);
+    options.put("toInboxes", new org.json.JSONArray().put(user));
+    snapshot.put("request", request.toString());
+    denied(()->NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()));
+    options.remove("toInboxes");
+    snapshot.put("request", request.toString());
+    String primary = fixture.getJSONObject("primary").toString();
+    check(captured.reserve("primary",primary,address,1).getNeighbor().getPeer().equals(live));
+    NativeOutboxPlan prior = NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString());
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->new NeighborRoutes.Peer(user,live.getPeerKey(),"repaired-session",false));
+    denied(()->prior.reserve("primary",primary,address,2));
+    denied(()->NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()));
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->live);
+    NeighborRoutes.INSTANCE.replace(registration.toString(),"[]");
+    NeighborRoutes.INSTANCE.replace(registration.toString(),routes);
+    denied(()->prior.reserve("primary",primary,address,3));
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->second);
+    check(NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()).reserve("primary",primary,address,4).getNeighbor().getPeer().equals(second));
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->live);
+    var same = NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString());
+    NeighborRoutes.INSTANCE.replace(registration.toString(),routes);
+    check(same.reserve("primary",primary,address,4).getNeighbor().getWireKey().equals("nearby"));
+    registration.put("appId","another-app");
+    denied(()->NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()));
+    registration.put("appId",app);
+    options.put("toOutbox",true); snapshot.put("request",request.toString());
+    denied(()->NativeOutboxPlan.Companion.capture(snapshot.toString(),plan.toString()));
+    NeighborRoutes.INSTANCE.setCurrentPeer(()->null);
+    NeighborRoutes.INSTANCE.clear();
+  }
   public static void main(String[] args) throws Exception {
     JSONObject fixture = new JSONObject(Files.readString(Path.of(args[0])));
+    neighborPlans(fixture);
     org.json.JSONArray appData = fixture.getJSONArray("appData");
     for (int i = 0; i < appData.length(); i++) {
       JSONObject row = appData.getJSONObject(i), envelope = new JSONObject(row.getString("snapshot"));

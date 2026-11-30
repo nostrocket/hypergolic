@@ -68,7 +68,7 @@ internal object UploadTransport {
     if (nativeIdentity != null && nativeIdentity != config.user) { leases.revokeAll(); main.post { sweep() } }
     nativeIdentity = config.user
     if (!recoveryReads.register(generation, config.user)) return false
-    if (!config.allowsUpload || leases.register(generation, config.user, config.snapshot, true)) return true
+    if (!config.allowsUpload || leases.register(generation, config.user, config.snapshot, true, config.fixture == "published" && "neighbor" in config.grantedDomains)) return true
     recoveryReads.revoke(generation); return false
   }
   fun foreground(value: Boolean) { recoveryReads.foreground(value); leases.foreground(value); main.post { sweep() } }
@@ -108,9 +108,11 @@ internal object UploadTransport {
       when (type) {
         "upload.info" -> {
           UploadWire.fields(value, setOf("type", "id"))
-          response.put("info", JSONObject().put("rails", JSONArray().put(JSONObject().put("rail", "blossom").put("enabled", destination != null)
-            .put("returns", JSONArray(listOf("https", "blossom")))).put(JSONObject().put("rail", "nip96").put("enabled", false)))
-            .put("maxBytes", NativeUploadAuthority.MAX_BYTES))
+          val rails = JSONArray().put(JSONObject().put("rail","blossom").put("enabled",destination != null)
+            .put("returns",JSONArray(listOf("https","blossom")))).put(JSONObject().put("rail","nip96").put("enabled",false))
+          if (leases.allowsNeighbor(generation)) rails.put(JSONObject().put("rail",UploadWire.NEIGHBOR_RAIL)
+            .put("enabled",true).put("returns",JSONArray(listOf("blossom"))))
+          response.put("info",JSONObject().put("rails",rails).put("maxBytes",NativeUploadAuthority.MAX_BYTES))
         }
         "upload.status" -> {
           UploadWire.fields(value, setOf("type", "id", "uploadId"))
@@ -120,10 +122,12 @@ internal object UploadTransport {
         }
         "upload.__begin" -> {
           UploadWire.fields(value, setOf("type", "id", "wireId", "byteLength", "request"))
-          val server = destination ?: return response.put("error", "no server configured").toString()
           val header = value.getJSONObject("request")
-          if (header.has("rail") && header.get("rail") != "blossom") return response.put("error", "unsupported rail").toString()
-          val requestText = UploadWire.header(header)
+          val rail = header.opt("rail") ?: "blossom"
+          if (rail != "blossom" && rail != UploadWire.NEIGHBOR_RAIL) return response.put("error", "unsupported rail").toString()
+          val requestText = UploadWire.header(header, leases.allowsNeighbor(generation))
+          val server = if (rail == UploadWire.NEIGHBOR_RAIL) header.getString("destination") else
+            destination ?: return response.put("error", "no server configured").toString()
           val length = UploadWire.integer(value.get("byteLength"), NativeUploadAuthority.MAX_BYTES.toLong()).toInt()
           val token = leases.begin(generation, UploadWire.text(value.get("wireId"), 128), requestText, length, server)
             ?: return response.put("error", "quota exceeded").toString()
@@ -144,11 +148,11 @@ internal object UploadTransport {
           if (!sealed) return response.put("error", "unsupported media type").toString()
           val publicId = leases.publicId(generation, token) ?: error("Revoked upload")
           val review = leases.sealedReview(generation, token) ?: error("Revoked upload")
-          if (recoveryLedger().blocks(review.identity, review.destination, review.sha256)) {
+          if (!leases.isNeighbor(token) && recoveryLedger().blocks(review.identity, review.destination, review.sha256)) {
             leases.cancel(token); sweep(); return response.put("error", "recovery required").toString()
           }
           pending[token] = Pending(generation, publicId, sequence, review, push)
-          val status = UploadWire.status(publicId, "pending"); retain(generation, publicId, status)
+          val status = UploadWire.status(publicId, "pending", rail=UploadWire.rail(review)); retain(generation, publicId, status)
           // Review notification follows the initial one-use seal reply; status push uses a separate captured recipient.
           main.post { if (pending.containsKey(token)) onReview(token) }
           main.postDelayed({ sweep() }, NativeUploadAuthority.REVIEW_MS)
@@ -245,10 +249,25 @@ internal object UploadTransport {
     } finally { activeRecovery.remove(record.uploadId()) }
   }
 
+  fun claimNeighbor(token: String): Boolean {
+    val taken = leases.claimNeighbor(token) ?: return false
+    val review = taken.review
+    val expected = UploadWire.status(taken.uploadId,"complete",rail=UploadWire.NEIGHBOR_RAIL)
+      .put("url","blossom:sha256:" + review.sha256).put("sha256",review.sha256).put("size",review.size).put("mimeType",review.mimeType)
+    synchronized(completed) {
+      completed[token] = expected
+      while (completed.size > 2) completed.remove(completed.keys.first())
+    }
+    return true
+  }
+  fun neighborProgress(token: String, sent: Int) {
+    if (leases.isNeighbor(token) && leases.isApproved(token) && leases.wasDispatched(token)) main.post { progress(token,sent) }
+  }
   fun finish(token: String, raw: String) {
     val publicId = leases.publicIdForApp(token) ?: return
     val captured = synchronized(completed) { completed.remove(token) }
-    val result = runCatching { UploadWire.terminal(raw, publicId) }.getOrNull()
+    val rail = if (leases.isNeighbor(token)) UploadWire.NEIGHBOR_RAIL else "blossom"
+    val result = runCatching { UploadWire.terminal(raw, publicId, rail) }.getOrNull()
     val success = result != null && result.optString("status") == "complete" && captured != null && UploadWire.sameCompletion(result, captured)
     val approved = leases.finish(token)
     val terminal = if (success && approved) captured!! else if (result != null && result.optString("status") != "complete") {
@@ -265,7 +284,7 @@ internal object UploadTransport {
     if (!leases.isApproved(token) || sent < request.sent || sent > request.review.size) { sweep(); return }
     request.sent = sent
     progressObserver?.invoke(mapOf("token" to token, "bytesSent" to sent, "bytesTotal" to request.review.size))
-    publish(request, UploadWire.status(request.uploadId, "uploading").put("bytesSent", sent).put("bytesTotal", request.review.size))
+    publish(request, UploadWire.status(request.uploadId, "uploading",rail=UploadWire.rail(request.review)).put("bytesSent", sent).put("bytesTotal", request.review.size))
   }
   private fun retain(generation: String, id: String, value: JSONObject) {
     statuses[Pair(generation, id)] = value
@@ -279,7 +298,7 @@ internal object UploadTransport {
   }
   private fun deliver(token: String, result: JSONObject) {
     val request = pending.remove(token) ?: return
-    synchronized(completed) { completed.remove(token) }; publish(request, result)
+    synchronized(completed) { completed.remove(token) }; publish(request, result.put("rail",UploadWire.rail(request.review)))
   }
   private fun sweep() {
     check(Looper.myLooper() == Looper.getMainLooper())

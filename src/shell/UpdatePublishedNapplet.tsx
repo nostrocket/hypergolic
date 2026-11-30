@@ -1,3 +1,4 @@
+import {observeUpdateAvailability} from '../neighbor/update-runtime';
 import { LEGACY_MANIFEST_NOTICE } from './launch-access-copy';
 import { publishedOpenFailureText } from './published-settings-actions';
 import { PublishedLoadError } from '../napplets/loader';
@@ -35,6 +36,19 @@ export function UpdatePublishedNapplet({ session, check }: {
   session: NappletDescriptor; check: SettingsActions['checkPublishedUpdate'];
 }) {
   const { styles, colors } = useShellStyles(createStyles);
+  const {runtime}=useIdentityOwner();
+  const [nearby,setNearby]=useState<string|undefined>();
+  useEffect(()=>{
+    let sequence=0, live=true;
+    const check=async()=>{
+      const revision=++sequence;
+      const name=await runtime?.nearbyUpdateAvailable?.(session).catch(()=>undefined);
+      if (live && revision===sequence) setNearby(name);
+    };
+    void check();
+    const stop=observeUpdateAvailability(()=>{void check();});
+    return ()=>{live=false; stop();};
+  },[runtime,session]);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   const [status, setStatus] = useState('');
@@ -61,8 +75,8 @@ export function UpdatePublishedNapplet({ session, check }: {
     setStatus('');
     void check(session, controller.signal,
       request => requestDecision({ kind: 'update', request }, controller),
-      request => requestDecision({ kind: 'access', request }, controller))
-      .then(updated => { if (!controller.signal.aborted && !updated) setStatus('This is the latest verified version available from your Lookup relays.'); })
+      request => requestDecision({ kind: 'access', request }, controller),!!nearby)
+      .then(updated => { if (!controller.signal.aborted && !updated) setStatus('There is no newer verified version available.'); })
       .catch(error => {
         if (controller.signal.aborted) return;
         if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_NOT_FOUND') {
@@ -86,7 +100,7 @@ export function UpdatePublishedNapplet({ session, check }: {
     <PublishedCapabilityDetails session={session} />
     {status !== '' && <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>}
     <Pressable accessibilityRole="button" testID={`published-update-check-${session.id}`} disabled={busy} accessibilityState={{ disabled: busy }} onPress={start} style={styles.secondary}>
-      {busy ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.secondaryText}>Check for update</Text>}
+      {busy ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.secondaryText}>{nearby ? 'Review update from '+nearby : 'Check for update'}</Text>}
     </Pressable>
   </View>;
 }
@@ -98,6 +112,7 @@ function UpdateVersionReview({sessionId, request, decide}: {
   const updateSupport = publishedCapabilityCompatibility(request.domains, request.optionalDomains);
   return <View style={styles.card} testID={`published-update-review-${sessionId}`}>
     <Text accessibilityRole="header" style={styles.title}>Use this verified update?</Text>
+    {request.neighborhood && <Text style={styles.detail}>Received through {request.neighborhood}</Text>}
     {request.legacyManifest && <Text style={styles.detail}>{LEGACY_MANIFEST_NOTICE}</Text>}
     <Text style={styles.detail}>Publisher</Text><Text selectable style={styles.claim}>{request.publisher}</Text>
     <Text style={styles.detail}>Napplet</Text><Text selectable style={styles.claim}>{request.appId}</Text>

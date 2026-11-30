@@ -65,6 +65,35 @@ zeroed sticks, buttons and timestamps. Ending a session removes its subscription
 The [conformance checks](conformance.md#gamepad) cover the protocol and both web
 engines.
 
+## Neighbor
+
+A published napplet with the Neighbor grant can see the neighborhoods its active
+account carries and which of its own peers are reachable. Each napplet gets its
+own opaque neighborhood and peer addresses. The shell owns Bluetooth permissions,
+code comparison, saved phones and incoming invitations under **Settings → Nearby**.
+A new pairing and a new invitation to a named neighborhood each have their own
+confirmation. The foreground Bluetooth transport works without a shared Wi-Fi
+network. Android's discovery flow requires Android 12 or later.
+
+In **Settings → Nearby**, either phone can show a QR invite for a named
+neighborhood or scan an invite. An NFC-capable Android phone can also present
+the same invite as a tag for a supported reader. Both paths work locally and
+require the same Bluetooth peer check and Join or Decline review. Closing the
+invite invalidates it. It can be redeemed once and expires after 15 minutes.
+Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.
+
+A napplet uses Relay and Outbox for events, Resource for hash-verified files, and
+Upload for reviewed transfers. Each requires its own grant. An address can name
+a whole neighborhood or a single peer. Group traffic can be forwarded to other
+carriers of the same neighborhood. Direct traffic ends at the selected peer.
+Disabling Nearby or leaving a named neighborhood retires its addresses.
+
+Each neighborhood also has independent **Share napplet updates** and **Get napplet
+updates** switches. Both start off. Sharing publishes a newly installed version's
+original signed manifest and serves the files it names. Receiving stages a newer
+verified version of an installed napplet for the usual update and capability
+review. Opening that review from a neighborhood works offline.
+
 ## Verification
 
 Run `pnpm run test:capabilities` and the support napplet's documented checks.

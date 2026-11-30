@@ -133,12 +133,40 @@ async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pe
   return JSON.stringify({type:LIST_PREPARE + '.result',id:row.id,result});
 }
 
+function createNeighborCapability(registration:NativeRegistration, owner:CapabilityOwner, seen:RequestHistory) {
+  let revoked = false;
+  const registered = () => { if (revoked) throw Error('revoked'); owner.assertActive(); };
+  let module: Promise<typeof import('../neighbor/broker.ts')> | undefined;
+  return {
+    revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
+    async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
+      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
+      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
+      module ??= import('../neighbor/broker.ts');
+      const service = await module;
+      active();
+      const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
+      return JSON.stringify({...fields,type:type + '.result',id:row.id});
+    },
+  };
+}
+
+async function readCommonReply(request:CommonRequest, registration:NativeRegistration, pending:CapabilityReadAdmission,
+  active:()=>void, services:Parameters<typeof readCommon>[4]) {
+  const work = (signal:AbortSignal) => readCommon(request,registration,signal,active,services);
+  try {
+    return request.type === 'common.getProfile' || request.type === 'common.follows'
+      ? await pending.schedule(active,work) : await work(new AbortController().signal);
+  } catch { active(); return commonFailure(request,'relay-timeout')!; }
+}
+
 /** One broker per registered native view. It is never passed into the WebView. */
 export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
   const seen = new RequestHistory(CAPABILITY_LIMITS.sessionRequests);
+  const neighbor = createNeighborCapability(registration,owner,seen);
   let disposed = false;
   const pending = new CapabilityReadAdmission();
   const assertActive = (token: string): void => {
@@ -146,7 +174,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     owner.assertActive();
   };
   return Object.freeze({
-    revoke: () => { disposed = true; resource?.revoke(); pending.revoke(); },
+    revoke() { disposed = true; resource?.revoke(); pending.revoke(); neighbor.revoke(); },
     async dispatch(token: string): Promise<void> {
       let response: string | null = null;
       let claimed = false;
@@ -159,17 +187,18 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         assertActive(token);
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+        if (typeof type === 'string' && type.startsWith('neighbor.')) {
+          response = await neighbor.dispatch(payload as Record<string,unknown>,type,()=>assertActive(token));
+          return;
+        }
         if (typeof type === 'string' && type.startsWith('fs.')) {
           response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }
-        if (type === 'outbox.close') {
-          if (registration.domains.includes('outbox')) closeOutbox?.(payload);
-          return;
-        }
-        if (type === 'relay.close') {
-          if (registration.domains.includes('relay')) closeRelay?.(payload);
+        if (type === 'outbox.close' || type === 'relay.close') {
+          if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
+          if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
           return;
         }
         if (typeof type === 'string' && type.startsWith('resource.')) {
@@ -196,12 +225,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         }
         let result: CapabilityReply;
         if (domain === 'common') {
-          const work = (signal:AbortSignal) => readCommon(request as CommonRequest,registration,
-            signal,() => assertActive(token),{queries,identity:identityData,outbox,token});
-          try {result = request.type === 'common.getProfile' || request.type === 'common.follows'
-            ? await pending.schedule(() => assertActive(token),work)
-            : await work(new AbortController().signal);}
-          catch {assertActive(token);result = commonFailure(request,'relay-timeout')!;}
+          result = await readCommonReply(request as CommonRequest,registration,pending,()=>assertActive(token),{queries,identity:identityData,outbox,token});
         } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, () => assertActive(token), token);
         else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, () => assertActive(token));
         else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, () => assertActive(token));

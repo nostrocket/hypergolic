@@ -20,6 +20,7 @@ android {
   }
 }
 dependencies {
+  implementation 'com.google.zxing:core:3.5.3'
   implementation 'androidx.webkit:webkit:1.17.0'
   implementation 'com.facebook.react:react-android'
 }

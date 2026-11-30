@@ -71,6 +71,27 @@ final class UploadRegistryClock: @unchecked Sendable { var value: Int64 = 0 }
       check(!source.nativeSigningLifetime(row)); check(source.signingCapture(row) == nil)
       check(!source.claimNativeSigning(row, expected: capture.review)); check(!source.wasDispatched(row))
     }
+    let address = "neighborhood://" + String(repeating: "c", count: 64)
+    let nearbyClock = UploadRegistryClock()
+    let nearby = UploadLeaseRegistry(clock: { nearbyClock.value })
+    check(nearby.register("public", identity: id, registration: "public", granted: true))
+    check(nearby.register("nearby", identity: id, registration: "private", granted: true, neighborGranted: true))
+    nearby.foreground(true); nearby.focus("nearby", active: true)
+    check(!nearby.canUploadNearby("public") && nearby.canUploadNearby("nearby"))
+    check(nearby.begin("public", callerId: "x", requestText: "request", length: png.count, destination: address) == nil)
+    check(nearby.begin("nearby", callerId: "x", requestText: "request", length: png.count, destination: address + "/") == nil)
+    let blob = nearby.begin("nearby", callerId: "p", requestText: address, length: png.count, destination: address)!
+    check(nearby.append("nearby", token: blob, offset: 0, chunk: png) == png.count)
+    check(nearby.seal("nearby", token: blob))
+    let held = nearby.take(blob)!
+    check(held.review.destination == address && held.review.rail == "blossom-neighborhood" && held.request == address)
+    check(!nearby.claimNeighbor(blob) && nearby.approve(blob))
+    check(!nearby.claimSigning(blob) && nearby.signingCapture(blob) == nil && !nearby.claimNativeSigning(blob, expected: held.review))
+    check(nearby.transfer(blob, credential: CommandLine.arguments[2], now: 1001) == nil)
+    nearbyClock.value = NativeUploadAuthority.transferMS
+    check(nearby.claimNeighbor(blob) && !nearby.claimNeighbor(blob) && nearby.wasDispatched(blob))
+    nearbyClock.value = NativeUploadAuthority.neighborTransferMS
+    check(!nearby.isLive(blob) && !nearby.finish(blob))
     print("{\"language\":\"Swift\",\"uploadRegistryChecks\":\(checks),\"failed\":0}")
   }
 }

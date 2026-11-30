@@ -48,11 +48,11 @@ function Review({item, title, onApprove, onReject}: Omit<Props, 'item'> & {item:
         {manifestEventId && <><Text style={styles.label}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{manifestEventId}</Text></>}
         <Text style={styles.label}>Publisher</Text><Text selectable style={styles.mono}>{item.origin.publisher === 'f'.repeat(64) && item.origin.appId === 'upload-lab' ? 'Unsigned bundled fixture' : formatNpub(item.origin.publisher)}</Text>
         <Text style={styles.label}>Selected identity</Text><Text testID="upload-review-identity" selectable style={styles.mono}>{formatNpub(item.review.identity)}</Text>
-        <Text style={styles.label}>Upload to</Text><Text testID="upload-review-destination" selectable style={styles.mono}>{item.review.destination}</Text>
+        <Text style={styles.label}>Upload to</Text>{item.destinationLabel && <Text style={styles.detail}>{item.destinationLabel}</Text>}<Text testID="upload-review-destination" selectable style={styles.mono}>{item.review.destination}</Text>
         <Text style={styles.detail}>{item.filename || 'Selected file'}{'\n'}{item.review.mimeType} · {item.review.size.toLocaleString()} bytes</Text>
         {item.caption !== '' && <Text selectable style={styles.detail}>Caption requested by napplet: {item.caption}</Text>}
         <Text style={styles.detail}>{item.review.metadataPolicy === 'photo-stripped' ? 'Prepared PNG photo with no embedded personal metadata. Supported photos are converted to PNG when needed, without resizing. Displayed orientation and color are preserved.' : 'This attachment is unchanged. Embedded metadata may still be included.'}</Text>
-        <Text style={styles.detail}>Approval sends this file using your selected identity. Cancelling after transfer starts may leave a copy on the server.</Text>
+        <Text style={styles.detail}>{item.request.rail==='blossom-neighborhood'?'Approval saves this file for the selected destination and sends it to connected phones that accept files there.':'Approval sends this file using your selected identity. Cancelling after transfer starts may leave a copy on the server.'}</Text>
         <Text style={styles.label}>Reviewed SHA-256</Text><Text testID="upload-review-hash" selectable style={styles.mono}>{item.review.sha256}</Text>
       </ScrollView>
       <View style={styles.actions}>

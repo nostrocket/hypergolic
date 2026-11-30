@@ -139,3 +139,17 @@ test('Lean outbox preserves the explicit destination and acknowledged event in t
   const relays = Object.fromEntries(Object.entries(expected.relays).map(([url, accepted]) => [new URL(url).href, accepted]));
   assert.deepEqual(receipt.response, {...expected, relays, event, eventId: event.id});
 });
+
+test('a neighborhood publish requires the explicit private-only target and stays out of public route discovery', async () => {
+  const address = 'neighborhood://' + 'f'.repeat(64);
+  const options = {toOutbox:false, relays:[address]};
+  const privateRequest = {...request, options};
+  assert.deepEqual(parseOutboxPublish(privateRequest,user,true).options.relays,[address]);
+  assert.throws(() => parseOutboxPublish(privateRequest,user));
+  for (const mixed of [{...options,toOutbox:true}, {...options,toInboxes:[recipient]}, {...options,relays:[address,'wss://public.nostr.net']}]) {
+    assert.throws(() => parseOutboxPublish({...request,options:mixed},user,true));
+  }
+  const publicRouting = setup();
+  await assert.rejects(publicRouting.planner.plan(privateRequest,user,signal(),() => {}));
+  assert.deepEqual(publicRouting.calls,[]);
+});

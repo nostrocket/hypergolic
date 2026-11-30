@@ -35,8 +35,12 @@ enum UploadWire {
     return depth == 0 && !quoted
   }
   static func header(_ value: [String: Any]) throws -> String {
-    try fields(value, [], ["rail", "mimeType", "filename", "caption", "noTransform", "metadata"])
-    if let rail = value["rail"] { guard rail as? String == "blossom" else { throw Invalid.value } }
+    try fields(value, [], ["rail", "destination", "mimeType", "filename", "caption", "noTransform", "metadata"])
+    if value["rail"] as? String == "blossom-neighborhood" {
+      guard let address = value["destination"] as? String, NativeUploadAuthority.neighborDestination(address) else { throw Invalid.value }
+    } else {
+      guard value["destination"] == nil, value["rail"] == nil || value["rail"] as? String == "blossom" else { throw Invalid.value }
+    }
     if let mime = value["mimeType"] {
       guard try text(mime, 128).range(of: "^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$", options: .regularExpression) != nil else { throw Invalid.value }
     }
@@ -67,20 +71,24 @@ enum UploadWire {
     ["purpose": "blossom-upload", "identity": value.identity, "destination": value.destination, "sha256": value.sha256,
       "size": value.size, "mimeType": value.mimeType, "metadataPolicy": value.metadataPolicy]
   }
-  static func status(_ id: String, _ state: String, error: String? = nil) -> [String: Any] {
-    var value: [String: Any] = ["ok": state != "failed" && state != "cancelled", "uploadId": id, "status": state, "rail": "blossom"]
+  static func status(_ id: String, _ state: String, error: String? = nil, rail: String = "blossom") -> [String: Any] {
+    var value: [String: Any] = ["ok": state != "failed" && state != "cancelled", "uploadId": id, "status": state, "rail": rail]
     if let error { value["error"] = error }; return value
   }
   static let errors: Set<String> = ["invalid request", "unsupported rail", "policy denied", "no server configured", "file too large",
     "unsupported media type", "user cancelled", "server rejected", "upload failed", "quota exceeded", "outcome unknown"]
-  static func terminal(_ raw: String, id: String) throws -> [String: Any] {
+  static func terminal(_ raw: String, id: String, rail: String = "blossom") throws -> [String: Any] {
     let value = try object(raw)
     try fields(value, ["ok", "uploadId", "status", "rail"], ["url", "sha256", "size", "mimeType", "error", "bytesSent", "bytesTotal"])
-    guard value["uploadId"] as? String == id, value["rail"] as? String == "blossom", let state = value["status"] as? String,
+    guard value["uploadId"] as? String == id, value["rail"] as? String == rail, let state = value["status"] as? String,
       ["complete", "failed", "cancelled"].contains(state), let ok = value["ok"] as? NSNumber,
       CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue == (state == "complete") else { throw Invalid.value }
-    if state != "complete" { guard let error = value["error"] as? String, errors.contains(error), value["url"] == nil else { throw Invalid.value } }
-    return state == "complete" ? value : status(id, state, error: value["error"] as? String)
+    if state != "complete" {
+      guard let error = value["error"] as? String, value["url"] == nil else { throw Invalid.value }
+      let revoked = rail == "blossom-neighborhood" && state == "failed" && error == "revoked"
+      guard revoked || errors.contains(error) else { throw Invalid.value }
+    }
+    return state == "complete" ? value : status(id, state, error: value["error"] as? String, rail: rail)
   }
   static func receipt(_ bytes: Data, review: NativeUploadAuthority.Review, id: String) throws -> (descriptor: [String: Any], result: [String: Any]) {
     guard bytes.count <= 32 * 1024, let raw = String(data: bytes, encoding: .utf8) else { throw Invalid.value }
@@ -93,6 +101,12 @@ enum UploadWire {
     guard request.target.range(of: "^/" + review.sha256 + "\\.[A-Za-z0-9]{1,16}$", options: .regularExpression) != nil else { throw Invalid.value }
     var result = status(id, "complete"); result["url"] = url; result["sha256"] = review.sha256; result["size"] = review.size; result["mimeType"] = review.mimeType
     return (descriptor, result)
+  }
+  static func neighborResult(_ review: NativeUploadAuthority.Review, id: String) -> [String: Any] {
+    var result = status(id, "complete", rail: review.rail)
+    result["sha256"] = review.sha256; result["size"] = review.size; result["mimeType"] = review.mimeType
+    result["url"] = "blossom:sha256:" + review.sha256
+    return result
   }
   static func sameCompletion(_ value: [String: Any], _ captured: [String: Any]) -> Bool {
     guard (try? fields(value, ["ok", "uploadId", "status", "rail", "url", "sha256", "size", "mimeType"])) != nil else { return false }

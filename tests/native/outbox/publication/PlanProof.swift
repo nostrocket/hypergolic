@@ -78,9 +78,50 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     check(!registry.claimNativeSigning(token, expected: frozen.replacingOccurrences(of: composed, with: decomposed)))
     check(registry.claimNativeSigning(token, expected: frozen))
   }
+  static func neighborPlans(_ fixture: [String:Any]) throws {
+    var envelope = try NativeOutboxPlan.object(fixture["snapshot"] as! String)
+    var registration = envelope["registration"] as! [String:Any], request = try NativeOutboxPlan.object(envelope["request"] as! String)
+    let user = registration["user"] as! String, publisher = String(repeating:"a",count:64), app = "test", session = "local-session"
+    let address="neighborhood://"+SHA256.hash(data:Data([session,user,publisher,app].joined(separator:"\u{0}").utf8)).map {String(format:"%02x",$0)}.joined()
+    registration["publisher"]=publisher; registration["appId"]=app; registration["fixture"]="published"; registration["domains"]=["relay","outbox","neighbor"]
+    registration["version"]=String(repeating:"b",count:64); registration["epoch"]=1
+    registration["sessionId"]="app-session"; registration["instanceId"]="instance"; registration["generation"]="gen"
+    request["options"]=["toOutbox":false,"relays":[address]] as [String:Any]; envelope["request"]=try wire(request); envelope["registration"]=registration
+    var plan = fixture["plan"] as! [String:Any], review = plan["event"] as! [String:Any]
+    review["destinations"]=[address];plan["event"]=review; plan["ownSource"]="skipped";plan["requiredInboxes"]=[]; plan["ancillary"]=NSNull(); plan["destinations"]=[["relay":address,"sources":[["kind":"explicit"]]]] as [[String:Any]]
+    let raw=try wire(plan), primary=try wire(fixture["primary"]!)
+    let routes = NativeNeighborRoutes.shared, peer = String(repeating: "d", count: 64), wireKey = "nearby"
+    let scope = try wire(registration)
+    let rows = try wire([["address": address, "wireKey": wireKey, "peers": [["peerKey":peer,"session":session]]]] as [[String:Any]])
+    let link = NativeNeighborRoutes.Link(user: user, session: session, peerKey: peer, lan: false)
+    routes.updateLink(link); try routes.replace(scope, rows: rows)
+    defer { routes.updateLink(nil); routes.clearHistory() }
+    var emptyInbox = envelope
+    request["options"] = ["toOutbox":false,"relays":[address],"toInboxes":[]] as [String:Any]
+    emptyInbox["request"] = try wire(request)
+    _ = try NativeOutboxPlan.capture(snapshot:wire(emptyInbox),raw:raw)
+    request["options"] = ["toOutbox":false,"relays":[address],"toInboxes":[user]] as [String:Any]
+    emptyInbox["request"] = try wire(request)
+    denied { _ = try NativeOutboxPlan.capture(snapshot:wire(emptyInbox),raw:raw) }
+    let captured=try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw)
+    check(try captured.reserve(group:"primary",wire:primary,relay:address).neighbor?.link.session == session)
+    let prior=try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw)
+    try routes.replace(scope, rows: "[]"); try routes.replace(scope, rows: rows)
+    denied { _ = try prior.reserve(group:"primary",wire:primary,relay:address) }
+    routes.updateLink(.init(user: user, session: "repaired-session", peerKey: peer, lan: false))
+    denied { _ = try prior.reserve(group:"primary",wire:primary,relay:address) }
+    denied { _ = try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw) }
+    routes.updateLink(link); try routes.replace(scope, rows: rows)
+    registration["appId"]="another-app"; envelope["registration"]=registration
+    denied { _ = try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw) }
+    registration["appId"]=app; envelope["registration"]=registration
+    request["options"]=["toOutbox":true,"relays":[address]] as [String:Any]; envelope["request"]=try wire(request)
+    denied { _ = try NativeOutboxPlan.capture(snapshot:wire(envelope),raw:raw) }
+  }
   static func main() async throws {
     let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     let fixture = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    try neighborPlans(fixture)
     for row in fixture["appData"] as! [[String: Any]] {
       let snapshot = row["snapshot"] as! String, raw = try wire(row["plan"]!)
       let envelope = try NativeOutboxPlan.object(snapshot), request = try NativeOutboxPlan.object(envelope["request"] as! String)

@@ -8,6 +8,7 @@ final class NativeUploadAuthority: @unchecked Sendable {
   static let chunkBytes = 256 * 1024
   static let reviewMS: Int64 = 600_000
   static let transferMS: Int64 = 60_000
+  static let neighborTransferMS: Int64 = 300_000
   final class Session: @unchecked Sendable {
     fileprivate let generation: String
     fileprivate let identity: String
@@ -22,6 +23,7 @@ final class NativeUploadAuthority: @unchecked Sendable {
   }
   final class Review: Sendable {
     let purpose = "blossom-upload"
+    var rail: String { NativeUploadAuthority.neighborDestination(destination) ? "blossom-neighborhood" : "blossom" }
     let identity: String
     let destination: String
     let mimeType: String
@@ -105,11 +107,11 @@ final class NativeUploadAuthority: @unchecked Sendable {
     lock.withLock { for row in requests.values { row.clear() }; requests.removeAll(); sessions.removeAll(); focused = nil }
   }
   /// The exact canonical origin is captured once. The PUT owner must independently pin public DNS/TLS.
-  func admit(_ session: Session, length: Int, destination: String, mimeType: String) -> Request? {
+  func admit(_ session: Session, length: Int, destination: String, mimeType: String, neighborGranted: Bool = false) -> Request? {
     lock.withLock {
       prune()
       guard !clockFailed, foreground, registered(session), (0...Self.maxBytes).contains(length),
-        Self.validDestination(destination), mimeType.utf8.count <= 128,
+        (Self.validDestination(destination) || (neighborGranted && Self.neighborDestination(destination))), mimeType.utf8.count <= 128,
         Self.matches(mimeType, "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$"),
         requests.count < 10, requests.values.filter({$0.grant == nil}).count < 8, !requests.values.contains(where: { $0.session === session }),
         lastTime <= Int64.max - Self.reviewMS else { return nil }
@@ -169,16 +171,19 @@ final class NativeUploadAuthority: @unchecked Sendable {
   }
   func previewChunk(_ request: Request, expected: Review, offset: Int) -> Data? {
     lock.withLock {
-      prune(); guard reviewable(request, expected), let row = live(request), offset >= 0,
+      prune()
+      guard reviewable(request, expected), let row = live(request), offset >= 0,
         offset < row.body.count, offset % Self.chunkBytes == 0 else { return nil }
       return row.body.subdata(in: offset..<min(row.body.count, offset + Self.chunkBytes))
     }
   }
   func approve(_ request: Request, expected: Review) -> Grant? {
     lock.withLock {
-      prune(); guard reviewable(request, expected), requests.values.filter({$0.grant != nil}).count < 2, lastTime <= Int64.max - Self.transferMS,
+      prune()
+      let lifetime = expected.rail == "blossom-neighborhood" ? Self.neighborTransferMS : Self.transferMS
+      guard reviewable(request, expected), requests.values.filter({$0.grant != nil}).count < 2, lastTime <= Int64.max - lifetime,
         let row = live(request) else { return nil }
-      let grant = Grant(request, owner); row.grant = grant; row.expires = lastTime + Self.transferMS; return grant
+      let grant = Grant(request, owner); row.grant = grant; row.expires = lastTime + lifetime; return grant
     }
   }
   func approvedReview(_ grant: Grant) -> Review? { lock.withLock { prune(); return approved(grant)?.review } }
@@ -186,8 +191,15 @@ final class NativeUploadAuthority: @unchecked Sendable {
   /// One claim; the protected signer must verify this exact Review's purpose/identity/hash/server template too.
   func claimSigning(_ grant: Grant) -> Review? {
     lock.withLock {
-      prune(); guard let row = approved(grant), !row.signingClaimed else { return nil }
+      prune(); guard let row = approved(grant), !Self.neighborDestination(row.destination), !row.signingClaimed else { return nil }
       row.signingClaimed = true; return row.review
+    }
+  }
+  func claimNeighborTransfer(_ grant: Grant) -> Bool {
+    lock.withLock {
+      prune()
+      guard let row = approved(grant), Self.neighborDestination(row.destination), !row.dispatched else { return false }
+      row.dispatched = true; grant.dispatched = true; return true
     }
   }
   func claimTransfer(_ grant: Grant) -> Bool {
@@ -230,6 +242,9 @@ final class NativeUploadAuthority: @unchecked Sendable {
   }
   private static func matches(_ value: String, _ pattern: String) -> Bool {
     guard let range = value.range(of: pattern, options: .regularExpression) else { return false }; return range == value.startIndex..<value.endIndex
+  }
+  static func neighborDestination(_ input: String) -> Bool {
+    input.utf8.count == 79 && matches(input, "^neighborhood://[0-9a-f]{64}$")
   }
   static func validDestination(_ input: String) -> Bool {
     guard input.utf8.count <= 2048, input.utf8.allSatisfy({ (33...126).contains($0) }), !input.contains("\\"),

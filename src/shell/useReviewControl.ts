@@ -19,7 +19,7 @@ export function useReviewControl(id: string | null) {
   };
 }
 
-export function usePermissionClaim(slot: ReviewSlot | undefined, lane: 'notify' | 'identity-list',
+export function usePermissionClaim(slot: ReviewSlot | undefined, lane: 'notify' | 'identity-list' | 'neighbor',
   review: {id: string | number; origin: {sessionId: string; generation: string; epoch: number}} | null) {
   const current = useSyncExternalStore(slot?.subscribe ?? subscribe, slot?.getSnapshot ?? empty);
   useEffect(() => {

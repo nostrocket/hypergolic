@@ -1,3 +1,4 @@
+import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
 import { AboutSettings } from './AboutSettings';
 import { backgroundIdentitySettings } from './identity-settings-lifecycle';
@@ -224,17 +225,24 @@ function NappletAccessRoom({session, publishedSessions, checkPublishedUpdate}: P
   </>;
 }
 
-function SettingsRooms({settings, room, open, onBack, identity, onSignedLab, failure}: {
+type SettingsRoomProps = {
   settings: SettingsActions; room: SettingsRoom | 'index'; open(room: SettingsRoom): void; onBack(): void;
   identity: ComponentProps<typeof IdentityRoom>; onSignedLab(): void; failure: ReactNode;
-}) {
-  const {styles} = useShellStyles(createStyles);
-  const {formatNpub, runtime, relaySettings, resourceSettings, uploadSettings} = useIdentityOwner();
-  const privacy = useDevicePrivacyPreferences(identity.session.vault.selectedPubkey);
+};
+function SettingsRooms(props: SettingsRoomProps) {
+  const {room, settings, onBack} = props;
+  const {relaySettings, resourceSettings, uploadSettings} = useIdentityOwner();
   if (room === 'open-napplet') return <OpenPublishedNapplet open={settings.openPublished} onBack={onBack} />;
   if (room === 'relays') return <RelaySettings service={relaySettings} onBack={onBack} />;
   if (room === 'downloads') return <ResourceSettings service={resourceSettings} onBack={onBack} />;
   if (room === 'uploads') return <UploadSettings service={uploadSettings ?? null} onBack={onBack} />;
+  return <SettingsRoomBody {...props} />;
+}
+
+function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, failure}: SettingsRoomProps) {
+  const {styles} = useShellStyles(createStyles);
+  const {formatNpub, runtime} = useIdentityOwner();
+  const privacy = useDevicePrivacyPreferences(identity.session.vault.selectedPubkey);
   return <>
     {room === 'index' ? settings.indexHeader : <SettingsRoomHeader title={roomTitles[room]} onBack={onBack} />}
     <ScrollView key={room} contentContainerStyle={room === 'index' ? styles.index : styles.body} keyboardShouldPersistTaps="handled">
@@ -244,6 +252,7 @@ function SettingsRooms({settings, room, open, onBack, identity, onSignedLab, fai
       {room === 'identity' && <IdentityRoom {...identity} />}
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}
       {room === 'connections' && <ConnectionsIndex open={open} />}
+      {room === 'nearby' && <NeighborSettings key={identity.session.epoch} />}
       {room === 'access' && <NappletAccessRoom session={identity.session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />}
       {room === 'developer' && <DeveloperSettings onSignedLab={onSignedLab} openBundledTest={settings.openBundledTest} openStateLab={settings.openStateLab} />}
       {room === 'about' && <AboutSettings />}

@@ -153,6 +153,35 @@ private struct CapabilityLeaseProof {
     queueBytes.revoke("first")
     try check(queueBytes.enqueue("second", sequence: 3, snapshot: half) != nil, "revoked waiting bytes returned")
 
+    let source = CapabilityLeaseRegistry(now: clock.now)
+    _ = source.register("private")
+    let blob = String(repeating: "a", count: 64), address = "neighborhood://" + String(repeating: "b", count: 64)
+    let url = "blossom:sha256:" + blob + "?xs=" + address.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    var serial: UInt64 = 0
+    func admission(_ type: String, _ fields: [String: Any], domains: [String] = ["resource","neighbor"]) throws -> String {
+      serial += 1
+      var request = fields; request["type"] = type; request["id"] = "query"
+      let payload: [String:Any] = ["registration":["fixture":"published","domains":domains],
+        "request":String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)]
+      return source.admit("private",sequence:serial,snapshot:String(decoding:try JSONSerialization.data(withJSONObject:payload),as:UTF8.self))!
+    }
+    for denied in [try admission("resource.bytes",["url":url],domains:["resource"]),
+                   try admission("resource.info",["url":url]), try admission("resource.bytes",["url":"https://example.org/" + blob])] {
+      _ = source.take(denied)
+      try check(!source.extendNeighborResource(denied,address:address,hash:blob),"reject unrelated native lease")
+      _ = source.finish(denied)
+    }
+    let privateToken = try admission("resource.bytesMany",["requests":[["url":url]]])
+    try check(!source.extendNeighborResource(privateToken,address:address,hash:blob),"reject unclaimed lease")
+    _ = source.take(privateToken)
+    try check(!source.extendNeighborResource(privateToken,address:address,hash:String(repeating:"b",count:64)),"different digest")
+    try check(!source.extendNeighborResource(privateToken,address:"neighborhood://" + blob,hash:blob),"different source")
+    clock.advance(24000)
+    try check(source.extendNeighborResource(privateToken,address:address,hash:blob),"private resource extension")
+    clock.advance(285999)
+    try check(source.isActive(privateToken) && source.extendNeighborResource(privateToken,address:address,hash:blob),"valid until fixed deadline")
+    clock.advance(1)
+    try check(!source.isActive(privateToken) && !source.extendNeighborResource(privateToken,address:address,hash:blob),"deadline cannot slide or revive")
     print("{\"language\":\"Swift\",\"checks\":\(checks),\"failed\":0}")
   }
 }

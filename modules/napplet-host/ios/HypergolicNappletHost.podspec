@@ -24,7 +24,7 @@ Pod::Spec.new do |s|
   s.swift_version = '6.0'
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'WebKit', 'CryptoKit', 'Network', 'Security', 'AVFoundation', 'GameController'
+  s.frameworks = 'WebKit', 'CryptoKit', 'Network', 'Security', 'AVFoundation', 'GameController', 'CoreBluetooth'
   s.script_phase = {
     :name => 'Check reviewed Hypergolic runtime',
     :script => 'set -eu

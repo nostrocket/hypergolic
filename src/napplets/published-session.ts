@@ -27,6 +27,7 @@ export interface PreparedPublishedSession {
   readonly descriptor: NappletDescriptor;
   readonly hostInput: string;
   readonly artifact: VerifiedNappletArtifact;
+  readonly assertUpdateSource?: () => void;
   /** Check the identity, accepted grant, and retained native-session lifetime. */
   assertActive(): void;
   releaseBody(): void;
@@ -34,7 +35,7 @@ export interface PreparedPublishedSession {
 }
 export type PublishedUpdateReview = Readonly<{
   publisher: string; appId: string; previousEventId: string; nextEventId: string;
-  legacyManifest?: true;
+  legacyManifest?: true; neighborhood?: string;
   previousVersion: string; nextVersion: string; domains: readonly string[]; optionalDomains: readonly string[];
 }>;
 
@@ -48,6 +49,13 @@ export interface PublishedSessionDependencies {
   readonly native: NativePublishedTransferPort;
   readonly newInstanceId: () => string;
   readonly currentWorkspace?: () => Workspace;
+  readonly neighborUpdates?: {
+    available(owner:{user:string;assertActive():void}, selected:NappletDescriptor):Promise<string|undefined>;
+    candidate(owner: {user:string;assertActive():void}, selected:NappletDescriptor, previousTime:number):
+      Promise<{artifact:VerifiedNappletArtifact;neighborhood:string;assertActive():void}|null>;
+    installed(owner:{user:string;assertActive():void}, selected:NappletDescriptor,
+      source:'published'|'neighborhood'):Promise<void>;
+  };
 }
 
 type SessionPorts = PublishedSessionDependencies & {
@@ -222,7 +230,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
 
 async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDescriptor,
   signal: AbortSignal, reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-  reviewConsent: ConsentReview): Promise<PreparedPublishedSession | null> {
+  reviewConsent: ConsentReview, nearbyOnly=false): Promise<PreparedPublishedSession | null> {
   if (selected.source !== 'published' || snapshotEventId(selected.appId) || !HEX64.test(selected.publisher) ||
       !HEX64.test(selected.version) || !HEX64.test(selected.eventId ?? '') || !selected.appId) fail();
   const authority = ports.identity.sessionAuthority();
@@ -235,6 +243,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
   let previous: VerifiedNappletArtifact | null;
   try { previous = await cache.get(selected.appId, selected.eventId!, { signal }); }
   finally { await cache.close(); }
+  if (!previous && nearbyOnly) return null;
   if (!previous) previous = await ports.revisions.load(link, { source: ports.source,
     lookupRelays: ports.lookupRelays(), signal, assertActive: active, pinnedEventId: selected.eventId! }, authority);
   let candidate: VerifiedNappletArtifact | undefined;
@@ -242,7 +251,9 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
     active();
     const previousDescriptor = descriptorForPublishedArtifact(previous, selected.id);
     if (!samePublishedPin(previousDescriptor, selected)) fail();
-    candidate = await ports.revisions.load(link, { source: ports.source,
+    const nearby = await ports.neighborUpdates?.candidate(authority,selected,previous.manifest.created_at);
+    if (!nearby && nearbyOnly) return null;
+    candidate = nearby?.artifact ?? await ports.revisions.load(link, { source: ports.source,
       lookupRelays: ports.lookupRelays(), signal, assertActive: active }, authority);
     active();
     if (candidate.manifest.eventId === selected.eventId) return null;
@@ -251,13 +262,23 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
         candidate.manifest.tags.find(tag => tag[0] === 'd')?.[1] !== selected.appId) fail();
     const request = Object.freeze({ publisher: selected.publisher, appId: selected.appId,
       previousEventId: selected.eventId!, nextEventId: candidate.manifest.eventId,
+      ...(nearby && {neighborhood:nearby.neighborhood}),
       ...(candidate.manifest.format === 'legacy-path' && {legacyManifest:true as const}),
       previousVersion: selected.version, nextVersion: candidate.aggregateHash,
       domains: Object.freeze([...candidate.manifest.requiredDomains].sort()),
       optionalDomains: Object.freeze([...candidate.manifest.optionalDomains].sort()) });
     if (await reviewUpdate(request) !== true) fail();
     active();
-    return await preparePublishedSession(ports, { candidate, updateOf: selected }, signal, reviewConsent);
+    nearby?.assertActive();
+    const ready=await preparePublishedSession(ports,{candidate,updateOf:selected},signal,async request=>{
+      nearby?.assertActive();
+      const accepted=await reviewConsent(request);
+      nearby?.assertActive();
+      return accepted;
+    });
+    if (!nearby || !ready) return ready;
+    try {nearby.assertActive();} catch (error) { ready.revoke(); throw error; }
+    return {...ready, assertUpdateSource:nearby.assertActive};
   } finally {
     releasePublishedArtifact(previous);
     if (candidate) releasePublishedArtifact(candidate);
@@ -293,7 +314,7 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
     reopenPinned: async (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview) =>
       (await preparePublishedSession(ports, { pinned: descriptor }, signal, review)) ?? fail(),
     prepareUpdate: (selected: NappletDescriptor, signal: AbortSignal,
-      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview) =>
-      preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent),
+      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview, nearbyOnly=false) =>
+      preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent, nearbyOnly),
   });
 }

@@ -741,3 +741,40 @@ test('named repeat opens resolve the selected relay roles before reusing only th
   await assert.rejects(cold.resolveExact(link, signal, () => {}), {code: 'PUBLISHED_DOWNLOAD_UNAVAILABLE'});
   assert.equal(reads, 5);
 });
+
+test('nearby update review stays offline, uses normal version grants, and fences a revoked room at commit',async t=>{
+  const {database,sqlite}=await setup(t);
+  const appId='garden', secret=new Uint8Array(32).fill(9);
+  const body=(label:string)=>new TextEncoder().encode('<!doctype html><html><head><title>Garden</title></head><body>'+label+'</body></html>');
+  const sign=(time:number,html:Uint8Array,domain:string)=>finalizeEvent({kind:35129,created_at:time,content:'Garden',
+    tags:[['d',appId],['x',createHash('sha256').update(html).digest('hex')],['R',domain]]},secret);
+  const oldBody=body('old'),nextBody=body('new');
+  const previous=sign(23,oldBody,'theme'),next=sign(24,nextBody,'relay');
+  const coordinate={kind:35129 as const,identifier:appId,pubkey:next.pubkey,relayHints:[]};
+  const artifact=await verifyArtifact(await verifyManifest(coordinate,next),nextBody);
+  const link=naddrEncode(coordinate),signal=new AbortController().signal,calls:string[]=[];
+  let online=true,available=false,access=true;
+  const check=()=>{if(!access)throw Error('revoked');};
+  const service=createPublishedSessionCoordinator({database,sqlite,native:native(calls),newInstanceId:()=>SESSION,
+    identity:{sessionAuthority:()=>({user:USER,epoch:1,assertActive:()=>{}}),
+      getSnapshot:()=>({session:{epoch:1}})} as PublishedSessionDependencies['identity'],
+    lookupRelays:()=>{assert.ok(online);return ['wss://relay.example.org'];},
+    source:{query:async()=>{assert.ok(online);return [previous];},readHtml:async()=>{assert.ok(online);return oldBody;}},
+    neighborUpdates:{available:async()=>available?'Garden':undefined,installed:async()=>assert.fail(),
+      candidate:async()=>available?{artifact,neighborhood:'Garden',assertActive:check}:null},
+  });
+  const opened=await service.openLink(link,signal,async()=>true);
+  online=false;
+  const prep=(review:(request:{neighborhood?:string})=>Promise<boolean>,grant:()=>Promise<boolean>)=>
+    service.prepareUpdate(opened.descriptor,signal,review,grant,true);
+  assert.equal(await prep(async()=>assert.fail(),async()=>assert.fail()),null);
+  available=true;
+  await assert.rejects(prep(async request=>{assert.equal(request.neighborhood,'Garden');return false;},async()=>assert.fail()));
+  await assert.rejects(prep(async()=>{access=false;return true;},async()=>assert.fail()));
+  access=true;let grants=0;
+  const ready=await prep(async()=>true,async()=>{grants++;return true;});
+  assert.ok(ready); assert.equal(grants,1);assert.equal(ready.descriptor.eventId,next.id);
+  ready.assertUpdateSource!();access=false;
+  assert.throws(()=>ready.assertUpdateSource!(),/revoked/);
+  ready.revoke();opened.revoke();
+});

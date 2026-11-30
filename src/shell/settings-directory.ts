@@ -3,6 +3,7 @@ export const roomTitles = {
   identity: 'Identity',
   'device-privacy': 'Device privacy',
   connections: 'Connections',
+  nearby: 'Nearby',
   access: 'Napplet access',
   developer: 'Developer tools',
   about: 'About Hypergolic',
@@ -38,6 +39,7 @@ export function settingsLinks({identities, lock, published, developer, version}:
     {room: 'identity', detail: `${identities} saved ${identities === 1 ? 'identity' : 'identities'} · Signing and backup`},
     {room: 'device-privacy', detail: privacy, accent: lock === true},
     {room: 'connections', detail: 'Relays, downloads and file uploads'},
+    {room: 'nearby', detail: 'Pair phones and manage neighborhoods'},
     {room: 'access', detail: 'Notifications, public lists and handlers'},
   );
   if (developer) rows.push({room: 'developer', detail: 'Test napplets and compatibility'});

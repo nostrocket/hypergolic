@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
+import {replayNeighbor} from './neighbor.mjs';
 import {observeResourceSvg} from './resource-svg.mjs';
 import {observeIdentity} from './host.mjs';
 import {createKeysSession} from '../../runtime/src/keys-adapter.ts';
@@ -88,6 +89,9 @@ async function checkEnvelope(observe) {
 
 export const observations = {
   ...Object.fromEntries(componentCases.map(([id, , file, name]) => [id, () => runComponent(file, name)])),
+  'neighbor-isolation': () => replayNeighbor('isolation'),
+  'neighbor-policy': () => replayNeighbor('policy'),
+  'neighbor-encounter': () => replayNeighbor('encounter'),
   'resource-svg-output': observeResourceSvg,
   'keys-registration': () => {
     const sent = [];

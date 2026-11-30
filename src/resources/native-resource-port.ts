@@ -8,8 +8,10 @@ import { createResourceTransfers } from './resource-transfers.ts';
 import type { ResourceHost } from './resource-broker.ts';
 /** Native ports, download settings and configured relays stay exclusively in the trusted app. */
 export function loadNativeResourceHost(servers: () => readonly string[], query: RelayQueryService): ResourceHost {
-  const native = requireNativeModule<NativeResourceHttpsPort & {rasterizeResourceSvg(encoded:string): Promise<string | null>}>('HypergolicNappletHost');
+  const native = requireNativeModule<NativeResourceHttpsPort & {extendNeighborResource(token: string, address: string, hash: string): boolean; rasterizeResourceSvg(encoded:string): Promise<string | null>}>('HypergolicNappletHost');
   return Object.freeze({service:createResourceService({https:createNativeResourceHttps(native),servers,query,
+    extendUpdate:(token,address,hash)=>native.extendNeighborResource(token,address,hash),
+    neighborhood:async (...args) => (await import('../neighbor/resource-read.ts')).readNeighborBlob(...args),
     rasterizeSvg:async bytes => {
       const encoded = await native.rasterizeResourceSvg(base64.encode(bytes));
       if (!encoded || encoded.length > 6 * 1024 * 1024) throw new Error('Invalid PNG');

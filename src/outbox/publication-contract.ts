@@ -1,3 +1,4 @@
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import {deniedNappletPublication} from '../security/publication-policy.ts';
 import {captureUnsignedEventTemplate, type UnsignedEventTemplate} from '../security/event-snapshot.ts';
 import {normalizeRelayUrl} from '../network/relay-settings.ts';
@@ -17,7 +18,7 @@ export function assertOutboxEventFrameFits(event:UnsignedEventTemplate,user:stri
 export type OutboxPublishRequest = Readonly<{type:'outbox.publish'; id:string; event:UnsignedEventTemplate;
   options:Readonly<{toOutbox:boolean; toInboxes:readonly string[]; relays:readonly string[]}>}>;
 /** The selected identity is an app-owned input, never a guest option. */
-export function parseOutboxPublish(input:unknown, user:string):OutboxPublishRequest {
+export function parseOutboxPublish(input:unknown, user:string, allowNeighbor = false):OutboxPublishRequest {
   try {
     const value=outboxRecord(input);
     if(value.type!=='outbox.publish' || !Object.hasOwn(value,'event') || Object.keys(value).some(key=>!['type','id','event','options'].includes(key)))throw new OutboxPublicationError();
@@ -25,10 +26,14 @@ export function parseOutboxPublish(input:unknown, user:string):OutboxPublishRequ
     if(Object.keys(options).some(key=>!['toOutbox','toInboxes','relays'].includes(key)) || (Object.hasOwn(options,'toOutbox')&&typeof options.toOutbox!=='boolean'))throw new OutboxPublicationError();
     const event=captureUnsignedEventTemplate(value.event,user);assertOutboxEventFrameFits(event,user);
     if(deniedNappletPublication(event.kind, event.content))throw new OutboxPublicationError('policy denied');
+    const relays = options.relays;
+    const privateOnly = allowNeighbor && options.toOutbox === false && Array.isArray(relays) && relays.length === 1 &&
+      isNeighborhoodAddress(relays[0]) && (!Object.hasOwn(options,'toInboxes') || Array.isArray(options.toInboxes) && options.toInboxes.length === 0);
+    if (privateOnly && JSON.stringify(event).includes('neighborhood:')) throw new OutboxPublicationError('private address in event');
     return Object.freeze({type:'outbox.publish',id:text(value.id,128),event,
       options:Object.freeze({toOutbox:options.toOutbox!==false,
         toInboxes:Object.hasOwn(options,'toInboxes') ? outboxList(options.toInboxes,OUTBOX_LIST_LIMITS.authors,publicKey) : Object.freeze([]),
-        relays:Object.hasOwn(options,'relays') ? outboxList(options.relays,OUTBOX_LIST_LIMITS.relays,normalizeRelayUrl) : Object.freeze([])})});
+        relays:privateOnly ? Object.freeze([relays[0] as string]) : Object.hasOwn(options,'relays') ? outboxList(options.relays,OUTBOX_LIST_LIMITS.relays,normalizeRelayUrl) : Object.freeze([])})});
   } catch(error) {if(error instanceof OutboxPublicationError)throw error;throw new OutboxPublicationError();}
 }
 export function outboxPublishFailure(input:unknown,error:string):Readonly<{type:'outbox.publish.result';id:string;ok:false;error:string}>|null {

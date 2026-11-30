@@ -110,10 +110,12 @@ export async function requestFirstOpenConsent(
   if (current?.supportReview === supportReview && sameSet(existing, domains)) {
     accepted = { domains, supportProfile: 'current' };
   } else {
-    for (const profile of ['before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
+    const grants = new Set(domains);
+    const needsFreshReview = grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
+    for (const profile of ['before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
       const previous = publishedCapabilityCompatibility(requestedDomains, optionalDomains, profile);
       if (current?.supportReview === previous.review && sameSet(existing, previous.grantedDomains) &&
-          (mode === 'saved-pin' || !domains.includes('media') && (!domains.includes('common') || !domains.includes('identity') || !domains.some(domain=>domain==='relay'||domain==='outbox')) && sameSet(previous.domains, domains))) {
+          (mode === 'saved-pin' || !needsFreshReview && sameSet(previous.domains, domains))) {
         accepted = { domains: previous.domains, supportProfile: profile };
         break;
       }

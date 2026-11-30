@@ -99,7 +99,7 @@ const fixture = '<!doctype html><html><head><meta http-equiv="Content-Security-P
 frame.srcdoc = injectNappletNamespacePrelude(fixture, { domains: environment.capabilities.domains,
   ...(environment.capabilities.appData?{appData:environment.capabilities.appData}:{}),
   ...(selected.has('longTimeout') ? { requestTimeoutsMs: { 'relay.publish': 660_000 } } : {}) });
-const uploadState = {mode: 'normal', requests: [] as Record<string, unknown>[], body: [] as number[],
+const uploadState = {mode: 'normal',rail:'blossom', requests: [] as Record<string, unknown>[], body: [] as number[],
   seal: null as {sequence: number; uploadId: string; delivery: number} | null};
 const uploadListeners = new Set<(event: {data: unknown}) => void>();
 const privateToken = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', publicUploadId = 'public-upload-one';
@@ -112,7 +112,7 @@ const nativeUpload = createNativeClient({
     const request = JSON.parse(envelope.message); uploadState.requests.push(request);
     let response: Record<string, unknown> = {type: request.type + '.result', id: request.id};
     if (request.type === 'upload.__begin') {
-      uploadState.body = []; response = {...response, token: privateToken, uploadId: publicUploadId};
+      uploadState.body = [];uploadState.rail=request.request.rail; response = {...response, token: privateToken, uploadId: publicUploadId};
       if (uploadState.mode === 'deny') response = {type: request.type + '.result', id: request.id, error: 'policy denied'};
     } else if (request.type === 'upload.__append') {
       const bytes = atob(request.base64);
@@ -121,9 +121,9 @@ const nativeUpload = createNativeClient({
       response.cursor = uploadState.body.length + (uploadState.mode === 'wrong-cursor' ? 1 : 0);
     } else if (request.type === 'upload.__seal') {
       uploadState.seal = {sequence: envelope.sequence, uploadId: publicUploadId, delivery: 0};
-      response.result = {ok: true, uploadId: publicUploadId, status: 'pending', rail: 'blossom'};
+      response.result = {ok: true, uploadId: publicUploadId, status: 'pending', rail: uploadState.rail};
     } else if (request.type === 'upload.info') response.info = {rails: [{rail: 'blossom', enabled: true}]};
-    else if (request.type === 'upload.status') response.status = {ok: true, uploadId: publicUploadId, status: 'pending', rail: 'blossom'};
+    else if (request.type === 'upload.status') response.status = {ok: true, uploadId: publicUploadId, status: 'pending', rail: uploadState.rail};
     const result = JSON.stringify({type: 'capability.result', sessionId: 'upload-test-generation', sequence: envelope.sequence, response: JSON.stringify(response)});
     queueMicrotask(() => {for (const listener of uploadListeners) listener({data: result});});
   },
