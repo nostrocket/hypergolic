@@ -1,0 +1,142 @@
+--- a/build.rs
++++ b/build.rs
+@@ -48,7 +48,7 @@
+     // backend; `transport::ble` carries a compile-time tripwire that refuses
+     // a build where the two disagree.
+     println!("cargo:rustc-check-cfg=cfg(ble_available)");
+-    if bluer_available || target_os == "android" || target_os == "macos" {
++    if bluer_available || target_os == "android" || target_os == "ios" || target_os == "macos" {
+         println!("cargo:rustc-cfg=ble_available");
+     }
+ 
+--- a/src/ipv6tun/tun.rs
++++ b/src/ipv6tun/tun.rs
+@@ -1287,7 +1287,7 @@
+ // Android uses an app-owned TUN (the embedder owns the fd, e.g. an Android
+ // VpnService); FIPS never creates or configures a system TUN here. These no-op
+ // stubs stand in for the platform ops so the shared TunDevice code compiles.
+-#[cfg(target_os = "android")]
++#[cfg(any(target_os = "android", target_os = "ios"))]
+ mod platform {
+     use super::TunError;
+     use std::net::Ipv6Addr;
+--- a/src/transport/ble/mod.rs
++++ b/src/transport/ble/mod.rs
+@@ -44,7 +44,7 @@
+ pub mod addr;
+ pub mod io;
+ /// The Android names for [`io_radio`], kept for the embedder API.
+-#[cfg(any(target_os = "android", test))]
++#[cfg(any(target_os = "android", target_os = "ios", test))]
+ pub mod io_android;
+ #[cfg(bluer_available)]
+ pub mod io_linux;
+@@ -64,7 +64,7 @@
+ /// are exercised by an ordinary test run on an ordinary runner. The Android
+ /// build of it is linted but executed nowhere, which is exactly why the logic
+ /// must not be behind a platform-only gate.
+-#[cfg(any(target_os = "android", target_os = "macos", test))]
++#[cfg(any(target_os = "android", target_os = "ios", target_os = "macos", test))]
+ pub mod io_radio;
+ pub mod neighbor;
+ pub mod pool;
+@@ -124,7 +124,7 @@
+ #[cfg(all(bluer_available, not(test)))]
+ pub type DefaultBleTransport = BleTransport<io_linux::BluerIo>;
+ 
+-#[cfg(all(target_os = "android", not(bluer_available), not(test)))]
++#[cfg(all(any(target_os = "android", target_os = "ios"), not(bluer_available), not(test)))]
+ pub type DefaultBleTransport = BleTransport<io_radio::RadioIo>;
+ 
+ #[cfg(all(target_os = "macos", not(test)))]
+@@ -141,7 +141,7 @@
+ #[cfg(all(
+     not(test),
+     not(bluer_available),
+-    not(target_os = "android"),
++    not(any(target_os = "android", target_os = "ios")),
+     not(target_os = "macos")
+ ))]
+ compile_error!(
+--- a/src/node/mod.rs
++++ b/src/node/mod.rs
+@@ -768,7 +768,7 @@
+     /// `transport::ble::io_android` itself is compiled under, so the seam is
+     /// absent on platforms whose radio is opened in process, and present in a
+     /// test build so its contract is covered on an ordinary runner.
+-    #[cfg(all(ble_available, any(target_os = "android", test)))]
++    #[cfg(all(ble_available, any(target_os = "android", target_os = "ios", test)))]
+     ble_radio: Option<Arc<crate::transport::ble::io_android::BleRadioSlot>>,
+ 
+     /// Where USB links wait for the USB transport: attached by the embedder
+@@ -1158,7 +1158,7 @@
+             native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
+                 crate::control::snapshot::NativeSnapshot::empty(),
+             )),
+-            #[cfg(all(ble_available, any(target_os = "android", test)))]
++            #[cfg(all(ble_available, any(target_os = "android", target_os = "ios", test)))]
+             ble_radio: None,
+             usb_links: Arc::new(crate::transport::usb::UsbLinkQueue::new()),
+             index_allocator: IndexAllocator::new(),
+@@ -1346,7 +1346,7 @@
+             native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
+                 crate::control::snapshot::NativeSnapshot::empty(),
+             )),
+-            #[cfg(all(ble_available, any(target_os = "android", test)))]
++            #[cfg(all(ble_available, any(target_os = "android", target_os = "ios", test)))]
+             ble_radio: None,
+             usb_links: Arc::new(crate::transport::usb::UsbLinkQueue::new()),
+             index_allocator: IndexAllocator::new(),
+@@ -1580,7 +1580,7 @@
+         // Built whether or not a radio is installed yet: the backend resolves
+         // the slot per operation, so one that arrives later is adopted in
+         // place rather than needing the node rebuilt around it.
+-        #[cfg(all(target_os = "android", not(bluer_available), not(test)))]
++        #[cfg(all(any(target_os = "android", target_os = "ios"), not(bluer_available), not(test)))]
+         if let Some(slot) = self.ble_radio.clone() {
+             let ble_instances: Vec<_> = self
+                 .config()
+@@ -1687,7 +1687,7 @@
+     /// Why this build cannot construct a configured BLE instance, or `None`
+     /// when it can. The embedder-supplied backend needs its radio slot armed
+     /// before `start()`.
+-    #[cfg(all(target_os = "android", not(bluer_available), not(test)))]
++    #[cfg(all(any(target_os = "android", target_os = "ios"), not(bluer_available), not(test)))]
+     fn ble_blocker(&self) -> Option<&'static str> {
+         if self.ble_radio.is_some() {
+             None
+@@ -1709,7 +1709,7 @@
+     /// is the in-memory double and is never built from config.
+     #[cfg(not(any(
+         all(bluer_available, not(test)),
+-        all(target_os = "android", not(bluer_available), not(test)),
++        all(any(target_os = "android", target_os = "ios"), not(bluer_available), not(test)),
+         all(target_os = "macos", not(test))
+     )))]
+     fn ble_blocker(&self) -> Option<&'static str> {
+@@ -4499,6 +4499,16 @@
+         )
+     }
+ 
++    /// Snapshot of directly attached, authenticated peers for an embedded app.
++    /// The node owns this snapshot and updates it from its ordinary RX loop.
++    pub fn app_direct_addresses(&self) -> impl Fn() -> Vec<std::net::Ipv6Addr> + Send + Sync + 'static {
++        let snapshot = self.entities_snapshot.clone();
++        move || snapshot.load().peers.iter()
++            .filter(|row| row.connectivity == "connected")
++            .filter_map(|row| row.ipv6_addr.parse().ok())
++            .collect()
++    }
++
+     /// Get the TUN packet sender channel.
+     ///
+     /// Returns None if TUN is not active or the node hasn't been started.
+@@ -4664,7 +4674,7 @@
+     /// so a second call cannot orphan a radio installed through the first. The
+     /// seam does not exist on platforms whose BLE backend is opened in
+     /// process, since there is nothing there for an embedder to supply.
+-    #[cfg(all(ble_available, any(target_os = "android", test)))]
++    #[cfg(all(ble_available, any(target_os = "android", target_os = "ios", test)))]
+     pub fn enable_app_owned_ble_radio(
+         &mut self,
+     ) -> Arc<crate::transport::ble::io_android::BleRadioSlot> {

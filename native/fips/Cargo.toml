@@ -1,0 +1,27 @@
+[package]
+name = "hypergolic-fips"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+myco-interop-probe = []
+
+[lib]
+name = "hypergolic_fips"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fips = { package = "fips-mesh", path = "vendor/fips" }
+fips-host = { path = "vendor/myco/fips-host" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "io-util", "net", "time", "macros"] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = "s"
+debug = 0
+strip = "debuginfo"

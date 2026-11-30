@@ -52,7 +52,7 @@ export async function requestEncounterInvite(owner:NeighborOwner, uri:string):Pr
   // The native link may have reached connected while the camera or tag reader was open.
   const state = await neighborLink.status();
   check();
-  if (state.phase === 'connected' && state.transport === 'bluetooth' && state.peerKey) {
+  if (state.phase === 'connected' && (state.transport === 'bluetooth' || state.transport === 'fips') && state.peerKey) {
     const peer = connectedNeighbor(owner, state.peerKey, state.session);
     if (peer && !peer.ephemeral) await sendEncounterClaim(peer.owner, peer.peerKey, peer.session);
   }

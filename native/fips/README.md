@@ -1,0 +1,15 @@
+# FIPS for Nearby
+
+The optional mobile build exposes **Find phones using FIPS** in **Settings → Nearby**. Its foreground Bluetooth radio implements the FIPS service and opens an LE credit-based channel. Android and iOS supply the platform radio callbacks. The pinned Rust node authenticates its peer with Noise and carries the application stream. Hypergolic then runs its existing Neighbor handshake and asks both people to confirm before exposing their nearby connection to napplets.
+
+The node generates a fresh FIPS identity for each discovery session. Its app-owned network stack serves Hypergolic's private Neighbor stream on mesh TCP port 49381. Only a directly attached FIPS peer can reach the application stream. No listening port is opened on the host network for that service. The native adapter receives a local socket descriptor. Closing Nearby or backgrounding the app shuts down the foreground radio and its socket. Myco uses separate application services for neighborhood membership and events.
+
+## Build
+
+From the repository root, install the pinned Rust release, its library notices and the target for each build. For example, run `rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-linux-android` for Android ARM64. Use `aarch64-apple-ios` for a physical iPhone. The platform build hooks run `python3 native/fips/prepare.py` to fetch both pinned sources, apply the Apple platform patch and verify the prepared tree. Cargo uses the checked-in lockfile. The Apple build needs Xcode and CocoaPods. The Android build needs the project's NDK and the matching Android Rust target.
+
+- On iOS set `HYPERGOLIC_FIPS=1` for both pod installation and the native build.
+- On Android development builds set `HYPERGOLIC_FIPS=1` for Gradle and select the intended React Native architecture. Each selected ABI needs its matching Rust target.
+- For a desktop check, run `python3 native/fips/prepare.py` and `python3 -B native/fips/toolchain.py cargo test --locked --all-features --manifest-path native/fips/Cargo.toml --lib`. The two-node tests exchange application data over real FIPS sessions on loopback UDP and TCP. Device acceptance also needs the signed mobile apps and a physical Bluetooth connection.
+
+The underlying projects are [FIPS](https://github.com/jmcorgan/fips/tree/14e4cfe9fd6c211e1a5288a373e0c61b6d5c9f95) and [Myco's app-owned network stack](https://github.com/Origami74/myco/tree/f18b5eacf38776a214cbf3d7779fe2207580cbee/fips-host).

@@ -75,6 +75,13 @@ A new pairing and a new invitation to a named neighborhood each have their own
 confirmation. The foreground Bluetooth transport works without a shared Wi-Fi
 network. Android's discovery flow requires Android 12 or later.
 
+In FIPS-enabled builds, **Find phones using FIPS** starts a foreground
+Bluetooth discovery session. Two Hypergolic users can compare the code on their
+phones and confirm the connection before napplets exchange data. The FIPS node
+uses a fresh identity for each discovery session. Closing the connection or
+backgrounding Hypergolic stops discovery. The [FIPS build and transport notes](../native/fips/README.md)
+describe the native integration.
+
 In **Settings → Nearby**, either phone can show a QR invite for a named
 neighborhood or scan an invite. An NFC-capable Android phone can also present
 the same invite as a tag for a supported reader. Both paths work locally and

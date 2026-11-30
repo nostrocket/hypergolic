@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 
+from toolchain import selected
+
 root = Path(__file__).resolve().parent
 targets = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android"),
@@ -33,7 +35,7 @@ env = dict(os.environ)
 build_dir = Path(env.get("CARGO_TARGET_DIR", root / "target" / "android")).resolve()
 env.update({f"CC_{key}": str(cc), f"CXX_{key}": str(cxx), f"AR_{key}": str(ar),
             f"CARGO_TARGET_{key.upper()}_LINKER": str(cc), "CARGO_TARGET_DIR": str(build_dir)})
-subprocess.run(["cargo", "+stable", "build", "--locked", "--lib", "--release", "--target", target],
+subprocess.run(["cargo", selected(), "build", "--locked", "--lib", "--release", "--target", target],
                cwd=root, env=env, check=True)
 args.out.parent.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(build_dir / target / "release" / "libhypergolic_fips.a", args.out)

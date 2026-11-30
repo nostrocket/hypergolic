@@ -113,6 +113,7 @@ def main():
         return
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
+    check_fixture([options.lean, '--run', HERE / 'FipsCarrier.lean'], HERE / 'fips-carrier.txt')
     for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy'), ('NeighborEncounter', 'encounter')]:
         path = HERE / (fixture + '.json')
         check_fixture([options.lean, '--run', HERE / (model + '.lean')], path)

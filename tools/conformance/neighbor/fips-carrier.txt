@@ -1,0 +1,6 @@
+1 false none
+1 true server
+2 false none
+2 true none
+3 false none
+3 true client

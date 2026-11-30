@@ -1,0 +1,38 @@
+{
+  "bitcoin-consensus-encoding@1.3.0": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/0cfc7908ff7c7c58e9c61c008c09cb2aeedb82cb/LICENSE"
+  },
+  "bitcoin-internals@0.6.0": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/3812750b6824eb0374504d7e2fddd8e8528a2cda/LICENSE"
+  },
+  "bitcoin-internals@0.7.0": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/a53101246ec046340d0127d520192d00d39d261d/LICENSE"
+  },
+  "bitcoin-io@0.1.100": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/50ff6cebb55e6652986b2510e35f5de4aa10e9dd/LICENSE"
+  },
+  "bitcoin_hashes@0.14.100": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/50ff6cebb55e6652986b2510e35f5de4aa10e9dd/LICENSE"
+  },
+  "bitcoin_hashes@1.2.0": {
+    "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309",
+    "source": "https://github.com/rust-bitcoin/rust-bitcoin/blob/0f68fcb392512b5707529f864fb87882306e33d9/LICENSE"
+  },
+  "negentropy@0.5.0": {
+    "sha256": "15af40d3405e83dc3274896a59a357cea8750f61ea3c41e62aac2216be7f5822",
+    "source": "https://github.com/rust-nostr/negentropy/blob/94742ad2221e8350336fa0a40cf0fdb4a5228520/LICENSE"
+  },
+  "vtparse@0.6.2": {
+    "sha256": "37db33bbbd7348969eda397b89a16f252d56c1ca7481b6ccaf56ccdcbab5dcca",
+    "source": "https://github.com/wez/wezterm/blob/edeae72b5fc55c7fa4aa1d08bbefd08c5493f757/LICENSE.md"
+  },
+  "wezterm-input-types@0.1.0": {
+    "sha256": "37db33bbbd7348969eda397b89a16f252d56c1ca7481b6ccaf56ccdcbab5dcca",
+    "source": "https://github.com/wez/wezterm/blob/d5ca5509b95edc31291ba29bd1fcbf3f0b12c92d/LICENSE.md"
+  }
+}
