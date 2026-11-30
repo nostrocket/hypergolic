@@ -16,7 +16,7 @@ const hook = source('shell/useEncounterInvite.ts');
 const pending:{uri:string; reject:(error:Error)=>void}[] = [];
 const noop = () => {};
 mock.module('react', {exports:{
-  useState, useRef:<T>(initial:T) => useState({current:initial})[0],
+  useState, useRef:<T,>(initial:T) => useState({current:initial})[0],
   useEffect:noop, useSyncExternalStore:(_subscribe:unknown, read:()=>unknown) => read(),
 }});
 mock.module(source('neighbor/encounter.ts'), {exports:{
