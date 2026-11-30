@@ -46,7 +46,6 @@ export function NeighborSettings() {
   const hosting = Platform.OS === 'android';
   const idle = state?.phase === 'idle';
   const canPair = idle && proximity === 'available';
-  const showWifi = canPair && developerToolsEnabled;
   async function pairBluetooth() {
     setFailure('');
     setInvite('');
@@ -79,14 +78,25 @@ export function NeighborSettings() {
   return <>
     {proximity === 'older-android' && <Text style={styles.detail}>Nearby pairing requires Android 12 or later.</Text>}
     {proximity === 'no-radio' && <Text style={styles.detail}>Nearby pairing requires Bluetooth Low Energy hardware.</Text>}
-    {canPair && <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>}
-    {canPair && <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={pairBluetooth} />}
-    {showWifi && !hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512} />}
-    {showWifi && <SettingsPrimary label={hosting ? 'Invite over Wi-Fi' : 'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={pair} />}
+    {canPair && <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>}
     {state && !idle && <ActivePairing state={state} invite={invite} hosting={hosting} complete={complete} />}
     {idle && !!state.detail && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.detail}</Text>}
     {!!failure && <Text accessibilityLiveRegion="polite" style={styles.detail}>{failure}</Text>}
     <NeighborManagement transition={transition} />
+  </>;
+}
+
+function PairingActions({hosting,invite,setInvite,bluetooth,wifi}: {
+  hosting:boolean;invite:string;setInvite(value:string):void;bluetooth():Promise<void>;wifi():Promise<void>;
+}) {
+  const {styles}=useShellStyles(createStyles);
+  return <>
+    <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>
+    <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={bluetooth}/>
+    {developerToolsEnabled && <>
+      {!hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512}/>}
+      <SettingsPrimary label={hosting?'Invite over Wi-Fi':'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={wifi}/>
+    </>}
   </>;
 }
 
