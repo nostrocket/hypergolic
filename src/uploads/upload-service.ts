@@ -1,3 +1,4 @@
+import {NeighborError} from '../neighbor/catalog-types.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import type {NeighborUploadPort} from '../neighbor/upload.ts';
 import { SigningForeground, signingHandoffState, type SigningHandoffReader } from '../security/signing-handoff.ts';
@@ -178,7 +179,7 @@ export class UploadService {
       if(entry.request.rail==='blossom-neighborhood'){
         const target=await this.effects.neighbor!.review({origin:entry.origin,destination:entry.review.destination,
           assertActive:()=>this.active(entry,false)},()=>{
-            if(this.entries.includes(entry)){this.end(entry,'policy denied');this.publish();void this.prepareCurrent();}
+            if(this.entries.includes(entry)){this.end(entry,'revoked');this.publish();void this.prepareCurrent();}
           });
         if(!this.entries.includes(entry)){target.stop();denied();}
         entry.stopWatching=target.stop;
@@ -225,7 +226,7 @@ export class UploadService {
     if (!this.entries.includes(entry)) return Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: entry.request.rail, error: 'user cancelled'});
     let dispatched = true;
     try { dispatched = this.native.wasDispatched(entry.lease) !== false; } catch { /* Loss of dispatch evidence must remain uncertain. */ }
-    const code = (error==='user cancelled' || (error==='policy denied' && entry.request.rail==='blossom-neighborhood')) && dispatched ? 'outcome unknown' : error;
+    const code = (error==='user cancelled' || ((error==='policy denied' || error==='revoked') && entry.request.rail==='blossom-neighborhood')) && dispatched ? 'outcome unknown' : error;
     const result: UploadResult = success ?? Object.freeze({ok: false, uploadId: entry.uploadId,
       status: code === 'user cancelled' ? 'cancelled' : 'failed', rail: entry.request.rail, error: code ?? 'upload failed'});
     if (result.error === 'outcome unknown') this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
@@ -250,7 +251,11 @@ export class UploadService {
         execution.assertActive();
         if(!this.native.claimNeighbor!(entry.lease))return false;
         entry.phase='transferring';this.publish();return true;
-      },progress:sent=>{execution.assertActive();this.native.neighborProgress?.(entry.lease,sent);}});
+      },progress:sent=>{execution.assertActive();this.native.neighborProgress?.(entry.lease,sent);}}).catch(error=>{
+        // Only this approved, previously resolved target can become a revoked address.
+        if(error instanceof NeighborError && error.code==='not found')throw new UploadError('revoked');
+        throw error;
+      });
     execution.assertActive();
     return this.end(entry,null,Object.freeze({ok:true,uploadId:entry.uploadId,status:'complete',rail:'blossom-neighborhood',
       url:'blossom:sha256:'+entry.review.sha256,sha256:entry.review.sha256,size:entry.review.size,mimeType:entry.review.mimeType}));

@@ -83,7 +83,11 @@ enum UploadWire {
     guard value["uploadId"] as? String == id, value["rail"] as? String == rail, let state = value["status"] as? String,
       ["complete", "failed", "cancelled"].contains(state), let ok = value["ok"] as? NSNumber,
       CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue == (state == "complete") else { throw Invalid.value }
-    if state != "complete" { guard let error = value["error"] as? String, errors.contains(error), value["url"] == nil else { throw Invalid.value } }
+    if state != "complete" {
+      guard let error = value["error"] as? String, value["url"] == nil else { throw Invalid.value }
+      let revoked = rail == "blossom-neighborhood" && state == "failed" && error == "revoked"
+      guard revoked || errors.contains(error) else { throw Invalid.value }
+    }
     return state == "complete" ? value : status(id, state, error: value["error"] as? String, rail: rail)
   }
   static func receipt(_ bytes: Data, review: NativeUploadAuthority.Review, id: String) throws -> (descriptor: [String: Any], result: [String: Any]) {

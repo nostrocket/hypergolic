@@ -11,7 +11,7 @@ export const UPLOAD_LIMITS = Object.freeze({ fileBytes: 10 * 1024 * 1024, chunkB
 export const UPLOAD_ERRORS = ['invalid request', 'unsupported rail', 'policy denied', 'no server configured',
   'file too large', 'unsupported media type', 'user cancelled', 'server rejected', 'upload failed',
   'quota exceeded', 'outcome unknown'] as const;
-export type UploadErrorCode = typeof UPLOAD_ERRORS[number];
+export type UploadErrorCode = typeof UPLOAD_ERRORS[number] | 'revoked';
 export class UploadError extends Error {
   readonly code: UploadErrorCode;
   constructor(code: UploadErrorCode) { super(code); this.name = 'UploadError'; this.code = code; }
@@ -184,7 +184,9 @@ export function captureUploadResult(value: unknown, expectedUploadId: string, ex
     input.ok !== !['failed', 'cancelled'].includes(input.status as string)) return fail('upload failed');
   const result: Record<string, unknown> = {ok: input.ok, uploadId: expectedUploadId, status: input.status, rail: input.rail};
   if (Object.hasOwn(input, 'error')) {
-    if (!UPLOAD_ERRORS.includes(input.error as never) || input.ok) return fail('upload failed'); result.error = input.error;
+    const revoked = input.rail === 'blossom-neighborhood' && input.status === 'failed' && input.error === 'revoked';
+    if (input.ok || (!revoked && !UPLOAD_ERRORS.includes(input.error as never))) return fail('upload failed');
+    result.error = input.error;
   }
   if (Object.hasOwn(input, 'sha256')) result.sha256 = uploadHash(input.sha256);
   if (Object.hasOwn(input, 'mimeType')) result.mimeType = uploadMime(input.mimeType);

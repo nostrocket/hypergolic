@@ -1,3 +1,4 @@
+import {NeighborError} from './catalog-types.ts';
 import type {ApprovalOrigin} from '../security/approval-service.ts';
 import {UploadError} from '../uploads/upload-contract.ts';
 import type {NeighborCatalog} from './catalog.ts';
@@ -25,13 +26,19 @@ export function createNeighborUploads(open:()=>Promise<NeighborCatalog>, connect
   return {
     async review(target,revoked) {
       const owner=scope(target),catalog=await open();
-      let watching=true;
+      let watching=true, resolved=false;
       const unsubscribe=catalog.onChange(owner,event=>{
         if(event.change!=='removed')return;
-        void catalog.resolve(owner,target.destination).catch(()=>{if(watching)revoked();});
+        void catalog.resolve(owner,target.destination).catch(error=>{
+          if(watching && resolved && error instanceof NeighborError && error.code==='not found')revoked();
+        });
       });
       const stop=()=>{watching=false;unsubscribe();};
-      try {return {label:await catalog.destinationLabel(owner,target.destination),stop};}
+      try {
+        const label=await catalog.destinationLabel(owner,target.destination);
+        resolved=true;
+        return {label,stop};
+      }
       catch(error){stop();throw error;}
     },
     async put(upload) {

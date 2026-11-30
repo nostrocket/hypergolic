@@ -1,3 +1,4 @@
+import {NeighborError} from '../../src/neighbor/catalog-types.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -484,10 +485,31 @@ test('private upload rejects a substituted native destination and terminates a p
     put:async()=>assert.fail('Revoked review dispatched')}});
   native.tokens.set('one',{...taken,review:{...taken.review,destination:'neighborhood://'+'e'.repeat(64)}});
   assert.equal(service.enqueue('one',owner('one')),false);
+  assert.equal(native.results.at(-1)?.error,'policy denied');
   await native.issuePrivate(address);
   const id=await ready(service,native);
   revoke();assert.equal(service.getSnapshot().current,null);
   await assert.rejects(service.approve(id));
-  assert.equal(native.results.at(-1)?.error,'policy denied');
+  assert.equal(native.results.at(-1)?.error,'revoked');
+  assert.equal(native.claims,0);assert.equal(native.puts,0);
+});
+
+test('a released private upload address after native dispatch leaves the delivery outcome unknown',async()=>{
+  const native=new PrivateNative();await native.issuePrivate('neighborhood://'+'a'.repeat(64));
+  const dispatched=deferred<void>(),release=deferred<void>();
+  let revoke=()=>{};
+  const service=make(native,{neighbor:{review:async(_target,changed)=>{revoke=changed;return {label:'Club',stop(){}};},
+    put:async target=>{assert.ok(target.claim());dispatched.resolve();await release.promise;target.assertActive();}}});
+  const id=await ready(service,native), result=service.approve(id);
+  await dispatched.promise;revoke();release.resolve();
+  assert.equal((await result).error,'outcome unknown');
+  assert.equal(native.results.at(-1)?.error,'outcome unknown');
+});
+
+test('private address lost between completed review and dispatch is revoked without starting transport',async()=>{
+  const native=new PrivateNative();await native.issuePrivate('neighborhood://'+'f'.repeat(64));
+  const service=make(native,{neighbor:{review:async()=>({label:'Club',stop(){}}),put:async()=>{throw new NeighborError('not found');}}});
+  const id=await ready(service,native);
+  assert.equal((await service.approve(id)).error,'revoked');
   assert.equal(native.claims,0);assert.equal(native.puts,0);
 });

@@ -108,3 +108,16 @@ test('genuine SDK retains the scoped neighborhood rail, address and final hash r
   await page.evaluate(status=>(window as any).lab.uploadPush(status),complete);
   await expect.poll(()=>frame.evaluate(()=>(window as any).updates[0])).toEqual(complete);
 });
+
+test('SDK receives revoked for a private upload whose reviewed neighborhood was left',async({page})=>{
+  const frame=await open(page);
+  const initial=await frame.evaluate(async()=>{
+    const sdk=(window as any).napplet.upload;
+    (window as any).updates=[];
+    sdk.onStatus((value:unknown)=>(window as any).updates.push(value));
+    return sdk.upload({rail:'blossom-neighborhood',destination:'neighborhood://'+'c'.repeat(64),data:new Uint8Array([1]).buffer});
+  });
+  const failed={ok:false,uploadId:initial.uploadId,status:'failed',rail:'blossom-neighborhood',error:'revoked'};
+  await page.evaluate(result=>(window as any).lab.uploadPush(result),failed);
+  await expect.poll(()=>frame.evaluate(()=>(window as any).updates)).toEqual([failed]);
+});

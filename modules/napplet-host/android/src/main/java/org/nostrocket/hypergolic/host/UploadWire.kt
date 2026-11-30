@@ -83,7 +83,11 @@ internal object UploadWire {
     require(value.get("uploadId") == id && value.get("rail") == rail)
     val state = value.get("status")
     require(state in setOf("complete", "failed", "cancelled") && value.get("ok") == (state == "complete"))
-    if (state != "complete") require(value.get("error") in errors && !value.has("url"))
+    if (state != "complete") {
+      val error = value.getString("error")
+      val revoked = rail == "blossom-neighborhood" && state == "failed" && error == "revoked"
+      require((revoked || error in errors) && !value.has("url"))
+    }
     return if (state == "complete") value else status(id, state as String, value.getString("error"),rail)
   }
   fun receipt(bytes: ByteArray, review: NativeUploadAuthority.Review, id: String): Pair<JSONObject, JSONObject> {
