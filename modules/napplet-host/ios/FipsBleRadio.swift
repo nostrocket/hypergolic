@@ -39,7 +39,8 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
   private var peripheral: CBPeripheralManager?
   private var psm: UInt16?
   private var publishedService = false
-  private var scanRequested = false, advertiseRequested = false
+  private var scanRequested = false
+  private var advertisement = FipsAdvertisement()
   private var sightings: [UUID: Sight] = [:], dials: [UUID: Dial] = [:]
   private var pipes: [Int64: FipsCocPipe] = [:], outbound: [Int64: CBPeripheral] = [:]
 
@@ -73,7 +74,8 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
       }
     }
     central = nil; peripheral = nil; psm = nil
-    publishedService = false; scanRequested = false; advertiseRequested = false
+    publishedService = false; scanRequested = false
+    advertisement = FipsAdvertisement()
     sightings.removeAll(); dials.removeAll(); outbound.removeAll()
   }
 
@@ -86,10 +88,21 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
   }
 
   func advertise(_ enabled: Bool) {
-    advertiseRequested = enabled
-    guard let peripheral, peripheral.state == .poweredOn, publishedService else { return }
-    if enabled && !peripheral.isAdvertising { peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.service]]) }
-    if !enabled && peripheral.isAdvertising { peripheral.stopAdvertising() }
+    let ready = publishedService && peripheral?.state == .poweredOn
+    let action = advertisement.request(enabled, ready: ready)
+    if let peripheral { apply(action, to: peripheral) }
+  }
+
+  private func apply(_ action: FipsAdvertisement.Effect, to manager: CBPeripheralManager, error: Error? = nil) {
+    switch action {
+    case .start: manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.service]])
+    case .stop: manager.stopAdvertising()
+    case .failed:
+      let code = (error as NSError?)?.code
+      let reason = code.map { " (Bluetooth error \($0))" } ?? ""
+      events?.radioFailed("Could not advertise the FIPS Bluetooth service\(reason).")
+    case .none: break
+    }
   }
 
   func pump() { for pipe in Array(pipes.values) { pipe.pump() } }
@@ -191,12 +204,14 @@ final class FipsBleRadio: NSObject, @preconcurrency CBPeripheralManagerDelegate,
     guard manager === peripheral, service.uuid == Self.service else { return }
     guard error == nil, let psm else { events?.radioFailed("Could not register the FIPS Bluetooth service."); return }
     publishedService = true
+    advertise(advertisement.requested)
     events?.listening(psm: psm)
-    advertise(advertiseRequested)
   }
 
   func peripheralManagerDidStartAdvertising(_ manager: CBPeripheralManager, error: Error?) {
-    if manager === peripheral && error != nil { events?.radioFailed("Could not advertise the FIPS Bluetooth service.") }
+    guard manager === peripheral else { return }
+    let action = advertisement.completed(success: error == nil)
+    apply(action, to: manager, error: error)
   }
 
   func peripheralManager(_ manager: CBPeripheralManager, didOpen socket: CBL2CAPChannel?, error: Error?) {

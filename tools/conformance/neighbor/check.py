@@ -45,6 +45,10 @@ def android_codec(out, json_jar, kotlin_jar):
 
 
 def ios_codec(out):
+    advertisement = out / 'fips-advertisement-proof'
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
+                    IOS / 'FipsAdvertisement.swift', HERE / 'FipsAdvertisementProof.swift', '-o', advertisement], check=True)
+    subprocess.run([advertisement], check=True)
     codec = out / 'neighbor-control-codec'
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
                     IOS / 'NeighborBluetoothControl.swift', IOS / 'FipsPsm.swift', HERE / 'NeighborControlCodec.swift', '-o', codec], check=True)
