@@ -84,6 +84,7 @@ test('guest can read a peer’s scoped signed file with Get off, without leaking
   const owner=trusted(registration);
   await catalog.setLink(owner,'other','proximity','Partner',{session:'live'});
   const [near]=await catalog.list(owner),[phone]=await catalog.peers(owner,near.id);
+  assert.ok(phone.address);
   let privateCalls=0,ordinary=0;const check=()=>{};
   const read=createNeighborReader({catalog:async()=>catalog,connected:(o,k,s)=>({owner:o,peerKey:k,session:s,ephemeral:false}),
     update:async(_c,peer,wire,id)=>{peer.owner.assertActive();assert.equal(wire,'nearby');assert.equal(id,hash);privateCalls++;return bytes;},

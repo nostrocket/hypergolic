@@ -14,8 +14,8 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
   private var reading = Set<Int64>()
   private var sendBuffer = [UInt8](repeating: 0, count: 65_536)
   private let appOpened: (Bool) -> Void, appReceived: (Data) -> Void
-  #if HYPERGOLIC_MYCO_PROBE
-  private lazy var bench = FipsMycoBench(update: progress)
+  #if HYPERGOLIC_MYCO_ROOM
+  var room: FipsMycoRoom?
   #endif
   private var progressStage = 0
   private let progress: (String) -> Void
@@ -36,8 +36,8 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
   var hasStream: Bool { socket >= 0 }
 
   func stop() {
-    #if HYPERGOLIC_MYCO_PROBE
-    bench.stop()
+    #if HYPERGOLIC_MYCO_ROOM
+    room?.close(); room = nil
     #endif
     timer?.invalidate(); timer = nil
     let previous = node
@@ -53,13 +53,13 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
     guard node == 0 else { return }
     node = hg_fips_start(psm)
     guard node != 0 else { failure("Could not start the FIPS node."); return }
+    #if HYPERGOLIC_MYCO_ROOM
+    if let room, !room.begin(node) { failure("Could not start the selected Myco room."); return }
+    #endif
     advanced(1, "Searching for a nearby phone over FIPS…")
     let clock = Timer(timeInterval: 0.02, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
     timer = clock
     RunLoop.main.add(clock, forMode: .common)
-    #if HYPERGOLIC_MYCO_PROBE
-    bench.offer(node: node)
-    #endif
     tick()
   }
 
@@ -124,9 +124,6 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
       default: failure("The FIPS node returned an invalid radio command."); return
       }
     }
-    #if HYPERGOLIC_MYCO_PROBE
-    bench.poll(node)
-    #endif
     radio.pump()
     for id in radio.channels where radio.writable(id) == FipsCocPipe.maxQueued {
       let n = sendBuffer.withUnsafeMutableBufferPointer { hg_fips_next_send(node, id, $0.baseAddress, UInt32($0.count)) }
@@ -136,6 +133,13 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
     guard node != 0 else { return }
     var role: Int32 = 0
     let stream = hg_fips_take_stream(node, &role)
+    #if HYPERGOLIC_MYCO_ROOM
+    if let room {
+      if stream >= 0 { Darwin.close(stream) }
+      room.poll(node)
+      return
+    }
+    #endif
     if stream >= 0 {
       if socket >= 0 { Darwin.close(stream) }
       else {

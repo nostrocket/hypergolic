@@ -2,7 +2,7 @@ import {type createUpdateCatalog,updateChoice} from './update-catalog.ts';
 import type {HashBytes} from './catalog-content.ts';
 import {createCatalogContext,accountOperations,type CatalogContext} from './catalog-context.ts';
 import type {CatalogStorage} from './catalog-storage.ts';
-import {carried, carriers, opaque, type HashText} from './catalog-view.ts';
+import {carried, carrierOffer, deliveryCarriers, opaque, type HashText} from './catalog-view.ts';
 import {defaultOffer, hexKey, NEARBY, parseOffer, reject, validName, type CatalogChange, type CatalogState,
   type LinkClass, type NeighborEvent, type NeighborInvitation, type NeighborOffer, type NeighborOwner,
   type NeighborScope, type NeighborSession, type RoomRecord} from './catalog-types.ts';
@@ -55,7 +55,7 @@ function carriesPeer(room:RoomRecord,links:ReadonlyMap<string,NeighborSession>,k
 }
 function pairedPeer(state:CatalogState,links:ReadonlyMap<string,NeighborSession>,peerKey:string,session:string) {
   const path=links.get(identityKey(peerKey));
-  if (!path || path.session!==session || path.ephemeral || !state.peers.some(row=>row.peerKey===peerKey)) reject('denied');
+  if (!path || path.session!==session || path.ephemeral || path.relayChannelKey || !state.peers.some(row=>row.peerKey===peerKey)) reject('denied');
 }
 function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
   return {
@@ -70,6 +70,8 @@ function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
         const {namespace,events}=await storage.access(owner,false,async s=>{
           const events:CatalogChange[]=[];
           if(old.nearby && s.proximityAvailable && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
+          const relayRoom=s.rooms.find(room=>room.channelKey===old.relayChannelKey);
+          if(relayRoom){changePeer(events,relayRoom,peerKey,'removed');changeRoom(events,relayRoom,'changed');}
           for(const room of s.rooms.filter(r=>r.carriers.includes(peerKey))){
             changePeer(events,room,peerKey,'unreachable');changeRoom(events,room,'changed');
           }
@@ -81,13 +83,13 @@ function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
     forwardPeers:(owner:NeighborOwner,peerKey:string,session:string,wireKey:string,direct:boolean)=>read(owner,async(s,l)=>{
       const source=l.get(peerKey), room=existing(carried(s).find(r=>r.wireKey===wireKey));
       if(typeof direct!=='boolean')reject('invalid');
-      const keys=carriers(room,l);
+      const keys=deliveryCarriers(room,l);
       if(!source || source.session!==session || !keys.includes(peerKey) || (source.ephemeral && room.wireKey!==NEARBY)) reject('denied');
-      if(direct)return [];
+      if(direct || source.relayChannelKey)return [];
       return keys.flatMap(key=>{
         if(key===peerKey)return [];
         const path=l.get(key),offer=s.peers.find(p=>p.peerKey===key)?.offers[wireKey];
-        return path && (wireKey===NEARBY || offer?.relayWrite)?[{peerKey:key,session:path.session}]:[];
+        return path && !path.relayChannelKey && (wireKey===NEARBY || offer?.relayWrite)?[{peerKey:key,session:path.session}]:[];
       });
     }),
   };
@@ -98,9 +100,9 @@ function guestQueries({read, view, observers}: CatalogContext) {
     list:(scope:NeighborScope)=>read(scope,async(s,l)=>Promise.all(carried(s).map(room=>view(scope,s,l).describe(room)))),
     peers:(scope:NeighborScope,id:string)=>read(scope,async(s,l)=>{
       const v=view(scope,s,l), room=await v.room(id);
-      return Promise.all(carriers(room,l).map(key=>v.peer(room,key)));
+      return Promise.all(deliveryCarriers(room,l).map(key=>v.peer(room,key)));
     }),
-    resolve:(scope:NeighborScope,address:string)=>read(scope,(s,l)=>view(scope,s,l).resolve(address)),
+    resolve:(scope:NeighborScope,address:unknown)=>read(scope,(s,l)=>view(scope,s,l).resolve(address)),
     destinationLabel:(scope:NeighborScope,address:string)=>read(scope,async(s,l)=>{
       const route=await view(scope,s,l).resolve(address),room=existing(carried(s).find(r=>r.channelKey===route.channelKey));
       if(!route.peerKey)return room.name;
@@ -177,11 +179,20 @@ function guestChanges({random, services, edit, view, namedKey}: CatalogContext) 
   };
 }
 
-function peerPresence({edit}: CatalogContext) {
+function peerPresence({edit,random}: CatalogContext) {
   return {
+    // The native link has already authenticated this exact relay and joined the selected room.
+    connectRoomRelay:(owner:NeighborOwner,peerKey:string,session:string,wireKey:string,name:string)=>edit(owner,async(s,changes,links)=>{
+      hexKey(peerKey); hexKey(wireKey); opaque(session); validName(name);
+      if (!s.proximityAvailable || links.has(peerKey) || s.peers.some(peer=>peer.peerKey===peerKey)) reject('denied');
+      const room=admitRoom(s,{wireKey,name,autoAccept:false},random,changes);
+      links.set(peerKey,{session,link:'proximity',ephemeral:false,nearby:false,relayChannelKey:room.channelKey});
+      changePeer(changes,room,peerKey,'added');changeRoom(changes,room,'changed');
+    }),
     setLink:(owner:NeighborOwner,peerKey:string,link:LinkClass|null,name:string|undefined,options:LinkOptions)=>edit(owner,async(s,events,links)=>{
       identityKey(peerKey);opaque(options.session);
       const before=links.get(peerKey);
+      if(before?.relayChannelKey)reject('denied');
       if(link===null) {
         if(!before || before.session!==options.session)return;
         links.delete(peerKey);
@@ -220,7 +231,7 @@ function managementOperations({random, read, edit, namedKey}: CatalogContext) {
       })),
       encounters:[...links.values()].flatMap(link=>link.ephemeral?[{session:link.session,name:link.name??'Nearby phone'}]:[]),
       rooms:s.rooms.map(room=>({...updateChoice(room),autoAccept:room.autoAccept,
-        carriers:[...room.carriers],reachable:room.carriers.filter(k=>links.has(k)).length,
+        carriers:[...room.carriers],reachable:deliveryCarriers(room,links).filter(k=>links.has(k)).length,
         invited:s.outgoing.flatMap(ticket=>ticket.wireKey===room.wireKey?[ticket.peerKey]:[])})),
       invitations:s.incoming.map(ticket=>({token:ticket.token,peerKey:ticket.peerKey,name:ticket.name,
         peerName:s.peers.find(p=>p.peerKey===ticket.peerKey)?.nickname??s.peers.find(p=>p.peerKey===ticket.peerKey)?.name??'Nearby phone'})),
@@ -313,8 +324,8 @@ function channelAnnouncements({read, edit}: CatalogContext) {
       const path=l.get(peerKey);
       if(!path || path.session!==session)reject('denied');
       const room=existing(carried(s).find(r=>r.wireKey===wireKey));
-      if((path.ephemeral && room.wireKey!==NEARBY) || !carriers(room,l).includes(peerKey))reject('denied');
-      const remoteOffer=wireKey===NEARBY ? s.nearby.offer : s.peers.find(p=>p.peerKey===peerKey)?.offers[wireKey];
+      if((path.ephemeral && room.wireKey!==NEARBY) || !deliveryCarriers(room,l).includes(peerKey))reject('denied');
+      const remoteOffer=wireKey===NEARBY ? s.nearby.offer : carrierOffer(s,peerKey,path,wireKey);
       return {channelKey:room.channelKey,wireKey:room.wireKey,offer:room.offer,remoteOffer,muted:room.muted};
     }),
   };

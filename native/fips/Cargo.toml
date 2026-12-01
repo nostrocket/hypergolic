@@ -6,7 +6,7 @@ license = "MIT"
 publish = false
 
 [features]
-myco-interop-probe = []
+myco-room = ["dep:base64", "dep:futures-util", "dep:hex", "dep:hmac", "dep:nostr", "dep:serde_json", "dep:sha2", "dep:tokio-tungstenite", "dep:url", "dep:zeroize"]
 
 [lib]
 name = "hypergolic_fips"
@@ -16,6 +16,17 @@ crate-type = ["staticlib", "rlib"]
 fips = { package = "fips-mesh", path = "vendor/fips" }
 fips-host = { path = "vendor/myco/fips-host" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "io-util", "net", "time", "macros"] }
+
+base64 = { version = "0.22", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
+hex = { version = "0.4", optional = true }
+hmac = { version = "0.13", optional = true }
+nostr = { version = "0.45.8", features = ["std"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"], optional = true }
+url = { version = "2.5", optional = true }
+zeroize = { version = "1", optional = true }
 
 [profile.dev]
 debug = 0

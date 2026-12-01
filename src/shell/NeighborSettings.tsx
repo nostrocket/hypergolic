@@ -5,6 +5,7 @@ import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
 import {useIdentityOwner} from './IdentityOwnerContext';
 import {NeighborManagement} from './NeighborManagement';
+import {MycoRoomInvite} from './MycoRoomInvite';
 import {SettingsField, SettingsPrimary} from './SettingsRoom';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
@@ -80,6 +81,15 @@ export function NeighborSettings() {
       setFailure('Pairing did not complete. Check both phones are on the same Wi-Fi and try again.');
     }
   }
+  async function joinMyco(invitation:string) {
+    await complete((async()=>{
+      const account=transition.sessionAuthority();
+      if ((await neighborLink.status()).phase!=='idle') throw Error('Disconnect before joining.');
+      account.assertActive();
+      beginNeighborPair(transition);
+      await neighborLink.joinMycoRoom(account.user,invitation);
+    })());
+  }
   return <>
     {proximity === 'older-android' && <Text style={styles.detail}>Nearby pairing requires Android 12 or later.</Text>}
     {proximity === 'no-radio' && <Text style={styles.detail}>Nearby pairing requires Bluetooth Low Energy hardware.</Text>}
@@ -87,7 +97,10 @@ export function NeighborSettings() {
     {idle && !!state.detail && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.detail}</Text>}
     {!!failure && <Text accessibilityLiveRegion="polite" style={styles.detail}>{failure}</Text>}
     <NeighborManagement transition={transition} connect={connectBluetooth}
-      pairing={canPair && <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>}/>
+      pairing={canPair && <>
+        <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>
+        {neighborLink.supportsMycoRoom() && <MycoRoomInvite join={joinMyco}/>}
+      </>}/>
   </>;
 }
 

@@ -106,7 +106,7 @@ pub async fn run(
     mut node: Node,
     ready: SyncSender<Attached>,
     mut stop: watch::Receiver<bool>,
-    #[cfg(feature = "myco-interop-probe")] probe: crate::myco_service::Probe,
+    #[cfg(feature = "myco-room")] room: crate::myco_room::Room,
 ) -> io::Result<()> {
     let direct = node.app_direct_addresses();
     let address = node.identity().address().to_ipv6();
@@ -115,9 +115,17 @@ pub async fn run(
     cfg.max_sockets = 12;
     cfg.dial_reserve = 2;
     cfg.backlog = 2;
+    #[cfg(feature = "myco-room")]
+    let room_packets = room.clone();
     let stack = Netstack::start(
         cfg,
         Box::new(move |packet| {
+            #[cfg(feature = "myco-room")]
+            let packet = {
+                let mut packet = packet;
+                room_packets.limit_room_syn(&mut packet);
+                packet
+            };
             let _ = tx.try_send(packet);
         }),
         &tokio::runtime::Handle::current(),
@@ -131,8 +139,8 @@ pub async fn run(
             }
         })?;
     node.start().await.map_err(io::Error::other)?;
-    #[cfg(feature = "myco-interop-probe")]
-    let probe_task = tokio::spawn(probe.run(stack.clone(), node.app_direct_addresses()));
+    #[cfg(feature = "myco-room")]
+    let room_task = tokio::spawn(room.run(stack.clone(), node.app_direct_addresses()));
     let mut app = tokio::spawn(service(stack, direct, ready));
     let result = node
         .run_rx_loop_with_shutdown(async {
@@ -143,8 +151,8 @@ pub async fn run(
         })
         .await;
     app.abort();
-    #[cfg(feature = "myco-interop-probe")]
-    probe_task.abort();
+    #[cfg(feature = "myco-room")]
+    room_task.abort();
     node.finish_shutdown().await;
     drop(node);
     let _ = worker.join();

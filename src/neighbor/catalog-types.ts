@@ -48,7 +48,7 @@ export interface Neighborhood {
   id: string; name: string; autoAccept: boolean; peers: number; reachable: number; address: string; offer?: NeighborOffer;
 }
 export interface NeighborPeer {
-  id: string; name?: string; reachable: boolean; link?: LinkClass; services: string[]; address: string;
+  id: string; name?: string; reachable: boolean; link?: LinkClass; services: string[]; address?: string;
 }
 export type NeighborEvent =
   | {type: 'neighborhood'; change: 'added'|'removed'|'changed'; neighborhood: string}
@@ -66,7 +66,7 @@ export interface StoredCatalog {
   outgoing:Ticket[]; incoming:Ticket[]; replies:(Ticket & {accepted:boolean})[];
 }
 export interface CatalogState extends StoredCatalog {readonly proximityAvailable:boolean}
-export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean}
+export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean; relayChannelKey?:string}
 export interface Route {
   channelKey:string; wireKey:string; peerKey?:string; offer:NeighborOffer; muted:string[];
   peers:{peerKey:string; session:string; link:LinkClass; offer?:NeighborOffer}[];

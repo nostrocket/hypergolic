@@ -16,8 +16,8 @@ struct Instance {
     commands: Mutex<mpsc::Receiver<Command>>,
     streams: Mutex<mpsc::Receiver<Attached>>,
     stop: watch::Sender<bool>,
-    #[cfg(feature = "myco-interop-probe")]
-    probe: crate::myco_service::Probe,
+    #[cfg(feature = "myco-room")]
+    room: crate::myco_room::Room,
 }
 
 // Numeric generations ensure a callback from a stopped radio cannot affect a new one.
@@ -48,11 +48,11 @@ pub extern "C" fn hg_fips_start(psm: u16) -> u64 {
         commands: tx,
         shutdown: shutdown.clone(),
     }));
-    #[cfg(feature = "myco-interop-probe")]
-    let probe = crate::myco_service::Probe::default();
+    #[cfg(feature = "myco-room")]
+    let room = crate::myco_room::Room::default();
     let running = Arc::new(Instance {
-        #[cfg(feature = "myco-interop-probe")]
-        probe: probe.clone(),
+        #[cfg(feature = "myco-room")]
+        room: room.clone(),
         bridge: bridge.clone(),
         commands: Mutex::new(rx),
         streams: Mutex::new(streams),
@@ -91,8 +91,8 @@ pub extern "C" fn hg_fips_start(psm: u16) -> u64 {
                             node,
                             ready,
                             stopped,
-                            #[cfg(feature = "myco-interop-probe")]
-                            probe,
+                            #[cfg(feature = "myco-room")]
+                            room,
                         )
                         .await;
                         slot.clear();
@@ -117,25 +117,6 @@ pub extern "C" fn hg_fips_stop(id: u64) {
     {
         node.stop.send_replace(true);
     }
-}
-
-/// # Safety
-/// `npub` must be readable for `length` bytes during the call.
-#[cfg(feature = "myco-interop-probe")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hg_fips_myco_probe_arm(id: u64, npub: *const u8, length: u32) -> i32 {
-    if length != 63 || npub.is_null() {
-        return 0;
-    }
-    let Some(node) = instance(id) else { return 0 };
-    let bytes = unsafe { std::slice::from_raw_parts(npub, length as usize) };
-    i32::from(std::str::from_utf8(bytes).is_ok_and(|key| node.probe.arm(key)))
-}
-
-#[cfg(feature = "myco-interop-probe")]
-#[unsafe(no_mangle)]
-pub extern "C" fn hg_fips_myco_probe_status(id: u64) -> i32 {
-    instance(id).map_or(-1, |node| i32::from(node.probe.status()))
 }
 
 /// # Safety
@@ -239,3 +220,6 @@ pub unsafe extern "C" fn hg_fips_take_stream(id: u64, server: *mut i32) -> i32 {
     unsafe { server.write(i32::from(inbound)) };
     fd.into_raw_fd()
 }
+
+#[cfg(feature = "myco-room")]
+mod room;

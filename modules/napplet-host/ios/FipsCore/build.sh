@@ -9,7 +9,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=18.4
 python3 "$root/native/fips/prepare.py"
 targets=""
 features=
-if [ "${HYPERGOLIC_MYCO_PROBE:-0}" = 1 ]; then features=--features=myco-interop-probe; fi
+if [ "${HYPERGOLIC_MYCO_ROOM:-0}" = 1 ]; then features=--features=myco-room; fi
 set --
 for arch in $ARCHS; do
   case "$PLATFORM_NAME/$arch" in

@@ -65,14 +65,14 @@ async fn exchange(
         server,
         tx_a,
         stopping.clone(),
-        #[cfg(feature = "myco-interop-probe")]
+        #[cfg(feature = "myco-room")]
         Default::default(),
     ));
     let tb = tokio::spawn(run(
         client,
         tx_b,
         stopping,
-        #[cfg(feature = "myco-interop-probe")]
+        #[cfg(feature = "myco-room")]
         Default::default(),
     ));
     let exchange = tokio::task::spawn_blocking(move || {
