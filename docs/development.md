@@ -14,6 +14,7 @@ changes in app configuration, config plugins and modules.
 | Android SDK / Build Tools | Compile API 37 with 37.0.0, target API 36 |
 | Gradle / Android Gradle Plugin | 9.4.1 / 9.2.1 |
 | Android NDK / CMake | 27.1.12297006 / 3.22.1 |
+| FIPS for Nearby | Rust 1.98.1 with the mobile target and rust-docs |
 | iOS | Mac with full Xcode and CocoaPods; deployment target iOS 18.4 |
 
 The manifests, lockfiles and config plugins own package and native dependency
@@ -38,6 +39,9 @@ The root, runtime, quality tools and individual lab projects use separate
 lockfiles. Install each lab in its own directory before running its tests.
 Frozen installs preserve the reviewed graph, patches and package-resolution
 policy. Do not replace lockfiles or bypass policy to make installation succeed.
+
+The Android release candidate and both native CI builds include FIPS. For a local
+standalone build with Bluetooth discovery, follow the [Nearby build instructions](../native/fips/README.md) before prebuild.
 
 ## Android
 

@@ -35,9 +35,29 @@ export function installNeighborFacade(wire: GuestBindingTransport, newId: () => 
       catch { clearTimeout(timer); pending.delete(id); reject(Error('invalid')); }
     });
   }
+  let readingList: Promise<unknown> | undefined;
+  let nextList: Promise<unknown> | undefined;
+  function readList() {
+    const read = call('neighbor.list', {}, 'neighborhoods');
+    readingList = read;
+    const settled = () => { if (readingList === read) readingList = undefined; };
+    void read.then(settled, settled);
+    return read;
+  }
+  function list() {
+    if (closed) return Promise.reject(Error('denied'));
+    if (!nextList) {
+      if (!readingList) return readList();
+      // Reconnection can change several rooms at once. Callers arriving during
+      // a read wait for one fresh, separately authorized snapshot.
+      const refresh = () => { nextList = undefined; return readList(); };
+      nextList = readingList.then(refresh, refresh);
+    }
+    return nextList.then(rooms => structuredClone(rooms));
+  }
   guest.napplet = {...guest.napplet, neighbor: Object.freeze({
     info: () => call('neighbor.info', {}, 'info'),
-    list: () => call('neighbor.list', {}, 'neighborhoods'),
+    list,
     peers: (neighborhood: string) => call('neighbor.peers', {neighborhood}, 'peers'),
     create: (request: object) => call('neighbor.create', {request}, 'neighborhood'),
     invite: (neighborhood: string, candidates?: string[]) =>

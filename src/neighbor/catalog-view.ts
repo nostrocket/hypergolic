@@ -1,4 +1,4 @@
-import {NEARBY, hexKey, reject, type CatalogState, type NeighborScope, type Neighborhood, type NeighborPeer,
+import {NEARBY, defaultOffer, hexKey, reject, type CatalogState, type NeighborScope, type Neighborhood, type NeighborPeer,
   type NeighborSession, type RoomRecord, type Route, type NeighborEvent, type CatalogChange} from './catalog-types.ts';
 
 export function opaque(value:unknown):string {
@@ -13,6 +13,15 @@ export function carriers(room:RoomRecord, live:ReadonlyMap<string,NeighborSessio
   const keys: string[] = [];
   for (const [key, session] of live) if (session.nearby) keys.push(key);
   return keys;
+}
+// A room relay is a delivery path to this membership, never an addressable phone.
+export function deliveryCarriers(room:RoomRecord, live:ReadonlyMap<string,NeighborSession>):string[] {
+  const keys=[...carriers(room,live)];
+  for (const [key, session] of live) if (session.relayChannelKey===room.channelKey) keys.push(key);
+  return keys;
+}
+export function carrierOffer(state:CatalogState,key:string,session:NeighborSession,wireKey:string) {
+  return session.relayChannelKey ? defaultOffer() : state.peers.find(peer=>peer.peerKey===key)?.offers[wireKey];
 }
 export type HashText = (text:string)=>Promise<string>;
 export function scopedId(hash:HashText, scope:NeighborScope, namespace:string, channelKey:string, peerKey?:string) {
@@ -35,12 +44,13 @@ export class CatalogView {
     return choices.find(row => row.id === id)?.room ?? reject('not found');
   }
   async describe(room:RoomRecord):Promise<Neighborhood> {
-    const id = await this.id(room), peers = carriers(room,this.live);
+    const id = await this.id(room), peers = deliveryCarriers(room,this.live);
     return {id,name:room.name,autoAccept:room.autoAccept,peers:peers.length,reachable:peers.filter(k => this.live.has(k)).length,
       address:'neighborhood://' + id,...(room.wireKey === NEARBY ? {} : {offer:room.offer})};
   }
   async peer(room:RoomRecord, key:string):Promise<NeighborPeer> {
     const id = await this.id(room,key), live=this.live.get(key), saved=this.state.peers.find(p=>p.peerKey===key);
+    if (live?.relayChannelKey===room.channelKey) return {id,reachable:true,link:live.link,services:[]};
     const name = saved?.nickname ?? live?.name ?? saved?.name;
     return {id, ...(name ? {name}:{}), reachable:!!live, ...(live ? {link:live.link}:{}),
       services:saved?.offers[room.wireKey]?.services ?? [],address:'neighborhood://' + id};
@@ -65,9 +75,8 @@ export class CatalogView {
   async resolve(address:unknown):Promise<Route> {
     const needle=opaque(address);
     for (const room of carried(this.state)) {
-      const keys=carriers(room,this.live);
-      if ('neighborhood://'+await this.id(room) === needle) return this.route(room,keys);
-      for (const key of keys) if ('neighborhood://'+await this.id(room,key) === needle) return this.route(room,[key],key);
+      if ('neighborhood://'+await this.id(room) === needle) return this.route(room,deliveryCarriers(room,this.live));
+      for (const key of carriers(room,this.live)) if ('neighborhood://'+await this.id(room,key) === needle) return this.route(room,[key],key);
     }
     return reject('not found');
   }
@@ -75,7 +84,7 @@ export class CatalogView {
     const peers=keys.flatMap(key => {
       const path=this.live.get(key);
       if (!path || (path.ephemeral && room.wireKey !== NEARBY)) return [];
-      const offer=this.state.peers.find(row=>row.peerKey===key)?.offers[room.wireKey];
+      const offer=carrierOffer(this.state,key,path,room.wireKey);
       return [{peerKey:key,session:path.session,link:path.link,...(offer?{offer}:{})}];
     });
     return {channelKey:room.channelKey,wireKey:room.wireKey,...(peerKey?{peerKey}:{}),peers,offer:room.offer,muted:[...room.muted]};

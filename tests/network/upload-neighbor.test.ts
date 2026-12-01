@@ -52,6 +52,7 @@ test('approved direct and group uploads use only consenting carriers, require re
   const bytes=new Uint8Array([1,3,5]), digest=hash(bytes);
   const base:NeighborUpload={origin,destination:room.address,bytes,digest,assertActive(){},claim(){claims++;return true;},progress(n){acks.push(n);}};
   const [a,,cPeer]=await c.peers(owner,room.id);
+  assert.ok(a.address && cPeer.address);
   const watch=await port.review({...base,destination:a.address},()=>assert.fail('Unexpected revocation'));
   assert.equal(watch.label,'A · Club');watch.stop();
   await port.put({...base,destination:a.address});

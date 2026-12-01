@@ -125,6 +125,12 @@ earlier failed results as history; publish a new result for the new source.
 
 ## Development-tool advisory refresh
 
+The root and quality-tool lockfiles pin `cross-spawn@7.1.2` for existing 7.x
+consumers. This fixes Windows batch argument handling and preserves Gradle
+launcher path resolution. Both workspaces admit this exact version during the
+seven-day release window. [Security advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+and [upstream 7.1.2 release](https://github.com/moxystudio/node-cross-spawn/releases/tag/v7.1.2).
+
 The root and quality-tool overrides select Hono 4.13.16 and @hono/node-server
 2.1.6. These patch releases address the Hono and Node adapter advisories reported
 by the quality scan; the application runtime dependencies are unchanged. See the

@@ -48,6 +48,8 @@ class NappletHostModule : Module() {
     Function("hasNeighborBluetoothLE") {
       appContext.reactContext?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE) == true
     }
+    Function("hasNeighborFips") { appContext.reactContext?.let(FipsBleRadio::available) == true }
+    AsyncFunction("startFipsNeighbor") { account: String -> neighbor.startBluetooth(requireNotNull(appContext.reactContext), account, true) }
     AsyncFunction("neighborStatus") { neighbor.status() }
     AsyncFunction("startBluetoothNeighbor") { account: String -> neighbor.startBluetooth(requireNotNull(appContext.reactContext), account) }
     AsyncFunction("hostNeighbor") { account: String -> neighbor.host(requireNotNull(appContext.reactContext), account) }

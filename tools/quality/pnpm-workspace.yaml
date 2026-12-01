@@ -3,6 +3,8 @@ packages:
 minimumReleaseAge: 10080
 # Reviewed security fix for GHSA-vwc7-r8mq-g2x9; no exception for future versions.
 minimumReleaseAgeExclude:
+  # Windows batch argument fix used by the quality tool's MCP dependency.
+  - cross-spawn@7.1.2
   - source-map-js@1.2.2
   - proxy-addr@2.0.8
   - smol-toml@1.9.0

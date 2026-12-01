@@ -13,7 +13,7 @@ const cert = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
 const config = {applicationId: 'space.hypergolic', version: '0.1.0', versionCode: 1};
 const badging = "package: name='space.hypergolic' versionCode='1' versionName='0.1.0'\nnative-code: 'arm64-v8a'\n";
-const permissions = ['ACCESS_NETWORK_STATE','INTERNET','USE_BIOMETRIC','USE_FINGERPRINT']
+const permissions = ['ACCESS_NETWORK_STATE','BLUETOOTH_ADVERTISE','BLUETOOTH_CONNECT','BLUETOOTH_SCAN','CAMERA','INTERNET','NFC','USE_BIOMETRIC','USE_FINGERPRINT']
   .map(name => `uses-permission: name='android.permission.${name}'`).concat("uses-permission: name='space.hypergolic.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'").join('\n');
 
 test('production has its own identity; development stays compatible; unknown variants fail', () => {
@@ -37,7 +37,7 @@ test('production has its own identity; development stays compatible; unknown var
 });
 test('build subprocesses do not inherit credentials, tokens, Expo overrides or Node hooks', () => {
   assert.deepEqual(buildEnvironment({PATH:'/bin',HOME:'/home',GH_TOKEN:'secret',NODE_OPTIONS:'hook',EXPO_PUBLIC_SECRET:'secret',HYPERGOLIC_KEYSTORE_PASSWORD:'secret',HYPERGOLIC_VARIANT:'development'}),
-    {PATH:'/bin',HOME:'/home',HYPERGOLIC_VARIANT:'production',EXPO_NO_TELEMETRY:'1',EXPO_NO_DOTENV:'1'});
+    {PATH:'/bin',HOME:'/home',HYPERGOLIC_VARIANT:'production',HYPERGOLIC_FIPS:'1',EXPO_NO_TELEMETRY:'1',EXPO_NO_DOTENV:'1'});
 });
 test('package checks reject incorrect identity, version, debug flags and architectures', () => {
   verifyApkMetadata(badging,'',config);

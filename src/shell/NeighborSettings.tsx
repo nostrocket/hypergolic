@@ -5,8 +5,11 @@ import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
 import {useIdentityOwner} from './IdentityOwnerContext';
 import {NeighborManagement} from './NeighborManagement';
+import {MycoRoomInvite} from './MycoRoomInvite';
 import {SettingsField, SettingsPrimary} from './SettingsRoom';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
+
+const connectedLabels = {bluetooth: 'Connected over Bluetooth', fips: 'Connected over FIPS Bluetooth', wifi: 'Connected over Wi-Fi'};
 
 async function allowBluetooth() {
   if (Platform.OS !== 'android') return true;
@@ -46,24 +49,24 @@ export function NeighborSettings() {
   const hosting = Platform.OS === 'android';
   const idle = state?.phase === 'idle';
   const canPair = idle && proximity === 'available';
-  async function connectBluetooth() {
+  async function connectBluetooth(mode: 'bluetooth' | 'fips' = 'bluetooth') {
     const account = transition.sessionAuthority();
     account.assertActive();
     const existing = await neighborLink.status();
     account.assertActive();
     if (existing.phase !== 'idle') {
-      if (existing.transport === 'bluetooth') return;
+      if (existing.transport === mode || (mode === 'bluetooth' && existing.transport === 'fips' && existing.phase === 'connected')) return;
       throw Error('Disconnect the existing connection before pairing.');
     }
     if (!await allowBluetooth()) throw Error('Bluetooth permission required.');
     account.assertActive();
     beginNeighborPair(transition);
-    await neighborLink.bluetooth(account.user);
+    await neighborLink[mode](account.user);
   }
-  async function pairBluetooth() {
+  async function pairBluetooth(mode: 'bluetooth' | 'fips') {
     setFailure('');
     setInvite('');
-    try { await connectBluetooth(); }
+    try { await connectBluetooth(mode); }
     catch { setFailure('Could not start pairing. Check Bluetooth is on and Nearby devices access is allowed.'); }
   }
   async function pair() {
@@ -78,6 +81,15 @@ export function NeighborSettings() {
       setFailure('Pairing did not complete. Check both phones are on the same Wi-Fi and try again.');
     }
   }
+  async function joinMyco(invitation:string) {
+    await complete((async()=>{
+      const account=transition.sessionAuthority();
+      if ((await neighborLink.status()).phase!=='idle') throw Error('Disconnect before joining.');
+      account.assertActive();
+      beginNeighborPair(transition);
+      await neighborLink.joinMycoRoom(account.user,invitation);
+    })());
+  }
   return <>
     {proximity === 'older-android' && <Text style={styles.detail}>Nearby pairing requires Android 12 or later.</Text>}
     {proximity === 'no-radio' && <Text style={styles.detail}>Nearby pairing requires Bluetooth Low Energy hardware.</Text>}
@@ -85,17 +97,24 @@ export function NeighborSettings() {
     {idle && !!state.detail && <Text accessibilityLiveRegion="polite" style={styles.detail}>{state.detail}</Text>}
     {!!failure && <Text accessibilityLiveRegion="polite" style={styles.detail}>{failure}</Text>}
     <NeighborManagement transition={transition} connect={connectBluetooth}
-      pairing={canPair && <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>}/>
+      pairing={canPair && <>
+        <PairingActions hosting={hosting} invite={invite} setInvite={setInvite} bluetooth={pairBluetooth} wifi={pair}/>
+        {neighborLink.supportsMycoRoom() && <MycoRoomInvite join={joinMyco}/>}
+      </>}/>
   </>;
 }
 
 function PairingActions({hosting,invite,setInvite,bluetooth,wifi}: {
-  hosting:boolean;invite:string;setInvite(value:string):void;bluetooth():Promise<void>;wifi():Promise<void>;
+  hosting:boolean;invite:string;setInvite(value:string):void;bluetooth(mode: 'bluetooth' | 'fips'):Promise<void>;wifi():Promise<void>;
 }) {
   const {styles}=useShellStyles(createStyles);
   return <>
     <Text style={styles.detail}>Pair with another Hypergolic phone to exchange neighborhood events and files offline.</Text>
-    <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={bluetooth}/>
+    <SettingsPrimary label="Pair a nearby phone" testID="neighbor-bluetooth" onPress={() => void bluetooth('bluetooth')}/>
+    {neighborLink.supportsFips() && <>
+      <Text style={styles.detail}>While FIPS is on, your phone can relay encrypted traffic for nearby FIPS devices.</Text>
+      <SettingsPrimary label="Find phones using FIPS" testID="neighbor-fips" onPress={() => void bluetooth('fips')}/>
+    </>}
     {developerToolsEnabled && <>
       {!hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android" value={invite} onChangeText={setInvite} maxLength={512}/>}
       <SettingsPrimary label={hosting?'Invite over Wi-Fi':'Join over Wi-Fi'} testID="neighbor-pair" disabled={!hosting && !invite} onPress={wifi}/>
@@ -110,11 +129,11 @@ function ActivePairing({state, invite, hosting, complete}: {
   complete(action: Promise<void>): Promise<void>;
 }) {
   const {styles} = useShellStyles(createStyles);
-  const connectedLabel = state.transport === 'bluetooth' ? 'Connected over Bluetooth' : 'Connected to nearby phone';
+  const connectedLabel = state.transport ? connectedLabels[state.transport] : 'Connected to nearby phone';
   return <>
     {state.phase === 'inviting' && !!invite && <Text selectable testID="neighbor-invite" style={styles.detail}>{invite}</Text>}
     {!!state.code && <Text testID="neighbor-code" style={styles.detail}>Pairing code {state.code}</Text>}
-    {state.phase === 'confirm' && (hosting || state.transport === 'bluetooth') && state.canConfirm !== false && <SettingsPrimary label="Codes match on both phones" testID="neighbor-confirm" onPress={() => void complete(neighborLink.approve(state.session, state.code))} />}
+    {state.phase === 'confirm' && (hosting || state.transport === 'bluetooth' || state.transport === 'fips') && state.canConfirm !== false && <SettingsPrimary label="Codes match on both phones" testID="neighbor-confirm" onPress={() => void complete(neighborLink.approve(state.session, state.code))} />}
     <Text testID="neighbor-status" style={styles.detail}>{state.phase === 'connected' ? connectedLabel : state.detail}</Text>
     <SettingsPrimary label="Disconnect" testID="neighbor-close" onPress={() => void complete(neighborLink.close())} />
   </>;

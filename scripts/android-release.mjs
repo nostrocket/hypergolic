@@ -24,7 +24,7 @@ export function buildEnvironment(env) {
   const names = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'JAVA_HOME', 'ANDROID_HOME',
     'ANDROID_SDK_ROOT', 'GRADLE_USER_HOME', 'PNPM_HOME', 'LANG', 'LC_ALL', 'CI'];
   return { ...Object.fromEntries(names.filter(name => env[name] !== undefined).map(name => [name, env[name]])),
-    HYPERGOLIC_VARIANT: 'production', EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1' };
+    HYPERGOLIC_VARIANT: 'production', HYPERGOLIC_FIPS: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1' };
 }
 
 export async function releaseConfig(root) {
@@ -77,6 +77,7 @@ function inspectApk(apk, config, sdk, invoke) {
   verifyApkMetadata(metadata, invoke(sdk.aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], true), config);
   verifyReleasePermissions(invoke(sdk.aapt, ['dump', 'permissions', apk], true), config.applicationId);
   invoke('python3', ['scripts/verify-release-apk.py', apk, config.version, String(config.versionCode)]);
+  invoke('python3', ['-B', 'native/fips/verify-package.py', apk]);
 }
 
 async function transaction(destination, operation) {

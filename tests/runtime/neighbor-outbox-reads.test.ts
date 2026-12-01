@@ -96,6 +96,7 @@ test('losing the peer or muting the author while a private subscription opens su
   let reply!:(events:NostrEvent[])=>void, began!:()=>void;
   const waiting=new Promise<void>(resolve=>{began=resolve;});
   const x=await setup(t,()=>{began();return new Promise<NostrEvent[]>(resolve=>{reply=resolve;});});
+  assert.ok(x.other.address);
   const item=event(7);
   const result=x.reads.subscribe(x.catalog,x.scope,'relay',[{kinds:[1],limit:50}],[x.other.address],50,x.scope.assertActive);
   await waiting;await x.catalog.mute(x.scope,x.room.id,item.pubkey,true);

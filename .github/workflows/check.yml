@@ -68,6 +68,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run quality:install
+      - name: Audit the locked Rust libraries against RustSec
+        shell: bash
+        run: |
+          set -euo pipefail
+          auditor="$RUNNER_TEMP/fips-audit"
+          mkdir -p "$auditor"
+          name=cargo-audit-x86_64-unknown-linux-gnu-v0.23.0
+          curl --fail --location --retry 3 -o "$auditor/$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/$name.tgz"
+          (cd "$auditor" && echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  $name.tgz" | sha256sum --check)
+          tar -xzf "$auditor/$name.tgz" -C "$auditor" "$name/cargo-audit"
+          "$auditor/$name/cargo-audit" audit --deny yanked --file native/fips/Cargo.lock
       - name: Shared behavioral and packaging regressions
         run: |
           pnpm run test:shell
@@ -115,6 +127,8 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
   android:
     runs-on: ubuntu-24.04
+    env:
+      HYPERGOLIC_FIPS: '1'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
@@ -131,11 +145,15 @@ jobs:
       - run: pnpm run prebuild:android
         env:
           EXPO_NO_TELEMETRY: '1'
+      - name: Install the pinned Rust Android target and library notices
+        run: rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-linux-android
       - name: Verify Android signed mirror reservations
         run: python3 tests/native/android-published-https-bridge/runner.py
       - name: Build unsigned native runtime proof
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      - name: Verify the FIPS library and notices in the unsigned APK
+        run: python3 -B native/fips/verify-package.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Replay Nearby invitations through the compiled Android Bluetooth codec
         shell: bash
         run: |
@@ -286,6 +304,7 @@ jobs:
   ios-compile:
     runs-on: xcode-27
     env:
+      HYPERGOLIC_FIPS: '1'
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       EXPO_NO_TELEMETRY: '1'
     steps:
@@ -298,6 +317,12 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             runtime/pnpm-lock.yaml
+      - name: Install the pinned Rust iPhone target and library notices
+        run: rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-apple-ios
+      - name: Exercise real FIPS nodes on UDP and TCP and replay the Lean peer-role fixture
+        run: |
+          python3 -B native/fips/prepare.py
+          python3 -B native/fips/toolchain.py cargo test --locked --all-features --manifest-path native/fips/Cargo.toml --lib
       - name: Verify selected Apple toolchain
         run: |
           test "$(xcodebuild -version | head -n 1)" = 'Xcode 27.1'
@@ -334,3 +359,5 @@ jobs:
           -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
           -derivedDataPath "$RUNNER_TEMP/hypergolic-ios-build"
           CODE_SIGNING_ALLOWED=NO build
+      - name: Verify FIPS is linked and its notices ship in the iPhone app
+        run: python3 -B native/fips/verify-package.py "$RUNNER_TEMP/hypergolic-ios-build/Build/Products/Release-iphoneos/Hypergolic.app"

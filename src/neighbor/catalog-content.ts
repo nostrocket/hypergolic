@@ -2,7 +2,7 @@ import type {NostrEvent} from 'nostr-tools/pure';
 import {parseQueryFilters, selectQueryEvents, verifyQueryEvent, type QueryFilter} from '../network/relay-query-contract.ts';
 import type {Access} from '../storage/connection.ts';
 import {utf8Bytes} from '../storage/codec.ts';
-import {carried, carriers} from './catalog-view.ts';
+import {carried, carriers, deliveryCarriers} from './catalog-view.ts';
 import {hexKey, NEARBY, reject, type CatalogState, type NeighborOwner, type NeighborSession, type RoomRecord} from './catalog-types.ts';
 
 export interface ContentTarget {channelKey:string; peerKey?:string}
@@ -16,11 +16,10 @@ const maxBlobBytes=10*1024*1024, maxAccountBytes=32*1024*1024, maxObjects=2048, 
 function authorize(target:ContentTarget,state:CatalogState,links:ReadonlyMap<string,NeighborSession>,source?:ContentPeer):RoomRecord {
   const room=carried(state).find(r=>r.channelKey===target.channelKey);
   if(!room)return reject('not found');
-  const keys=carriers(room,links);
-  if(target.peerKey!==undefined && !keys.includes(target.peerKey)) reject('not found');
+  if(target.peerKey!==undefined && !carriers(room,links).includes(target.peerKey)) reject('not found');
   if(source) {
     const path=links.get(source.peerKey);
-    if(!path || path.session!==source.session || !keys.includes(source.peerKey) ||
+    if(!path || path.session!==source.session || !deliveryCarriers(room,links).includes(source.peerKey) ||
       (path.ephemeral && room.wireKey!==NEARBY) || (target.peerKey!==undefined && target.peerKey!==source.peerKey)) reject('denied');
   }
   return room;

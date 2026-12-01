@@ -39,6 +39,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run test:release
+      - name: Install the pinned Rust Android target and library notices
+        run: rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-linux-android
       - run: pnpm run build:release "$RUNNER_TEMP/unsigned"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -4,8 +4,10 @@ import {proximitySupport} from './proximity.ts';
 
 export interface NeighborLinkState {
   phase:'idle'|'inviting'|'connecting'|'confirm'|'connected';
-  transport?:'bluetooth'|'wifi';
+  transport?:'bluetooth'|'fips'|'wifi';
   peerKey?:string;
+  roomKey?:string;
+  roomName?:string;
   canConfirm?:boolean;
   session:string;
   code:string;
@@ -18,6 +20,10 @@ export interface NeighborPublished {
 }
 interface NeighborModule {
   hasNeighborBluetoothLE():boolean;
+  hasNeighborFips?():boolean;
+  hasMycoNeighbor?():boolean;
+  joinMycoNeighbor(account:string, invitation:string):Promise<void>;
+  startFipsNeighbor(account:string):Promise<void>;
   neighborIdentityFingerprint(account:string):Promise<string>;
   deleteNeighborIdentity(account:string):Promise<void>;
   neighborStatus():Promise<NeighborLinkState>;
@@ -39,6 +45,10 @@ interface NeighborModule {
 const native=()=>requireNativeModule<NeighborModule>('HypergolicNappletHost');
 export const neighborLink={
   proximity:()=>proximitySupport(Platform.OS,Platform.Version,()=>native().hasNeighborBluetoothLE()),
+  supportsFips:()=>native().hasNeighborFips?.() === true,
+  supportsMycoRoom:()=>native().hasMycoNeighbor?.() === true,
+  joinMycoRoom:(account:string,invitation:string)=>native().joinMycoNeighbor(account,invitation),
+  fips:(account:string)=>native().startFipsNeighbor(account),
   identityFingerprint:(account:string)=>native().neighborIdentityFingerprint(account),
   deleteIdentity:(account:string)=>native().deleteNeighborIdentity(account),
   status:()=>native().neighborStatus(),

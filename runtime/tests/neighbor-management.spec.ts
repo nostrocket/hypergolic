@@ -92,6 +92,35 @@ test('path manifests keep their existing window SDK and project only granted Nei
   expect(calls).toEqual(['neighbor.info','neighbor.list']);
 });
 
+for (const revoke of [false, true]) {
+  test(`room change callbacks share a fresh list read after ${revoke ? 'revocation' : 'a membership change'}`,async ({page})=>{
+    let granted = true;
+    let firstReply: ((value: object) => void) | undefined;
+    let reads = 0;
+    const guest = await open(page,async row=>{
+      if (row.type !== 'neighbor.list') return {};
+      reads++;
+      if (reads === 1) return new Promise<object>(resolve=>{firstReply = resolve;});
+      return granted ? {neighborhoods:[{name:'after'}]} : null;
+    });
+    const result = guest.evaluate(async ()=>{
+      const neighbor = (window as any).napplet.neighbor;
+      const replies = Array.from({length:6},()=>neighbor.list().catch((error:Error)=>error.message));
+      const values = await Promise.all(replies);
+      if (Array.isArray(values[1])) values[1][0].name = 'edited by one caller';
+      return values;
+    });
+    await expect.poll(()=>Boolean(firstReply)).toBe(true);
+    granted = !revoke;
+    firstReply!({neighborhoods:[{name:'before'}]});
+    const values = await result;
+    expect(reads).toBe(2);
+    expect(values[0]).toEqual([{name:'before'}]);
+    expect(values[1]).toEqual(revoke ? 'denied' : [{name:'edited by one caller'}]);
+    for (const value of values.slice(2)) expect(value).toEqual(revoke ? 'denied' : [{name:'after'}]);
+  });
+}
+
 test('path manifest without Neighbor permission keeps the namespace unavailable',async({page})=>{
   const calls:string[]=[];
   const guest=await open(page,async row=>{calls.push(row.type);return {};},'path',['relay']);

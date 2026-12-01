@@ -1,4 +1,7 @@
-import {NativeRequestRevoked} from './native-revocation.ts';
+import {
+  enqueueRequest, ordinaryReceiptCount, receiveOrdinary, releaseUpload, usesNativeApproval,
+  type NativeUploadRequest, type PendingRequest, type UploadState,
+} from './native-request-receipts';
 import {encryptedEvent} from '../../src/security/encrypted-event';
 import {RequestHistory} from '../../src/runtime/request-history';
 import {createMeshNative, type NativeMeshContext} from './mesh-native.ts';
@@ -12,7 +15,7 @@ import {captureConfigPush, captureConfigReply, type ConfigMessage} from '../../s
 import { captureNotifyPush, captureNotifyReply, type NotifyMessage } from '../../src/presentation/notify-contract';
 import { captureRoutingPush, captureRoutingReply } from './routing-adapter';
 import type { RoutingMessage } from '../../src/routing/routing-contract';
-import { type UploadRail, captureUploadResult } from '../../src/uploads/upload-contract';
+import { captureUploadResult } from '../../src/uploads/upload-contract';
 import { parseRelaySubscribe, parseRelayClose, SUBSCRIPTION_LIMITS } from '../../src/network/relay-subscription-contract';
 import { verifyQueryEvent } from '../../src/network/relay-query-contract';
 import type { QueryFilter } from '../../src/network/relay-query-contract';
@@ -84,50 +87,6 @@ function receiveControl(envelope:ControlEnvelope,generation:string,streams:Map<n
 }
 /** Internal native revocation: settle transport bookkeeping without a guest receipt. */
 export {NativeRequestRevoked} from './native-revocation.ts';
-function uncertainWrite(type: string, id: string): {type:string; id:string; error:string; ok?:false} | null {
-  if (type === 'storage.set' || type === 'storage.remove') return {type:type + '.result', id, error:'storage result uncertain'};
-  const common = ['common.follow','common.unfollow','common.react','common.report'].includes(type);
-  if (common || type === 'relay.publish' || type === 'outbox.publish') {
-    return {type:type + '.result', id, ok:false, error:common ? 'publication-result-unknown' : 'publication result unknown'};
-  }
-  return null;
-}
-type PendingRequest={type:string;id:string;timer:number;resolve:(message:NappletMessage)=>void;reject:(reason?: Error)=>void};
-function receiveOrdinary(envelope:{sequence:number;response:unknown},pending:Map<number,PendingRequest>,released:()=>void):void {
-  const request = pending.get(envelope.sequence);
-  if (!request) return;
-  try {
-    // A native registration may disappear during the initial read or a later poll.
-    if (envelope.response === null && ['neighbor.subscribe','neighbor.poll','neighbor.outboxRead',
-      'neighbor.outboxStart','neighbor.outboxPoll'].includes(request.type)) {
-      const receipt = {type:request.type+'.result',id:request.id,error:'revoked'};
-      request.resolve(receipt);
-      return;
-    }
-    if (envelope.response===null && ['resource.__chunk','resource.bytes','resource.bytesMany'].includes(request.type)) {
-      throw new NativeRequestRevoked('Native resource delivery revoked');
-    }
-    if ((request.type === 'link.open' || request.type === 'routing.call') && envelope.response === null) throw new NativeRequestRevoked('Native request revoked');
-    if (typeof envelope.response !== 'string') throw new Error('Native request denied');
-    const response = JSON.parse(envelope.response);
-    if (!response || (response.type !== request.type + '.result' && !((request.type.startsWith('resource.') || request.type.startsWith('legacy.image.')) && response.type === request.type + '.error')) || response.id !== request.id) throw new Error('Native response mismatch');
-    request.resolve(response);
-  } catch (error) {
-    const receipt = uncertainWrite(request.type, request.id);
-    if (receipt && !(error instanceof NativeRequestRevoked)) request.resolve(receipt);
-    else request.reject(error instanceof NativeRequestRevoked ? error : undefined);
-  }
-  finally { pending.delete(envelope.sequence); window.clearTimeout(request.timer); released(); }
-}
-// A seal may wait for a ten-minute review followed by one minute of transfer.
-const uploadListenerLifetimeMs = 11 * 60_000 + 5_000;
-type UploadState = {expiry: number; uploadId: string; rail:UploadRail|undefined; delivery: number; bytesSent: number; onStatus(message: NappletMessage): void};
-function releaseUpload(uploads: Map<number, UploadState>, sequence: number): void {
-  const listener = uploads.get(sequence);
-  if (listener) window.clearTimeout(listener.expiry);
-  uploads.delete(sequence);
-}
-
 interface NativeReceiveState {generation: string; pending: Map<number, PendingRequest>; streams: Map<number, StreamState>; uploads: Map<number, UploadState>;
   stopStream(counter: number, notify: boolean): void; acknowledge(envelope: StreamEnvelope): void; released():void; requestReleased():void; routing(raw: unknown): boolean; media: NativeClientOptions['onMedia']; identity: NativeClientOptions['onIdentity']}
 function receiveNative(raw: unknown, state: NativeReceiveState): void {
@@ -193,44 +152,13 @@ function createRoutingReceiver(generation: string, deliver: NativeClientOptions[
   return routing;
 }
 
-type NativeUploadRequest = Readonly<{uploadId: string; rail?:UploadRail; onStatus(message: NappletMessage): void}>;
-function enqueueRequest(native: NativeHost, pending: Map<number, PendingRequest>, uploads: Map<number, UploadState>, released: () => void,
-  request: Readonly<{counter: number; encoded: string; id: string; type: string; timeoutMs: number; upload?: NativeUploadRequest}>): Promise<NappletMessage> {
-  const {counter, encoded, id, type, timeoutMs, upload} = request;
-      return new Promise((resolve, rejectPromise) => {
-        const reject = (reason?: Error): void => { releaseUpload(uploads, counter); rejectPromise(reason ?? new Error('Native capability unavailable')); };
-        if (upload) uploads.set(counter, {
-          expiry: window.setTimeout(() => releaseUpload(uploads, counter), uploadListenerLifetimeMs),
-          uploadId: upload.uploadId, rail:upload.rail, delivery: 0, bytesSent: 0, onStatus: upload.onStatus,
-        });
-        const timer = window.setTimeout(() => {
-          pending.delete(counter);
-          const receipt = uncertainWrite(type, id);
-          if (receipt) resolve(receipt); else reject();
-          released();
-        }, timeoutMs);
-        pending.set(counter, { type, id, timer, resolve: response => {
-          if (upload) {
-            // Only a correlated nonterminal seal needs to keep its status listener.
-            let pendingStatus = false;
-            if ('result' in response) {
-              const result = captureUploadResult(response.result, upload.uploadId,upload.rail);
-              pendingStatus = result.status === 'pending' || result.status === 'uploading';
-            }
-            if (!pendingStatus) releaseUpload(uploads, counter);
-          }
-          resolve(response);
-        }, reject });
-        try { native.postMessage(encoded); }
-        catch { pending.delete(counter); window.clearTimeout(timer); reject(); released(); }
-      });
-}
-
 function createCapabilityRequester(native: NativeHost, generation: string, pending: Map<number, PendingRequest>, uploads: Map<number, UploadState>,
   state: {active(): boolean; next(): number; reserve(): void; released(): void; timeouts: NativeClientOptions['requestTimeoutsMs']}) {
   return (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> => {
     const deferred = deferredRequest(message);
-    if (!state.active() || pending.size >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
+    const ordinary = ordinaryReceiptCount(pending);
+    const approvalFull = usesNativeApproval(message.type) && pending.size - ordinary >= 4;
+    if (!state.active() || approvalFull || ordinary >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
     if (upload && (message.type !== 'upload.__seal' || uploads.size >= 2 || typeof upload.uploadId !== 'string' ||
       upload.uploadId.length === 0 || upload.uploadId.length > 128)) return Promise.reject(new Error('Native upload unavailable'));
     const counter = state.next(), id = message.id;
@@ -386,7 +314,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const admission = createStreamAdmission(streams, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, startStream);
   const postRequest = createCapabilityRequester(native, generation, pending, uploads, {active: () => !disposed && sequence < Number.MAX_SAFE_INTEGER,
     next: () => sequence + 1, reserve: () => { sequence++; }, released: () => resources.released(), timeouts: options.requestTimeoutsMs});
-  const resources = createResourceAdmission(() => !disposed && pending.size < 4 && sequence < Number.MAX_SAFE_INTEGER,
+  const resources = createResourceAdmission(() => !disposed && ordinaryReceiptCount(pending) < 4 && sequence < Number.MAX_SAFE_INTEGER,
     (message, remaining) => postRequest(message, undefined, remaining));
   const resourceRequest = (message: NappletMessage, owner: string, assertActive?: () => void, timeoutMs = options.requestTimeoutsMs?.[message.type] ?? ordinaryTimeoutMs): Promise<NappletMessage> => {
     if (message.type === 'resource.cancel' && resources.cancel(owner)) return Promise.resolve({type: 'resource.cancel.result', id: owner} as NappletMessage);

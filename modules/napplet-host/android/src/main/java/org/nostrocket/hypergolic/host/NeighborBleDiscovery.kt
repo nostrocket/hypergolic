@@ -21,13 +21,13 @@ internal interface NeighborBleEndpoint {
 
 /** One bounded invitation. Jitter breaks symmetry between phones starting in the same role.
  * Once a candidate begins pairing, keep that exact radio and peer through the system prompt. */
-internal class NeighborBleDiscovery(private val context: Context, private val onReady: () -> Unit) {
+internal class NeighborBleDiscovery(private val context: Context, private val onReady: () -> Unit): NeighborAppCarrier {
   data class Connection(val socket: BluetoothSocket, val role: NeighborBleRole)
   private val main = Handler(Looper.getMainLooper())
   private val chosen = CompletableFuture<Connection>()
   private var active: NeighborBleEndpoint? = null
   private var closed = false
-  @Synchronized fun start() {
+  @Synchronized override fun start() {
     check(Build.VERSION.SDK_INT >= 31)
     for (grant in listOf(android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_SCAN,android.Manifest.permission.BLUETOOTH_ADVERTISE)) {
       check(context.checkSelfPermission(grant) == PackageManager.PERMISSION_GRANTED)
@@ -69,9 +69,12 @@ internal class NeighborBleDiscovery(private val context: Context, private val on
     }
     main.postDelayed(::rotate, Random.nextLong(8_000,16_000))
   }
-  @Synchronized fun systemBondInProgress() = active?.systemBondInProgress() == true
-  fun accept(): Connection = chosen.get(180,TimeUnit.SECONDS)
-  @Synchronized fun close() {
+  @Synchronized override fun systemBondInProgress() = active?.systemBondInProgress() == true
+  override fun accept(): NeighborAppStream {
+    val (socket,role) = chosen.get(180,TimeUnit.SECONDS)
+    return NeighborAppStream(socket.inputStream,socket.outputStream,role)
+  }
+  @Synchronized override fun close() {
     closed = true
     chosen.cancel(false)
     active?.close(); active=null

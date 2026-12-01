@@ -45,13 +45,26 @@ def android_codec(out, json_jar, kotlin_jar):
 
 
 def ios_codec(out):
+    advertisement = out / 'fips-advertisement-proof'
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
+                    IOS / 'FipsAdvertisement.swift', HERE / 'FipsAdvertisementProof.swift', '-o', advertisement], check=True)
+    subprocess.run([advertisement], check=True)
     codec = out / 'neighbor-control-codec'
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-warnings-as-errors', '-parse-as-library',
-                    IOS / 'NeighborBluetoothControl.swift', HERE / 'NeighborControlCodec.swift', '-o', codec], check=True)
+                    IOS / 'NeighborBluetoothControl.swift', IOS / 'FipsPsm.swift', HERE / 'NeighborControlCodec.swift', '-o', codec], check=True)
     return {'name': 'iOS', 'command': [str(codec)]}
 
 
 def replay_wire(out, codecs):
+    # The Bluetooth SIG reserves lower values for assigned services. FIPS has no fixed assignment.
+    cases = {'': 'invalid', '80': 'invalid', '0000': 'invalid', '7f00': 'invalid',
+             '8000': '128', '8500': '133', 'ff00': '255', '0001': 'invalid',
+             'ffff': 'invalid', '850001020304': '133', '7f0001020304': 'invalid'}
+    for codec in codecs:
+        for data, expected in cases.items():
+            actual = subprocess.check_output([*codec['command'], 'psm'], input=bytes.fromhex(data)).decode()
+            if actual != expected:
+                raise ValueError(f"{codec['name']} decoded FIPS PSM {data!r} as {actual}, expected {expected}")
     config = out / 'codecs.json'
     config.write_text(json.dumps(codecs))
     subprocess.run(['node', '--experimental-test-module-mocks', HERE / 'replay-encounter-wire.mts', config],
@@ -113,6 +126,7 @@ def main():
         return
     check_fixture([options.lean, '--run', HERE / 'NeighborPairing.lean'], HERE / 'trace.json')
     check_fixture(['node', HERE / 'vectors.mjs'], HERE / 'vectors.json')
+    check_fixture([options.lean, '--run', HERE / 'FipsCarrier.lean'], HERE / 'fips-carrier.txt')
     for model, fixture in [('NeighborIsolation', 'isolation'), ('NeighborPolicy', 'policy'), ('NeighborEncounter', 'encounter')]:
         path = HERE / (fixture + '.json')
         check_fixture([options.lean, '--run', HERE / (model + '.lean')], path)

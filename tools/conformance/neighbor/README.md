@@ -16,6 +16,8 @@ Use `--lean /path/to/lean` to select the compiler and `--platform android` or `-
 
 [vectors.mjs](vectors.mjs) generates independent test records from fixed public test scalars. The native replays compare commitments, the six-digit comparison code and encrypted records in both directions. They exercise changed commitments, reflected keys, wrong-direction records, out-of-order and repeated records, and corrupted tags. The runner checks that both generated fixtures match their checked-in bytes.
 
+The FIPS carrier model excludes indirect peers and self-connections, and proves complementary application stream roles for a pair of distinct directly authenticated nodes. Rust replays all six generated cases and checks stream closure when direct proximity is lost. The radio and Noise peer state are inputs to this model. [FIPS carrier model](FipsCarrier.lean) · [Rust replay and real-node transport tests](../../../native/fips/src/overlay_tests.rs)
+
 Physical acceptance separately checks BLE discovery, operating-system pairing, channel establishment and app-visible delivery between Android and iOS phones. The pairing model covers Hypergolic’s foreground Bluetooth transport. The draft leaves proximity transport to the shell. [NAP-NEIGHBOR proximity extension](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md#proximity-extension)
 
 [NeighborIsolation.lean](NeighborIsolation.lean) models address ownership, revocation after leaving, and exact group or direct scope. The runner compares its 128 cases against scoped reads from the production catalog on SQLite, including reopening a neighborhood under the same name.

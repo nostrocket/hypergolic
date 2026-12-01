@@ -1,0 +1,4 @@
+module HypergolicFipsC {
+  header "../../../../native/fips/include/hypergolic_fips.h"
+  export *
+}

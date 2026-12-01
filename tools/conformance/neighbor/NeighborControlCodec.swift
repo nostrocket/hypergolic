@@ -5,6 +5,8 @@ import Foundation
     let input = FileHandle.standardInput.readDataToEndOfFile()
     let output: Data
     switch CommandLine.arguments[1] {
+    case "psm":
+      output = Data((FipsPsm.decode(input).map(String.init) ?? "invalid").utf8)
     case "send":
       guard let object = try JSONSerialization.jsonObject(with: input) as? [String: Any] else {
         throw CocoaError(.propertyListReadCorrupt)

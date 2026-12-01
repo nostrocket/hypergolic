@@ -1,0 +1,4 @@
+# Unified diffs use a single space for blank context lines.
+mobile.patch whitespace=-blank-at-eol
+# Attribution files preserve the exact upstream bytes verified by SHA-256.
+notice-sources/*.txt whitespace=-blank-at-eof

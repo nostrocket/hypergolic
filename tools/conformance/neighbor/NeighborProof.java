@@ -182,6 +182,12 @@ public final class NeighborProof {
     for (int i = 0; i < traces.length(); i++) trace(traces.getJSONArray(i), plan);
     records(new JSONObject(read(args[1])));
     firstPairInterruption();
+    var psm = FipsPsm.INSTANCE;
+    check(Arrays.equals(psm.encode(133), new byte[]{(byte) 133, 0}), "standard FIPS PSM service-data octets");
+    check(psm.decode(new byte[]{(byte) 133, 0, 1, 2, 3, 4}) == 133, "stock Myco beacon with trailing proximity bytes");
+    for (var invalid : new byte[][]{null, {}, {42}, {0, 0}, {0, 1}}) {
+      check(psm.decode(invalid) == null, "absent or invalid BLE PSM");
+    }
     forwardingProvenance();
     System.out.println("Android first-pair recovery, approved-session trace, Outbox reservations, and record vectors passed");
   }
