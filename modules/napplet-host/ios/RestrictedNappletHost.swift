@@ -1145,7 +1145,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   @available(iOS 18.4, *)
   func webView(_ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
-    guard view === webView, maySelectFile(), !frame.isMainFrame, !parameters.allowsDirectories, !parameters.allowsMultipleSelection,
+    guard view === webView, maySelectFile(), !frame.isMainFrame, !parameters.allowsDirectories,
       ["about:srcdoc", "about:blank"].contains(frame.request.url?.absoluteString ?? "") else { completionHandler(nil); return }
     var responder: UIResponder? = self
     while let current = responder, !(current is UIViewController) {responder = current.next}

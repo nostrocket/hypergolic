@@ -98,7 +98,9 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       }
       override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
         if (callback == null) return true
-        if (view !== webView || params == null || params.mode != FileChooserParams.MODE_OPEN || params.isCaptureEnabled || !maySelectFile()) {
+        val openMode = params?.mode
+        val opensFiles = openMode == FileChooserParams.MODE_OPEN || openMode == FileChooserParams.MODE_OPEN_MULTIPLE
+        if (view !== webView || !opensFiles || params?.isCaptureEnabled != false || !maySelectFile()) {
           callback.onReceiveValue(null); return true
         }
         SelectedFilePicker.choose(appContext.currentActivity, generation, { maySelectFile() }, callback)
