@@ -1,0 +1,20 @@
+[
+  {"name":"plain","event":{"kind":1,"tags":[],"content":"hello"},"allowed":true},
+  {"name":"hashtag","event":{"kind":1,"tags":[["t","up_date"]],"content":"hello"},"allowed":true},
+  {"name":"chat","event":{"kind":9,"tags":[["h","group-42"],["t","v1"]],"content":"hello"},"allowed":true},
+  {"name":"unrelated-kind","event":{"kind":7,"tags":[],"content":"hello"},"allowed":false},
+  {"name":"recipient","event":{"kind":1,"tags":[["p","key"]],"content":"hello"},"allowed":false},
+  {"name":"different-kind-group","event":{"kind":1,"tags":[["h","a"]],"content":"hello"},"allowed":false},
+  {"name":"no-group","event":{"kind":9,"tags":[],"content":"hello"},"allowed":false},
+  {"name":"two-groups","event":{"kind":9,"tags":[["h","a"],["h","b"]],"content":"hello"},"allowed":false},
+  {"name":"invalid-group","event":{"kind":9,"tags":[["h","a b"]],"content":"hello"},"allowed":false},
+  {"name":"empty-message","event":{"kind":1,"tags":[],"content":""},"allowed":false},
+  {"name":"malformed-tag","event":{"kind":9,"tags":[["h","a","extra"]],"content":"hello"},"allowed":false},
+  {"name":"too-many-tags","event":{"kind":1,"tags":[["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"],["t","x"]],"content":"hello"},"allowed":false},
+  {"name":"topic-plus-label","event":{"kind":1,"tags":[["t","room-chat-v1"],["n","Demo user"]],"content":"hello"},"allowed":true},
+  {"name":"other-topic","event":{"kind":1,"tags":[["t","second-topic"]],"content":"hello"},"allowed":true},
+  {"name":"extra-label","event":{"kind":1,"tags":[["n","one"],["n","two"]],"content":"hello"},"allowed":false},
+  {"name":"control-label","event":{"kind":1,"tags":[["n","one\ntwo"]],"content":"hello"},"allowed":false},
+  {"name":"unknown-authority","event":{"kind":1,"tags":[["expiration","2"]],"content":"hello"},"allowed":false},
+  {"name":"event-reference","event":{"kind":1,"tags":[["e","0000"]],"content":"hello"},"allowed":false}
+]

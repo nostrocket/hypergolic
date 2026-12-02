@@ -710,7 +710,7 @@ class SignerCoreModule : Module() {
                     if (signing !== pending || !permitted()) throw NativeVault.Error("AUTHORIZATION_DENIED")
                     records.assertRevision(appContext, vaultId, expected)
                     val signed = current.approveOnce(appContext, review)
-                    if (remember && liveConversation()) ConversationTrust.grant(activity, scope!!)
+                    if (remember && (!liveConversation() || !ConversationTrust.grant(activity, scope!!))) throw NativeVault.Error("AUTHORIZATION_DENIED")
                     signed
                   }
                 })
@@ -724,9 +724,14 @@ class SignerCoreModule : Module() {
               } else {
                 val description = scope?.let {
                   val fields = org.json.JSONArray(it)
-                  val group = fields.getString(7)
-                  val target = fields.getString(5) + if (group.isEmpty()) "" else " · $group"
-                  "Trust this napplet version to send future kind ${fields.getInt(6)} messages in $target. Revoke in Settings."
+                  val metadata = fields.getString(7)
+                  val tags = if (metadata.isEmpty()) org.json.JSONArray() else org.json.JSONArray(metadata)
+                  val labels = (0 until tags.length()).joinToString(", ") { index ->
+                    val tag = tags.getJSONArray(index)
+                    tag.getString(0) + "=" + tag.getString(1)
+                  }
+                  val restriction = if (labels.isEmpty()) "without tags" else "with these exact tags: $labels"
+                  "Trust this napplet version to send future kind ${fields.getInt(6)} messages in ${fields.getString(5)} $restriction. Revoke in Settings."
                 }
                 panel.showConversation(activity, current, appContext, review, source.requester, "Local protected identity",
                   source.destinations, valid, confirm, sign, completed, description) { remember = it }

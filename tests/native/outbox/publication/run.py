@@ -6,11 +6,11 @@ ROOT=Path(__file__).resolve().parents[4]
 HERE=Path(__file__).resolve().parent
 ANDROID=ROOT/'modules/napplet-host/android'
 IOS=ROOT/'modules/napplet-host/ios'
-A_NAMES=['NeighborRoutes.kt','NativeAppDataPolicy.kt','NativeCanonicalJSON.kt','NativeSigningHold.java','OutboxResponseJson.java','UploadJsonBounds.java','OutboxAcknowledgement.kt','NativeOutboxPlan.kt','NativeCommonPlan.kt','NativeCommonNpub.kt','OutboxPublicationOwner.kt','ApprovalTransport.kt','ApprovalLeaseRegistry.java','NativeApprovalAuthority.java','PublishedRelayWebSocketClientFrames.java','PublishedRelayWssQuery.java','PublishedRelayWssIo.java','PublishedRelayResponseClassifier.java']
+A_NAMES=['NativeApprovalSigningData.kt','NeighborRoutes.kt','NativeAppDataPolicy.kt','NativeCanonicalJSON.kt','NativeSigningHold.java','OutboxResponseJson.java','UploadJsonBounds.java','OutboxAcknowledgement.kt','NativeOutboxPlan.kt','NativeCommonPlan.kt','NativeCommonNpub.kt','OutboxPublicationOwner.kt','ApprovalTransport.kt','ApprovalLeaseRegistry.java','NativeApprovalAuthority.java','PublishedRelayWebSocketClientFrames.java','PublishedRelayWssQuery.java','PublishedRelayWssIo.java','PublishedRelayResponseClassifier.java']
 I_NAMES=['NativeAppDataPolicy.swift','NativeCanonicalJSON.swift','NativeUploadAuthority.swift','UploadFileProfile.swift','UploadPngMetadata.swift','UploadPngProfile.swift','NativeOutboxPlan.swift','NativeCommonPlan.swift','NativeCommonNpub.swift','OutboxAcknowledgement.swift','OutboxPublicationOwner.swift','NativeApprovalAuthority.swift','CapabilityLeaseRegistry.swift','ApprovalTransport.swift','PublicAddressPolicy.swift','PublishedHTTPResponse.swift','PublishedPinnedHTTPS.swift','PublishedRelayWebSocketHandshake.swift','PublishedRelayWebSocketFrames.swift','NativeSignerRelayPolicy.swift','PublishedRelayWebSocketClientFrames.swift','PublishedRelayWebSocketQuery.swift','PublishedRelayEnvelope.swift']
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def inputs():
-    files=[*(ANDROID/'src/main/java/org/nostrocket/hypergolic/host'/p for p in A_NAMES),*(IOS/p for p in I_NAMES),HERE/'fixtures.json',HERE/'PlanProof.java',HERE/'PlanProof.swift',Path(__file__)]
+    files=[*(ANDROID/'src/main/java/org/nostrocket/hypergolic/host'/p for p in A_NAMES),*(IOS/p for p in I_NAMES),HERE/'fixtures.json',HERE/'conversation-cases.json',HERE/'PlanProof.java',HERE/'PlanProof.swift',Path(__file__)]
     return {str(p.relative_to(ROOT)):sha(p) for p in files}
 def run(command,root,name,cwd=ROOT):
     with (root/(name+'.log')).open('w') as log:subprocess.run(command,cwd=cwd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)

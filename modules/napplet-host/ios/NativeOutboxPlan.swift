@@ -359,3 +359,47 @@ final class NativeNeighborRoutes: @unchecked Sendable {
     lock.withLock { link == binding.link && registrations[binding.scope]?[binding.row.address]?.revision == binding.revision }
   }
 }
+
+struct ConversationEvent: Sendable {
+  let fields: [String]
+  let kind: Int
+  let metadata: String
+  init?(registration: [String:Any], event: Any, destinations: [String]) {
+    guard let body = event as? [String:Any], let kind = body["kind"] as? Int, [1,9].contains(kind),
+      let text = body["content"] as? String, (1...4096).contains(text.utf8.count),
+      let tags = body["tags"] as? [[String]], tags.count <= 16, destinations.count == 1,
+      let user = registration["user"] as? String, let publisher = registration["publisher"] as? String,
+      let app = registration["appId"] as? String, let version = registration["version"] as? String else { return nil }
+    var group = ""
+    var hasLabel = false
+    for tag in tags {
+      guard tag.count == 2 else { return nil }
+      switch tag[0] {
+      case "t": guard Self.valid(tag[1], punctuation: "_-", limit: 64) else { return nil }
+      case "n":
+        let value = tag[1]
+        guard !hasLabel, (1...64).contains(value.utf8.count), value.first != " ", value.last != " ",
+          value.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        hasLabel = true
+      case "h":
+        guard kind == 9, group.isEmpty, Self.valid(tag[1], punctuation: "._:-", limit: 128) else { return nil }
+        group = tag[1]
+      default: return nil
+      }
+    }
+    guard kind == 1 || !group.isEmpty else { return nil }
+    self.fields = [user,publisher,app,version,destinations[0]]; self.kind = kind
+    guard let encoded = try? JSONSerialization.data(withJSONObject: tags, options: .withoutEscapingSlashes) else { return nil }
+    self.metadata = tags.isEmpty ? "" : String(decoding: encoded, as: UTF8.self)
+  }
+  private static func valid(_ text: String, punctuation: String, limit: Int) -> Bool {
+    (1...limit).contains(text.utf8.count) && text.utf8.allSatisfy {
+      (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || punctuation.utf8.contains($0)
+    }
+  }
+  func scope(_ room: String) -> String? {
+    let parts: [Any] = fields + [room]
+    guard let data = try? JSONSerialization.data(withJSONObject: parts + [kind,metadata], options: .withoutEscapingSlashes) else { return nil }
+    return String(decoding: data, as: UTF8.self)
+  }
+}

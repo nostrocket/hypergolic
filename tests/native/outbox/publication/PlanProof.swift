@@ -122,6 +122,22 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     let fixture = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     try neighborPlans(fixture)
+    let source = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent().appendingPathComponent("conversation-cases.json")
+    let vectors = try JSONSerialization.jsonObject(with: Data(contentsOf:source)) as! [[String:Any]]
+    let registration = ["user":"user","publisher":"publisher","appId":"app","version":"version"]
+    for vector in vectors {
+      let event = vector["event"] as! [String:Any]
+      let scope = ConversationEvent(registration:registration,event:event,destinations:["address"])?.scope("Room")
+      check((scope != nil) == (vector["allowed"] as! Bool))
+      if let scope {
+        let fields = try JSONSerialization.jsonObject(with: Data(scope.utf8)) as! [Any]
+        check(fields.count == 8 && fields[0] as? String == "user" && fields[6] as? Int == event["kind"] as? Int)
+        let metadata = fields[7] as! String
+        let tags = event["tags"] as! [[String]]
+        let bound = metadata.isEmpty ? [] : try JSONSerialization.jsonObject(with: Data(metadata.utf8)) as! [[String]]
+        check(bound == tags)
+      }
+    }
     for row in fixture["appData"] as! [[String: Any]] {
       let snapshot = row["snapshot"] as! String, raw = try wire(row["plan"]!)
       let envelope = try NativeOutboxPlan.object(snapshot), request = try NativeOutboxPlan.object(envelope["request"] as! String)

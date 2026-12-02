@@ -458,9 +458,11 @@ import HypergolicNappletHost
         decideSigning(true, event: event, source: source, vaultID: vaultID, revision: revision, epoch: epoch, deadline: deadline, operation: operation)
       } else {
         if let scope, let fields = try? JSONSerialization.jsonObject(with: Data(scope.utf8)) as? [Any],
-          fields.count == 8, let room = fields[5] as? String, let group = fields[7] as? String {
-          let target = group.isEmpty ? room : room + " · " + group
-          panel.conversationDescription = "Trust this napplet version to send future kind \(event.kind) messages in \(target). Revoke in Settings."
+          fields.count == 8, let room = fields[5] as? String, let metadata = fields[7] as? String {
+          let tags = (try? JSONSerialization.jsonObject(with: Data(metadata.utf8)) as? [[String]]) ?? []
+          let labels = tags.map { $0.joined(separator: "=") }.joined(separator: ", ")
+          let restriction = labels.isEmpty ? "without tags" : "with these exact tags: " + labels
+          panel.conversationDescription = "Trust this napplet version to send future kind \(event.kind) messages in \(room) \(restriction). Revoke in Settings."
         }
         signPanel = panel; host.present(panel, animated: true)
       }
@@ -519,7 +521,9 @@ import HypergolicNappletHost
       do {
         let signed = try await core.sign(event: event, vaultID: vaultID, revision: revision, current: checker, deadline: deadline,
           dispatch: { emit in guard checker() else { throw NativeVaultFailure.denied }; try permit.performMutation { emit() } }, state: state, handoff: ticket)
-        if let requested, signOperation == operation, checker() { _ = ConversationTrust.grant(requested) }
+        if let requested {
+          guard signOperation == operation, checker(), ConversationTrust.grant(requested) else { throw NativeVaultFailure.denied }
+        }
         finishSigning(.success(signed), operation: operation, checker: checker)
       } catch { finishSigning(.failure(error), operation: operation, checker: checker) }
     }

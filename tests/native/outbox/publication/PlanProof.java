@@ -138,6 +138,19 @@ public final class PlanProof {
   public static void main(String[] args) throws Exception {
     JSONObject fixture = new JSONObject(Files.readString(Path.of(args[0])));
     neighborPlans(fixture);
+    var vectors = new org.json.JSONArray(Files.readString(Path.of(args[0]).resolveSibling("conversation-cases.json")));
+    JSONObject registration = new JSONObject().put("user","user").put("publisher","publisher").put("appId","app").put("version","version");
+    for (int i = 0; i < vectors.length(); i++) {
+      JSONObject vector = vectors.getJSONObject(i), event = vector.getJSONObject("event");
+      String scope = NativeApprovalSigningDataKt.conversationEventScope(registration,event,"address","Room");
+      check((scope != null) == vector.getBoolean("allowed"));
+      if (scope != null) {
+        var fields = new org.json.JSONArray(scope);
+        check(fields.length() == 8 && fields.getString(0).equals("user") && fields.getInt(6) == event.getInt("kind"));
+        var tags = event.getJSONArray("tags");
+        check(fields.getString(7).equals(tags.length() == 0 ? "" : tags.toString()));
+      }
+    }
     org.json.JSONArray appData = fixture.getJSONArray("appData");
     for (int i = 0; i < appData.length(); i++) {
       JSONObject row = appData.getJSONObject(i), envelope = new JSONObject(row.getString("snapshot"));
