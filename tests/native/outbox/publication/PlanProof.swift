@@ -124,10 +124,10 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     try neighborPlans(fixture)
     let source = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent().appendingPathComponent("conversation-cases.json")
     let vectors = try JSONSerialization.jsonObject(with: Data(contentsOf:source)) as! [[String:Any]]
-    let registration = ["user":"user","publisher":"publisher","appId":"app","version":"version"]
+    let conversationRegistration = ["user":"user","publisher":"publisher","appId":"app","version":"version"]
     for vector in vectors {
       let event = vector["event"] as! [String:Any]
-      let scope = ConversationEvent(registration:registration,event:event,destinations:["address"])?.scope("Room")
+      let scope = ConversationEvent(registration:conversationRegistration,event:event,destinations:["address"])?.scope("Room")
       check((scope != nil) == (vector["allowed"] as! Bool))
       if let scope {
         let fields = try JSONSerialization.jsonObject(with: Data(scope.utf8)) as! [Any]

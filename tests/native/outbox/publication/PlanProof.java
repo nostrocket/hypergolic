@@ -139,10 +139,10 @@ public final class PlanProof {
     JSONObject fixture = new JSONObject(Files.readString(Path.of(args[0])));
     neighborPlans(fixture);
     var vectors = new org.json.JSONArray(Files.readString(Path.of(args[0]).resolveSibling("conversation-cases.json")));
-    JSONObject registration = new JSONObject().put("user","user").put("publisher","publisher").put("appId","app").put("version","version");
+    JSONObject conversationRegistration = new JSONObject().put("user","user").put("publisher","publisher").put("appId","app").put("version","version");
     for (int i = 0; i < vectors.length(); i++) {
       JSONObject vector = vectors.getJSONObject(i), event = vector.getJSONObject("event");
-      String scope = NativeApprovalSigningDataKt.conversationEventScope(registration,event,"address","Room");
+      String scope = NativeApprovalSigningDataKt.conversationEventScope(conversationRegistration,event,"address","Room");
       check((scope != null) == vector.getBoolean("allowed"));
       if (scope != null) {
         var fields = new org.json.JSONArray(scope);
