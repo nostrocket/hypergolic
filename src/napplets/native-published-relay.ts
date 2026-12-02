@@ -237,7 +237,7 @@ export function createNativePublishedRelayLookup(
         };
         const complete = discovery
           ? queryDiscoverRelays(relays, queryRelay, () => !closed, () => events.length > 0)
-          : queryRound(relays).then(failed => failed.length !== relays.length);
+          : queryRound(relays).then(failed => failed.length === 0 || events.length > 0 || invalidCandidate !== undefined);
         void complete.then(finish, () => finish(false));
       });
     },
