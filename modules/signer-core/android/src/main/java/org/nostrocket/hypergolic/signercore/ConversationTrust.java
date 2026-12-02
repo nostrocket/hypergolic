@@ -4,6 +4,8 @@ import android.content.Context;
 import android.util.AtomicFile;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.Arrays;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,8 +27,14 @@ final class ConversationTrust {
     byte[] data = rows.toString().getBytes(StandardCharsets.UTF_8);
     if (data.length > 1_048_576) throw new IllegalStateException();
     FileOutputStream output = file.startWrite();
-    try { output.write(data); file.finishWrite(output); }
+    try {
+      output.write(data);
+      NativeVaultFile.SYSTEM_DURABILITY.syncFile(output);
+      file.finishWrite(output);
+    }
     catch (Exception error) { file.failWrite(output); throw error; }
+    NativeVaultFile.SYSTEM_DURABILITY.syncDirectory(file.getBaseFile().getParentFile());
+    if (!Arrays.equals(data, file.readFully())) throw new IOException("Conversation permission write failed");
   }
   private static int find(JSONArray rows, String scope) throws Exception {
     for (int i = 0; i < rows.length(); i++) if (scope.equals(rows.getString(i))) return i;
@@ -67,8 +75,7 @@ final class ConversationTrust {
   }
   static synchronized void clear(Context context, String user) throws Exception {
     AtomicFile file = file(context,user);
-    file.delete();
-    if (file.getBaseFile().exists()) throw new IllegalStateException();
+    if (file.getBaseFile().exists()) save(file, new JSONArray());
   }
   private ConversationTrust() {}
 }

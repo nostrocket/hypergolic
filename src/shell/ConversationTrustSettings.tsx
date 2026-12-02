@@ -21,6 +21,18 @@ export function ConversationTrustSettings({vault,napplets}: {vault:VaultSnapshot
     <Grants key={JSON.stringify([vault.vaultId,vault.selectedPubkey,vault.revision])} vault={vault} native={signer} napplets={napplets}/>
   </SettingsSection>;
 }
+function tagSummary(raw:string):string {
+  if (!raw) return '';
+  try {
+    const tags:unknown = JSON.parse(raw);
+    if (!Array.isArray(tags)) return '';
+    return tags.map(tag => {
+      if (!Array.isArray(tag) || tag.length !== 2 || typeof tag[1] !== 'string') return '';
+      const label = tag[0] === 'h' ? 'Group' : tag[0] === 't' ? 'Topic' : tag[0] === 'n' ? 'Display name' : '';
+      return label ? label + ' ' + tag[1] : '';
+    }).filter(Boolean).join(' · ');
+  } catch { return ''; }
+}
 function Grants({vault,native,napplets}: {vault:VaultSnapshot; native:TrustModule;napplets:readonly NappletDescriptor[]}) {
   const {styles} = useShellStyles(createStyles);
   const [grants,setGrants] = useState<Grant[]|null>(null);
@@ -46,8 +58,7 @@ function Grants({vault,native,napplets}: {vault:VaultSnapshot; native:TrustModul
     {grants?.map(row => <View key={row.id} style={styles.row}>
       <Text style={styles.title}>{napplets.find(app => app.appId === row.appId && app.publisher === row.publisher && app.version === row.version)?.title ?? publishedAppLabel(row.appId)} · {row.room}</Text>
       <Text style={styles.detail}>{row.kind === 9 ? 'Group chat' : 'Text notes'} · This device</Text>
-      {row.group !== '' && <Text style={styles.detail}>{(JSON.parse(row.group) as [string,string][]).map(([tag,value]) =>
-        (tag === 'h' ? 'Group' : tag === 't' ? 'Topic' : 'Display name') + ' ' + value).join(' · ')}</Text>}
+      {row.group !== '' && <Text style={styles.detail}>{tagSummary(row.group)}</Text>}
       <Text selectable style={styles.detail}>Publisher {row.publisher.slice(0,12)}… · Version {row.version.slice(0,12)}…</Text>
       <SettingsPrimary testID="conversation-trust-revoke" label="Revoke access" disabled={busy} onPress={() => {void revoke(row.id);}} />
     </View>)}

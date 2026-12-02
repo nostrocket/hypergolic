@@ -31,7 +31,7 @@ final class NativeVaultFile {
     void syncDirectory(File directory) throws Exception;
   }
   private final Durability durability;
-  private static final Durability SYSTEM_DURABILITY = new Durability() {
+  static final Durability SYSTEM_DURABILITY = new Durability() {
     public void syncFile(FileOutputStream stream) throws Exception { stream.getFD().sync(); }
     public void syncDirectory(File directory) throws Exception {
       FileDescriptor descriptor = Os.open(directory.getPath(),
