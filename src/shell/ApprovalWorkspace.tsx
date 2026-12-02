@@ -21,7 +21,7 @@ const emptySubscribe = () => () => undefined;
 const emptySlot = () => null;
 
 
-type Props = Omit<ShellProps, 'pendingApprovals' | 'onBeforeClose'> & { service: ApprovalService; uploads?: UploadService; cvm?:CvmService; reviewSlot?: ReviewSlot; epoch: number };
+type Props = Omit<ShellProps, 'pendingApprovals' | 'onBeforeClose' | 'reviewBanner'> & { service: ApprovalService; uploads?: UploadService; cvm?:CvmService; reviewSlot?: ReviewSlot; epoch: number };
 
 /** Joins trusted presentation to the native-authoritative queue without blocking the guest host. */
 export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, workspace, footer, ...shell }: Props) {
@@ -37,7 +37,8 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
   const title = workspace?.sessions.find(session => session.id === shown?.origin.sessionId)?.title ?? 'Napplet';
   return <ApprovalProvider value={service}><UploadProvider value={uploads ?? null}>
     <Shell {...shell} blocked={Boolean(shell.blocked||cvmShown)} hostActivityBlocked={Boolean(shell.blocked)} workspace={workspace} pendingApprovals={new Set([...snapshot.pendingSessionIds, ...uploadSnapshot.pendingSessionIds,...cvmSnapshot.pendingSessionIds])}
-      footer={<>{!shown && !uploadSnapshot.current && !shell.blocked && <>{footer}{!held && <ApprovalResume snapshot={snapshot} service={service} />}</>}<UploadWorkspace service={uploads} snapshot={uploadSnapshot} workspace={workspace} blocked={Boolean(shown || shell.blocked)} mayReview={id => !reviewSlot || reviewSlot.owns('upload', id)} /></>}
+      reviewBanner={!shown && !held && !uploadSnapshot.current && !shell.blocked && !cvmShown && <ApprovalResume snapshot={snapshot} service={service} />}
+      footer={<>{!shown && !uploadSnapshot.current && !shell.blocked && footer}<UploadWorkspace service={uploads} snapshot={uploadSnapshot} workspace={workspace} blocked={Boolean(shown || shell.blocked)} mayReview={id => !reviewSlot || reviewSlot.owns('upload', id)} /></>}
       canCloseWithoutWarning={workspaceCloseGuard({service,presentation,showReceipt,uploads,cvmPending:cvmSnapshot.pendingSessionIds,workspace})}
       onBeforeClose={session => {service.close(session.id); uploads?.close(session.id); cvm?.close(session.id); reviewSlot?.close(session.id);}} />
     {cvm&&<CvmReview service={cvm} slot={reviewSlot} workspace={workspace}/> }
@@ -103,7 +104,7 @@ function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlo
   }, [service, pending]);
 }
 
-/** Normal footer flow keeps trusted Resume outside every guest input surface. */
+/** The shell places manual resume above the guest viewport, including its keyboard. */
 function ApprovalResume({snapshot,service}:{snapshot:ApprovalSnapshot;service:ApprovalService}) {
   const { styles } = useShellStyles(createStyles);
   if (!snapshot.reviewPaused || snapshot.pending === 0 || snapshot.focusedSessionId === null) return null;

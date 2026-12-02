@@ -366,6 +366,8 @@ final class WorkspaceTests: XCTestCase {
         && (try? self.approvalFailures()) == 2
     }
     capture("approval-dismissed-paused-queue")
+    let resume = app.buttons.matching(identifier: "approval-resume").firstMatch
+    XCTAssertLessThan(resume.frame.maxY, app.frame.midY, "Manual resume must remain above the guest keyboard")
     try identityPress("approval-resume")
     for _ in 0..<2 {
       try approvalSheet()
