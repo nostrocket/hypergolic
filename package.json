@@ -92,7 +92,7 @@
     "expo-doctor": "1.20.4",
     "react-doctor": "0.9.13",
     "typescript": "6.0.3",
-    "ws": "8.21.3"
+    "ws": "8.23.0"
   },
   "pnpm": {
     "overrides": {
@@ -118,9 +118,11 @@
       "@babel/helper-create-regexp-features-plugin@7.29.7>semver": "7.8.5",
       "@babel/plugin-transform-runtime@7.29.7>semver": "7.8.5",
       "babel-plugin-polyfill-corejs2@0.4.17>semver": "7.8.5",
-      "node-forge": "1.4.3",
-      "minimatch": "11.0.2",
-      "minimatch@11.0.2>@isaacs/nonrecursive-glob-match": "1.0.2"
+      "node-forge": "1.4.4",
+      "minimatch": "11.0.9",
+      "ws@7": "7.5.14",
+      "ws@8": "8.23.0",
+      "terser@5": "5.51.4"
     },
     "patchedDependencies": {
       "braces@3.0.3": "tools/quality/patches/braces@3.0.3.patch",

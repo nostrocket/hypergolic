@@ -9,6 +9,8 @@ minimumReleaseAgeExclude:
   - proxy-addr@2.0.8
   - smol-toml@1.9.0
   - adm-zip@0.6.1
+  # Fix GHSA-25mm-r35j-6hgm in the scanner’s archive dependency.
+  - tar@8.0.2
 trustPolicy: no-downgrade
 onlyBuiltDependencies:
   - esbuild
