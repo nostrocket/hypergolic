@@ -1377,7 +1377,7 @@
     "suppliedOriginalFileCount": 55,
     "sharedOriginalPackageCount": 4,
     "dependencyInputs": {
-      "package.json": "4d2f05103e1585c6a70377fc008d4216c1e8036dd07b097f6aaf53a86693fdad",
+      "package.json": "ecb52638a8add7fb17ee4cd498a79bd5eedf6862a318662cd2edf12f523db157",
       "pnpm-lock.yaml": "42af6f30161ef4ae9cf1e81fba7658e46025f4c9c7070e76ee539f12c9b4edb5",
       "node_modules/.pnpm/@expo+cli@58.1.20_@expo+dom-webview@58.0.2_expo-constants@58.0.16_expo@58.0.24_react-na_9e33ccae367f67a78635be2cb8b90a55/node_modules/@expo/cli/package.json": "98f35dbe2ac27fd7ee90905352ab6215fc157f80094f6e7c2bce87ebd1e85c39",
       "node_modules/.pnpm/@react-native+js-polyfills@0.88.1/node_modules/@react-native/js-polyfills/package.json": "4b540e4c8ea9920faeefdaa16a7da7dd49ff5521fd168153ef52aa5e975f837b",
