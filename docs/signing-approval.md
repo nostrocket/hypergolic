@@ -12,8 +12,7 @@ choice to remember future sends. The grant covers this account, publisher,
 napplet version, named private neighborhood, event kind and exact tag values.
 It survives an app restart. A different room, updated napplet or changed topic
 requires a fresh decision. The device confirmation setting still applies to
-every local signature when enabled. Revoke the grant in **Private conversations**
-in Settings to restore review for subsequent sends.
+every local signature when enabled. Open **Settings → Napplet access → Private conversations** and revoke the grant to restore review for subsequent sends.
 
 Eligibility is limited to short kind 1 text messages and kind 9 group messages
 with supported metadata and a single private destination. Public destinations,
@@ -56,7 +55,7 @@ without cached verification flags. No secret reaches a guest. See
 Review is FIFO within focused eligibility; unfocused requests wait and appear in
 overview. Reject advances individual review. Dismiss rejects the current request
 and pauses the queue globally until explicit Resume; changing focus cannot resume
-it. Paused Resume occupies normal footer flow and reserves space below guest
+it. Paused Resume sits below the shell header and reserves space above guest
 content, with a minimum 52-point target. It appears only for a paused focused queue
 outside signing/upload/blocked presentation; it must not overlay guest controls.
 
