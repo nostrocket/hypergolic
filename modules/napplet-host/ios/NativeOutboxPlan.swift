@@ -226,6 +226,7 @@ final class NativeNeighborRoutes: @unchecked Sendable {
   struct Row: Decodable, Equatable, Sendable {
     let address, wireKey: String
     let peerKey: String?
+    var conversationName: String? = nil
     var peers: [Peer]
   }
   struct Scope: Hashable, Sendable {
@@ -287,6 +288,10 @@ final class NativeNeighborRoutes: @unchecked Sendable {
             row.peers.allSatisfy({ NativeOutboxPlan.hex($0.peerKey, 64) && (1...128).contains($0.session.utf8.count) }) else {
         throw NativeOutboxPlan.Failure.invalid
       }
+      if let name = row.conversationName {
+        guard row.wireKey != "nearby", row.peerKey == nil, !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+          name.utf16.count <= 128, name.rangeOfCharacter(from:.controlCharacters) == nil else { throw NativeOutboxPlan.Failure.invalid }
+      }
       if let peer = row.peerKey {
         guard NativeOutboxPlan.hex(peer, 64), row.peers.allSatisfy({ $0.peerKey == peer }) else { throw NativeOutboxPlan.Failure.invalid }
       }
@@ -346,6 +351,8 @@ final class NativeNeighborRoutes: @unchecked Sendable {
       return accepted.canonical
     }
   }
+
+  func conversationName(_ binding: Binding) -> String? { current(binding) ? binding.row.conversationName : nil }
 
   func current(_ binding: Binding) -> Bool {
     lock.withLock { link == binding.link && registrations[binding.scope]?[binding.row.address]?.revision == binding.revision }

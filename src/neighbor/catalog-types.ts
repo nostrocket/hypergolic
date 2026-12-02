@@ -68,7 +68,7 @@ export interface StoredCatalog {
 export interface CatalogState extends StoredCatalog {readonly proximityAvailable:boolean}
 export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean}
 export interface Route {
-  channelKey:string; wireKey:string; peerKey?:string; offer:NeighborOffer; muted:string[];
+  channelKey:string; wireKey:string; conversationName?:string; peerKey?:string; offer:NeighborOffer; muted:string[];
   peers:{peerKey:string; session:string; link:LinkClass; offer?:NeighborOffer}[];
 }
 export const NEARBY = 'nearby';

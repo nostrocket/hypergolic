@@ -101,6 +101,13 @@ import HypergolicNappletHost
       return try await core.open(authority: authority.permit(epoch), current: current(epoch))
     }
   }
+  func conversationGrants(user: String, vaultID: String, revision: UInt64, revoke: String?) async throws -> String {
+    let epoch = try activeEpoch()
+    guard try await core.selected(vaultID:vaultID,revision:revision,current:current(epoch)) == user,
+      authority.current(epoch) else { throw NativeVaultFailure.denied }
+    if let revoke { try ConversationTrust.revoke(user,revoke) }
+    return try ConversationTrust.list(user)
+  }
   func methods(pubkey: String, vaultID: String, revision: UInt64) async throws -> String {
     try idle(); let epoch = try activeEpoch()
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.
@@ -336,6 +343,7 @@ import HypergolicNappletHost
     let attempt = try await authenticate(.deletion, epoch: epoch)
     defer { if authentication?.1 == attempt.id { authentication = nil; timer?.cancel(); timer = nil } }
     candidates.cancelAll(); remoteCandidates.cancelAll()
+    try ConversationTrust.clear(pubkey)
     return try await core.deleteLocalKey(pubkey: pubkey, vaultID: vaultID, revision: revision,
       authority: authority.permit(epoch, deadline: attempt.deadline),
       current: { [authority] in authority.current(epoch) && ContinuousClock.now < attempt.deadline }, revokePending: { NativeSigningSourceFacade.revokeAll() })
@@ -384,6 +392,7 @@ import HypergolicNappletHost
       authority.current(epoch) else { throw NativeVaultFailure.denied }
     let attempt = try await authenticate(.deletion, epoch: epoch)
     defer { if authentication?.1 == attempt.id { authentication = nil; timer?.cancel(); timer = nil } }
+    try ConversationTrust.clear(pubkey)
     return try await core.delete(pubkey: pubkey, vaultID: vaultID, revision: revision,
       authority: authority.permit(epoch, deadline: attempt.deadline),
       current: { [authority] in authority.current(epoch) && ContinuousClock.now < attempt.deadline })

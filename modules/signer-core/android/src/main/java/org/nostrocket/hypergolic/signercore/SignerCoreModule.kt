@@ -268,6 +268,18 @@ class SignerCoreModule : Module() {
     cleanup()
   }
 
+  private suspend fun conversationGrants(user: String, vaultId: String, value: Double, revoke: String?): String {
+    val records = synchronized(session.lock) { vaultOwned() }
+    val expected = revision(value)
+    return vaultData(session.epoch) {
+      records.assertRevision(appContext, vaultId, expected)
+      if (JSONObject(records.publicSnapshot(appContext)).getString("selectedPubkey") != user) throw NativeVault.Error("AUTHORIZATION_DENIED")
+      val context = appContext.runtime.reactContext ?: throw NativeVault.Error("NOT_READY")
+      if (revoke != null) ConversationTrust.revoke(context, user, revoke)
+      ConversationTrust.list(context, user)
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("HypergolicSignerCore")
     Events("onCvmMessage", "onCvmClosed")
@@ -560,6 +572,7 @@ class SignerCoreModule : Module() {
             active() && session.activated && session.epoch == current
           }) throw NativeVault.Error("AUTHORIZATION_DENIED")
           actionsFor(current, true).delete(activity, pubkey, vaultId, expected, true)
+          ConversationTrust.clear(activity, pubkey)
           vaultData(current) { records.publicSnapshot(appContext) }
         } }
       }
@@ -580,6 +593,13 @@ class SignerCoreModule : Module() {
       } }
     } }
 
+    AsyncFunction("listConversationTrustAsync") Coroutine { user: String, vaultId: String, revision: Double -> vaultAction {
+      conversationGrants(user, vaultId, revision, null)
+    } }
+    AsyncFunction("revokeConversationTrustAsync") Coroutine { user: String, vaultId: String, revision: Double, id: String -> vaultAction {
+      conversationGrants(user, vaultId, revision, id)
+    } }
+
     AsyncFunction("deleteNativeIdentityAsync") Coroutine { pubkey: String, vaultId: String, value: Double -> vaultAction {
       val records = synchronized(session.lock) { vaultOwned() }
       mutationAction(records) {
@@ -587,6 +607,7 @@ class SignerCoreModule : Module() {
         vaultOwned()
         val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
         actionsFor(current).delete(activity, pubkey, vaultId, revision(value))
+          ConversationTrust.clear(activity, pubkey)
         vaultData(current) { vaultOwned().publicSnapshot(appContext) }
       } }
       }

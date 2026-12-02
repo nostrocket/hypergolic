@@ -185,6 +185,16 @@ public final class HypergolicSignerCoreModule: Module {
         try await nativeVault.lease().session().backup(pubkey: pubkey, vaultID: vaultID, revision: revision)
       }
     }
+    AsyncFunction("listConversationTrustAsync") { (user: String, vaultID: String, value: Double) async throws -> String in
+      try await nativeVaultResult {
+        try await nativeVault.lease().session().conversationGrants(user:user,vaultID:vaultID,revision:nativeVaultRevision(value),revoke:nil)
+      }
+    }
+    AsyncFunction("revokeConversationTrustAsync") { (user: String, vaultID: String, value: Double, id: String) async throws -> String in
+      try await nativeVaultResult {
+        try await nativeVault.lease().session().conversationGrants(user:user,vaultID:vaultID,revision:nativeVaultRevision(value),revoke:id)
+      }
+    }
     AsyncFunction("deleteNativeIdentityAsync") { (pubkey: String, vaultID: String, revision: Double) async throws -> String in
       try await nativeVaultResult {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)
