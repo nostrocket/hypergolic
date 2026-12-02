@@ -26,11 +26,13 @@ function tagSummary(raw:string):string {
   try {
     const tags:unknown = JSON.parse(raw);
     if (!Array.isArray(tags)) return '';
-    return tags.map(tag => {
-      if (!Array.isArray(tag) || tag.length !== 2 || typeof tag[1] !== 'string') return '';
+    const labels:string[] = [];
+    for (const tag of tags) {
+      if (!Array.isArray(tag) || tag.length !== 2 || typeof tag[1] !== 'string') continue;
       const label = tag[0] === 'h' ? 'Group' : tag[0] === 't' ? 'Topic' : tag[0] === 'n' ? 'Display name' : '';
-      return label ? label + ' ' + tag[1] : '';
-    }).filter(Boolean).join(' · ');
+      if (label) labels.push(label + ' ' + tag[1]);
+    }
+    return labels.join(' · ');
   } catch { return ''; }
 }
 function Grants({vault,native,napplets}: {vault:VaultSnapshot; native:TrustModule;napplets:readonly NappletDescriptor[]}) {
