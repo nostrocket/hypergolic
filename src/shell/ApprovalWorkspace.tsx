@@ -34,11 +34,12 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
   const {shown, held, showReceipt} = useReviewVisibility(reviewSlot, snapshot, presentation);
   const mayApprove = (id: string) => !reviewSlot || reviewSlot.owns('approval', id);
   useApprovalLifecycle(service, epoch, reviewSlot, snapshot.pending);
+  const showWorkspaceActions = !shown && !uploadSnapshot.current && !shell.blocked;
   const title = workspace?.sessions.find(session => session.id === shown?.origin.sessionId)?.title ?? 'Napplet';
   return <ApprovalProvider value={service}><UploadProvider value={uploads ?? null}>
     <Shell {...shell} blocked={Boolean(shell.blocked||cvmShown)} hostActivityBlocked={Boolean(shell.blocked)} workspace={workspace} pendingApprovals={new Set([...snapshot.pendingSessionIds, ...uploadSnapshot.pendingSessionIds,...cvmSnapshot.pendingSessionIds])}
-      reviewBanner={!shown && !held && !uploadSnapshot.current && !shell.blocked && !cvmShown && <ApprovalResume snapshot={snapshot} service={service} />}
-      footer={<>{!shown && !uploadSnapshot.current && !shell.blocked && footer}<UploadWorkspace service={uploads} snapshot={uploadSnapshot} workspace={workspace} blocked={Boolean(shown || shell.blocked)} mayReview={id => !reviewSlot || reviewSlot.owns('upload', id)} /></>}
+      reviewBanner={showWorkspaceActions && !held && !cvmShown && <ApprovalResume snapshot={snapshot} service={service} />}
+      footer={<>{showWorkspaceActions && footer}<UploadWorkspace service={uploads} snapshot={uploadSnapshot} workspace={workspace} blocked={Boolean(shown || shell.blocked)} mayReview={id => !reviewSlot || reviewSlot.owns('upload', id)} /></>}
       canCloseWithoutWarning={workspaceCloseGuard({service,presentation,showReceipt,uploads,cvmPending:cvmSnapshot.pendingSessionIds,workspace})}
       onBeforeClose={session => {service.close(session.id); uploads?.close(session.id); cvm?.close(session.id); reviewSlot?.close(session.id);}} />
     {cvm&&<CvmReview service={cvm} slot={reviewSlot} workspace={workspace}/> }
