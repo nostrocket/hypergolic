@@ -156,6 +156,13 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
       row.signingSnapshot = captured.json; rows[token] = row; return true
     }
   }
+  func conversationName(_ token: String) -> String? {
+    lock.withLock {
+      guard let row = rows[token], row.claimed, requestType(row) == "outbox.publish",
+        sessionLiveLocked(row) else { return nil }
+      return row.outboxPlan?.conversationName()
+    }
+  }
   func signingSnapshot(_ token: String) -> String? {
     lock.withLock {
       guard let row = rows[token], row.claimed, !row.nativeSigningClaimed,

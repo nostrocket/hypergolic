@@ -10,6 +10,8 @@ import UIKit
   private let signerPeer: String?
   private let reviewTitle: String
   private let decide: (Bool) -> Void
+  var conversationDescription: String?
+  private(set) var rememberConversation = false
   private var decided = false
   init(review: SignerReview, decide: @escaping (Bool) -> Void) {
     event = review.event; requester = review.requester; destinations = []; method = "Disposable native key"
@@ -65,6 +67,23 @@ import UIKit
     actions.distribution = .fillEqually; actions.spacing = 12
     let header = UIStackView(arrangedSubviews: [title, account, identity])
     header.axis = .vertical; header.spacing = 16
+    if let conversationDescription {
+      let trust = UIButton(type: .system)
+      trust.setTitle("Trust this conversation", for: .normal)
+      trust.accessibilityIdentifier = "signer.trust"
+      let explanation = UILabel()
+      explanation.text = conversationDescription
+      explanation.numberOfLines = 0
+      explanation.font = .preferredFont(forTextStyle: .body)
+      explanation.adjustsFontForContentSizeCategory = true
+      trust.addAction(UIAction { [weak self] _ in
+        guard let self, !decided else { return }
+        rememberConversation = true
+        decideOnce(true)
+      }, for: .touchUpInside)
+      header.addArrangedSubview(explanation)
+      header.addArrangedSubview(trust)
+    }
     let content = UIStackView(arrangedSubviews: [header, details])
     content.axis = .vertical; content.spacing = 20; content.translatesAutoresizingMaskIntoConstraints = false
     let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false

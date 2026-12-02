@@ -13,6 +13,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
   private let identity: String
   private let hash: String
   private let ancillary: String?
+  func conversationName() -> String? { neighbor.flatMap { NativeNeighborRoutes.shared.conversationName($0) } }
   private let ownerId = UUID()
   private var consumed: Set<String> = []
   private var primary: String?

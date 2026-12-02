@@ -43,6 +43,13 @@ public final class NativeReviewPanel {
   public void showConfirmed(Activity activity, NativeSignerCore core, Object owner, NativeSignerCore.Review review,
       String requester, String method, java.util.List<String> destinations, BooleanSupplier ownerActive,
       Confirmation confirmation, Consumer<Consumer<String>> approve, Consumer<String> completed) {
+    showConversation(activity, core, owner, review, requester, method, destinations, ownerActive, confirmation,
+      approve, completed, null, selected -> {});
+  }
+  public void showConversation(Activity activity, NativeSignerCore core, Object owner, NativeSignerCore.Review review,
+      String requester, String method, java.util.List<String> destinations, BooleanSupplier ownerActive,
+      Confirmation confirmation, Consumer<Consumer<String>> approve, Consumer<String> completed,
+      String conversationDescription, Consumer<Boolean> trustSelection) {
     if (Looper.myLooper() != Looper.getMainLooper() || dialog != null || activity.isFinishing() || activity.isDestroyed() || !ownerActive.getAsBoolean() || !core.canReview(owner, review)) throw new NativeSignerCore.Denied();
     TextView details = new TextView(activity);
     int inset = (int)(20 * activity.getResources().getDisplayMetrics().density);
@@ -52,6 +59,16 @@ public final class NativeReviewPanel {
     content.setOrientation(LinearLayout.VERTICAL);
     content.setPadding(inset, inset, inset, inset);
     content.addView(details);
+    if (conversationDescription != null) {
+      android.widget.CheckBox remember = new android.widget.CheckBox(activity);
+      remember.setText(conversationDescription);
+      remember.setFilterTouchesWhenObscured(true);
+      remember.setOnCheckedChangeListener((button, checked) -> {
+        trustSelection.accept(checked);
+        if (dialog != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(checked ? "Trust and send" : "Approve once");
+      });
+      content.addView(remember);
+    }
     content.addView(new EventPages(activity, review.unsignedEvent()));
     ScrollView scroll = new ScrollView(activity); scroll.addView(content);
     boolean[] settled = {false}, dispatching = {false}, confirming = {false};

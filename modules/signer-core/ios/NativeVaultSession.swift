@@ -24,6 +24,8 @@ import HypergolicNappletHost
   private var signTask: Task<Void, Never>?
   private var signDispatchState: NativeNip46DispatchState?
   private var signPanel: NativeSignerReviewPanel?
+  private var rememberedScope: String?
+  private var offeredScope: String?
   private var signIsExternal = false
   private var signOperation: UUID?
   private var signReply: CheckedContinuation<String, any Error>?
@@ -449,7 +451,19 @@ import HypergolicNappletHost
       let panel = NativeSignerReviewPanel(event: event, requester: source.requester, destinations: source.destinations, method: remote ? "Remote signer (NIP-46)" : "Local key", signerRelays: remote ? ((info.remote?["relays"] as? [String]) ?? []) : [], signerPeer: remote ? info.remote?["peerPubkey"] as? String : nil) { [weak self] approved in
         self?.decideSigning(approved, event: event, source: source, vaultID: vaultID, revision: revision, epoch: epoch, deadline: deadline, operation: operation)
       }
-      signPanel = panel; host.present(panel, animated: true)
+      let scope = remote ? nil : source.conversationScope()
+      offeredScope = scope
+      rememberedScope = scope.flatMap { ConversationTrust.has($0) ? $0 : nil }
+      if rememberedScope != nil {
+        decideSigning(true, event: event, source: source, vaultID: vaultID, revision: revision, epoch: epoch, deadline: deadline, operation: operation)
+      } else {
+        if let scope, let fields = try? JSONSerialization.jsonObject(with: Data(scope.utf8)) as? [Any],
+          fields.count == 8, let room = fields[5] as? String, let group = fields[7] as? String {
+          let target = group.isEmpty ? room : room + " · " + group
+          panel.conversationDescription = "Trust this napplet version to send future kind \(event.kind) messages in \(target). Revoke in Settings."
+        }
+        signPanel = panel; host.present(panel, animated: true)
+      }
       timer = Task { [weak self] in
         for _ in 0..<(remote ? 120 : 600) {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -483,9 +497,17 @@ import HypergolicNappletHost
   private func dispatchSigning(_ approved: Bool, event: ExactSignerEvent, source: NativeSigningSourceCapture,
     vaultID: String, revision: UInt64, epoch: UInt64, deadline: ContinuousClock.Instant, operation: UUID) {
     guard signOperation == operation, signReply != nil else { return }
-    guard NativeDevicePrivacy.shared.accessible, approved, ContinuousClock.now < deadline, authority.current(epoch), source.isLive(), nativeSigningDeadlineValid(event), signPanel?.viewIfLoaded?.window != nil,
-      source.consumeForNativeSigning() else { cancelSigning(operation: operation); return }
-    let checker: @Sendable () -> Bool = { [authority] in authority.current(epoch) && source.isLive() && nativeSigningDeadlineValid(event) }
+    let remembered = rememberedScope
+    let requested = signPanel?.rememberConversation == true ? offeredScope : nil
+    let permission: @Sendable () -> Bool = {
+      if let remembered { return source.conversationScope() == remembered && ConversationTrust.has(remembered) }
+      if let requested { return source.conversationScope() == requested }
+      return true
+    }
+    guard NativeDevicePrivacy.shared.accessible, approved, ContinuousClock.now < deadline, authority.current(epoch), source.isLive(), nativeSigningDeadlineValid(event),
+      (remembered != nil || signPanel?.viewIfLoaded?.window != nil), permission(), source.consumeForNativeSigning()
+    else { cancelSigning(operation: operation); return }
+    let checker: @Sendable () -> Bool = { [authority] in authority.current(epoch) && source.isLive() && nativeSigningDeadlineValid(event) && permission() }
     let state = signDispatchState ?? NativeNip46DispatchState(), permit = authority.permit(epoch, deadline: deadline)
     let ticket: NativeNip46Handoff?
     if let kind = signKind, let token = signToken {
@@ -497,6 +519,7 @@ import HypergolicNappletHost
       do {
         let signed = try await core.sign(event: event, vaultID: vaultID, revision: revision, current: checker, deadline: deadline,
           dispatch: { emit in guard checker() else { throw NativeVaultFailure.denied }; try permit.performMutation { emit() } }, state: state, handoff: ticket)
+        if let requested, signOperation == operation, checker() { _ = ConversationTrust.grant(requested) }
         finishSigning(.success(signed), operation: operation, checker: checker)
       } catch { finishSigning(.failure(error), operation: operation, checker: checker) }
     }
@@ -510,6 +533,7 @@ import HypergolicNappletHost
     confirmingSignature = nil
     signOperation = nil; signReply = nil; signTask = nil; let uncertain = signDispatchState?.possible == true; signDispatchState = nil; timer?.cancel(); timer = nil
     if case .failure = result { cancelAll() }
+    offeredScope = nil; rememberedScope = nil
     let panel = signPanel; signPanel = nil; signSource = nil; signKind = nil; signToken = nil
     let deliver = {
       if case .success = result, (!checker() || UIApplication.shared.applicationState != .active) { reply.resume(throwing: uncertain ? NativeVaultFailure.signerUncertain : .denied) }

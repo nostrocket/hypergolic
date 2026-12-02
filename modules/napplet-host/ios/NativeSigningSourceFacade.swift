@@ -9,16 +9,18 @@ public final class NativeSigningSourceCapture: @unchecked Sendable {
   public let uploadHash: String?
   public let uploadSize: Int?
   public let uploadType: String?
+  private let conversation: @Sendable () -> String?
+  public func conversationScope() -> String? { live() ? conversation() : nil }
   private let live: @Sendable () -> Bool
   private let claim: @Sendable () -> Bool
   private let cancelOperation: @Sendable () -> Void
   private let pauseOperation: @Sendable (Bool) -> Bool
   init(identity: String, requester: String, destinations: [String], eventJSON: String?, uploadHash: String? = nil,
-    uploadSize: Int? = nil, uploadType: String? = nil, live: @escaping @Sendable () -> Bool,
+    uploadSize: Int? = nil, uploadType: String? = nil, conversation: @escaping @Sendable () -> String? = { nil }, live: @escaping @Sendable () -> Bool,
     claim: @escaping @Sendable () -> Bool, cancel: @escaping @Sendable () -> Void, pause: @escaping @Sendable (Bool) -> Bool) {
     self.identity = identity; self.requester = requester; self.destinations = destinations; self.eventJSON = eventJSON
     self.uploadHash = uploadHash; self.uploadSize = uploadSize; self.uploadType = uploadType
-    self.live = live; self.claim = claim; cancelOperation = cancel; pauseOperation = pause
+    self.conversation = conversation; self.live = live; self.claim = claim; cancelOperation = cancel; pauseOperation = pause
   }
   public func isLive() -> Bool { live() }
   /// The signer invokes this only after its own native button gesture.
@@ -81,8 +83,12 @@ public enum NativeSigningSourceFacade {
         let registration = object["registration"] as? [String: Any], let identity = registration["user"] as? String,
         let description = requester(registration), let event = object["event"], let destinations = object["destinations"] as? [String],
         let data = try? JSONSerialization.data(withJSONObject: event, options: .withoutEscapingSlashes) else { return nil }
+      let stamp = ConversationEvent(registration: registration, event: event, destinations: destinations)
       return NativeSigningSourceCapture(identity: identity, requester: description, destinations: destinations,
-        eventJSON: String(decoding: data, as: UTF8.self), live: { registry.isSigningLive(token) },
+        eventJSON: String(decoding: data, as: UTF8.self), conversation: {
+          guard let stamp, let room = registry.conversationName(token) else { return nil }
+          return stamp.scope(room)
+        }, live: { registry.isSigningLive(token) },
         claim: { registry.claimNativeSigning(token, expected: raw) }, cancel: { registry.cancel(token) }, pause: { registry.pauseNativeSigning(token, paused: $0) })
     case "upload":
       let registry = UploadTransport.leases
@@ -127,5 +133,41 @@ public enum NativeSigningSourceFacade {
     case "fixture-upload", "fixture-manifest": if FixtureReleaseTransport.shared.owner.current(token) != nil { FixtureReleaseTransport.shared.cancel() }
     default: break
     }
+  }
+}
+
+private struct ConversationEvent: Sendable {
+  let fields: [String]
+  let kind: Int
+  let group: String
+  init?(registration: [String:Any], event: Any, destinations: [String]) {
+    guard let body = event as? [String:Any], let kind = body["kind"] as? Int, [1,9].contains(kind),
+      let text = body["content"] as? String, (1...4096).contains(text.utf8.count),
+      let tags = body["tags"] as? [[String]], tags.count <= 16, destinations.count == 1,
+      let user = registration["user"] as? String, let publisher = registration["publisher"] as? String,
+      let app = registration["appId"] as? String, let version = registration["version"] as? String else { return nil }
+    var group = ""
+    for tag in tags {
+      guard tag.count == 2 else { return nil }
+      switch tag[0] {
+      case "t": guard Self.valid(tag[1], punctuation: "_-", limit: 64) else { return nil }
+      case "h":
+        guard kind == 9, group.isEmpty, Self.valid(tag[1], punctuation: "._:-", limit: 128) else { return nil }
+        group = tag[1]
+      default: return nil
+      }
+    }
+    guard kind == 1 || !group.isEmpty else { return nil }
+    self.fields = [user,publisher,app,version,destinations[0]]; self.kind = kind; self.group = group
+  }
+  private static func valid(_ text: String, punctuation: String, limit: Int) -> Bool {
+    (1...limit).contains(text.utf8.count) && text.utf8.allSatisfy {
+      (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || punctuation.utf8.contains($0)
+    }
+  }
+  func scope(_ room: String) -> String? {
+    let parts: [Any] = fields + [room] as [Any]
+    guard let data = try? JSONSerialization.data(withJSONObject: parts + [kind,group], options: .withoutEscapingSlashes) else { return nil }
+    return String(decoding: data, as: UTF8.self)
   }
 }
