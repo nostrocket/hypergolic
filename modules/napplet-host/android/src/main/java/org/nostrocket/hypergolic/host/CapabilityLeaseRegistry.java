@@ -26,12 +26,21 @@ public final class CapabilityLeaseRegistry {
   private final Map<String, Request> requests = new HashMap<>();
   private final Map<String, Request> waiting = new LinkedHashMap<>();
   private boolean foreground = true;
+  private long backgroundRevision = 0;
+
+  public synchronized long backgroundRevision() { return backgroundRevision; }
+
+  /** A retained document can poll its existing subscription again after an interruption. */
+  public synchronized boolean pollInterrupted(String generation, long revision) {
+    return sessions.containsKey(generation) && (!foreground || backgroundRevision != revision);
+  }
 
   /** Background invalidates pending work permanently while retaining loaded sessions and replay counters. */
   public synchronized List<String> setForeground(boolean value) {
     return setForeground(value, null);
   }
   synchronized List<String> setForeground(boolean value, String pickerToken) {
+    if (foreground && !value) backgroundRevision++;
     foreground = value;
     if (value) return List.of();
     List<String> revoked = new ArrayList<>(requests.keySet());

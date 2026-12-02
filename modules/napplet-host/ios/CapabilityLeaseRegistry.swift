@@ -25,10 +25,16 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
   private var requests: [String: Request] = [:]
   private var waiting: [Waiting] = []
   private var foreground = true
+  private var backgroundRevision: UInt64 = 0
+  func pollRevision() -> UInt64 { lock.withLock { backgroundRevision } }
+  func pollInterrupted(_ generation: String, revision: UInt64) -> Bool {
+    lock.withLock { sessions[generation] != nil && (!foreground || revision != backgroundRevision) }
+  }
 
   /// Background permanently invalidates pending work, retaining loaded sessions and replay counters.
   func setForeground(_ value: Bool) -> [String] {
     lock.withLock {
+      if foreground && !value { backgroundRevision &+= 1 }
       foreground = value
       guard !value else { return [] }
       let revoked = Array(requests.keys) + waiting.map(\.token)

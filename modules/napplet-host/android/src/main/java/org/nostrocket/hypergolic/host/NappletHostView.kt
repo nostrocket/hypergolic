@@ -741,10 +741,25 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       onHostEvent(mapOf("type" to "capability", "lane" to "approval", "sessionId" to config.sessionId, "generation" to generation, "token" to approval))
       return
     }
+    val pollType = request?.optString("type")
+    val pollId = request?.opt("id") as? String
+    val ordinaryReply = if ((pollType == "neighbor.poll" || pollType == "neighbor.outboxPoll") &&
+      pollId != null && pollId.length in 1..128) {
+      val leases = CapabilityTransport.leases
+      val revision = leases.backgroundRevision()
+      val document = generation
+      val callback: (String?) -> Unit = { response ->
+        if (response == null && leases.pollInterrupted(document, revision)) {
+          // The individual lease expired. The next poll must acquire a fresh lease.
+          reply(JSONObject().put("type", "$pollType.result").put("id", pollId).put("events", org.json.JSONArray()).toString())
+        } else reply(response)
+      }
+      callback
+    } else reply
     val token = if (request?.optString("type") == "fs.pickFile" && "fs" in config.grantedDomains)
       CapabilityTransport.admitUserSelection(generation, sequence, config.request(message), reply)
-    else CapabilityTransport.admit(generation, sequence, config.request(message), reply)
-    if (token == null) { reply(null); return }
+    else CapabilityTransport.admit(generation, sequence, config.request(message), ordinaryReply)
+    if (token == null) { ordinaryReply(null); return }
     onHostEvent(mapOf("type" to "capability", "sessionId" to config.sessionId, "generation" to generation, "token" to token))
   }
 

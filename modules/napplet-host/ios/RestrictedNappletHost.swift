@@ -1000,10 +1000,21 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         "generation": generation, "token": token, "lane": "approval"])
       return
     }
-    let fileSelection = configuration.domains.contains("fs") &&
-      (try? UploadWire.object(message, limit: 16 * 1024))?["type"] as? String == "fs.pickFile"
-    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, userSelection: fileSelection, reply: respond) else {
-      respond(nil); return
+    let ordinary = try? UploadWire.object(message, limit: 16 * 1024)
+    let fileSelection = configuration.domains.contains("fs") && ordinary?["type"] as? String == "fs.pickFile"
+    let ordinaryReply: @MainActor @Sendable (String?) -> Void
+    if let type = ordinary?["type"] as? String, ["neighbor.poll", "neighbor.outboxPoll"].contains(type),
+      let id = ordinary?["id"] as? String, (1...128).contains(id.utf8.count) {
+      let leases = CapabilityTransport.leases, revision = leases.pollRevision(), document = generation
+      ordinaryReply = { response in
+        guard response == nil, leases.pollInterrupted(document, revision: revision),
+          let bytes = try? JSONSerialization.data(withJSONObject: ["type": type + ".result", "id": id, "events": []] as [String: Any])
+        else { respond(response); return }
+        respond(String(decoding: bytes, as: UTF8.self))
+      }
+    } else { ordinaryReply = respond }
+    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, userSelection: fileSelection, reply: ordinaryReply) else {
+      ordinaryReply(nil); return
     }
     onEvent?(["type": "capability", "sessionId": configuration.sessionId, "generation": generation, "token": token])
   }

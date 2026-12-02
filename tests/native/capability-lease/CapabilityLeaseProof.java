@@ -15,6 +15,14 @@ public final class CapabilityLeaseProof {
     AtomicLong clock = new AtomicLong(1000);
     CapabilityLeaseRegistry owner = new CapabilityLeaseRegistry(clock::get);
     owner.register("first"); owner.register("second");
+    long revision = owner.backgroundRevision();
+    check(!owner.pollInterrupted("first", revision), "ordinary denial remains terminal");
+    owner.setForeground(false);
+    check(owner.pollInterrupted("first", revision), "interrupted poll");
+    owner.setForeground(true);
+    check(owner.pollInterrupted("first", revision), "late interrupted reply");
+    check(!owner.pollInterrupted("first", owner.backgroundRevision()), "fresh poll has fresh authority");
+    check(!owner.pollInterrupted("foreign", revision), "retired document remains terminal");
     List<String> active = new ArrayList<>();
     for (int sequence = 1; sequence <= 4; sequence++) active.add(owner.admit("first", sequence, "held"));
     String set = owner.enqueue("first", 5, "storage.set:k=v");
