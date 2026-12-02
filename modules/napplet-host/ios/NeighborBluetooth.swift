@@ -13,23 +13,6 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
   #if HYPERGOLIC_FIPS
   private var fips: FipsMobileNode?
   #endif
-  #if HYPERGOLIC_MYCO_ROOM
-  private var room: FipsMycoRoom? { fips?.room }
-  #endif
-  nonisolated static var supportsMycoRoom: Bool {
-    #if HYPERGOLIC_MYCO_ROOM
-    Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev"
-    #else
-    false
-    #endif
-  }
-  private var isMycoRoom: Bool {
-    #if HYPERGOLIC_MYCO_ROOM
-    room != nil
-    #else
-    false
-    #endif
-  }
   private var fipsTransport = false
   nonisolated static var supportsFips: Bool {
     #if HYPERGOLIC_FIPS
@@ -81,15 +64,7 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
 
   func status() -> [String: String] {
     var state = ["transport": fipsTransport ? "fips" : "bluetooth", "phase": phase, "detail": detail, "session": session, "code": code]
-    if phase == "connected" {
-      state["peerKey"] = peerKey
-      #if HYPERGOLIC_MYCO_ROOM
-      if let room, room.connected {
-        state["roomKey"] = room.wireKey
-        state["roomName"] = room.name
-      }
-      #endif
-    }
+    if phase == "connected" { state["peerKey"] = peerKey }
     return state
   }
 
@@ -103,11 +78,7 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     bundle == "space.hypergolic" || bundle == "org.nostrocket.hypergolic.dev"
   }
 
-  func start(account: String, fips requestedFips: Bool = false, invitation: String? = nil) throws {
-    if invitation != nil && (!requestedFips || !Self.supportsMycoRoom) { throw invalid }
-    #if HYPERGOLIC_MYCO_ROOM
-    let selectedRoom = try invitation.map(FipsMycoRoom.init)
-    #endif
+  func start(account: String, fips requestedFips: Bool = false) throws {
     guard Self.isSupported(bundle: Bundle.main.bundleIdentifier), UIApplication.shared.applicationState == .active else {
       throw NeighborLan.Failure("Open Hypergolic in the foreground to find a nearby phone.")
     }
@@ -131,24 +102,6 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
                                     self.change("connecting", detail)
                                   },
                                   failed: { [weak self] reason in self?.close(reason) })
-      #if HYPERGOLIC_MYCO_ROOM
-      if let selectedRoom {
-        selectedRoom.stateChanged = { [weak self, weak selectedRoom] connected, detail in
-          guard let self, self.session == attempt, let selectedRoom else { return }
-          if connected { self.peerKey = selectedRoom.peerKey }
-          self.change(connected ? "connected" : "connecting", detail)
-        }
-        selectedRoom.received = { [weak self] text in
-          guard let self, self.session == attempt, self.phase == "connected" else { return }
-          self.emit?("onNeighborPacket", ["session": attempt, "packet": text])
-        }
-        selectedRoom.failed = { [weak self] reason in
-          guard let self, self.session == attempt else { return }
-          self.close(reason)
-        }
-        driver.room = selectedRoom
-      }
-      #endif
       fips = driver
       driver.start()
       #endif
@@ -555,30 +508,18 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
     change("connecting", "Verifying the paired phone…")
   }
 
-  func connectedSession() -> String? {
-    guard phase == "connected" else { return nil }
-    #if HYPERGOLIC_MYCO_ROOM
-    if let room { return room.connected ? session : nil }
-    #endif
-    return approval?.canSend() == true ? session : nil
-  }
+  func connectedSession() -> String? { phase == "connected" && approval?.canSend() == true ? session : nil }
 
   func enqueue(_ route: NativeNeighborRoutes.Binding, event: String, frame: String, acknowledged: @escaping @Sendable (Bool) -> Void) -> Bool {
     guard route.link.session == connectedSession(), route.link.peerKey == peerKey, route.link.user == account,
           let payload = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [Any], payload.count == 2,
           payload.first as? String == "EVENT", let signed = payload[1] as? [String: Any] else { return false }
-    #if HYPERGOLIC_MYCO_ROOM
-    if let room {
-      guard room.wireKey == route.row.wireKey, route.mode == "neighborhood" else { return false }
-      return room.send(signed, id: event, acknowledge: acknowledged)
-    }
-    #endif
     let key = Receipt(wire: route.row.wireKey, mode: route.mode, event: event)
     return waitForPeer(key, signed: signed, acknowledged: acknowledged)
   }
 
   func update(_ id: String, wire: String, event: String) async throws -> Bool {
-    guard !isMycoRoom, id == connectedSession(), !account.isEmpty, NativeNeighborRoutes.wireKey(wire) else { throw invalid }
+    guard id == connectedSession(), !account.isEmpty, NativeNeighborRoutes.wireKey(wire) else { throw invalid }
     let signed = try NativeOutboxPlan.publishedUpdate(event)
     guard let eventID = signed["id"] as? String else { throw invalid }
     return await withCheckedContinuation { continuation in
@@ -615,7 +556,7 @@ final class NeighborBluetooth: NSObject, @preconcurrency CBCentralManagerDelegat
   }
 
   func forward(_ id: String, wireKey: String, scope: String, event: String) throws {
-    guard !isMycoRoom, scope == "neighborhood", id == connectedSession(), event.utf8.count <= 32768,
+    guard scope == "neighborhood", id == connectedSession(), event.utf8.count <= 32768,
           let signed = try JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any], let eventID = signed["id"] as? String else { throw invalid }
     let key = Receipt(wire: wireKey, mode: scope, event: eventID)
     let captured = try NativeNeighborRoutes.shared.reserveForward(JSONSerialization.data(withJSONObject: signed, options: .sortedKeys),

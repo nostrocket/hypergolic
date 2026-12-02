@@ -15,7 +15,6 @@ import {refreshDestinations} from './publication-routes.ts';
 type Incoming = (user: string, target: ContentTarget, event: NostrEvent) => void;
 type Pair = {
   owner: NeighborOwner; connected: Map<string, ConnectedPeer>; stop: (() => void)[];
-  roomRelay?: {session:string; peerKey:string; wireKey:string};
   ready: Promise<void>; packets: Promise<void>; queued: number; active: boolean; started: boolean;
 };
 let current: Pair | undefined;
@@ -61,10 +60,6 @@ function end(pair: Pair) {
   pair.active = false;
   if (current === pair) current = undefined;
   for (const stop of pair.stop) stop();
-  if (pair.roomRelay) {
-    const {peerKey,session}=pair.roomRelay;
-    void getNeighborCatalog().then(catalog=>catalog.retireLink(pair.owner.user,peerKey,session)).catch(()=>{});
-  }
   for (const peer of pair.connected.values()) {
     encounterDisconnected(pair.owner.user, peer.session);
     closePeerContent(peer.session);
@@ -75,20 +70,7 @@ function end(pair: Pair) {
   changed();
 }
 async function connect(pair: Pair, state: NeighborLinkState) {
-  if (!pair.active || pair.connected.has(state.session) || pair.roomRelay) return;
-  if (state.roomKey !== undefined || state.roomName !== undefined) {
-    if (state.transport !== 'fips' || !neighborLink.supportsMycoRoom() || !state.session || !state.peerKey ||
-        !state.roomKey || !state.roomName || pair.connected.size) return;
-    const catalog=await getNeighborCatalog();
-    await catalog.connectRoomRelay(pair.owner,state.peerKey,state.session,state.roomKey,state.roomName);
-    if (!pair.active) {
-      await catalog.retireLink(pair.owner.user,state.peerKey,state.session);
-      return;
-    }
-    pair.roomRelay={session:state.session,peerKey:state.peerKey,wireKey:state.roomKey};
-    changed();
-    return;
-  }
+  if (!pair.active || pair.connected.has(state.session)) return;
   const ephemeral = state.transport === 'wifi';
   const peerKey = ephemeral
     ? await digestStringAsync(CryptoDigestAlgorithm.SHA256, 'neighbor-lan|' + state.session)
@@ -113,20 +95,6 @@ async function connect(pair: Pair, state: NeighborLinkState) {
   offerNeighborUpdates(catalog,peer);
 }
 async function receive(pair: Pair, {session, packet}: NeighborPacket) {
-  if (pair.roomRelay?.session===session) {
-    const relay=pair.roomRelay;
-    const frame:unknown=JSON.parse(packet);
-    if (!Array.isArray(frame) || frame.length!==4 || frame[0]!=='EVENT' ||
-        frame[1]!==relay.wireKey || frame[2]!=='neighborhood') return;
-    const catalog=await getNeighborCatalog();
-    const room=await catalog.incomingRoute(pair.owner,relay.peerKey,session,relay.wireKey);
-    const event=verifyQueryEvent(frame[3],[{}],'live');
-    const target={channelKey:room.channelKey};
-    const fresh=await catalog.content.putEvent(pair.owner,target,event,relay);
-    pair.owner.assertActive();
-    if (fresh) for (const listener of arrivals) listener(pair.owner.user,target,event);
-    return;
-  }
   const peer = pair.connected.get(session);
   if (!peer) return;
   peer.owner.assertActive();
@@ -165,10 +133,7 @@ async function receive(pair: Pair, {session, packet}: NeighborPacket) {
 }
 
 async function recordPublished(pair: Pair, receipt: NeighborPublished) {
-  const relay=pair.roomRelay;
-  const fromRelay=relay?.session===receipt.session;
-  if (fromRelay && (receipt.wireKey!==relay.wireKey || receipt.scope!=='neighborhood')) return;
-  const peer = fromRelay ? {...relay,owner:pair.owner} : pair.connected.get(receipt.session);
+  const peer = pair.connected.get(receipt.session);
   if (!peer || peer.peerKey !== receipt.peerKey || peer.owner.user !== receipt.user ||
       !['peer', 'neighborhood'].includes(receipt.scope)) return;
   const catalog = await getNeighborCatalog();

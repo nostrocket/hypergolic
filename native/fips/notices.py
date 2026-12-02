@@ -18,7 +18,6 @@ IGNORE_SUFFIX = {".c", ".h", ".rs", ".cc", ".js", ".py", ".sh", ".toml", ".json"
 UPSTREAM = {
     "fips-core": ("fips", "https://github.com/jmcorgan/fips", "14e4cfe9fd6c211e1a5288a373e0c61b6d5c9f95"),
     "fips-mesh": ("fips", "https://github.com/jmcorgan/fips", "14e4cfe9fd6c211e1a5288a373e0c61b6d5c9f95"),
-    "fips-host": ("myco", "https://github.com/Origami74/myco", "f18b5eacf38776a214cbf3d7779fe2207580cbee"),
 }
 
 
@@ -70,6 +69,9 @@ def package_notices(package, base, key, by_version, supplements):
         directory, repo, commit = UPSTREAM[name]
         source = f"{repo}/tree/{commit}"
         letters = {"workspace/LICENSE": (ROOT / "vendor" / directory / "LICENSE").read_bytes()}
+    elif name == "fips-host":
+        source = "https://github.com/Origami74/myco/tree/f18b5eacf38776a214cbf3d7779fe2207580cbee/fips-host"
+        letters = {"LICENSE": (base / "LICENSE").read_bytes()}
     elif name == "hypergolic-fips":
         source = "https://github.com/nostrocket/hypergolic"
         letters = {"LICENSE": (ROOT.parents[1] / "LICENSE").read_bytes()}

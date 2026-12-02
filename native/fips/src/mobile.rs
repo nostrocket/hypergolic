@@ -16,8 +16,6 @@ struct Instance {
     commands: Mutex<mpsc::Receiver<Command>>,
     streams: Mutex<mpsc::Receiver<Attached>>,
     stop: watch::Sender<bool>,
-    #[cfg(feature = "myco-room")]
-    room: crate::myco_room::Room,
 }
 
 // Numeric generations ensure a callback from a stopped radio cannot affect a new one.
@@ -48,11 +46,7 @@ pub extern "C" fn hg_fips_start(psm: u16) -> u64 {
         commands: tx,
         shutdown: shutdown.clone(),
     }));
-    #[cfg(feature = "myco-room")]
-    let room = crate::myco_room::Room::default();
     let running = Arc::new(Instance {
-        #[cfg(feature = "myco-room")]
-        room: room.clone(),
         bridge: bridge.clone(),
         commands: Mutex::new(rx),
         streams: Mutex::new(streams),
@@ -87,14 +81,7 @@ pub extern "C" fn hg_fips_start(psm: u16) -> u64 {
                     if let Ok(mut node) = fips::Node::new(c) {
                         let slot = node.enable_app_owned_ble_radio();
                         slot.install(bridge);
-                        let _ = overlay::run(
-                            node,
-                            ready,
-                            stopped,
-                            #[cfg(feature = "myco-room")]
-                            room,
-                        )
-                        .await;
+                        let _ = overlay::run(node, ready, stopped).await;
                         slot.clear();
                     }
                 });
@@ -220,6 +207,3 @@ pub unsafe extern "C" fn hg_fips_take_stream(id: u64, server: *mut i32) -> i32 {
     unsafe { server.write(i32::from(inbound)) };
     fd.into_raw_fd()
 }
-
-#[cfg(feature = "myco-room")]
-mod room;
