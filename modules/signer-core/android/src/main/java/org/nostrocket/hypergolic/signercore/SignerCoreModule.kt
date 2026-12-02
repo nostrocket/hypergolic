@@ -137,6 +137,8 @@ class SignerCoreModule : Module() {
       override fun erase(pubkey: String, vault: String, revision: Long) {
         synchronized(session.lock) {
           session.requireAction(expectedEpoch, ::active)
+          val context = appContext.runtime.reactContext ?: throw NativeVault.Error("NOT_READY")
+          ConversationTrust.clear(context, pubkey)
           if (localRemoval) vaultOwned().deleteLocal(appContext, pubkey, vault, revision)
           else vaultOwned().delete(appContext, pubkey, vault, revision)
         }
@@ -572,7 +574,6 @@ class SignerCoreModule : Module() {
             active() && session.activated && session.epoch == current
           }) throw NativeVault.Error("AUTHORIZATION_DENIED")
           actionsFor(current, true).delete(activity, pubkey, vaultId, expected, true)
-          ConversationTrust.clear(activity, pubkey)
           vaultData(current) { records.publicSnapshot(appContext) }
         } }
       }
@@ -607,7 +608,6 @@ class SignerCoreModule : Module() {
         vaultOwned()
         val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
         actionsFor(current).delete(activity, pubkey, vaultId, revision(value))
-          ConversationTrust.clear(activity, pubkey)
         vaultData(current) { vaultOwned().publicSnapshot(appContext) }
       } }
       }

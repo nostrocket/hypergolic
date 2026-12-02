@@ -27,7 +27,7 @@ export interface NativeApprovalLeasePort {
   prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
   completeCommonNoop?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
   failCommon?(lease:NativeApprovalLease,error:string):void;
-  bindNeighborDestination?(registration:NativeRegistration,address:string,assertRegistered:()=>void):Promise<void>;
+  bindNeighborDestination?(registration:NativeRegistration,address:string,assertRegistered:()=>void):Promise<void|string>;
   prepareOutbox?(lease:NativeApprovalLease,plan:OutboxPublicationPlan):boolean;
   failOutbox?(lease:NativeApprovalLease,error:string):void;
   publishOutbox?(lease:NativeApprovalLease,group:'primary'|'relay-list',event:VerifiedSignedEvent,destinations:readonly string[],execution:EffectAuthority,settleAll?:true):Promise<readonly RelayOutcome[]>;
@@ -48,7 +48,7 @@ export interface ApprovalEffects extends SigningHandoffReader {
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
+export type ApprovalItem = Readonly<{ conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
 export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
   return item.common?.request.type === 'common.follow' && item.common.basis === null;
 }
@@ -79,7 +79,7 @@ function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationG
 function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
   if (paused || focus === null) return null;
   const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
+  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
 }
 
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
@@ -113,9 +113,9 @@ export class ApprovalService {
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER||!plan.publication)denied();
       this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.publication.event,common:plan,lease:taken.lease,controller:null});
     },()=>this.publish());
-    this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan)=>{
+    this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan,conversation)=>{
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER)denied();
-      this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,lease:taken.lease,controller:null});
+      this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,...(conversation && {conversation}),lease:taken.lease,controller:null});
     },()=>this.publish());
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }

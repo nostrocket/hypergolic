@@ -6,7 +6,7 @@ import {useApprovalPresentation} from './useApprovalPresentation';
 import type { UploadService } from '../uploads/upload-service.ts';
 import { UploadProvider } from './UploadContext';
 import { UploadWorkspace, useUploadPresentation } from './UploadWorkspace';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { ApprovalService, ApprovalSnapshot } from '../security/approval-service.ts';
@@ -42,10 +42,24 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
       onBeforeClose={session => {service.close(session.id); uploads?.close(session.id); cvm?.close(session.id); reviewSlot?.close(session.id);}} />
     {cvm&&<CvmReview service={cvm} slot={reviewSlot} workspace={workspace}/> }
     <ApprovalResults snapshot={snapshot} presentation={presentation} shown={shown!==null} showReceipt={showReceipt}/>
-    <ApprovalSheet item={shown} nappletTitle={title} busy={held} error={null}
+    {shown?.conversation && !held && !shell.blocked && !cvmShown &&
+      <ContinueToNativeSigner id={shown.id} proceed={() => {
+        if (mayApprove(shown.id) && service.getSnapshot().current?.id === shown.id) presentation.approve(shown);
+      }} />}
+    <ApprovalSheet item={shown?.conversation ? null : shown} nappletTitle={title} busy={held} error={null}
       onApprove={(id, confirmedNewListId) => {if(mayApprove(id)&&snapshot.current?.id===id)presentation.approve(snapshot.current, confirmedNewListId);}}
       onReject={id => {if(!held&&mayApprove(id))service.reject(id);}} onDismiss={id => {if(!held&&mayApprove(id))service.dismiss(id);}} />
   </UploadProvider></ApprovalProvider>;
+}
+
+function ContinueToNativeSigner({id,proceed}: {id:string;proceed():void}) {
+  const started = useRef<string|null>(null);
+  useEffect(() => {
+    if (started.current === id) return;
+    started.current = id;
+    proceed();
+  },[id,proceed]);
+  return null;
 }
 
 function workspaceCloseGuard({service,presentation,showReceipt,uploads,cvmPending,workspace}: {
