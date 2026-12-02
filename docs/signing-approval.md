@@ -1,9 +1,25 @@
 # Signing approval
 
-Every v1 event requires its own explicit trusted review. Silent-signing policies
-and Approve all are outside this profile. The review, native signer and relay
-publisher bind the same immutable event, source, account and destinations. Full
+By default each event requires explicit review. A local-key user can remember
+approval for messages in one private conversation. Each send binds the native
+signer and publisher to the same immutable event, source, account and destination. Full
 Phase 2/3 signing/publication acceptance remains open; see [testing](testing.md).
+
+## Remembering a private conversation
+
+For an eligible first send, the native signer shows the message and offers a
+choice to remember future sends. The grant covers this account, publisher,
+napplet version, named private neighborhood, event kind and exact tag values.
+It survives an app restart. A different room, updated napplet or changed topic
+requires a fresh decision. The device confirmation setting still applies to
+every local signature when enabled. Revoke the grant in **Private conversations**
+in Settings to restore review for subsequent sends.
+
+Eligibility is limited to short kind 1 text messages and kind 9 group messages
+with supported metadata and a single private destination. Public destinations,
+the automatic nearby neighborhood, and external signers use their regular
+review paths. The host checks the current room binding and the signer checks
+the grant again when signing.
 
 ## Exact event and native authority
 
@@ -21,8 +37,8 @@ requesting app/publisher/account, action, content and destinations; exact detail
 remain inspectable. Approve once consumes only this event.
 
 Native source correlation and vault ID/revision reach the selected local,
-NIP-46 or Android NIP-55 method. Native review is independently required; a shared
-approval flag is insufficient. Check liveness/account around secret reads,
+NIP-46 or Android NIP-55 method. The native signer independently authorizes the event through its review or
+a matching remembered conversation grant. Check liveness/account around secret reads,
 signing and awaits. Reparse/hash/verify returned signatures and every frozen field
 without cached verification flags. No secret reaches a guest. See
 [signing core](signing-core.md) and [external signing](external-signing.md).
@@ -50,7 +66,8 @@ active still requires Resume. Bounded intentional native handoffs and OS
 authentication have their own exact tickets/attempts; transient authentication
 inactivity cannot create a new grant. Close, account/method changes, accepted
 replacement, navigation/renderer loss, expiry and process death revoke authority.
-Approvals are never persisted/replayed after restart.
+Pending requests expire with the process. Only an explicitly remembered
+conversation grant can authorize a fresh matching request after restart.
 
 Ordinary capability leases remain 25 seconds, with 27-second native-client and
 30-second SDK deadlines. Only signing-publication uses the longer response
