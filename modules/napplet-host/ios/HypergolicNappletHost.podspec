@@ -43,10 +43,6 @@ export PATH="$(dirname "${NODE_BINARY:-node}"):$PATH"
   if ENV['HYPERGOLIC_FIPS'] == '1'
     bundles['HypergolicFipsNotices'] = ['FipsCore/Attribution.txt']
     settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) HYPERGOLIC_FIPS'
-    if ENV['HYPERGOLIC_MYCO_ROOM'] == '1'
-      settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] += ' HYPERGOLIC_MYCO_ROOM'
-      settings['HYPERGOLIC_MYCO_ROOM'] = '1'
-    end
     settings['SWIFT_INCLUDE_PATHS'] = '$(inherited) "$(PODS_TARGET_SRCROOT)/FipsCore"'
     s.script_phases = [runtime_phase, {
       :name => 'Build the pinned FIPS iOS library',

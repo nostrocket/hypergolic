@@ -65,6 +65,21 @@ surface. Compare fields, direction, errors, lifecycle and caller trust; library
 exports and tests are implementation evidence, not protocol authority. Resolve
 product and draft-contract decisions before widening capabilities.
 
+Keep the shell independent of particular peer apps and napplets. For a new interop feature,
+cite the pinned NAP section that defines the shared behavior. When a NAP leaves
+transport or peering to the implementation, choose a peer-independent mechanism.
+A peer app's invite format, private service, identity, or API is outside that
+contract. Keep experiments with those conventions in a separate lab repository,
+including experiments intended only for development builds. Bring them into
+the shell when a NAP specifies the behavior, and test against that contract.
+Use real napplets as external acceptance cases. A demo must open through the
+same loader, permissions and signing paths available to any napplet.
+
+Reusable transport libraries may come from another app's repository. Review
+the API actually used, preserve attribution, and exercise it with independent
+peers. Apply the same boundary to Settings, native bridges, feature flags,
+build scripts and the runtime. Review the whole change before merging.
+
 Carry accepted fields through every shell/host adapter and permission check.
 Test denial, cancellation, stale replies, sender binding, payload integrity,
 restart and revocation at the native boundary. Preserve unknown outcomes after

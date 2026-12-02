@@ -8,8 +8,6 @@ export CARGO_INCREMENTAL=0
 export IPHONEOS_DEPLOYMENT_TARGET=18.4
 python3 "$root/native/fips/prepare.py"
 targets=""
-features=
-if [ "${HYPERGOLIC_MYCO_ROOM:-0}" = 1 ]; then features=--features=myco-room; fi
 set --
 for arch in $ARCHS; do
   case "$PLATFORM_NAME/$arch" in
@@ -18,7 +16,7 @@ for arch in $ARCHS; do
     iphonesimulator/x86_64) target=x86_64-apple-ios ;;
     *) echo "Unsupported FIPS Apple build target $PLATFORM_NAME/$arch" >&2; exit 1 ;;
   esac
-  python3 "$root/native/fips/toolchain.py" cargo build $features --locked --release --target "$target" --lib --manifest-path "$manifest"
+  python3 "$root/native/fips/toolchain.py" cargo build --locked --release --target "$target" --lib --manifest-path "$manifest"
   targets="$targets $target"
   set -- "$@" "$CARGO_TARGET_DIR/$target/release/libhypergolic_fips.a"
 done

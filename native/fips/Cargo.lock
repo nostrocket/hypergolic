@@ -1563,19 +1563,9 @@ dependencies = [
 name = "hypergolic-fips"
 version = "0.1.0"
 dependencies = [
- "base64",
  "fips-host",
  "fips-mesh",
- "futures-util",
- "hex",
- "hmac",
- "nostr",
- "serde_json",
- "sha2 0.11.0",
  "tokio",
- "tokio-tungstenite",
- "url",
- "zeroize",
 ]
 
 [[package]]
