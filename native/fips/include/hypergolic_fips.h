@@ -28,7 +28,7 @@ typedef struct {
 int32_t hg_fips_poll(uint64_t node, HgFipsCommand *out);
 void hg_fips_seen(uint64_t node, uint64_t peer, uint16_t psm, int16_t rssi);
 /* A dial id of zero is an inbound connection. Zero returned means close it. */
-int64_t hg_fips_opened(uint64_t node, int64_t dial, uint64_t peer, uint16_t tx_mtu, uint16_t rx_mtu);
+int64_t hg_fips_opened(uint64_t node, int64_t dial, uint64_t peer);
 void hg_fips_dial_failed(uint64_t node, int64_t dial, uint64_t peer);
 void hg_fips_closed(uint64_t node, int64_t channel);
 /* Dedicated per-channel reader thread only. Blocks under backpressure. */

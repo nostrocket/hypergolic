@@ -61,8 +61,7 @@ final class FipsMobileNode: NSObject, FipsBleRadioEvents {
   }
   func opened(peer: UInt64, dial: Int64?) -> Int64 {
     guard node != 0 else { return 0 }
-    // CoreBluetooth's stream hides the negotiated SDU MTU. The shim handles fragmentation.
-    let channel = hg_fips_opened(node, dial ?? 0, peer, 1500, 1500)
+    let channel = hg_fips_opened(node, dial ?? 0, peer)
     if channel > 0 {
       advanced(3, "Bluetooth channel open. Waiting for the private FIPS service…")
       reads[channel] = DispatchQueue(label: "org.nostrocket.hypergolic.fips.channel-input", qos: .userInitiated)

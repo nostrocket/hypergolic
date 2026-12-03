@@ -1,5 +1,6 @@
 //! Process-private FIPS bridge for the foreground Nearby screen.
 
+use crate::framing::{FMP_MTU, receive_stream_bytes};
 use crate::overlay::{self, Attached};
 use crate::radio::{Command, Radio, address};
 use fips::config::{BleConfig, TransportInstances};
@@ -135,14 +136,15 @@ pub extern "C" fn hg_fips_seen(id: u64, peer: u64, psm: u16, rssi: i16) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hg_fips_opened(id: u64, dial: i64, peer: u64, tx: u16, rx: u16) -> i64 {
+pub extern "C" fn hg_fips_opened(id: u64, dial: i64, peer: u64) -> i64 {
     let (Some(n), Some(a)) = (instance(id), address(peer)) else {
         return 0;
     };
     if dial == 0 {
-        n.bridge.deliver_inbound(a, tx, rx)
+        n.bridge.deliver_inbound(a, FMP_MTU, FMP_MTU)
     } else {
-        n.bridge.deliver_connect_result(dial, true, a, tx, rx)
+        n.bridge
+            .deliver_connect_result(dial, true, a, FMP_MTU, FMP_MTU)
     }
 }
 
@@ -169,7 +171,9 @@ pub unsafe extern "C" fn hg_fips_received(id: u64, ch: i64, data: *const u8, len
     }
     let Some(n) = instance(id) else { return 0 };
     let chunk = unsafe { std::slice::from_raw_parts(data, length as usize) };
-    i32::from(n.bridge.deliver_recv_blocking(ch, chunk))
+    i32::from(receive_stream_bytes(chunk, |part| {
+        n.bridge.deliver_recv_blocking(ch, part)
+    }))
 }
 
 /// # Safety
