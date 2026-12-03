@@ -30,6 +30,18 @@ NIP-46 and Android NIP-55 clients. Value/zaps and incoming signer services are
 outside this scope. Signing-method selection is explicit and has no automatic
 fallback. A verified napplet remains untrusted web content.
 
+## External dependencies
+
+Minimize external dependencies to reduce supply-chain exposure. Prefer the
+standard library, platform APIs and dependencies already approved for this
+use. Obtain the maintainer's explicit permission before adding an external
+dependency, including build, test and CI tools, Git fetches, vendored code
+and new transitive packages. Before adoption, identify the source and pinned
+version, explain why existing options fall short, and disclose new transitive
+dependencies, licence terms and any code executed during installation or
+build. Record the approval in the change review. Apply this rule to experiments
+in this repository as well as release builds.
+
 ## Checks and evidence
 
 Use pnpm and the pinned lockfiles. Do not fall back to npm, regenerate lockfiles

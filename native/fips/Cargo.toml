@@ -5,13 +5,17 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[workspace]
+members = ["fips-host"]
+exclude = ["vendor/fips"]
+
 [lib]
 name = "hypergolic_fips"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 fips = { package = "fips-mesh", path = "vendor/fips" }
-fips-host = { path = "vendor/myco/fips-host" }
+fips-host = { path = "fips-host" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "io-util", "net", "time", "macros"] }
 
 [profile.dev]

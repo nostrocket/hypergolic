@@ -37,6 +37,9 @@ def inspect_notices(payload, target):
         for item in packages:
             require(item["originals"], "Missing attribution for " + item["name"])
             originals.update(item["originals"].values())
+            if item["name"] == "fips-host":
+                require(archive.read(item["originals"]["LICENSE"]) == (ROOT / "fips-host" / "LICENSE").read_bytes(),
+                        "Packaged fips-host licence differs from the retained source")
             if item["name"] in {"ring", "secp256k1-sys"} or item["license"] == "MPL-2.0":
                 raw = archive.read(item["includedSource"])
                 require(sha256(raw).hexdigest() == item["crateSha256"],
