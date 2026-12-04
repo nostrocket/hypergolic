@@ -72,7 +72,7 @@ import UIKit
       trust.setTitle("Trust this conversation", for: .normal)
       trust.accessibilityIdentifier = "signer.trust"
       let explanation = UILabel()
-      explanation.text = conversationDescription
+      explanation.text = displayReviewText(conversationDescription, isJSON: false)
       explanation.numberOfLines = 0
       explanation.font = .preferredFont(forTextStyle: .body)
       explanation.adjustsFontForContentSizeCategory = true
@@ -104,6 +104,19 @@ import UIKit
       actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
     ])
   }
+}
+
+private func displayReviewText(_ value: String, isJSON: Bool) -> String {
+  var display = ""
+  for scalar in value.unicodeScalars {
+    if scalar.properties.isBidiControl {
+      display += String(format: "\\u%04X", scalar.value)
+    } else {
+      if !isJSON && scalar.value == 0x5C { display += "\\" }
+      display.unicodeScalars.append(scalar)
+    }
+  }
+  return display
 }
 
 @MainActor private final class SignerEventPages: UIStackView {
@@ -150,6 +163,11 @@ import UIKit
 
   private func boundary(_ offset: Int) -> Int {
     guard offset < text.length else { return text.length }
+    if text.character(at: offset) == 0x5C {
+      var start = offset
+      while start > 0 && text.character(at: start - 1) == 0x5C { start -= 1 }
+      return offset - (offset - start) % 2
+    }
     guard offset > 0, (0xdc00...0xdfff).contains(text.character(at: offset)),
       (0xd800...0xdbff).contains(text.character(at: offset - 1)) else { return offset }
     return offset - 1
@@ -160,7 +178,8 @@ import UIKit
   private func showPage() {
     let start = boundary(page * Self.pageSize)
     let end = boundary((page + 1) * Self.pageSize)
-    event.text = text.substring(with: NSRange(location: start, length: end - start))
+    let slice = text.substring(with: NSRange(location: start, length: end - start))
+    event.text = displayReviewText(slice, isJSON: true)
     label.text = "Page \(page + 1) of \(count)"
     previousButton.isEnabled = page > 0
     nextButton.isEnabled = page + 1 < count
