@@ -7,13 +7,16 @@ import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.Camera
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
+import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -48,6 +51,7 @@ internal class NeighborInviteCamera(
   private val dialog=Dialog(activity,android.R.style.Theme_Material_NoActionBar)
   private val preview=TextureView(activity)
   private val container=FrameLayout(activity)
+  private val loading=TextView(activity)
   private var camera:Camera?=null
   private var closed=false
 
@@ -57,6 +61,13 @@ internal class NeighborInviteCamera(
       orientation=LinearLayout.VERTICAL
       setBackgroundColor(background)
       setPadding(dp(16),dp(20),dp(16),dp(12))
+      // The dialog draws edge to edge, so keep the title clear of the status and navigation bars.
+      setOnApplyWindowInsetsListener { view,insets ->
+        val bars=if(Build.VERSION.SDK_INT>=30) insets.getInsets(WindowInsets.Type.systemBars()).let { intArrayOf(it.left,it.top,it.right,it.bottom) }
+          else intArrayOf(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)
+        view.setPadding(dp(16)+bars[0],dp(20)+bars[1],dp(16)+bars[2],dp(12)+bars[3])
+        insets
+      }
     }
     val title=TextView(activity).apply {text="Scan a neighborhood invitation";textSize=23f;setTextColor(Color.WHITE)}
     val hint=TextView(activity).apply {
@@ -69,6 +80,8 @@ internal class NeighborInviteCamera(
     column.addView(title)
     column.addView(hint)
     container.addView(preview,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+    loading.apply {text="Opening camera…";textSize=16f;setTextColor(Color.LTGRAY)}
+    container.addView(loading,FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER))
     column.addView(container,LinearLayout.LayoutParams(-1,0,1f))
     column.addView(cancel,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT))
     preview.surfaceTextureListener=this
@@ -113,6 +126,7 @@ internal class NeighborInviteCamera(
       device.setPreviewTexture(surface)
       device.setErrorCallback { _,_->fail("ERR_CAMERA","Camera preview stopped.") }
       device.startPreview()
+      loading.visibility=View.GONE
       next(device,size.width,size.height)
     } catch (_:Exception) {fail("ERR_CAMERA","The camera preview could not be opened.")}
   }
