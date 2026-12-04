@@ -14,7 +14,7 @@ The selected installed SDK uses these canonical result fields:
 
 | Read | Source | Result |
 | --- | --- | --- |
-| Public key | Native selected identity | Selected shell user’s hex `pubkey`, including a public-only profile. A cleared identity returns the empty string without `error` |
+| Public key | Selected signer in the native vault | Lowercase hex `pubkey` while a signer is selected. Public-only accounts and disconnected signers return `""` without `error` |
 | Profile | Latest signed kind 0 by selected user | `profile` object or null; `display_name` maps to `displayName` |
 | Relay preferences | Latest signed kind 10002 | `relays` map with read/write directions |
 | Follows | Latest signed kind 3, public p tags | `pubkeys` array |
@@ -28,7 +28,9 @@ The selected installed SDK uses these canonical result fields:
 
 The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
 
-A missing response from the native owner preserves the last attested public key. A cleared-identity snapshot for the live generation yields a single empty-key change. Disconnecting a signing method currently restarts the guest generation. Delivery of a final empty-key notification to the departing guest during that transition remains unverified.
+The selected account remains the workspace and storage owner. Choosing a public-only account or disconnecting its selected signer clears the NAP-IDENTITY key. State Lab keeps workspace Storage available. Disconnecting an unused signing method preserves the current signer key. A transient failure reading the native snapshot retains the last attested key for that live generation.
+
+After a confirmed change, the shell sends a final `identity.changed` with `pubkey: ""` to retiring Identity views. The new account’s key is available only to its own generation. A private-port guest can acknowledge that it processed preceding messages. Retirement waits up to half a second for these views, including a stalled renderer or an older window-message guest.
 
 Unknown list categories return empty entries plus an explicit unsupported error.
 Other failed reads carry their canonical empty/null field and `error`, preserving

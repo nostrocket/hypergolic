@@ -696,6 +696,10 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         if publishedSource != nil { fail("artifact-read-rejected") }
         reply(nil, "Diagnostic rejected"); return
       }
+    if value["type"] as? String == "identity.retired", value.count == 2 {
+      ShellUserIdentity.shared.acknowledge(generation)
+      reply(nil,nil); return
+    }
     if value["type"] as? String == "gamepad.observe" {
       guard Set(value.keys) == ["type", "sessionId", "active"],
         let flag = value["active"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
@@ -758,9 +762,15 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       ready = true
       RoutingTransport.shared.ready(generation)
       deadline?.cancel()
-      if let configuration, configuration.domains.contains("identity"),
-        let bytes = try? JSONSerialization.data(withJSONObject: ["type":"identity.snapshot", "sessionId":generation, "pubkey":configuration.user]) {
-        reply(String(decoding: bytes, as: UTF8.self), nil)
+      if let configuration, configuration.domains.contains("identity"), let view = webView {
+        let publicKey = ShellUserIdentity.shared.register(generation,user:configuration.user,epoch:configuration.epoch) { [weak self,weak view] in
+          guard let self, let view, self.live, !self.disposed, self.webView === view, view.url == self.expectedURL,
+            let bytes = try? JSONSerialization.data(withJSONObject:["type":"identity.retire","sessionId":self.generation]) else { return }
+          let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(String(decoding:bytes,as:UTF8.self)) + "}, '*')"
+          view.evaluateJavaScript(script,in:nil,in:self.bridgeWorld) { _ in }
+        }
+        let bytes = try? JSONSerialization.data(withJSONObject:["type":"identity.snapshot","sessionId":generation,"pubkey":publicKey])
+        reply(bytes.map { String(decoding:$0,as:UTF8.self) },nil)
       } else {
         reply(nil, nil)
       }
@@ -1028,6 +1038,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func fail(_ code: String) {
+    ShellUserIdentity.shared.remove(generation)
     guard !disposed else { return }
     live = false
     CvmTransport.shared.revoke(generation)
@@ -1058,6 +1069,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     UploadTransport.revoke(generation)
     LinkTransport.revoke(generation)
     ApprovalTransport.revoke(generation)
+    ShellUserIdentity.shared.remove(generation)
     CapabilityTransport.revoke(generation)
     deadline?.cancel()
     deadline = nil

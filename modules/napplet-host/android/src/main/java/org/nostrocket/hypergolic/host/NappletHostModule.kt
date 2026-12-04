@@ -407,6 +407,9 @@ class NappletHostModule : Module() {
     Function("subscriptionCapacity") { token: String -> RelaySubscriptionTransport.hasCapacity(token) }
     Function("sendSubscription") { token: String, response: String -> RelaySubscriptionTransport.send(token, response) }
     Function("closeSubscription") { token: String -> RelaySubscriptionTransport.close(token) }
+    AsyncFunction("synchronizeShellUser") Coroutine { user: String, epoch: Long, connected: Boolean ->
+      withContext(Dispatchers.Main.immediate) { ShellUserIdentity.synchronize(user,epoch,connected) }
+    }
     Function("synchronizeRoutingOwner") { user: String, epoch: Long, available: Boolean ->
       require(RoutingTransport.synchronizeOwner(user, epoch, available)) { "Routing owner unavailable" }
       CvmTransport.synchronizeOwner(user, epoch, available)

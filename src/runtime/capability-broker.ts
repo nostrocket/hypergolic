@@ -97,7 +97,8 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
   }
 }
 async function readIdentity(request: IdentityRequest, service: IdentityDataPort | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
-  if (!service || request.type === 'identity.getPublicKey') return identityResult(request, registration.user);
+  if (request.type === 'identity.getPublicKey') return identityResult(request,service?.publicKey?.(registration.user,registration.epoch) ?? '');
+  if (!service) return identityResult(request,registration.user);
   const deferred = DEFERRED_IDENTITY_OPERATIONS.includes(request.type);
   if (!deferred && pending.size >= 2) return identityFailure(request, 'identity data busy');
   const read = (signal: AbortSignal) => service.read(request, registration, signal, active);
@@ -109,12 +110,12 @@ function countFailure(payload:unknown, error:string): CapabilityReply | null {
       !('id' in payload) || typeof payload.id !== 'string' || !payload.id || utf8Bytes(payload.id)>128) return null;
   return {type:'count.query.result',id:payload.id,ok:false,error};
 }
-function invalidRequestReply(payload: unknown, {domains, user}: NativeRegistration): CapabilityReply | null {
+function invalidRequestReply(payload: unknown, {domains}: NativeRegistration, shellUser:string): CapabilityReply | null {
   const common = domains.includes('common') ? commonFailure(payload) : null;
   const relay = domains.includes('relay') ? queryFailure(payload, 'invalid relay query') : null;
   const storage = domains.includes('storage') ? storageFailure(payload, 'invalid storage request') : null;
   const outbox = domains.includes('outbox') ? outboxReadFailure(payload, 'invalid filter') : null;
-  return common ?? relay ?? storage ?? outbox ?? (domains.includes('identity') ? refusedIdentityReply(payload, user, 'invalid identity request') : null);
+  return common ?? relay ?? storage ?? outbox ?? (domains.includes('identity') ? refusedIdentityReply(payload, shellUser, 'invalid identity request') : null);
 }
 
 function finishCapability(native: NativeCapabilityPort, token: string, response: string | null, active: () => void): void {
@@ -191,10 +192,12 @@ interface ReadServices {
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
   {database, queries, identityData, outbox}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
+  const keyForReply = () => type === 'identity.getPublicKey' && registration.domains.includes('identity')
+    ? identityData?.publicKey?.(registration.user,registration.epoch) ?? '' : '';
   let request: CapabilityRequest;
   try { request = parseCapabilityRequest(payload); }
   catch (error) {
-    const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration);
+    const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration,keyForReply());
     const reply = failure ? JSON.stringify(failure) : null;
     trace?.requestFailed(type, !failure);
     return reply;
@@ -202,7 +205,7 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
   const domain = request.type.split('.')[0]!;
   if (!registration.domains.includes(domain)) { trace?.requestFailed(type, true); return null; }
   if (seen.claim(request.id, request.type)) {
-    const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
+    const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, keyForReply(), 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
     const reply = failure ? JSON.stringify(failure) : null;
     return reply;
   }

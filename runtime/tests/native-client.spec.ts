@@ -6,7 +6,7 @@ async function open(page: Page, fixture = 'state-lab') {
     if (window !== window.top) return;
     const root = window as any;
     const data = new Map<string, string>();
-    const state = { requests: [] as any[], mode: 'normal', listeners: [] as ((event: {data:string}) => void)[], held: [] as any[] };
+    const state = { requests: [] as any[], retired:0, mode: 'normal', listeners: [] as ((event: {data:string}) => void)[], held: [] as any[] };
     root.nativeTest = state;
     const respond = (envelope: any, response: any) => {
       const value = JSON.stringify({ type: 'capability.result', sessionId: envelope.sessionId,
@@ -18,6 +18,7 @@ async function open(page: Page, fixture = 'state-lab') {
       removeEventListener: (_type: string, listener: any) => { state.listeners = state.listeners.filter(value => value !== listener); },
       postMessage(raw: string) {
         const envelope = JSON.parse(raw);
+        if (envelope.type === 'identity.retired') { state.retired++; return; }
         if (envelope.type !== 'capability') return;
         const request = JSON.parse(envelope.message);
         state.requests.push({ envelope, request });
@@ -69,6 +70,22 @@ test('native State Lab operations work when WebView lacks Object.hasOwn', async 
   await ui.locator('#value').fill('safe');
   await ui.locator('#write').click();
   await expect(ui.locator('#status')).toHaveText('Write confirmed.');
+});
+
+test('State Lab processes a signer disconnect before retirement and ignores late identity snapshots', async ({page}) => {
+  await open(page);
+  const disconnected = page.frameLocator('#napplet').locator('#identity-status');
+  await page.evaluate(() => {
+    for (const receive of (window as any).nativeTest.listeners) receive({data:JSON.stringify({type:'identity.retire',sessionId:'native-client-test'})});
+  });
+  await expect(disconnected).toHaveText('No signer connected. Workspace storage is available.');
+  await expect.poll(()=>page.evaluate(()=>(window as any).nativeTest.retired)).toBe(1);
+  await page.evaluate(() => {
+    for (const receive of (window as any).nativeTest.listeners) receive({data:JSON.stringify({
+      type:'identity.snapshot',sessionId:'native-client-test',pubkey:'2'.repeat(64)})});
+  });
+  await expect(disconnected).toHaveText('No signer connected. Workspace storage is available.');
+  await expect(page.frameLocator('#napplet').locator('#identity')).toBeEmpty();
 });
 
 test('shipped State Lab uses genuine SDK identity and every storage operation through the native adapter', async ({ page }) => {

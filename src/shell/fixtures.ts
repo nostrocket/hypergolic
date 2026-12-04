@@ -66,7 +66,7 @@ export function resolveBundledSession(session: NappletDescriptor) {
   const expected = bundledDescriptor(variant, number, instance);
   const archivedFixture = ARCHIVED_FIXTURES.find(key => {
     const archived = BUNDLED_FIXTURES[key];
-    return archived.appId === variant && archived.aggregateHash === session.version;
+    return archived.appId === expected.appId && archived.aggregateHash === session.version;
   });
   if (session.title !== expected.title || session.publisher !== expected.publisher || session.appId !== expected.appId ||
       session.source !== expected.source || !/^[0-9a-f]{64}$/.test(session.version)) throw new Error('Unavailable saved napplet');

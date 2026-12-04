@@ -1,6 +1,10 @@
 # Routing Lab
 
-Private-development contract fixture built with the pinned Napplet SDK. It exercises intent availability and dispatch, exact topics, channels and retained close records. The generated manifest is unsigned; signed native test variants use explicitly documented disposable public test keys and are never published.
+Private-development contract fixture built with the pinned Napplet SDK. It exercises Intent availability and dispatch, exact topics, channels and retained close records. The bundled caller and peer are unsigned.
+
+To exercise a root handler on the ordinary development build, open **Settings → Open a napplet**. Paste a kind-15129 `naddr` for a signed root available on your configured Lookup relays, and approve its Intent access. Its verified manifest must advertise the desired role and convention, for example `z=note` and `i=napplet:note/open`. In Routing Lab, check availability for that role, copy the exact returned root `id` into **Handler preference** (including its leading space), and invoke the handler. The native review shows the publisher, kind and exact signed event. Enable the default checkbox and approve, then try a second invocation with **Handler preference** set to `default`. Each dispatch receives its own review.
+
+The isolated signed Routing suite provides an offline root address, exact signed HTML and a named caller from a local test source. Follow the [native fixture instructions](../../tests/native/routing/README.md) to use that suite without publishing anything.
 
 Run `pnpm install --frozen-lockfile`, `pnpm type-check` and `pnpm build` in this directory. The shell owns approval and identity attribution; labels inside this napplet carry no authority.
 

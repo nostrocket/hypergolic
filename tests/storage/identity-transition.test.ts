@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { IdentityTransition, IdentityChangeError } from '../../src/security/identity-transition.ts';
 import { bindRoutingOwner } from '../../src/routing/routing-owner.ts';
+import { createShellUserIdentity } from '../../src/identity/shell-user.ts';
 import { VaultError } from '../../src/security/identity-vault.ts';
 import { Integrated, pubkey } from '../security/harness.ts';
 import { initialTestWorkspace, bundledUXDescriptor, assertBundledWorkspace } from '../../src/shell/fixtures.ts';
@@ -22,6 +23,24 @@ async function start(t: TestContext) {
   imports.set(transition, native.vault);
   return { ...storage, protectedStore, native, ports, transition };
 }
+test('connected signer snapshots are account and epoch bound, including public-only and explicit disconnect', async t => {
+  const {native,ports} = await start(t);
+  const record=native.vault.getSnapshot(), user=record.selectedPubkey;
+  const selections:(string|null)[]=[null,'local',null];
+  const nativeCalls:unknown[]=[];
+  const owner=createShellUserIdentity({async getSigningMethods(key) {
+    assert.equal(key,user);
+    return {pubkey:user,vaultId:record.vaultId,revision:record.revision,selectedMethod:selections.shift() as 'local'|null,methods:[]};
+  }},{async synchronizeShellUser(...args){nativeCalls.push(args);}});
+  const transition=await IdentityTransition.open({...ports,synchronizeShellUser:owner.synchronize});
+  assert.equal(transition.sessionAuthority().user,user);
+  assert.equal(owner.publicKey(user,0),'');
+  await owner.synchronize(record,1); assert.equal(owner.publicKey(user,1),user);
+  await owner.synchronize(record,2); assert.equal(owner.publicKey(user,2),'');
+  assert.throws(()=>owner.publicKey(user,1));assert.throws(()=>owner.publicKey(pubkey(2),2));
+  assert.deepEqual(nativeCalls,[[user,0,false],[user,1,true],[user,2,false]]);
+});
+
 async function request(owner: IdentityTransition, target = 2) {
   imports.get(owner)!.setImportTarget(target);
   const pending = await owner.prepareImport(); assert(pending); return pending;

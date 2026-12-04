@@ -5,6 +5,7 @@ import type { createNativeClient } from './native-client';
 export function createSessionAccount(requestNative: (request: NappletMessage) => Promise<NappletMessage>,
   live: () => boolean, changed: (pubkey: string) => void) {
   let account: string | undefined;
+  let retired = false;
   let accountRead: Promise<string | undefined> | undefined;
   function readAccount(id: string): Promise<string | undefined> {
     if (account !== undefined) return Promise.resolve(account);
@@ -16,11 +17,12 @@ export function createSessionAccount(requestNative: (request: NappletMessage) =>
     }).catch(() => account).finally(() => { accountRead = undefined; });
     return accountRead;
   }
-  function update(pubkey: string): void {
-    if (!live()) return;
+  function update(pubkey: string, retiring=false): void {
+    if (!live() || retired) return;
+    retired = retiring;
     const previous = account;
     account = pubkey;
-    if (previous !== undefined && previous !== pubkey) changed(pubkey);
+    if (previous !== pubkey && (previous !== undefined || retiring)) changed(pubkey);
   }
   return {read:readAccount, current:() => account, update};
 }

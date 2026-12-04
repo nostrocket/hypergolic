@@ -43,9 +43,10 @@ test('recording is opt-in and stays within one exact publication and account gen
   const trace = registry.start(session, account);
   trace.verified(['fs', 'relay'], ['unknown-private-value'], ['fs']);
   trace.requestFailed('fs.private-value', true);
+  trace.requestFailed('identity.getBlocked', true);
   trace.hostError();
   const summary = redactedSummary(trace.snapshot(), session);
-  for (const expected of [session.eventId, session.version, 'Required: fs, relay', 'Granted: fs', 'Unavailable: relay, 1 unrecognized', 'Host failed']) {
+  for (const expected of [session.eventId, session.version, 'Required: fs, relay', 'Granted: fs', 'Unavailable: relay, 1 unrecognized', 'identity.getBlocked', 'Host failed']) {
     assert.ok(summary.includes(expected));
   }
   for (const excluded of ['private-value', account.user, session.publisher]) assert.ok(!summary.includes(excluded));

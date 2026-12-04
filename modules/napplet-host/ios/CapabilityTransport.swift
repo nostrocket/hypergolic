@@ -84,7 +84,7 @@ struct CapabilityConfiguration {
     case "catalog-lab": expected = ["catalog", "intent"]
     case "ux-lab", "close-lab": expected = ["theme"]
     case "napplet-discovery": expected = ["relay", "resource", "theme", "link", "lists"]
-    case "state-lab", "state-lab-peer": expected = ["identity", "storage", "theme"]
+    case "state-lab", "state-lab-peer", "state-lab-v1", "state-lab-peer-v1": expected = ["identity", "storage", "theme"]
     case "approval-lab", "approval-lab-v1", "approval-lab-v2", "approval-lab-v3": expected = ["identity", "relay", "theme"]
     case "upload-lab", "upload-queue-lab": expected = ["upload", "theme"]
     case "resource-lab", "resource-lab-v1": expected = ["resource", "link", "theme"]

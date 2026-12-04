@@ -64,7 +64,7 @@ test('every identity read has the selected owning shape and no SQL or signer acc
   const { database, sqlite } = await setup(t), native = new NativeLeases(), config = registration();
   const broker = createCapabilityBroker(database, native, { registration: config, assertActive() {} });
   const before = sqlite.calls.length;
-  const expected: Record<string, unknown> = { getPublicKey: { pubkey: hex(1) }, getRelays: { relays: {} }, getProfile: { profile: null },
+  const expected: Record<string, unknown> = { getPublicKey: { pubkey: '' }, getRelays: { relays: {} }, getProfile: { profile: null },
     getFollows: { pubkeys: [] }, getMutes: { pubkeys: [] }, getBlocked: { pubkeys: [] }, getList: { entries: [] }, getZaps: { zaps: [] }, getBadges: { badges: [] } };
   for (const type of IDENTITY_OPERATIONS) {
     const token = native.add(config, { type, id: type, ...(type === 'identity.getList' ? { listType: 'bookmarks' } : {}) });
@@ -74,7 +74,7 @@ test('every identity read has the selected owning shape and no SQL or signer acc
   assert.equal(sqlite.calls.length, before);
 });
 
-test('public-key replies preserve the registered account on malformed and repeated requests', async t => {
+test('signerless public-key replies preserve the empty key on malformed and repeated requests', async t => {
   const { database } = await setup(t);
   const native = new NativeLeases();
   for (const domains of [['identity'], ['storage']]) {
@@ -85,7 +85,7 @@ test('public-key replies preserve the registered account on malformed and repeat
       const token = native.add(config, payload);
       await broker.dispatch(token);
       assert.deepEqual(native.results.get(token), domains.includes('identity')
-        ? {type:'identity.getPublicKey.result', id:request.id, pubkey:config.user} : null);
+        ? {type:'identity.getPublicKey.result', id:request.id, pubkey:''} : null);
     }
   }
 });
@@ -363,7 +363,10 @@ for (const name of ['identity', 'identity-examples']) {
     const owner = registration({user: hex(17)});
     const {database} = await setup(t);
     const native = new NativeLeases();
-    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}});
+    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}},undefined,undefined,undefined,{
+      publicKey(user,epoch) { assert.equal(user,owner.user); assert.equal(epoch,owner.epoch); return owner.user; },
+      read:async()=>assert.fail('public key uses the connected signer snapshot'),
+    });
     const token = native.add(owner, read.input.msg);
     await broker.dispatch(token);
     // The example has a shortened key. The trusted registration supplies a full key.

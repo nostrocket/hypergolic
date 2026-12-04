@@ -12,6 +12,7 @@ export interface IdentityPermissionPort {
   authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void): Promise<() => void>;
 }
 export interface IdentityDataPort {
+  readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
   read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply>;
 }
 /** App-only profile read; no synthetic guest registration or guest-selected owner. */
@@ -19,13 +20,15 @@ export interface TrustedIdentityDataPort extends IdentityDataPort {
   readProfile(user: string, signal: AbortSignal, assertActive: () => void): Promise<ProfileData | null>;
 }
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
-export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort): TrustedIdentityDataPort {
+export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
+  connectedKey?: (user:string,epoch:number)=>string): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();
-    if (request.type === 'identity.getPublicKey') return identityResult(request, user);
+    if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
+    if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
     let projection: ReturnType<typeof identityProjection>;
     try { projection = request.type === 'identity.getBadges' ? {key: 'badges', field: 'badges', sensitive: false, filters: BADGE_BUNDLE_FILTERS, project: events => acceptedBadges(events, user)} : identityProjection(request, user); } catch (error) { return identityFailure(request, error instanceof IdentityDataError ? error.message : 'identity data unavailable'); }
     const key = user + ':' + projection.key;
@@ -96,7 +99,7 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       activeKeys.delete(key); clearTimeout(timer); signal.removeEventListener('abort', stop); controller.abort(); pending--; if (registration) guestPending--;
     }
   }
-  return Object.freeze({
+  return Object.freeze({ publicKey:connectedKey,
     read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void) {
       return resolve(request, publicKey(registration.user), registration, signal, assertActive);
     },

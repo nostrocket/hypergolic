@@ -141,11 +141,19 @@ test('failed write and failed read preserve inputs and never report missing or s
   await control(frame, 'write', 'Write confirmed.');
 });
 
-for (const mode of ['absent', 'signedOut']) test(`${mode} cannot write and keeps a readable explanation`, async ({ page }) => {
-  const frame = await mount(page, mode);
+test('missing shell access disables storage and explains why', async ({page}) => {
+  const frame=await mount(page,'absent');
   await expect(frame.getByTestId('write')).toBeDisabled();
-  await expect(frame.getByTestId('identity-status')).toHaveText(mode === 'absent' ? 'Open in a shell with identity and storage access' : 'No identity selected');
-  await expect(frame.getByTestId('requests')).toHaveText('0');
+  await expect(frame.getByTestId('identity-status')).toHaveText('Open in a shell with identity and storage access');
+});
+
+test('a selected workspace without a signer retains its storage', async ({page}) => {
+  const frame=await mount(page,'signedOut');
+  await expect(frame.getByTestId('identity-status')).toHaveText('No signer connected. Workspace storage is available.');
+  await expect(frame.getByTestId('identity')).toBeEmpty();
+  await expect(frame.getByTestId('write')).toBeEnabled();
+  await frame.getByTestId('write').click();
+  await expect(frame.getByTestId('requests')).toHaveText('1');
 });
 
 test('missing storage fails visibly through the SDK for both scopes', async ({ page }) => {
@@ -180,7 +188,8 @@ test('identity change clears results and prevents a late old read repainting the
   await expect(frame.getByTestId('result')).toHaveText('');
   await expect(frame.getByTestId('result')).toHaveAttribute('data-state', 'idle');
   await frame.locator('body').evaluate(() => (window as unknown as FixtureWindow).fixtureTest.pushIdentity(''));
-  await expect(frame.getByTestId('write')).toBeDisabled();
+  await expect(frame.getByTestId('write')).toBeEnabled();
+  await expect(frame.getByTestId('identity')).toBeEmpty();
 });
 
 test('pushed dark theme wins over delayed light and paints every surface', async ({ page }, testInfo) => {

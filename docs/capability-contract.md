@@ -13,7 +13,7 @@ revision before changing wire behavior:
 | Surface | Selected authority | Profile |
 | --- | --- | --- |
 | SYSTEM | [b896ed2](https://github.com/napplet/naps/blob/b896ed2d49e432211d2851633162b5c3071cb9d4/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
-| SHELL | [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md) | Synchronous feature discovery reflects the installed guest objects. Services arrive with the Shell environment. Independent first-request dispatch is tracked in [#108](https://github.com/nostrocket/hypergolic/issues/108). |
+| SHELL | [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md) | Synchronous discovery reflects the installed guest objects. A verified modern guest can call Theme before `shell.ready`. Services arrive with the Shell environment. |
 | THEME, IDENTITY | [NAPs 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps) | Theme and read-only identity |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
 | RELAY | [0be8abc](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) | Bounded query/subscribe/close and individually approved publish |

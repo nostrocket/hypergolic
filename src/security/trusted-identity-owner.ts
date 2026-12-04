@@ -35,6 +35,7 @@ import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
 import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
 import { createIdentityDataService } from '../identity/identity-service';
+import {createShellUserIdentity,type NativeShellUserPort} from '../identity/shell-user';
 import { requireNativeModule } from 'expo';
 import { digest, CryptoDigestAlgorithm } from 'expo-crypto';
 import { UploadService } from '../uploads/upload-service';
@@ -133,7 +134,9 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     outboxCache = await openOutboxRelayListCache(SQLite, platform);
     const outbox = loadNativeOutboxReadService(outboxCache, () => relaySettings?.getSettings() ?? {networkRelays: [], lookupRelays: []},(user, active) => selectedSigner(vault, user, active));
     const queries = loadNativeRelayQuery(() => relaySettings?.getSettings().networkRelays ?? []);
-    const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability });
+    const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
+    const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability,
+      synchronizeShellUser:shellUser.synchronize });
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
@@ -162,7 +165,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined);
+    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey);
     const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
     const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
     const publishedSource = loadNativePublishedArtifactSource();

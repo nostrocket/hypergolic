@@ -173,9 +173,12 @@ function guestStartup() {
 }
 
 function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, send: (message: unknown) => void,
-  account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>) {
+  account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>, afterDelivery:(ack:()=>void)=>void) {
   return createNativeClient(hostWindow.HypergolicHost!, sessionId, {
-    ...(artifact.domains.includes('identity') && {onIdentity:account.update}),
+    ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(ack:()=>void)=>{
+      account.update('',true);
+      afterDelivery(ack);
+    }}),
     requestTimeoutsMs:approvalTimeouts(artifact),
     ...(artifact.published && artifact.mesh && {mesh:artifact.mesh}),
     onRouting:routing.deliver,
@@ -210,7 +213,7 @@ function mount(artifact: RuntimeMetadata) {
     else source.postMessage(message, '*');
   };
   const account = createSessionAccount(message => native.request(message), live, pubkey => sendGuest({type:'identity.changed', pubkey}));
-  const native = nativeGuestServices(artifact, live, sendGuest, account, routing);
+  const native = nativeGuestServices(artifact, live, sendGuest, account, routing, ack=>guestPort?.afterDelivery(ack));
   const shellTheme = createShellTheme(theme => bridge.publishTheme(theme));
   const hooks = createRuntimeShellAdapter(sessionId, native, () => {
     const entry = bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId);

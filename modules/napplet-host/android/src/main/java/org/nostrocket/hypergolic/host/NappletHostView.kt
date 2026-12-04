@@ -195,6 +195,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             return@addWebMessageListener
           }
           if (data.optString("sessionId") != generation) return@addWebMessageListener
+          if (data.optString("type") == "identity.retired" && data.length() == 2) {
+            ShellUserIdentity.acknowledge(generation)
+            return@addWebMessageListener
+          }
           if (data.optString("type") == "gamepad.observe") {
             if (data.length() == 3 && data.opt("active") is Boolean) observeGamepad(data.getBoolean("active"))
             return@addWebMessageListener
@@ -272,8 +276,12 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               ready = true
               RoutingTransport.ready(generation)
               configuration?.takeIf { "identity" in it.grantedDomains }?.let { config ->
+                val pubkey = ShellUserIdentity.register(generation,config.user,config.epoch) {
+                  if (live && !disposed && view === webView && view.url == expectedUrl)
+                    reply.postMessage(JSONObject().put("type","identity.retire").put("sessionId",generation).toString())
+                }
                 reply.postMessage(JSONObject().put("type", "identity.snapshot").put("sessionId", generation)
-                  .put("pubkey", config.user).toString())
+                  .put("pubkey", pubkey).toString())
               }
               emit("ready")
             }
@@ -806,6 +814,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     configuration?.allowsUpload == true && UploadTransport.leases.isRegistered(generation)
 
   private fun fail(code: String) {
+    ShellUserIdentity.remove(generation)
     if (disposed) return
     live = false
     publishedReader?.clear()
@@ -819,6 +828,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     destroySession()
   }
   fun destroySession() {
+    ShellUserIdentity.remove(generation)
     if (disposed) return
     disposed = true
     AndroidGamepads.remove(this)

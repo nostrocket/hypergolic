@@ -1,6 +1,16 @@
 import type {RelaySubscribeRequest, RelaySubscriptionMessage} from '../network/relay-subscription-contract.ts';
 
 import {NAP_CATALOGUE} from './nap-catalogue.ts';
+import {IDENTITY_OPERATIONS, STORAGE_OPERATIONS} from './capability-protocol.ts';
+import {COMMON_OPERATIONS} from '../common/common-contract.ts';
+import {FILE_OPERATIONS} from '../files/documents.ts';
+
+const publicOperations = new Set<string>([
+  ...IDENTITY_OPERATIONS, ...STORAGE_OPERATIONS, ...COMMON_OPERATIONS, ...FILE_OPERATIONS.map(op => 'fs.' + op),
+  'catalog.get', 'count.query', 'relay.query', 'outbox.query', 'outbox.getEvent', 'outbox.resolveRelays',
+  'system.naps', 'system.services', 'system.relays', 'system.eventCache', 'system.media',
+  'system.nappletStorage', 'system.scopes', 'system.scope',
+]);
 
 const publicDomains = new Set(NAP_CATALOGUE.map(row => row.domain));
 function domainSummary(domains: readonly string[]) {
@@ -45,7 +55,8 @@ export function createNappletDiagnostics(now = Date.now) {
     openFailed: () => add('Open failed', 'The shell could not prepare the pinned document.'),
     requestFailed(type: unknown, unavailable = false) {
       const domain = typeof type === 'string' && type.length <= 128 ? type.split('.', 1)[0] : undefined;
-      const label = domain && publicDomains.has(domain) ? domain : 'Unknown domain';
+      const label = typeof type === 'string' && publicOperations.has(type) ? type :
+        domain && publicDomains.has(domain) ? domain : 'Unknown domain';
       add(unavailable ? 'Unsupported or invalid operation' : 'Capability request failed', label);
     },
     ready: () => add('Host ready', 'The native host reported the document ready.'),

@@ -28,6 +28,7 @@ export interface TransitionPorts {
   readonly database: ShellDatabase;
   readonly seed: () => Workspace;
   readonly assertAvailable: (workspace: Workspace) => void;
+  readonly synchronizeShellUser?: (vault:VaultSnapshot,epoch:number) => Promise<void>;
 }
 export class IdentityChangeError extends Error {
   readonly code: 'BUSY' | 'STALE' | 'RECOVERY_REQUIRED';
@@ -49,6 +50,7 @@ export class IdentityTransition {
   static async open(ports: TransitionPorts): Promise<IdentityTransition> {
     const owner = new IdentityTransition(ports);
     const vault = ports.vault.getSnapshot();
+    await ports.synchronizeShellUser?.(vault,0);
     const workspace = await owner.openWorkspace(vault, 0, ports.seed);
     owner.state = Object.freeze({ phase: 'ready', session: Object.freeze({ vault, workspace, epoch: 0 }), pending: null, failure: null });
     return owner;
@@ -248,8 +250,9 @@ export class IdentityTransition {
       const vault = await this.commit(pending, candidate, remote);
       if (operation.cancelled) throw new VaultError(vault.revision === previous.vault.revision ? 'AUTHORIZATION_DENIED' : 'READBACK_FAILED');
       if (vault.selectedPubkey !== pending.pubkey) throw new IdentityChangeError('RECOVERY_REQUIRED');
-      previous.workspace.revoke();
       const epoch = previous.epoch + 1;
+      await this.ports.synchronizeShellUser?.(vault,epoch);
+      previous.workspace.revoke();
       workspace = await this.openWorkspace(vault, epoch, () => ({ ...this.ports.seed(), ...navigation }));
       if (operation.cancelled) throw new VaultError('READBACK_FAILED');
       workspace.change({ ...workspace.getSnapshot().workspace, ...navigation });
