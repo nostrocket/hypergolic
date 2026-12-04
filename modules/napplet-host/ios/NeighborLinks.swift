@@ -60,12 +60,12 @@ final class NeighborLinks: @unchecked Sendable {
   func observe(_ callback: NeighborLan.Emit?) { lock.withLock { observer = callback } }
   private var usingBluetooth: Bool { lock.withLock { bluetooth } }
 
-  @MainActor func startBluetooth(account: String, fips: Bool = false, invitation: String? = nil) throws {
+  @MainActor func startBluetooth(account: String, fips: Bool = false) throws {
     guard NativeOutboxPlan.hex(account, 64) else { throw NativeOutboxPlan.Failure.invalid }
     if !usingBluetooth, lan.status()["phase"] != "idle" { lan.close() }
     lock.withLock { bluetooth = true; owner = account }
     NeighborBluetooth.shared.emit = { [weak self] name, payload in self?.emit(name, payload, bluetooth: true) }
-    try NeighborBluetooth.shared.start(account: account, fips: fips, invitation: invitation)
+    try NeighborBluetooth.shared.start(account: account, fips: fips)
   }
 
   @MainActor func join(_ invite: String, account: String) throws {

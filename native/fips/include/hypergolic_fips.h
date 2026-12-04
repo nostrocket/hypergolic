@@ -43,18 +43,6 @@ int32_t hg_fips_next_send(uint64_t node, int64_t channel, uint8_t *out, uint32_t
  * Server = 1, client = 0. Both refer to this application stream, not BLE roles. */
 int32_t hg_fips_take_stream(uint64_t node, int32_t *server);
 
-/* Optional myco-room preview. Only the shell may join an owner-reviewed one-room
- * invitation or send an independently approved, signed event. No public transport.
- * status: -1 unavailable, 0 idle, 1 waiting for the intended direct peer,
- * 2 joining, 3 scoped relay open, 4 unavailable, 5 closed. Values 10 through
- * 22 report connection, invitation, relay or subscription failures. A new invite needs a fresh node.
- * next/meta return byte count or 0 if empty; -1 if output capacity is insufficient. */
-int32_t hg_fips_room_join(uint64_t node, const uint8_t *offer, uint32_t length);
-int32_t hg_fips_room_status(uint64_t node);
-int32_t hg_fips_room_send(uint64_t node, const uint8_t *event, uint32_t length);
-int32_t hg_fips_room_next(uint64_t node, uint8_t *out, uint32_t capacity);
-int32_t hg_fips_room_meta(uint64_t node, uint8_t *out, uint32_t capacity);
-void hg_fips_room_leave(uint64_t node);
 #ifdef __cplusplus
 }
 #endif

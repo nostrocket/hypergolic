@@ -61,20 +61,8 @@ async fn exchange(
     let (tx_a, a) = sync_channel(1);
     let (tx_b, b) = sync_channel(1);
     let (stop, stopping) = watch::channel(false);
-    let ta = tokio::spawn(run(
-        server,
-        tx_a,
-        stopping.clone(),
-        #[cfg(feature = "myco-room")]
-        Default::default(),
-    ));
-    let tb = tokio::spawn(run(
-        client,
-        tx_b,
-        stopping,
-        #[cfg(feature = "myco-room")]
-        Default::default(),
-    ));
+    let ta = tokio::spawn(run(server, tx_a, stopping.clone()));
+    let tb = tokio::spawn(run(client, tx_b, stopping));
     let exchange = tokio::task::spawn_blocking(move || {
         let deadline = Duration::from_secs(30);
         let (mut a, a_is_server) = a.recv_timeout(deadline).expect("first app connection");

@@ -1,0 +1,15 @@
+[package]
+name = "fips-host"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+smoltcp = { version = "0.14", default-features = false, features = [
+    "std", "medium-ip", "proto-ipv6", "socket-tcp", "socket-tcp-cubic", "async",
+] }
+tokio = { version = "1", features = ["rt", "sync", "time", "io-util", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

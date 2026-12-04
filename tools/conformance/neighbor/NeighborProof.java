@@ -184,7 +184,7 @@ public final class NeighborProof {
     firstPairInterruption();
     var psm = FipsPsm.INSTANCE;
     check(Arrays.equals(psm.encode(133), new byte[]{(byte) 133, 0}), "standard FIPS PSM service-data octets");
-    check(psm.decode(new byte[]{(byte) 133, 0, 1, 2, 3, 4}) == 133, "stock Myco beacon with trailing proximity bytes");
+    check(psm.decode(new byte[]{(byte) 133, 0, 1, 2, 3, 4}) == 133, "FIPS PSM ignores trailing service data");
     for (var invalid : new byte[][]{null, {}, {42}, {0, 0}, {0, 1}}) {
       check(psm.decode(invalid) == null, "absent or invalid BLE PSM");
     }
