@@ -126,11 +126,15 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
 }
 
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void, title: string | undefined, browse?: () => Promise<DeviceFile>) {
+  type: string, seen: RequestHistory, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
   const id = request.id;
-  if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) return null;
+  if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) {
+    trace?.requestFailed(type, true);
+    return null;
+  }
   const fields = seen.claim(id,type) ? {error:'conflict'} :
     await dispatchFile(database, registration, request, active,browse,title).catch(() => ({error:'io-error'}));
+  if ('error' in fields) trace?.requestFailed(type, false, fields.error);
   return JSON.stringify({type:type + '.result',id,...fields});
 }
 
@@ -150,12 +154,20 @@ function createNeighborCapability(registration:NativeRegistration, owner:Capabil
   return {
     revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
     async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
-      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
-      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
+      const trace = owner.diagnostics;
+      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) {
+        trace?.requestFailed(type, true);
+        return null;
+      }
+      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) {
+        trace?.requestFailed(type, false, 'denied');
+        return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
+      }
       module ??= import('../neighbor/broker.ts');
       const service = await module;
       active();
       const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
+      if ('error' in fields) trace?.requestFailed(type, false, fields.error);
       return JSON.stringify({...fields,type:type + '.result',id:row.id});
     },
   };
@@ -263,11 +275,12 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         }
         if (type === 'catalog.get') {
           response = await catalogReply(payload as Record<string,unknown>, registration.domains.includes('catalog'), registration.user,
-            seen, pending, () => assertActive(token), owner.readCatalog);
+            seen, pending, () => assertActive(token), owner.readCatalog,
+            trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
           return;
         }
         if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title,
+          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title, trace,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }

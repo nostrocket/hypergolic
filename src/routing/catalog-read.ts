@@ -36,16 +36,24 @@ export function createCatalogRead(catalog: RoutingCatalog,
 }
 
 export async function catalogReply(raw: Record<string,unknown>, granted: boolean, user: string,
-  seen: RequestHistory, pending: CapabilityReadAdmission, active: () => void, read?: ReadCatalog) {
-  if (!granted || typeof raw.id !== 'string' || !raw.id || utf8Bytes(raw.id) > 128) return null;
+  seen: RequestHistory, pending: CapabilityReadAdmission, active: () => void, read?: ReadCatalog,
+  onFailure?: (reason?: 'catalog unavailable') => void) {
+  if (!granted || typeof raw.id !== 'string' || !raw.id || utf8Bytes(raw.id) > 128) {
+    onFailure?.();
+    return null;
+  }
   const header = {type:'catalog.get.result', id:raw.id};
-  const unavailable = JSON.stringify({...header, error:'catalog unavailable'});
-  if (Object.keys(raw).length !== 2 || seen.claim(raw.id, 'catalog.get') || !read) return unavailable;
+  const unavailable = () => {
+    const reason = 'catalog unavailable';
+    onFailure?.(reason);
+    return JSON.stringify({...header, error:reason});
+  };
+  if (Object.keys(raw).length !== 2 || seen.claim(raw.id, 'catalog.get') || !read) return unavailable();
   try {
     const snapshot = await pending.schedule(active, signal => read({user, assertActive:active}, signal));
     active();
     const result = JSON.stringify({...header, snapshot});
     // Leave headroom for the native transport's encoded response envelope.
-    return utf8Bytes(result) <= 512 * 1024 ? result : unavailable;
-  } catch { active(); return unavailable; }
+    return utf8Bytes(result) <= 512 * 1024 ? result : unavailable();
+  } catch { active(); return unavailable(); }
 }

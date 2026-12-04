@@ -16,7 +16,7 @@ import { ResourceError, RESOURCE_LIMITS, parseResourceURL, resourceServerOrigin,
 export type ResourceAuthority = Readonly<{ nativeToken: string; assertActive(): void; extendUpdate?(): number }>;
 export interface ResourceResolvers {
   /** App-only native port: DNS/pinned TLS/body bound and captured native lease are mandatory. */
-  https(url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string): Promise<Uint8Array<ArrayBuffer>>;
+  https(url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, maxBytes?: number): Promise<Uint8Array<ArrayBuffer>>;
   neighborhood?(registration: NativeRegistration, addresses: readonly string[], hash: string, active: () => void, registrationActive: () => void, verified: (address: string) => void):
     Promise<{bytes: Uint8Array<ArrayBuffer>; updateFile?:boolean; revalidate: () => Promise<void>}>;
   extendUpdate?(token: string, address: string, hash: string): boolean;
@@ -156,11 +156,13 @@ async function resolve(resolvers: ResourceResolvers, active: Active, target: Res
       check();
       if (++transfers > 64) throw new ResourceError('quota-exceeded');
       let bytes: Uint8Array<ArrayBuffer>;
-      try { bytes = await resolvers.https(resourceServerOrigin(server) + '/' + hash, signal, check, authority.nativeToken); }
+      const remaining = target.scheme === 'htree' ? 2 * RESOURCE_LIMITS.fileBytes - downloaded : RESOURCE_LIMITS.fileBytes;
+      if (remaining <= 0) throw new ResourceError('too-large');
+      try { bytes = await resolvers.https(resourceServerOrigin(server) + '/' + hash, signal, check, authority.nativeToken, remaining); }
       catch (error) { check(); failure = error instanceof ResourceError ? error.code : 'network-error'; continue; }
       check();
+      if (bytes.length > remaining) throw new ResourceError('too-large');
       downloaded += bytes.length;
-      if (target.scheme === 'htree' && downloaded > 2 * RESOURCE_LIMITS.fileBytes) throw new ResourceError('too-large');
       const digest = await resolvers.sha256(bytes);
       check();
       if (digest === hash) return bytes;

@@ -38,9 +38,12 @@ inside the shell. Mutable Nostr roots and directory fanout are outside this
 profile. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
 
 The existing file size, MIME, lifetime and cancellation limits apply. Each item
-allows up to 64 storage GET attempts and 20 MiB of stored bytes. Manifests are
-bounded to 128 KiB, with up to 256 links each, 12 path segments and eight levels
-of file manifests. A failed read returns no partial file.
+allows up to 64 storage GET attempts. Each native GET retains at most 10 MiB.
+The shell copies at most 20 MiB of response bodies per item, counting hash mismatches.
+It checks the remaining allowance before reading native chunks. Failed network
+attempts may transfer additional bytes within the per-GET limit and deadline.
+Manifests are bounded to 128 KiB, 256 links and 8,192 MessagePack values.
+The reader supports 12 path segments and eight levels of file manifests. A failed read returns no partial file.
 
 New download settings seed `https://blossom.primal.net`, `https://cdn.satellite.earth` and `https://blssm.us`, in that order. The same list is selected by the explicit **Restore download defaults** action in trusted Settings. Every saved schema1 list is preserved, including the original two defaults, custom orders and an empty disabled list; there is no automatic migration. Up to four distinct public HTTPS origins are saved in the dedicated native SQLite settings database. These public device settings apply across identities and persist after restart. They do not select an upload provider. Unavailable settings disable Blossom without blocking identity startup or other resource schemes.
 

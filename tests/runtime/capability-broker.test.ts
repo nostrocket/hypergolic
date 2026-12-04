@@ -8,6 +8,7 @@ import { createCapabilityBroker } from '../../src/runtime/capability-broker.ts';
 import { CAPABILITY_LIMITS, decodeNativeRegistration, IDENTITY_OPERATIONS, parseCapabilityRequest,
   type NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 import { NativeLeases } from './native-leases.ts';
+import {createNappletDiagnostics, redactedSummary} from '../../src/runtime/napplet-diagnostics.ts';
 import { openShellDatabase } from '../../src/storage/database.ts';
 import { deferred, hex, setup } from '../storage/harness.ts';
 
@@ -43,6 +44,24 @@ test('24 independent guest reads validate the namespace once and detect concurre
     foreign.prepare("UPDATE saved_strings SET value = x'0102' WHERE key = 'other'").run();
   };
   assert.deepEqual(await invoke(read), {type: 'storage.get.result', id: 'storage-' + id, error: 'storage unavailable'});
+});
+
+test('file, catalog and neighbor admissions record public reasons without request data', async t => {
+  const { database } = await setup(t), native = new NativeLeases();
+  const config = registration({fixture: 'published', domains: ['fs', 'catalog', 'neighbor']});
+  const trace = createNappletDiagnostics();
+  const broker = createCapabilityBroker(database, native, {registration: config, diagnostics: trace, assertActive() {}});
+  const correlation = 'hg-1-' + '0'.repeat(32);
+  const requests = [
+    {type: 'fs.read', id: correlation, path: '/Documents/private-name'},
+    {type: 'catalog.get', id: 'private-catalog-id'},
+    {type: 'neighbor.create', id: correlation, request: {name: 'private-room'}},
+  ];
+  for (const request of requests) await broker.dispatch(native.add(config, request));
+  assert.deepEqual(trace.snapshot().slice(1).map(row => row.detail), [
+    'fs.read · not-found', 'catalog.get · catalog unavailable', 'neighbor.create · denied',
+  ]);
+  assert.doesNotMatch(redactedSummary(trace.snapshot()), /private-|hg-1-/);
 });
 
 test('real SQLite write/read/remove/list preserve original IDs, literal strings and empty-vs-missing', async t => {

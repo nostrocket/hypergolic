@@ -1,4 +1,5 @@
 import {decode, encode} from '@msgpack/msgpack';
+import {checkManifestShape} from './hashtree-bounds.ts';
 import {hex} from '@scure/base';
 import {hashtreeKey, type HashtreeObject} from './hashtree-reference.ts';
 import {ResourceError} from './resource-contract.ts';
@@ -43,6 +44,7 @@ function readLink(value: unknown, directory: boolean): Link {
 export function readHashtreeManifest(bytes: Uint8Array, expectedType: number) {
   if (bytes.length > 128 * 1024) throw new ResourceError('too-large');
   try {
+    checkManifestShape(bytes);
     const node = decode(bytes, {maxArrayLength: 256, maxMapLength: 32, maxStrLength: 4096, maxBinLength: 33, maxExtLength: 0});
     if (!plain(node) || Object.keys(node).join(',') !== 'l,t' || node.t !== expectedType || !Array.isArray(node.l)) return invalid();
     const links = node.l.map(link => readLink(link, expectedType === 2));

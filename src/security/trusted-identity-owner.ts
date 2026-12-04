@@ -141,13 +141,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
-    const approvals = new ApprovalService(loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local'), createApprovalOwner(transition, (origin,domain) => {
-      if (!runtime) throw new Error('APPROVAL_DENIED');
-      runtime.assertPublishedApproval(origin,domain);
-    }), {
-      handoffState: source => vault.signingHandoffState(source),
-      sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
-    },outbox.publication,outbox.common,outbox.appData);
+    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -184,17 +178,30 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
-    try { await notifyPermissions?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await routingCatalog?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await listAccess?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await outboxCache?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await identityCache?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await uploadSettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await resourceSettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await relaySettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await database.close(); } catch { /* Preserve the workspace failure. */ }
+    await closeStartupStores([notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
+      uploadSettings, resourceSettings, relaySettings, database]);
     throw new WorkspaceStartupError();
   }
+}
+
+async function closeStartupStores(stores: readonly ({close(): Promise<void>} | null)[]) {
+  for (const store of stores) {
+    try { await store?.close(); } catch { /* Preserve the workspace failure and close the remaining stores. */ }
+  }
+}
+
+function createWorkspaceApprovals(vault: NativeIdentityVault, transition: IdentityTransition, runtime: () => RuntimeOwner | null,
+  outbox: ReturnType<typeof loadNativeOutboxReadService>) {
+  const port = loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local');
+  const owner = createApprovalOwner(transition, (origin, domain) => {
+    const current = runtime();
+    if (!current) throw new Error('APPROVAL_DENIED');
+    current.assertPublishedApproval(origin, domain);
+  });
+  return new ApprovalService(port, owner, {
+    handoffState: source => vault.signingHandoffState(source),
+    sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
+  }, outbox.publication, outbox.common, outbox.appData);
 }
 
 function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTransition,runtime:()=>RuntimeOwner|null){

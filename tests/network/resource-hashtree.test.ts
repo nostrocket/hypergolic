@@ -4,6 +4,8 @@ import test from 'node:test';
 import {bech32, hex} from '@scure/base';
 import {encode} from '@msgpack/msgpack';
 import {createResourceService} from '../../src/resources/resource-service.ts';
+import {checkManifestShape} from '../../src/resources/hashtree-bounds.ts';
+import {createNativeResourceHttps} from '../../src/resources/native-resource-https.ts';
 import {readHashtreeManifest} from '../../src/resources/hashtree-manifest.ts';
 import {ResourceError} from '../../src/resources/resource-contract.ts';
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
@@ -81,4 +83,27 @@ test('directory manifests retain canonical UTF-8 metadata order and reject reord
   const h = new Uint8Array(32);
   assert.throws(() => readHashtreeManifest(encode({l:[{h,n:'z',s:0,t:0},{h,n:'a',s:0,t:0}],t:2}), 2), {code:'decode-failed'});
   assert.throws(() => readHashtreeManifest(encode({l:[{h,t:0,n:'a',s:0}],t:2}), 2), {code:'decode-failed'});
+});
+
+test('the manifest allocation budget accepts bounded values and rejects excess slots or depth', () => {
+  checkManifestShape(encode(Array.from({length: 30}, () => Array(256).fill(0))));
+  assert.throws(() => checkManifestShape(encode(Array.from({length: 32}, () => Array(256).fill(0)))), {code:'decode-failed'});
+  let nested: unknown = 0;
+  for (let i = 0; i < 16; i++) nested = [nested];
+  assert.throws(() => checkManifestShape(encode(nested)), {code:'decode-failed'});
+});
+
+test('remaining item allowance is checked before a native body is copied', async () => {
+  const id = '12345678-1234-4123-8123-123456789abc';
+  let chunks = 0, cancelled = 0;
+  const read = createNativeResourceHttps({
+    newInstanceId: () => id, async fetchResourceHttps() { return '{"ok":true,"length":3}'; },
+    readResourceHttpsChunk() { chunks++; return 'YWJj'; },
+    cancelResourceHttps() { cancelled++; },
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(read('https://public.example.org/file', signal, () => {}, id, 2), {code:'too-large'});
+  assert.equal(chunks, 0);
+  assert.equal(cancelled, 1);
+  assert.equal(new TextDecoder().decode(await read('https://public.example.org/file', signal, () => {}, id, 3)), 'abc');
 });

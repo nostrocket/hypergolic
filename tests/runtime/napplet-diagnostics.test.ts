@@ -34,6 +34,17 @@ test('snapshots freeze pending work, keep separate bindings independent and evic
   assert.equal(other.snapshot().length,1);
 });
 
+test('failure summaries admit only canonical reasons for their own public operation', () => {
+  const trace = createNappletDiagnostics(() => 0);
+  trace.requestFailed('fs.pickFile', false, '/Documents/private-title');
+  trace.requestFailed('fs.read', false, 'catalog unavailable');
+  trace.requestFailed('neighbor.private-operation', false, 'denied');
+  trace.resource()(false, 'timeout', 'decode-failed', 'timeout', 'private-host/detail');
+  assert.deepEqual(trace.snapshot().slice(1).map(row => row.detail), [
+    'fs.pickFile', 'fs.read', 'neighbor · denied', 'Elapsed 0 ms.\ntimeout\ndecode-failed',
+  ]);
+});
+
 test('recording is opt-in and stays within one exact publication and account generation', () => {
   const registry = createSessionDiagnostics();
   const session = {source: 'published' as const, id: 'demo', eventId: '1'.repeat(64), version: '2'.repeat(64),
