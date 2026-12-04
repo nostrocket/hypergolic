@@ -149,7 +149,10 @@ function guestChanges({random, services, edit, view, namedKey}: CatalogContext) 
     }),
     setOffer:(scope:NeighborScope,id:string,offer:NeighborOffer)=>edit(scope,async(s,events,l)=>{
       const room=await view(scope,s,l).room(id); if(room.wireKey===NEARBY)reject('unsupported');
-      room.offer=parseOffer(offer,services);changeRoom(events,room,'changed');return room.offer;
+      const next=parseOffer(offer,services);
+      if(room.offer.relayOwn && !next.relayOwn)room.relayOwnRevision=random();
+      if(room.offer.blobOwn && !next.blobOwn)room.blobOwnRevision=random();
+      room.offer=next;changeRoom(events,room,'changed');return room.offer;
     }),
     mute:(scope:NeighborScope,id:string,author:string,muted:boolean)=>edit(scope,async(s,events,l)=>{
       const room=await view(scope,s,l).room(id);
@@ -329,7 +332,8 @@ function channelAnnouncements({read, edit}: CatalogContext) {
       const room=existing(carried(s).find(r=>r.wireKey===wireKey));
       if((path.ephemeral && room.wireKey!==NEARBY) || !carriers(room,l).includes(peerKey))reject('denied');
       const remoteOffer=wireKey===NEARBY ? s.nearby.offer : s.peers.find(p=>p.peerKey===peerKey)?.offers[wireKey];
-      return {channelKey:room.channelKey,wireKey:room.wireKey,offer:room.offer,remoteOffer,muted:room.muted};
+      return {channelKey:room.channelKey,wireKey:room.wireKey,offer:room.offer,remoteOffer,muted:room.muted,
+        relayOwnRevision:room.relayOwnRevision,blobOwnRevision:room.blobOwnRevision};
     }),
   };
 }

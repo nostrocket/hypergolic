@@ -8,7 +8,8 @@ import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {createPeerContent} from '../../src/neighbor/peer-content-client.ts';
 import {ownedPublicArtifacts} from '../../src/neighbor/peer-content-own.ts';
 import {chunkBytes,maxBytes,type Message} from '../../src/neighbor/peer-content-rpc.ts';
-import {createContentService} from '../../src/neighbor/peer-content-service.ts';
+import {defaultOffer} from '../../src/neighbor/catalog-types.ts';
+import {createContentService,type OwnContent} from '../../src/neighbor/peer-content-service.ts';
 import {verifyArtifact,verifyManifest} from '../../src/napplets/verified-artifact.ts';
 import {createUpdateExchange} from '../../src/neighbor/update-exchange.ts';
 import {descriptorForPublishedArtifact} from '../../src/napplets/published-host-input.ts';
@@ -26,10 +27,10 @@ async function side(t:TestContext, index:string) {
   const group=await catalog.resolve(owner,near.address);
   return {catalog,peer,group};
 }
-async function pair(t:TestContext,mutate?:(packet:Message)=>void|Promise<void>) {
+async function pair(t:TestContext,mutate?:(packet:Message)=>void|Promise<void>,own?:OwnContent) {
   const a=await side(t,'a'), b=await side(t,'b'), token=()=>randomBytes(16).toString('hex');
   const left=createPeerContent(async(_session,p)=>{await right.receivePeerContent(b.catalog,b.peer,p);},token,async v=>sha(v));
-  const right=createPeerContent(async(_session,p)=>{await mutate?.(p);await left.receivePeerContent(a.catalog,a.peer,p);},token,async v=>sha(v));
+  const right=createPeerContent(async(_session,p)=>{await mutate?.(p);await left.receivePeerContent(a.catalog,a.peer,p);},token,async v=>sha(v),own);
   t.after(()=>{left.closePeerContent(a.peer.session);right.closePeerContent(b.peer.session);});
   return {a,b,left,right};
 }
@@ -65,6 +66,41 @@ test('retiring the source session during transfer prevents later chunks and a st
   await b.catalog.content.putBlob(b.peer.owner,b.group,digest,bytes);
   await assert.rejects(left.fetchBlob(a.catalog,a.peer,'nearby','neighborhood',digest));
   assert.equal(await a.catalog.content.getBlob(a.peer.owner,a.group,digest),null);
+});
+
+test('changing Own sharing retires a buffered query or download while ordinary room reads remain available',async t=>{
+  const ordinary={...defaultOffer(),blobRead:true}, shared={...ordinary,relayOwn:true,blobOwn:true};
+  const signed=(content:string)=>JSON.parse(JSON.stringify(finalizeEvent({kind:1,created_at:123,content,tags:[]},new Uint8Array(32).fill(3))));
+  const roomEvent=signed('room announcement'), ownEvent=signed('retained publication');
+  const file=new Uint8Array(chunkBytes+1), digest=sha(file);
+  let duringReply:(p:Message)=>Promise<void>=async()=>{};
+  let duringLookup:()=>void=()=>{};
+  const {a,b,left}=await pair(t,p=>duringReply(p),{
+    events:async()=>{duringLookup();return [ownEvent];},blob:async()=>file,
+  });
+  const local=await a.catalog.create(a.peer.owner,{name:'Reading group',autoAccept:true});
+  const remote=await b.catalog.create(b.peer.owner,{name:'Reading group',autoAccept:true});
+  const room=await b.catalog.resolve(b.peer.owner,remote.address);
+  for(const side of [a,b])await side.catalog.receiveChannels(side.peer.owner,side.peer.peerKey,side.peer.session,[{wireKey:room.wireKey,offer:shared}]);
+  assert.equal((await a.catalog.resolve(a.peer.owner,local.address)).wireKey,room.wireKey);
+  const offer=(flags:typeof ordinary)=>b.catalog.setOffer(b.peer.owner,remote.id,flags);
+  await offer(shared);
+  await b.catalog.content.putEvent(b.peer.owner,room,roomEvent);
+  const query=()=>left.fetchEvents(a.catalog,a.peer,room.wireKey,'neighborhood',[{}]);
+  const download=()=>left.fetchBlob(a.catalog,a.peer,room.wireKey,'neighborhood',digest);
+  assert.deepEqual((await query()).map(e=>e.id).sort(),[ownEvent.id,roomEvent.id].sort());
+  duringReply=async p=>{if(p.op==='reply' && p.step===0){await offer(ordinary);await offer(shared);}};
+  await assert.rejects(query(),/denied/);
+  duringReply=async p=>{if(p.op==='reply' && p.step===1)await offer(ordinary);};
+  await assert.rejects(download(),/denied/);
+  duringReply=async()=>{};
+  await offer(shared);
+  let committed:Promise<unknown>|undefined;
+  duringLookup=()=>{committed=offer(ordinary);};
+  await assert.rejects(query(),/denied/);await committed;
+  assert.deepEqual(await query(),[roomEvent]);
+  await b.catalog.content.putBlob(b.peer.owner,room,digest,file);
+  assert.deepEqual(await download(),file);
 });
 
 test('Own providers return only the current author’s retained public signed artifact and verified body',async t=>{
