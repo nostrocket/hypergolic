@@ -30,7 +30,7 @@ test('QR/NFC use the same bounded canonical URI with the exact Unicode room and 
 test('only a response for the claimed session, issuer, owner and request resolves the review', t => {
   const state = new EncounterSession(()=>now);
   t.after(()=>state.cancel(owner.user));
-  state.start(owner,original,{role:'receiver',request:'request'});
+  state.start(owner,original,{role:'receiver',request:'request',ticketToken: secret});
   const observers:string[] = [];
   const stop = state.subscribe(()=>{ observers.push(state.status(owner.user)!.phase); });
   t.after(stop);
@@ -41,8 +41,10 @@ test('only a response for the claimed session, issuer, owner and request resolve
   state.finishClaim(owner.user,'other','session','request','received');
   state.finishClaim('other user',issuer,'session','request','received');
   assert.equal(state.status(owner.user)?.phase,'requested');
+  assert.equal(state.status(owner.user)?.ticketToken,undefined);
   state.finishClaim(owner.user,issuer,'session','request','received');
   assert.deepEqual(observers,['requested','received']);
+  assert.equal(state.status(owner.user)?.ticketToken,secret);
   assert.equal(state.status('other user'),null);
   stop();
 });
@@ -123,7 +125,7 @@ test('an interrupted or switched receiver never resends a bearer to another sess
   assert.equal(state.matchesPeer(owner.user,secret),true);
 });
 
-test('Android NFC expiry and cancellation release the same QR and stale replies preserve a new presentation', t => {
+test('Nearby invite presentation, Bluetooth cancellation and save retries preserve the active flow', t => {
   assert.ok(t.filePath);
   const worker = join(dirname(t.filePath), 'neighbor-invite-presentation-worker.mts');
   const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', worker], {encoding:'utf8', timeout:20_000});

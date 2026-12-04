@@ -1,10 +1,10 @@
-import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Image} from 'expo-image';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {EncounterInvite} from '../neighbor/encounter';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
-import {encounterProblem, failure, formatCountdown, memberCount, otherPhone, senderView, type Directory, type Failure, type Room,
+import {encounterProblem, failure, formatCountdown, memberCount, otherPhone, receivedEncounterTicket, senderView, type Directory, type Failure, type Room,
   type SenderView} from './nearby-model';
 import {Button, Notice, Sheet} from './NearbyUi';
 import {ShellModal} from './ShellModal';
@@ -19,11 +19,13 @@ type Sender = Extract<InviteFlow['screen'], {kind: 'sender'}>;
 
 /** Whole-second clock that only ticks while a countdown is on screen. */
 function useClock(active: boolean) {
-  const subscribe = useCallback((notify: () => void) => {
-    const timer = active ? setInterval(notify, 1000) : undefined;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active]);
-  return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / 1000) * 1000);
+  return now;
 }
 
 /** The code both phones derive for this connection. Approval is per phone; the sender and receiver each give it. */
@@ -234,41 +236,61 @@ export function JoinSheet({visible, inviter, name, onJoin, onDecline, busy, prob
 
 /** A scanned invitation. Join opens the connection, then the same sheet asks for the matching code. */
 export function ReceiverSheet(props: {
-  flow: InviteFlow; directory: Directory | null; link: NeighborLinkState | null; act: Act; busy: boolean; fix: Fixer; problem: Failure | null;
+  flow: InviteFlow; directory: Directory | null; link: NeighborLinkState | null; act: Act; busy: boolean; fix: Fixer; problem: Failure | null; clear(): void;
 }) {
   const screen = props.flow.screen;
   if (screen.kind !== 'review') return <JoinSheet visible={false} inviter="" name="" onJoin={() => {}} onDecline={() => {}} busy={false} problem={null} fix={props.fix} />;
   return <ReceiverBody key={screen.invite.uri} {...props} invite={screen.invite} joining={screen.joining} />;
 }
 
-function ReceiverBody({flow, directory, link, act, busy, fix, problem, invite, joining}: {
-  flow: InviteFlow; directory: Directory | null; link: NeighborLinkState | null; act: Act; busy: boolean; fix: Fixer; problem: Failure | null;
-  invite: EncounterInvite; joining: boolean;
-}) {
+function useEncounterTicket(ticket: Directory['invitations'][number] | undefined, act: Act, enabled: boolean) {
   const [done, setDone] = useState(false);
   const accepted = useRef(false);
-  const ticket = directory?.invitations.find(row => row.peerKey === invite.issuer && row.name === invite.name);
   useEffect(() => {
-    if (!joining || !ticket || accepted.current) return;
-    // The person already chose to join this named invitation from this exact phone; accept it once it arrives.
+    if (!enabled || !ticket || accepted.current) return;
     accepted.current = true;
-    void act((catalog, owner) => catalog.acceptInvite(owner, ticket.peerKey, ticket.token)).then(setDone);
-  }, [joining, ticket, act]);
+    void act((catalog, owner) => catalog.acceptInvite(owner, ticket.peerKey, ticket.token), () => setDone(true));
+  }, [enabled, ticket, act]);
+  return done;
+}
+
+function ReceiverProgress({flow, link, inviter, waitingForSave}: {
+  flow: InviteFlow; link: NeighborLinkState | null; inviter: string; waitingForSave: boolean;
+}) {
+  if (link?.phase === 'confirm' && link.code) {
+    return <CodeCheck link={link} who={inviter}
+      onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('scan'); }}
+      onFail={() => flow.fail(failure('The connection changed. Scan the code again.', 'scan'))} />;
+  }
+  if (encounterProblem('receiver', flow.status?.phase)) return null;
+  return <Muted>{waitingForSave ? 'Joining…' : 'Connecting…'}</Muted>;
+}
+
+function ReceiverBody({flow, directory, link, act, busy, fix, problem, clear, invite, joining}: {
+  flow: InviteFlow; directory: Directory | null; link: NeighborLinkState | null; act: Act; busy: boolean; fix: Fixer; problem: Failure | null; clear(): void;
+  invite: EncounterInvite; joining: boolean;
+}) {
+  const ticket = receivedEncounterTicket(directory, flow.status, invite.issuer);
+  const done = useEncounterTicket(ticket, act, joining && !busy);
   const inviter = otherPhone(directory, invite.issuer);
-  const dead = encounterProblem('receiver', flow.status?.phase);
-  const confirming = joining && link?.phase === 'confirm' && !!link.code;
+  const phase = flow.status?.phase;
+  const received = phase === 'received';
   const close = () => {
-    // Declining mid-connection drops it; finishing keeps the new neighborhood's connection open.
-    if (!done && joining && link && link.phase !== 'idle') void neighborLink.closeSession(link.session).catch(() => {});
+    if (busy) return;
+    if (joining && !received && link?.session) void neighborLink.closeSession(link.session).catch(() => {});
+    clear();
     flow.close();
   };
-  const progress = confirming && link
-    ? <CodeCheck link={link} who={inviter}
-      onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('scan'); }}
-      onFail={() => flow.fail(failure('The connection changed. Scan the code again.', 'scan'))} />
-    : dead ? <></> : <Muted>{ticket ? 'Joining…' : 'Connecting…'}</Muted>;
-  return <JoinSheet visible inviter={inviter} name={invite.name} busy={busy} done={done} problem={dead ?? problem ?? flow.problem} fix={fix}
-    onJoin={() => void flow.join(invite)} onDecline={close} progress={joining ? progress : undefined} />;
+  if (received && !ticket && !done && !busy && !problem) {
+    return <Sheet visible onClose={close} label="pending invitations">
+      <Muted>Invitation received. Open Invitations in Nearby to review and join.</Muted>
+      <Button kind="primary" label="Back to Nearby" onPress={close} />
+    </Sheet>;
+  }
+  const progress = joining && <ReceiverProgress flow={flow} link={link} inviter={inviter} waitingForSave={!!ticket} />;
+  return <JoinSheet visible inviter={inviter} name={invite.name} busy={busy} done={done}
+    problem={encounterProblem('receiver', phase) ?? problem ?? flow.problem} fix={fix}
+    onJoin={() => void flow.join(invite)} onDecline={close} progress={progress} />;
 }
 
 /** An invitation already waiting on this phone from a saved phone. No code step: the phones are paired. */

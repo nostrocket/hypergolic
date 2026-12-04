@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import test, {type TestContext} from 'node:test';
+import {finalizeEvent} from 'nostr-tools/pure';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {NativeIdentityVault} from '../../src/security/native-identity-vault.ts';
@@ -60,6 +61,23 @@ test('Settings separates temporary connections, saved phones and pending invitat
   assert.equal((await c.management(owner)).rooms.some(r=>r.name==='Friends'),false);
   assert.deepEqual((await c.management(owner)).peers.map(peer=>peer.name),['Second phone']);
   await c.close();
+});
+
+test('encounter tickets bind the token to one neighborhood even when display names repeat',async t=>{
+  const {catalog}=await fixture(t);
+  await catalog.setLink(owner,'phone','proximity','Phone',{session:'paired'});
+  await catalog.createManaged(owner,'Studio',false);
+  await catalog.createManaged(owner,'Studio',false);
+  const [older,newer]=(await catalog.management(owner)).rooms;
+  const scanned=hex(99);
+  await catalog.inviteManaged(owner,older.channelKey,'phone','paired');
+  await catalog.inviteManaged(owner,newer.channelKey,'phone','paired',scanned);
+  await catalog.inviteManaged(owner,older.channelKey,'phone','paired',hex(100));
+  const {invitations}=await catalog.pendingForPeer(owner,'phone','paired');
+  assert.equal(invitations.length,2);
+  assert.equal(invitations.find(ticket=>ticket.token===scanned)?.wireKey,newer.wireKey);
+  assert.equal(invitations.some(ticket=>ticket.token===hex(100)),false);
+  await catalog.close();
 });
 
 test('committed native account deletion cleans only that account and recovers from an interrupted key deletion',async t=>{

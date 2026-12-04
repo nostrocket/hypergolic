@@ -37,17 +37,30 @@ function useBackPage(page: Page, back: () => void) {
 /** A search that never connected ends when its page closes, whether by going back or leaving settings. */
 function useSearch(transition: IdentityTransition, page: Page, link: NeighborLinkState | null) {
   const [problem, setProblem] = useState<Failure | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const live = useRef({searching: false, connected: false});
   useEffect(() => { live.current = {searching: page.name === 'search', connected: link?.phase === 'connected'}; });
   useEffect(() => () => {
+    pending.current?.abort();
     if (live.current.searching && !live.current.connected) void neighborLink.close().catch(() => {});
   }, []);
   async function start(mode: LinkMode) {
+    if (pending.current) return;
+    const attempt = new AbortController();
+    pending.current = attempt;
     setProblem(null);
-    try { await openConnection(transition, mode); }
-    catch (reason) { setProblem(asFailure(reason, failure('Couldn’t start searching.', 'retry'))); }
+    try { await openConnection(transition, mode, attempt.signal); }
+    catch (reason) {
+      if (!attempt.signal.aborted) setProblem(asFailure(reason, failure('Couldn’t start searching.', 'retry')));
+    } finally {
+      if (pending.current === attempt) pending.current = null;
+    }
   }
-  const stop = () => { if (link && link.phase !== 'connected' && link.phase !== 'idle') void neighborLink.close().catch(() => {}); };
+  const stop = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    if (link && link.phase !== 'connected' && link.phase !== 'idle') void neighborLink.close().catch(() => {});
+  }, [link]);
   return {problem, start, stop};
 }
 
@@ -89,10 +102,16 @@ export function NeighborSettings({onBack}: {onBack(): void}) {
   const confirmation = useConfirm(dir, setPage);
   const sheets = useSheets(dir);
   const {directory, problem} = dir.state;
+  const {clear} = dir;
+  const {stop} = search;
   const shown = livePage(page, directory);
 
-  const go = (next: Page) => { dir.clear(); if (page.name === 'search' && next.name !== 'search') search.stop(); setPage(next); };
-  const back = useCallback(() => go(backPage(page)), [page, link]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = useCallback((next: Page) => {
+    clear();
+    if (page.name === 'search' && next.name !== 'search') stop();
+    setPage(next);
+  }, [clear, page.name, stop]);
+  const back = useCallback(() => go(backPage(page)), [go, page]);
   useBackPage(page, back);
 
   /** One handler for every fix button. Retry repeats the directory write if that failed, otherwise the invite step. */
@@ -172,7 +191,7 @@ function Overlays({ctx}: {ctx: Ctx}) {
       onClose={() => { dir.clear(); flow.close(); }} onContinue={choice => void choose(choice)} />
     <SenderScreen flow={flow} directory={directory} link={link} canTap={nfc.present} fix={fix} onClose={closeSender} />
     <IntroSheet flow={flow} carriers={nfc} fix={fix} />
-    <ReceiverSheet flow={flow} directory={directory} link={link} act={dir.act} busy={busy} problem={problem} fix={fix} />
+    <ReceiverSheet flow={flow} directory={directory} link={link} act={dir.act} busy={busy} problem={problem} fix={fix} clear={dir.clear} />
     <WaitingInviteSheet ticket={directory?.invitations.find(row => row.token === sheets.waiting) ?? null} directory={directory} act={dir.act}
       busy={busy} problem={sheets.waiting ? problem : null} fix={fix} close={() => sheets.wait(null)} />
     <NewNeighborhoodSheet visible={sheets.creating} busy={busy} problem={sheets.creating ? problem : null} fix={fix}

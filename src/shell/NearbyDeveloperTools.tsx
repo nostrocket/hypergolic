@@ -3,14 +3,13 @@ import {Platform, StyleSheet, Text} from 'react-native';
 import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink} from '../neighbor/native';
 import {useIdentityOwner} from './IdentityOwnerContext';
-import {MycoRoomInvite} from './MycoRoomInvite';
 import {failure, type Failure} from './nearby-model';
 import {Button, Heading, Notice} from './NearbyUi';
 import {SettingsField} from './SettingsRoom';
 import {useShellStyles, type ShellFonts, type ShellPalette} from './theme';
 import {useNearbyLink} from './useNearbyLink';
 
-/** Wi-Fi invitations and Myco rooms are test paths, kept out of the Nearby page. */
+/** Wi-Fi invitations are a test path outside the Nearby page. */
 export function NearbyDeveloperTools() {
   const {transition} = useIdentityOwner();
   const {styles} = useShellStyles(createStyles);
@@ -31,17 +30,6 @@ export function NearbyDeveloperTools() {
       else await neighborLink.join(invite, account.user);
     } catch { setProblem(failure('Pairing did not complete. Check both phones are on the same Wi-Fi.', 'retry')); }
   }
-  async function myco(invitation: string) {
-    last.current = () => { void myco(invitation); };
-    setProblem(null);
-    try {
-      const account = transition.sessionAuthority();
-      if ((await neighborLink.status()).phase !== 'idle') throw Error('busy');
-      account.assertActive();
-      beginNeighborPair(transition);
-      await neighborLink.joinMycoRoom(account.user, invitation);
-    } catch { setProblem(failure('Couldn’t join the Myco room. Stop any open connection, then try again.', 'retry')); }
-  }
   if (!idle) return null;
   return <>
     <Heading>Nearby test connections</Heading>
@@ -49,7 +37,6 @@ export function NearbyDeveloperTools() {
     {!hosting && <SettingsField testID="neighbor-invite-input" accessibilityLabel="Invitation from Android" placeholder="Invitation from Android"
       value={invite} onChangeText={setInvite} maxLength={512} />}
     <Button testID="neighbor-pair" kind="primary" label={hosting ? 'Invite over Wi-Fi' : 'Join over Wi-Fi'} disabled={!hosting && !invite} onPress={() => void wifi()} />
-    {neighborLink.supportsMycoRoom() && <MycoRoomInvite join={myco} />}
     <Notice problem={problem} fix={() => last.current()} />
   </>;
 }

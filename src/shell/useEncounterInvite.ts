@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction} from 'react';
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction} from 'react';
 import type {NeighborOwner} from '../neighbor/catalog-types';
 import {cancelEncounterInvite, createEncounterInvite, encounterStatus, parseEncounterInvite,
   requestEncounterInvite, subscribeEncounter, type EncounterInvite} from '../neighbor/encounter';
@@ -30,20 +30,26 @@ function useSteps() {
   const [problem, setProblem] = useState<Failure | null>(null);
   const sequence = useRef(0);
   const retry = useRef<(() => void) | null>(null);
-  function begin() {
+  const invalidate = useCallback(() => { sequence.current++; retry.current = null; }, []);
+  function begin(repeat: () => void) {
     const token = ++sequence.current;
+    retry.current = repeat;
     setProblem(null);
     return () => token === sequence.current;
   }
-  return {problem, setProblem, sequence, retry, begin};
+  function again() {
+    const repeat = retry.current;
+    setProblem(null);
+    repeat?.();
+  }
+  return {problem, setProblem, invalidate, begin, again};
 }
 type Steps = ReturnType<typeof useSteps>;
 
 function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: Steps, screen: Screen, setScreen: SetScreen) {
   async function issue(channelKey: string) {
-    steps.retry.current = () => { void issue(channelKey); };
     setScreen({kind: 'sender', channelKey, tab: 'qr', presenting: false});
-    const active = steps.begin();
+    const active = steps.begin(() => { void issue(channelKey); });
     try {
       owner.assertActive();
       const invite = await createEncounterInvite(owner, channelKey);
@@ -60,9 +66,8 @@ function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: St
     if (screen.kind !== 'sender' || !screen.invite || screen.presenting) return;
     const shown = {...screen, tab: 'tap' as const};
     const uri = screen.invite.uri;
-    steps.retry.current = () => { void present(); };
     setScreen({...shown, presenting: true});
-    const active = steps.begin();
+    const active = steps.begin(() => { void present(); });
     try {
       owner.assertActive();
       await carriers.present(uri);
@@ -74,7 +79,7 @@ function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: St
   }
   function showQr() {
     if (screen.kind !== 'sender') return;
-    steps.sequence.current++;
+    steps.invalidate();
     void carriers.cancel().catch(() => {});
     steps.setProblem(null);
     setScreen({...screen, tab: 'qr', presenting: false});
@@ -92,8 +97,7 @@ function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: 
     else steps.setProblem(failure(method === 'scan' ? 'Couldn’t open the camera.' : 'Couldn’t read the tap.', 'retry'));
   }
   async function read(method: 'scan' | 'tap') {
-    steps.retry.current = () => { void read(method); };
-    const active = steps.begin();
+    const active = steps.begin(() => { void read(method); });
     try {
       owner.assertActive();
       setScreen({kind: 'opening'});
@@ -106,9 +110,8 @@ function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: 
     }
   }
   async function join(invite: EncounterInvite) {
-    steps.retry.current = () => { void join(invite); };
     setScreen({kind: 'review', invite, joining: true});
-    const active = steps.begin();
+    const active = steps.begin(() => { void join(invite); });
     try {
       owner.assertActive();
       await requestEncounterInvite(owner, invite.uri);
@@ -136,19 +139,17 @@ export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<
   const sender = useSender(owner, connect, steps, screen, setScreen);
   const receiver = useReceiver(owner, connect, steps, setScreen);
   const status = useSyncExternalStore(subscribeEncounter, () => encounterStatus(owner.user));
+  const {invalidate} = steps;
   useEffect(() => () => {
-    steps.sequence.current++;
+    invalidate();
     cancelEncounterInvite(owner);
     void carriers.cancel().catch(() => {});
-    // The ref objects are stable for the life of the hook.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner]);
+  }, [owner, invalidate]);
 
   function close() {
-    steps.sequence.current++;
+    invalidate();
     cancelEncounterInvite(owner);
     void carriers.cancel().catch(() => {});
-    steps.retry.current = null;
     steps.setProblem(null);
     setScreen({kind: 'idle'});
   }
@@ -162,7 +163,7 @@ export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<
     screen, status, problem: steps.problem, ...sender, ...receiver, close, codesDiffer,
     start: (channelKey?: string) => { steps.setProblem(null); if (channelKey) void sender.issue(channelKey); else setScreen({kind: 'choose'}); },
     intro: () => { steps.setProblem(null); setScreen({kind: 'intro'}); },
-    again: () => { const repeat = steps.retry.current; steps.setProblem(null); repeat?.(); },
+    again: steps.again,
     fail: (value: Failure) => steps.setProblem(value),
   };
 }

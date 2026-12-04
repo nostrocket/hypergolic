@@ -6,19 +6,24 @@ import {mock} from 'node:test';
 // and operation generation. Only the renderer and the hardware promises are replaced.
 let cursor = 0;
 const slots:unknown[] = [];
-function useState<T>(initial:T):[T,(next:T)=>void] {
+const effects: (() => unknown)[] = [];
+function useState<T>(initial:T | (() => T)): [T, (next: T | ((old: T) => T)) => void] {
   const index = cursor++;
-  if (index === slots.length) slots.push(initial);
-  return [slots[index] as T, next => { slots[index] = next; }];
+  if (index === slots.length) slots.push(typeof initial === 'function' ? (initial as () => T)() : initial);
+  return [slots[index] as T, next => {
+    slots[index] = typeof next === 'function' ? (next as (old: T) => T)(slots[index] as T) : next;
+  }];
 }
 const source = (path:string) => new URL('../../src/' + path, import.meta.url).href;
 const hook = source('shell/useEncounterInvite.ts');
+const link = source('shell/nearby-link.ts');
 const pending:{uri:string; reject:(error:Error)=>void}[] = [];
 const scans:(()=>Promise<string>)[] = [];
 const noop = () => {};
 mock.module('react', {exports:{
   useState, useRef:<T,>(initial:T) => useState({current:initial})[0],
-  useEffect:noop, useSyncExternalStore:(_subscribe:unknown, read:()=>unknown) => read(),
+  useEffect:(effect: () => unknown) => effects.push(effect), useCallback:(fn: unknown) => fn,
+  useSyncExternalStore:(_subscribe:unknown, read:()=>unknown) => read(),
 }});
 mock.module(source('neighbor/encounter.ts'), {exports:{
   createEncounterInvite:async (_owner:unknown, uri:string) => ({uri}),
@@ -37,8 +42,28 @@ mock.module(source('shell/nearby-invite-carriers.ts'), {exports:{nearbyInviteCar
   tap:() => scans.shift()!(),
   present:(uri:string) => new Promise<void>((_resolve, reject) => { pending.push({uri, reject}); }),
 }}});
+let openCount = 0;
+let answerPermissions!: (value: Record<string, string>) => void;
+const catalog = {management: async () => ({}), storageUsage: async () => ({})};
+mock.module('react-native', {exports:{
+  Platform: {OS: 'android'}, Linking: {},
+  PermissionsAndroid: {
+    PERMISSIONS: {BLUETOOTH_ADVERTISE: 'advertise', BLUETOOTH_CONNECT: 'connect', BLUETOOTH_SCAN: 'scan'},
+    RESULTS: {GRANTED: 'granted'},
+    requestMultiple: () => new Promise(resolve => { answerPermissions = resolve; }),
+  },
+}});
+mock.module(source('neighbor/native.ts'), {exports:{neighborLink:{
+  proximity: () => 'available', status: async () => ({phase: 'idle'}), bluetooth: async () => { openCount++; },
+}}});
+mock.module(source('neighbor/broker.ts'), {exports:{beginNeighborPair: noop}});
+mock.module(source('neighbor/catalog-native.ts'), {exports:{getNeighborCatalog: async () => catalog}});
+mock.module(source('neighbor/link-service.ts'), {exports:{
+  refreshNearbyConnections: async () => {}, subscribeNearbySettings: () => noop,
+}});
 const metro = registerHooks({resolve(specifier, context, next) {
-  if (context.parentURL === hook && specifier.startsWith('.')) return next(specifier + '.ts', context);
+  if ((context.parentURL === hook || context.parentURL === link || context.parentURL === source('shell/useNearbyDirectory.ts'))
+      && specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(specifier + '.ts', context);
   return next(specifier, context);
 }});
 const {useEncounterInvite} = await import('../../src/shell/useEncounterInvite.ts');
@@ -110,4 +135,41 @@ try {
   await render().read('scan');
   assert.deepEqual(render().screen, {kind:'review', invite:{uri:'good', issuer:'issuer', name:'Studio', expiresAt:1}, joining:false});
   assert.equal(render().problem, null);
+
+  const transition = {sessionAuthority: () => owner} as Parameters<typeof import('../../src/shell/nearby-link.ts').openConnection>[0];
+  const {openConnection} = await import('../../src/shell/nearby-link.ts');
+  const controller = new AbortController();
+  const allowed = {advertise: 'granted', connect: 'granted', scan: 'granted'};
+  const cancelledSearch = openConnection(transition, 'bluetooth', controller.signal);
+  await Promise.resolve();
+  controller.abort();
+  answerPermissions(allowed);
+  await cancelledSearch;
+  assert.equal(openCount, 0);
+
+  const activeSearch = openConnection(transition, 'bluetooth');
+  await Promise.resolve();
+  answerPermissions(allowed);
+  await activeSearch;
+  assert.equal(openCount, 1);
+
+  const {useNearbyDirectory} = await import('../../src/shell/useNearbyDirectory.ts');
+  slots.length = 0;
+  effects.length = 0;
+  const renderDirectory = () => { cursor = 0; return useNearbyDirectory(transition); };
+  const initial = renderDirectory();
+  for (const effect of effects.splice(0)) effect();
+  let writes = 0;
+  let completions = 0;
+  const saved = await initial.act(async () => {
+    if (++writes === 1) throw Error('Write failed');
+  }, () => { completions++; });
+  assert.equal(saved, false);
+  assert.equal(completions, 0);
+  assert.equal(renderDirectory().state.problem?.fix, 'retry');
+  renderDirectory().again();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(writes, 2);
+  assert.equal(completions, 1);
+  assert.equal(renderDirectory().state.problem, null);
 } finally { metro.deregister(); }

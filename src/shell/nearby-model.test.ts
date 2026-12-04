@@ -1,13 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {backPage, classifyLinkDetail, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
-  phoneName, phoneStatus, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
+  phoneName, phoneStatus, receivedEncounterTicket, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
 
 const key = 'ab12' + '0'.repeat(60);
 const room = (patch: Partial<Room> = {}): Room => ({channelKey: 'c', wireKey: 'w', name: 'Sitges', share: false, get: false,
   autoAccept: false, carriers: [], reachable: 0, invited: [], ...patch});
 const phone = (patch: Partial<Phone> = {}): Phone => ({peerKey: key, name: 'Ana', nickname: 'Ana', session: undefined, link: undefined, ...patch});
 const link = {phase: 'connected', transport: 'fips', session: 's1', code: '', detail: ''} as const;
+
+test('an authenticated encounter selects only its exact pending ticket', () => {
+  const stale = {peerKey: key, token: 'old', name: 'Sitges', peerName: 'Ana'};
+  const current = {...stale, token: 'current'};
+  const other = {...current, peerKey: 'other'};
+  const directory = {invitations: [stale, other, current]} as Directory;
+  const received = {role: 'receiver', phase: 'received', ticketToken: current.token} as const;
+
+  assert.equal(receivedEncounterTicket(directory, received, key), current);
+  assert.equal(receivedEncounterTicket(directory, {...received, phase: 'requested'}, key), undefined);
+  assert.equal(receivedEncounterTicket(directory, {role: 'receiver', phase: 'received'}, key), undefined);
+  assert.equal(receivedEncounterTicket({...directory, invitations: [stale, other]}, received, key), undefined);
+});
 
 test('the connection line names the phone and how it is reached, or says nothing is connected', () => {
   assert.equal(connectionLine(null, []), 'Not connected');

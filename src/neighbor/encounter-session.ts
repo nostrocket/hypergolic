@@ -3,9 +3,9 @@ import type {EncounterInvite} from './encounter-invite.ts';
 
 type ClaimOutcome = 'received' | 'rejected' | 'unconfirmed';
 type EncounterPhase = 'showing' | 'waiting' | 'requested' | 'consumed' | 'expired' | 'mismatch' | ClaimOutcome;
-export interface EncounterStatus {role: 'sender' | 'receiver'; phase: EncounterPhase; peerKey?: string}
+export interface EncounterStatus {role: 'sender' | 'receiver'; phase: EncounterPhase; peerKey?: string; ticketToken?: string}
 type Offer = {role:'sender'; channelKey:string};
-type Claim = {role:'receiver'; request:string; session?:string};
+type Claim = {role:'receiver'; request:string; session?:string; ticketToken?:string};
 type Active = {owner:NeighborOwner; invite:EncounterInvite} & (Offer | Claim);
 
 export class EncounterSession {
@@ -23,7 +23,8 @@ export class EncounterSession {
   status = (user:string) => this.#status?.user === user ? this.#status.value : null;
 
   #set(active:Active, phase:EncounterPhase, peerKey?:string) {
-    this.#status = {user:active.owner.user, value:{role:active.role, phase, ...(peerKey ? {peerKey} : {})}};
+    const ticketToken = active.role === 'receiver' && phase === 'received' ? active.ticketToken : undefined;
+    this.#status = {user:active.owner.user, value:{role:active.role, phase, ...(peerKey ? {peerKey} : {}), ...(ticketToken ? {ticketToken} : {})}};
     for (const listener of this.#listeners) listener();
   }
   #clear() {

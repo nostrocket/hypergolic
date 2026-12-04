@@ -86,7 +86,9 @@ describe the native integration.
 In **Settings → Nearby**, **Invite someone** shows a QR invite for a named
 neighborhood and **Join with a code** scans one. An NFC-capable Android phone can also present
 the same invite as a tag for a supported reader. Both paths work locally and
-require the same Bluetooth peer check and a Join or Decline review. The inviting
+require the same Bluetooth peer check and a Join or Decline review. If the sender uses an
+older build, or already has a pending invitation for that neighborhood, open
+**Invitations** in Nearby to review and join the pending invitation. The inviting
 phone then follows the other phone's decision. Closing the
 invite invalidates it. It can be redeemed once and expires after 15 minutes.
 Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.

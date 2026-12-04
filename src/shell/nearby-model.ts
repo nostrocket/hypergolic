@@ -1,11 +1,17 @@
 import type {NeighborCatalog} from '../neighbor/catalog.ts';
 import type {NeighborLinkState} from '../neighbor/native.ts';
+import type {EncounterStatus} from '../neighbor/encounter-session.ts';
 
 export type Directory = Awaited<ReturnType<NeighborCatalog['management']>>;
 export type Room = Directory['rooms'][number];
 export type Phone = Directory['peers'][number];
 export type Usage = Awaited<ReturnType<NeighborCatalog['storageUsage']>>;
 export type LinkMode = 'bluetooth' | 'fips';
+
+export function receivedEncounterTicket(directory: Directory | null, status: EncounterStatus | null, issuer: string) {
+  if (status?.role !== 'receiver' || status.phase !== 'received' || !status.ticketToken) return undefined;
+  return directory?.invitations.find(row => row.peerKey === issuer && row.token === status.ticketToken);
+}
 
 /** Pages of the Nearby settings room. Sheets, dialogs and the invite flow overlay these. */
 export type Page =

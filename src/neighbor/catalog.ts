@@ -246,7 +246,7 @@ function managementOperations({random, read, edit, namedKey, serial, storage}: C
     leaveManaged:(owner:NeighborOwner,channelKey:string)=>edit(owner,async(s,events)=>{
       leaveRoom(s,existing(s.rooms.find(r=>r.channelKey===channelKey)),random,events);
     }),
-    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string,session?:string)=>edit(owner,async(s,_,links)=>{
+    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string,session?:string,ticketToken?:string)=>edit(owner,async(s,_,links)=>{
       if(session!==undefined) pairedPeer(s,links,peerKey,session);
       const room=existing(s.rooms.find(r=>r.channelKey===channelKey));
       existing(s.peers.find(p=>p.peerKey===peerKey));
@@ -255,8 +255,9 @@ function managementOperations({random, read, edit, namedKey, serial, storage}: C
         return;
       }
       if(s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===peerKey))return;
-      if(s.outgoing.length>=maxTickets)reject('denied');
-      s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token:random()});
+      const token = ticketToken === undefined ? random() : hexKey(ticketToken);
+      if(s.outgoing.length>=maxTickets || s.outgoing.some(t=>t.peerKey===peerKey && t.token===token))reject('denied');
+      s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token});
     }),
     listConnections:(owner:NeighborOwner)=>read(owner,async (s,links)=>s.peers.map(peer=>({
       peerKey:peer.peerKey, name:peer.nickname??peer.name, reachable:links.has(peer.peerKey),

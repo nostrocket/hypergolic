@@ -7,7 +7,7 @@ import type {IdentityTransition} from '../security/identity-transition';
 import {failure, type Directory, type Failure, type Usage} from './nearby-model';
 
 export type Write = (catalog: NeighborCatalog, owner: NeighborOwner) => Promise<unknown>;
-export type Act = (write: Write) => Promise<boolean>;
+export type Act = (write: Write, onSaved?: () => void) => Promise<boolean>;
 interface State {directory: Directory | null; usage: Usage | null; problem: Failure | null; busy: boolean}
 
 async function read(owner: NeighborOwner) {
@@ -53,7 +53,7 @@ export function useNearbyDirectory(transition: IdentityTransition) {
     retry.current = null;
     setState(old => old.problem ? {...old, problem: null} : old);
   }, []);
-  const act: Act = async write => {
+  const act: Act = async (write, onSaved) => {
     const token = lifetime.current;
     if (!token || token.pending) return false;
     token.pending = true;
@@ -68,12 +68,16 @@ export function useNearbyDirectory(transition: IdentityTransition) {
       await refreshNearbyConnections(owner);
     } catch {
       if (lifetime.current === token) {
-        retry.current = saved ? () => { void refreshNearbyConnections(owner).then(reload, () => {}); } : () => { void act(write); };
+        retry.current = saved ? () => { void refreshNearbyConnections(owner).then(reload, () => {}); } : () => { void act(write, onSaved); };
         setState(old => ({...old, problem: failure(saved ? 'Saved on this phone. Connection updates are pending.' : 'Couldn’t save this change.', 'retry')}));
       }
     } finally {
       token.pending = false;
-      if (lifetime.current === token) { setState(old => ({...old, busy: false})); await reload(); }
+      if (lifetime.current === token) {
+        if (saved) onSaved?.();
+        setState(old => ({...old, busy: false}));
+        await reload();
+      }
     }
     return saved;
   };

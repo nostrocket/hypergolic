@@ -12,7 +12,8 @@ async function allowBluetooth() {
 }
 
 /** Opens (or reuses) the local Bluetooth link. Rejects with a NearbyError that carries its own fix. */
-export async function openConnection(transition: IdentityTransition, mode: LinkMode = 'bluetooth') {
+export async function openConnection(transition: IdentityTransition, mode: LinkMode = 'bluetooth', signal?: AbortSignal) {
+  if (signal?.aborted) return;
   const proximity = neighborLink.proximity();
   if (proximity === 'older-android') throw new NearbyError(failure('Nearby needs Android 12 or later.', 'retry'));
   if (proximity === 'no-radio') throw new NearbyError(failure('This phone has no Bluetooth Low Energy radio.', 'retry'));
@@ -20,12 +21,15 @@ export async function openConnection(transition: IdentityTransition, mode: LinkM
   const account = transition.sessionAuthority();
   account.assertActive();
   const existing = await neighborLink.status();
+  if (signal?.aborted) return;
   account.assertActive();
   if (existing.phase !== 'idle') {
     if (existing.transport === mode || (mode === 'bluetooth' && existing.transport === 'fips' && existing.phase === 'connected')) return;
     throw new NearbyError(failure('Another connection is open. Stop it, then try again.', 'retry'));
   }
-  if (!await allowBluetooth()) throw new NearbyError(failure('Nearby devices access is off.', 'settings'));
+  const allowed = await allowBluetooth();
+  if (signal?.aborted) return;
+  if (!allowed) throw new NearbyError(failure('Nearby devices access is off.', 'settings'));
   account.assertActive();
   beginNeighborPair(transition);
   try { await neighborLink[mode](account.user); }
