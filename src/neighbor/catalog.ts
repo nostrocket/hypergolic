@@ -210,8 +210,21 @@ function peerPresence({edit}: CatalogContext) {
   };
 }
 
-function managementOperations({random, read, edit, namedKey}: CatalogContext) {
+function managementOperations({random, read, edit, namedKey, serial, storage}: CatalogContext) {
   return {
+    // Events and file bytes held on this phone, by neighborhood. Read-only; used for leave confirmations.
+    storageUsage:(owner:NeighborOwner)=>serial(owner,()=>storage.access(owner,false,async(s,io)=>{
+      const rows=await io.all<{channel:string;kind:string;count:number;bytes:number}>(
+        'SELECT channel, kind, COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes FROM neighbor_objects WHERE user=? GROUP BY channel, kind',owner.user);
+      const usage:Record<string,{events:number;fileBytes:number}>={};
+      for(const {channelKey} of [s.nearby,...s.rooms]) usage[channelKey]={events:0,fileBytes:0};
+      for(const row of rows) {
+        const entry=usage[row.channel];
+        if(!entry)continue;
+        if(row.kind==='event')entry.events+=row.count; else entry.fileBytes+=row.bytes;
+      }
+      return usage;
+    })),
     management:(owner:NeighborOwner)=>read(owner,async(s,links)=>({
       proximityAvailable:s.proximityAvailable,nearbyEnabled:s.nearbyEnabled,nearbyChoice:updateChoice(s.nearby),
       peers:s.peers.map(peer=>({
@@ -233,7 +246,7 @@ function managementOperations({random, read, edit, namedKey}: CatalogContext) {
     leaveManaged:(owner:NeighborOwner,channelKey:string)=>edit(owner,async(s,events)=>{
       leaveRoom(s,existing(s.rooms.find(r=>r.channelKey===channelKey)),random,events);
     }),
-    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string,session?:string)=>edit(owner,async(s,_,links)=>{
+    inviteManaged:(owner:NeighborOwner,channelKey:string,peerKey:string,session?:string,ticketToken?:string)=>edit(owner,async(s,_,links)=>{
       if(session!==undefined) pairedPeer(s,links,peerKey,session);
       const room=existing(s.rooms.find(r=>r.channelKey===channelKey));
       existing(s.peers.find(p=>p.peerKey===peerKey));
@@ -242,8 +255,9 @@ function managementOperations({random, read, edit, namedKey}: CatalogContext) {
         return;
       }
       if(s.outgoing.some(t=>t.wireKey===room.wireKey && t.peerKey===peerKey))return;
-      if(s.outgoing.length>=maxTickets)reject('denied');
-      s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token:random()});
+      const token = ticketToken === undefined ? random() : hexKey(ticketToken);
+      if(s.outgoing.length>=maxTickets || s.outgoing.some(t=>t.peerKey===peerKey && t.token===token))reject('denied');
+      s.outgoing.push({peerKey,wireKey:room.wireKey,name:room.name,autoAccept:room.autoAccept,token});
     }),
     listConnections:(owner:NeighborOwner)=>read(owner,async (s,links)=>s.peers.map(peer=>({
       peerKey:peer.peerKey, name:peer.nickname??peer.name, reachable:links.has(peer.peerKey),

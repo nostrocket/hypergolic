@@ -31,7 +31,10 @@ const source = (name:string) => new URL('../../../src/neighbor/' + name + '.ts',
 mock.module('expo', {exports:{requireNativeModule:() => native}});
 mock.module('react-native', {exports:{Platform:{OS:platform, Version:34}}});
 mock.module('expo-crypto', {exports:{getRandomValues:webcrypto.getRandomValues.bind(webcrypto),
-  CryptoDigestAlgorithm:{SHA256:'SHA256'}, digestStringAsync:() => { throw Error('Unexpected Wi-Fi fallback'); }}});
+  CryptoDigestAlgorithm:{SHA256:'SHA256'}, async digestStringAsync(algorithm:string, input:string) {
+    if (algorithm !== 'SHA256' || !input.startsWith('["hypergolic-encounter-ticket-v1",')) throw Error('Unexpected digest input');
+    return createHash('sha256').update(input).digest('hex');
+  }}});
 mock.module(source('catalog-native'), {exports:{getNeighborCatalog:async () => catalog}});
 // These services do not participate in invitation delivery or room membership.
 mock.module(source('publication-routes'), {exports:{refreshDestinations:noop}});
@@ -65,7 +68,8 @@ async function command(action:string, value:unknown) {
       return;
     case 'snapshot': {
       const directory = await catalog.management(owner);
-      return {wires:wires.splice(0), phase:encounterStatus(owner.user)?.phase,
+      const status = encounterStatus(owner.user);
+      return {wires:wires.splice(0), phase:status?.phase, ticketToken:status?.ticketToken,
         invitations:directory.invitations, rooms:directory.rooms};
     }
     case 'decide': {

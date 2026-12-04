@@ -1,5 +1,8 @@
 require 'json'
 package = JSON.parse(File.read(File.join(__dir__, '..', 'package.json')))
+# Simulator-only UI test builds: `HYPERGOLIC_SIMULATOR_IDENTITY=1 pod install`. Device builds then fail to compile.
+conditions = '$(inherited) HYPERGOLIC_APP_VAULT'
+conditions += ' HYPERGOLIC_SIMULATOR_IDENTITY' if ENV['HYPERGOLIC_SIMULATOR_IDENTITY'] == '1'
 Pod::Spec.new do |s|
   s.name = 'HypergolicIdentityStore'
   s.version = package['version']
@@ -19,6 +22,6 @@ Pod::Spec.new do |s|
   s.exclude_files = 'IdentityFileStore.swift', 'NativeIdentityAuthorizationServices.swift'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) HYPERGOLIC_APP_VAULT'
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => conditions
   }
 end

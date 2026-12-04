@@ -21,11 +21,10 @@ const maximum = 64;
 for (const [name, consumer] of Object.entries({ fingerprint, eslint, configArray })) {
   test(`${name} minimatch bounds pattern growth and preserves ordinary parent matches`, () => {
     const { Minimatch } = consumer('minimatch');
-    const { set } = new Minimatch(growthPattern, {
-      optimizationLevel: 2,
-      braceExpandMax: maximum,
-    });
-    assert.ok(set.length <= maximum, `${set.length} selectors exceed ${maximum}`);
+    assert.throws(
+      () => new Minimatch(growthPattern, { optimizationLevel: 2, braceExpandMax: maximum }),
+      { name: 'RangeError', message: /too many patterns/ },
+    );
 
     const ordinary = new Minimatch('**/../a/b/**/../c/d', { optimizationLevel: 2 });
     assert.equal(ordinary.match('../a/b/../c/d'), true);
@@ -33,22 +32,10 @@ for (const [name, consumer] of Object.entries({ fingerprint, eslint, configArray
   });
 }
 
-test('minimatch skips pairwise comparisons for a large selector set', () => {
+test('minimatch keeps matching paths within the default optimization budget', () => {
   const { Minimatch } = fingerprint('minimatch');
-  let comparisons = 0;
-  class ObservedMinimatch extends Minimatch {
-    partsMatch(...args) {
-      comparisons++;
-      return super.partsMatch(...args);
-    }
-  }
+  const matcher = new Minimatch(parentGlobstars(10), { optimizationLevel: 2 });
 
-  const options = { optimizationLevel: 2 };
-  new ObservedMinimatch(growthPattern, options);
-  assert.ok(comparisons > 0, 'the smaller pattern exercises pairwise comparisons');
-
-  comparisons = 0;
-  const { set } = new ObservedMinimatch(parentGlobstars(10), options);
-  assert.ok(set.length > 1000, 'the larger pattern exercises the comparison limit');
-  assert.equal(comparisons, 0);
+  assert.equal(matcher.match(Array(10).fill('../a/b').join('/')), true);
+  assert.equal(matcher.match('x/a/b/y/c/d'), false);
 });

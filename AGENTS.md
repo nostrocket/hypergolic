@@ -61,6 +61,10 @@ Android and iOS journeys on the final artifacts. Keep Phase 2/3 acceptance open
 until the matrix's evidence requirements are met. Never relabel an old failed
 receipt or uncertain outcome as a new pass.
 
+Agents drive the iOS Simulator and Android emulator as described in the
+[development guide](docs/development.md#simulator-and-emulator-testing). Always
+target `emulator-5554` explicitly in `adb`; a physical phone may be attached.
+
 ## Device test cleanup
 
 Preserve the retained app's identity and data. Use explicit disposable targets,
