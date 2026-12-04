@@ -97,6 +97,82 @@ app requires a physical iPhone for protected identity storage. Public-identity
 Simulator fixtures have separate entry points and cannot prove physical key
 protection or OS authentication. See the [native harnesses](../tests/native/README.md).
 
+## Simulator and emulator testing
+
+These steps let an agent or developer drive the iOS Simulator and an Android
+emulator without a physical phone. They cover UI journeys only. The Simulator has
+no Data Protection and neither target has Bluetooth, so neither proves key
+protection, OS authentication or radio behavior; those stay physical-device gates.
+
+### One-time Mac setup
+
+```sh
+brew install openjdk@17
+brew install --cask android-commandlinetools
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator \
+  "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" \
+  "system-images;android-35;google_apis;arm64-v8a"
+"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n hypergolic-api35 \
+  -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8
+```
+
+Pick the platform, build-tools and NDK versions from
+`node_modules/react-native/gradle/libs.versions.toml`. Allow roughly 10 GB, plus
+a Gradle cache. The emulator refuses to start unless free disk is about 1.2 times
+the AVD data partition (`disk.dataPartition.size` in the AVD's `config.ini`).
+
+Android Studio is not needed. Use `adb -s emulator-5554` for every command: a
+physical phone may be attached at the same time and must not be touched.
+
+### Android emulator
+
+```sh
+"$ANDROID_HOME/emulator/emulator" -avd hypergolic-api35 -no-window -no-audio \
+  -gpu swiftshader_indirect -no-snapshot-save &
+cd android && HYPERGOLIC_VARIANT=development ./gradlew assembleDebug \
+  -PreactNativeArchitectures=arm64-v8a && cd ..
+adb -s emulator-5554 install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5554 reverse tcp:8081 tcp:8081
+HYPERGOLIC_VARIANT=development pnpm exec expo start --port 8081 &
+adb -s emulator-5554 shell am start -n org.nostrocket.hypergolic.dev/.MainActivity
+adb -s emulator-5554 exec-out screencap -p > shot.png
+adb -s emulator-5554 shell input tap X Y
+```
+
+Generated `android/local.properties` needs `sdk.dir=$ANDROID_HOME`. The emulator
+camera shows a virtual scene, so QR scanning screens render but cannot scan.
+
+### iOS Simulator
+
+The normal app refuses the Simulator (`Use a physical iPhone`). For test builds
+only, install pods with `HYPERGOLIC_SIMULATOR_IDENTITY=1`. That defines a Swift
+condition which lets the identity store run on the Simulator and accepts a missing
+data-protection attribute. It is guarded by `#error`, so a device build with the
+flag fails to compile. Without the variable the production checks are unchanged.
+
+The app must also be ad-hoc signed, or the Simulator keychain returns an
+entitlement error and the app shows `Your identity needs attention`.
+
+```sh
+export LANG=en_US.UTF-8 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+cd ios
+HYPERGOLIC_SIMULATOR_IDENTITY=1 HYPERGOLIC_VARIANT=development pod install
+xcodebuild -workspace Hypergolic.xcworkspace -scheme Hypergolic -configuration Release \
+  -destination "id=$UDID" -derivedDataPath "$DERIVED" \
+  CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
+xcrun simctl install "$UDID" "$DERIVED/Build/Products/Release-iphonesimulator/Hypergolic.app"
+xcrun simctl launch "$UDID" org.nostrocket.hypergolic.dev
+xcrun simctl io "$UDID" screenshot shot.png
+```
+
+Release embeds the JavaScript, so Metro is not needed. Run `pod install` again
+without the variable before building for a device. Inputs can also be sent with
+Claude Code's iOS Simulator tool (tap, swipe, text, screenshot).
+
 ## Quality gates
 
 ```sh
