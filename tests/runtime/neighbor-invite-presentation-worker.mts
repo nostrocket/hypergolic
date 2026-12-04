@@ -56,7 +56,8 @@ try {
   visible('first', false, 'qr');
   const first = render().present();
   visible('first', true);
-  assert.equal(render().present(), undefined, 'A displayed active presentation cannot be armed twice');
+  await render().present();
+  assert.equal(pending.length, 1, 'A displayed active presentation cannot be armed twice');
   pending[0]!.reject(cancelled('The invitation session expired.'));
   await first;
   visible('first', false);

@@ -28,6 +28,7 @@ export function useNearbyDirectory(transition: IdentityTransition) {
   const [state, setState] = useState<State>({directory: null, usage: null, problem: null, busy: false});
   const lifetime = useRef<{pending: boolean; read: number} | null>(null);
   const retry = useRef<(() => void) | null>(null);
+  const reloading = useRef<() => Promise<void>>(async () => {});
   const reload = useCallback(async () => {
     const token = lifetime.current;
     if (!token) return;
@@ -36,10 +37,11 @@ export function useNearbyDirectory(transition: IdentityTransition) {
       if (lifetime.current === token && sequence === token.read) setState(old => ({...old, ...next}));
     }, () => {
       if (lifetime.current !== token || sequence !== token.read) return;
-      retry.current = () => { void reload(); };
+      retry.current = () => { void reloading.current(); };
       setState(old => ({...old, problem: failure('Nearby settings could not be loaded.', 'retry')}));
     });
   }, [owner]);
+  useEffect(() => { reloading.current = reload; }, [reload]);
   useEffect(() => {
     lifetime.current = {pending: false, read: 0};
     const stop = subscribeNearbySettings(() => { void reload(); });

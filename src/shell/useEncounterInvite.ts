@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction} from 'react';
 import type {NeighborOwner} from '../neighbor/catalog-types';
 import {cancelEncounterInvite, createEncounterInvite, encounterStatus, parseEncounterInvite,
   requestEncounterInvite, subscribeEncounter, type EncounterInvite} from '../neighbor/encounter';
@@ -9,6 +9,7 @@ export type Screen =
   | {kind: 'idle' | 'choose' | 'intro' | 'opening'}
   | {kind: 'sender'; channelKey: string; invite?: EncounterInvite; image?: string; tab: 'qr' | 'tap'; presenting: boolean}
   | {kind: 'review'; invite: EncounterInvite; joining: boolean};
+type SetScreen = Dispatch<SetStateAction<Screen>>;
 
 function wasCancelled(reason: unknown) {
   if (!(reason instanceof Error)) return false;
@@ -24,116 +25,145 @@ function unreadable(reason: unknown) {
     : failure('That isn’t a current Nearby code. Ask them for a new one.', 'scan');
 }
 
-/**
- * One invitation, from either side. Every failure stays in this flow with its cause and fix, and is cleared
- * when the person retries or the flow closes.
- */
-export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<void>) {
-  const [screen, setScreen] = useState<Screen>({kind: 'idle'});
+/** One step at a time: starting a step, or closing the flow, makes every earlier reply stale. */
+function useSteps() {
   const [problem, setProblem] = useState<Failure | null>(null);
   const sequence = useRef(0);
   const retry = useRef<(() => void) | null>(null);
-  const status = useSyncExternalStore(subscribeEncounter, () => encounterStatus(owner.user));
-  useEffect(() => () => {
-    sequence.current++;
-    cancelEncounterInvite(owner);
-    void carriers.cancel().catch(() => {});
-  }, [owner]);
-
-  function close() {
-    sequence.current++;
-    cancelEncounterInvite(owner);
-    void carriers.cancel().catch(() => {});
-    retry.current = null;
-    setProblem(null);
-    setScreen({kind: 'idle'});
-  }
-  async function run(work: (active: () => boolean) => Promise<void>, onError: (reason: unknown) => void) {
+  function begin() {
     const token = ++sequence.current;
-    const active = () => token === sequence.current;
     setProblem(null);
+    return () => token === sequence.current;
+  }
+  return {problem, setProblem, sequence, retry, begin};
+}
+type Steps = ReturnType<typeof useSteps>;
+
+function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: Steps, screen: Screen, setScreen: SetScreen) {
+  async function issue(channelKey: string) {
+    steps.retry.current = () => { void issue(channelKey); };
+    setScreen({kind: 'sender', channelKey, tab: 'qr', presenting: false});
+    const active = steps.begin();
     try {
       owner.assertActive();
-      await work(active);
-    } catch (reason) {
-      if (active()) onError(reason);
-    }
-  }
-
-  function issue(channelKey: string) {
-    retry.current = () => { void issue(channelKey); };
-    setScreen({kind: 'sender', channelKey, tab: 'qr', presenting: false});
-    return run(async active => {
       const invite = await createEncounterInvite(owner, channelKey);
       if (!active()) return;
       const image = await carriers.image(invite.uri);
       if (!active()) return;
       await connect();
       if (active()) setScreen({kind: 'sender', channelKey, invite, image, tab: 'qr', presenting: false});
-    }, reason => setProblem(asFailure(reason, failure('Couldn’t create the invite.', 'retry'))));
+    } catch (reason) {
+      if (active()) steps.setProblem(asFailure(reason, failure('Couldn’t create the invite.', 'retry')));
+    }
   }
-  function present() {
+  async function present() {
     if (screen.kind !== 'sender' || !screen.invite || screen.presenting) return;
     const shown = {...screen, tab: 'tap' as const};
     const uri = screen.invite.uri;
-    retry.current = () => { void present(); };
+    steps.retry.current = () => { void present(); };
     setScreen({...shown, presenting: true});
-    return run(async active => {
-      try { await carriers.present(uri); }
-      finally { if (active()) setScreen({...shown, presenting: false}); }
-    }, reason => { if (!wasCancelled(reason)) setProblem(failure('Couldn’t share by tapping.', 'qr')); });
+    const active = steps.begin();
+    try {
+      owner.assertActive();
+      await carriers.present(uri);
+    } catch (reason) {
+      if (active() && !wasCancelled(reason)) steps.setProblem(failure('Couldn’t share by tapping.', 'qr'));
+    } finally {
+      if (active()) setScreen({...shown, presenting: false});
+    }
   }
   function showQr() {
     if (screen.kind !== 'sender') return;
-    sequence.current++;
+    steps.sequence.current++;
     void carriers.cancel().catch(() => {});
-    setProblem(null);
+    steps.setProblem(null);
     setScreen({...screen, tab: 'qr', presenting: false});
   }
-  function read(method: 'scan' | 'tap') {
-    retry.current = () => { void read(method); };
-    return run(async active => {
+  return {issue, present, showQr};
+}
+
+function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: Steps, setScreen: SetScreen) {
+  /** A bad code and a failed reader are different problems; a cancelled reader is none. */
+  function explainRead(reason: unknown, method: 'scan' | 'tap') {
+    setScreen({kind: 'intro'});
+    if (wasCancelled(reason)) return;
+    if (cameraDenied(reason)) steps.setProblem(failure('Camera access is off.', 'settings'));
+    else if (reason instanceof Error && /invit/i.test(reason.message)) steps.setProblem(unreadable(reason));
+    else steps.setProblem(failure(method === 'scan' ? 'Couldn’t open the camera.' : 'Couldn’t read the tap.', 'retry'));
+  }
+  async function read(method: 'scan' | 'tap') {
+    steps.retry.current = () => { void read(method); };
+    const active = steps.begin();
+    try {
+      owner.assertActive();
       setScreen({kind: 'opening'});
       const uri = method === 'scan' ? await carriers.scan() : await carriers.tap();
       if (!active()) return;
       owner.assertActive();
-      try { setScreen({kind: 'review', invite: parseEncounterInvite(uri), joining: false}); }
-      catch (reason) { setScreen({kind: 'intro'}); setProblem(unreadable(reason)); }
-    }, reason => {
-      setScreen({kind: 'intro'});
-      if (wasCancelled(reason)) return;
-      setProblem(cameraDenied(reason) ? failure('Camera access is off.', 'settings')
-        : failure(method === 'scan' ? 'Couldn’t open the camera.' : 'Couldn’t read the tap.', 'retry'));
-    });
+      setScreen({kind: 'review', invite: parseEncounterInvite(uri), joining: false});
+    } catch (reason) {
+      if (active()) explainRead(reason, method);
+    }
   }
-  function join(invite: EncounterInvite) {
-    retry.current = () => { void join(invite); };
+  async function join(invite: EncounterInvite) {
+    steps.retry.current = () => { void join(invite); };
     setScreen({kind: 'review', invite, joining: true});
-    return run(async active => {
+    const active = steps.begin();
+    try {
+      owner.assertActive();
       await requestEncounterInvite(owner, invite.uri);
       if (!active()) return;
       owner.assertActive();
       await connect();
-    }, reason => {
+    } catch (reason) {
+      if (!active()) return;
       setScreen({kind: 'review', invite, joining: false});
-      setProblem(reason instanceof Error && /from this phone/i.test(reason.message)
+      steps.setProblem(reason instanceof Error && /from this phone/i.test(reason.message)
         ? failure('That is this phone’s own code. Scan the other phone.', 'scan')
         : asFailure(reason, failure('Couldn’t reach the inviting phone.', 'retry')));
-    });
+    }
+  }
+  return {read, join};
+}
+
+/**
+ * One invitation, from either side. Every failure stays in this flow with its cause and fix, and is cleared
+ * when the person retries or the flow closes.
+ */
+export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<void>) {
+  const [screen, setScreen] = useState<Screen>({kind: 'idle'});
+  const steps = useSteps();
+  const sender = useSender(owner, connect, steps, screen, setScreen);
+  const receiver = useReceiver(owner, connect, steps, setScreen);
+  const status = useSyncExternalStore(subscribeEncounter, () => encounterStatus(owner.user));
+  useEffect(() => () => {
+    steps.sequence.current++;
+    cancelEncounterInvite(owner);
+    void carriers.cancel().catch(() => {});
+    // The ref objects are stable for the life of the hook.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner]);
+
+  function close() {
+    steps.sequence.current++;
+    cancelEncounterInvite(owner);
+    void carriers.cancel().catch(() => {});
+    steps.retry.current = null;
+    steps.setProblem(null);
+    setScreen({kind: 'idle'});
   }
   /** The two phones showed different codes. The caller has dropped the connection; offer the way forward. */
   function codesDiffer(next: 'newcode' | 'scan') {
     cancelEncounterInvite(owner);
-    setScreen(next === 'scan' ? {kind: 'intro'} : screen);
-    setProblem(failure('The codes didn’t match, so the connection was closed.', next));
+    setScreen(old => next === 'scan' ? {kind: 'intro'} : old);
+    steps.setProblem(failure('The codes didn’t match, so the connection was closed.', next));
   }
   return {
-    screen, problem, status,
-    start: (channelKey?: string) => { setProblem(null); if (channelKey) void issue(channelKey); else setScreen({kind: 'choose'}); },
-    issue, present, showQr, close, codesDiffer, join,
-    intro: () => { setProblem(null); setScreen({kind: 'intro'}); },
-    read, again: () => { const run = retry.current; setProblem(null); run?.(); },
-    fail: (value: Failure) => setProblem(value),
+    screen, status, problem: steps.problem, ...sender, ...receiver, close, codesDiffer,
+    start: (channelKey?: string) => { steps.setProblem(null); if (channelKey) void sender.issue(channelKey); else setScreen({kind: 'choose'}); },
+    intro: () => { steps.setProblem(null); setScreen({kind: 'intro'}); },
+    again: () => { const repeat = steps.retry.current; steps.setProblem(null); repeat?.(); },
+    fail: (value: Failure) => steps.setProblem(value),
   };
 }
 export type InviteFlow = ReturnType<typeof useEncounterInvite>;

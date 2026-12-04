@@ -1,10 +1,9 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
-import type {IdentityTransition} from '../security/identity-transition';
-import {asFailure, classifyLinkDetail, connectionLine, failure, searchTimeoutMs, type Directory, type Failure, type LinkMode} from './nearby-model';
-import {openConnection, runSystemFix} from './nearby-link';
-import {CodeCheck, otherPhone} from './NearbyInvite';
+import {classifyLinkDetail, connectionLine, otherPhone, searchTimeoutMs, type Directory, type Failure, type LinkMode} from './nearby-model';
+import {runSystemFix} from './nearby-link';
+import {CodeCheck} from './NearbyInvite';
 import {Button, Group, Heading, Notice, Row} from './NearbyUi';
 import {useShellStyles, type ShellFonts, type ShellPalette} from './theme';
 
@@ -37,45 +36,27 @@ export function ConnectPage({directory, link, fips, open}: {
   </>;
 }
 
-/** Searching for one phone. Leaving the page ends a search that has not connected. */
-export function SearchPage({mode, transition, directory, link}: {
-  mode: LinkMode; transition: IdentityTransition; directory: Directory | null; link: NeighborLinkState | null;
+/** Searching for one phone. The page that opens it starts the search and ends one that never connected. */
+export function SearchPage({directory, link, problem, retry}: {
+  directory: Directory | null; link: NeighborLinkState | null; problem: Failure | null; retry(): void;
 }) {
   const {styles} = useShellStyles(createStyles);
-  const [problem, setProblem] = useState<Failure | null>(null);
   const [quiet, setQuiet] = useState(false);
-  const phase = useRef(link?.phase);
-  phase.current = link?.phase;
-  async function start() {
-    setProblem(null);
-    try { await openConnection(transition, mode); }
-    catch (reason) { setProblem(asFailure(reason, failure('Couldn’t start searching.', 'retry'))); }
-  }
-  useEffect(() => {
-    void start();
-    return () => { if (phase.current && phase.current !== 'connected') void neighborLink.close().catch(() => {}); };
-    // The search starts once for each page; `start` reads only props that stay fixed for it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
   const searching = link?.phase === 'inviting' || link?.phase === 'connecting';
   useEffect(() => {
-    setQuiet(false);
     if (link?.phase !== 'inviting') return;
     const timer = setTimeout(() => setQuiet(true), searchTimeoutMs);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); setQuiet(false); };
   }, [link?.phase]);
   const ended = link?.phase === 'idle' ? classifyLinkDetail(link.detail) : null;
-  function fix(value: Failure) {
-    if (value.fix === 'retry') void start();
-    else runSystemFix(value.fix);
-  }
+  const fix = (value: Failure) => { if (value.fix === 'retry') retry(); else runSystemFix(value.fix); };
   return <>
     <StatusCard testID="nearby-search-status" title={link?.phase === 'connected' ? 'Connected' : searching ? 'Searching…' : 'Not connected'}
       line={connectionLine(link, directory?.peers ?? [])} on={link?.phase === 'connected'} />
     <Notice problem={problem ?? ended} fix={fix} />
     {link?.phase === 'confirm' && !!link.code && <CodeCheck link={link} who={otherPhone(directory, link.peerKey)}
       onDiffer={() => void neighborLink.closeSession(link.session).catch(() => {})}
-      onFail={() => setProblem(failure('The connection changed. Try again.', 'retry'))} />}
+      onFail={() => retry()} />}
     {searching && <>
       {!!link?.detail && <Text accessibilityLiveRegion="polite" style={styles.line}>{link.detail}</Text>}
       {quiet && <Text accessibilityLiveRegion="polite" testID="nearby-search-quiet" style={styles.line}>

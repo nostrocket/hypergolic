@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {backPage, classifyLinkDetail, encounterProblem, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
+import {backPage, classifyLinkDetail, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
   phoneName, phoneStatus, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
 
 const key = 'ab12' + '0'.repeat(60);
@@ -79,4 +79,42 @@ test('each side turns a dead invitation into the fix that suits it', () => {
   assert.equal(encounterProblem('receiver', 'expired')?.label, 'Scan again');
   assert.equal(encounterProblem('receiver', 'received'), null);
   for (const phase of ['mismatch', 'rejected', 'unconfirmed']) assert.equal(encounterProblem('receiver', phase)?.fix, 'scan');
+});
+
+const idle = {phase: 'idle', session: '', code: '', detail: ''} as const;
+test('the sender screen moves from waiting to scanned to delivered, then reads the other phone’s decision', () => {
+  const base = {invite: {expiresAt: 10_000}, status: null, link: idle, room: room({invited: [key]}), directory: {rooms: [], peers: [phone()]} as unknown as Directory,
+    now: 0, flowProblem: null};
+  const waiting = senderView(base);
+  assert.deepEqual([waiting.linked, waiting.confirming, waiting.delivered, waiting.remaining, waiting.last], [false, false, false, 10_000, 'They join']);
+  const confirming = senderView({...base, link: {...idle, phase: 'confirm', code: '123456', peerKey: key}});
+  assert.deepEqual([confirming.linked, confirming.confirming, confirming.them], [true, true, 'Ana']);
+  const delivered = senderView({...base, status: {phase: 'consumed', peerKey: key}});
+  assert.equal(delivered.last, 'Delivered. They can join or decline');
+  assert.equal(senderView({...base, status: {phase: 'consumed', peerKey: key}, room: room({carriers: [key]})}).last, 'Ana joined');
+  assert.equal(senderView({...base, status: {phase: 'consumed', peerKey: key}, room: room()}).last, 'Ana declined');
+  assert.equal(senderView({...base, now: 10_000}).problem?.fix, 'newcode');
+  assert.equal(senderView({...base, now: 10_000, status: {phase: 'consumed', peerKey: key}}).problem, null);
+  assert.equal(senderView({...base, now: 10_000, link: {...idle, phase: 'connected'}}).problem, null);
+});
+
+test('unknown phones are named by key and confirmation copy names the verb and the object', () => {
+  assert.equal(otherPhone(null, undefined), 'the other phone');
+  assert.equal(otherPhone(null, key), 'Nearby phone AB12');
+  const directory = {rooms: [room()], peers: [phone()]} as unknown as Directory;
+  assert.deepEqual(confirmCopy({kind: 'leave', channelKey: 'c'}, directory, {c: {events: 2, fileBytes: 1024}}),
+    {title: 'Leave Sitges?', body: leaveBody({events: 2, fileBytes: 1024}), confirm: 'Leave and delete'});
+  assert.equal(confirmCopy({kind: 'leave', channelKey: 'c'}, directory, null).body, leaveBody(undefined));
+  assert.equal(confirmCopy({kind: 'forget', peerKey: key}, directory, null).title, 'Forget Ana?');
+  assert.equal(confirmCopy({kind: 'off'}, directory, null).confirm, 'Turn off and delete');
+});
+
+test('page titles follow the neighborhood or phone being shown', () => {
+  const directory = {rooms: [room()], peers: [phone()]} as unknown as Directory;
+  assert.equal(pageTitle(hubPage, directory), 'Nearby');
+  assert.equal(pageTitle({name: 'neighborhood', channelKey: 'c'}, directory), 'Sitges');
+  assert.equal(pageTitle({name: 'phone', peerKey: key}, directory), 'Ana');
+  assert.equal(pageTitle({name: 'phone', peerKey: key}, null), 'Phone');
+  assert.equal(pageTitle({name: 'search', mode: 'fips'}, null), 'FIPS over Bluetooth');
+  assert.equal(pageTitle({name: 'connect'}, null), 'How phones connect');
 });

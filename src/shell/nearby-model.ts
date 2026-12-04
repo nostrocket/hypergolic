@@ -132,3 +132,52 @@ export class NearbyError extends Error {
 export function asFailure(reason: unknown, fallback: Failure): Failure {
   return reason instanceof NearbyError ? reason.failure : fallback;
 }
+
+export function otherPhone(directory: Directory | null, peerKey: string | undefined): string {
+  const saved = directory?.peers.find(peer => peer.peerKey === peerKey);
+  if (saved) return phoneName(saved);
+  return peerKey ? phoneName({name: 'Nearby phone', peerKey}) : 'the other phone';
+}
+
+/** Everything the sender screen shows, derived from the link, the invitation status and the neighborhood. */
+export interface SenderView {
+  linked: boolean; delivered: boolean; confirming: boolean; remaining: number; problem: Failure | null; them: string; outcome: Outcome | null; last: string;
+}
+export function senderView({invite, status, link, room, directory, now, flowProblem}: {
+  invite: {expiresAt: number} | undefined; status: {phase: string; peerKey?: string | undefined} | null; link: NeighborLinkState | null;
+  room: Room | undefined; directory: Directory | null; now: number; flowProblem: Failure | null;
+}): SenderView {
+  const delivered = status?.phase === 'consumed';
+  const linked = !!link && link.phase !== 'idle' && link.phase !== 'inviting';
+  const remaining = invite ? invite.expiresAt - now : 0;
+  const lapsed = !!invite && remaining <= 0 && !delivered && !linked;
+  const problem = flowProblem ?? encounterProblem('sender', status?.phase) ?? (lapsed ? failure('This code expired.', 'newcode') : null);
+  const them = otherPhone(directory, status?.peerKey ?? link?.peerKey);
+  const outcome = delivered ? inviteOutcome(room, status?.peerKey) : null;
+  const last = outcome === 'joined' ? `${them} joined` : outcome === 'declined' ? `${them} declined`
+    : delivered ? 'Delivered. They can join or decline' : 'They join';
+  return {linked, delivered, remaining, problem, them, outcome, last, confirming: link?.phase === 'confirm' && !!link.code && !delivered};
+}
+
+export type Confirm = {kind: 'leave'; channelKey: string} | {kind: 'forget'; peerKey: string} | {kind: 'off'};
+export function confirmCopy(confirm: Confirm, directory: Directory | null, usage: Usage | null) {
+  if (confirm.kind === 'leave') {
+    const name = directory?.rooms.find(row => row.channelKey === confirm.channelKey)?.name ?? 'neighborhood';
+    return {title: `Leave ${name}?`, body: leaveBody(usage?.[confirm.channelKey]), confirm: 'Leave and delete'};
+  }
+  if (confirm.kind === 'forget') {
+    const phone = directory?.peers.find(row => row.peerKey === confirm.peerKey);
+    return {title: `Forget ${phone ? phoneName(phone) : 'this phone'}?`, body: forgetBody, confirm: 'Forget phone'};
+  }
+  return {title: 'Turn off Nearby?', body: turnOffBody, confirm: 'Turn off and delete'};
+}
+
+export function pageTitle(page: Page, directory: Directory | null): string {
+  if (page.name === 'neighborhood') return directory?.rooms.find(row => row.channelKey === page.channelKey)?.name ?? 'Neighborhood';
+  if (page.name === 'phone') {
+    const phone = directory?.peers.find(row => row.peerKey === page.peerKey);
+    return phone ? phoneName(phone) : 'Phone';
+  }
+  if (page.name === 'search') return page.mode === 'fips' ? 'FIPS over Bluetooth' : 'Direct Bluetooth';
+  return {hub: 'Nearby', connect: 'How phones connect', updates: 'Napplet updates'}[page.name];
+}
