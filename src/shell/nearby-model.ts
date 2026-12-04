@@ -92,9 +92,11 @@ export function inviteOutcome(room: Room | undefined, peerKey: string | undefine
   return room.invited.includes(peerKey) ? 'delivered' : 'declined';
 }
 
-export type Fix = 'settings' | 'bluetooth' | 'retry' | 'qr';
+export type Fix = 'settings' | 'bluetooth' | 'retry' | 'qr' | 'scan' | 'newcode';
 export interface Failure {message: string; fix: Fix; label: string}
-const fixes: Record<Fix, string> = {settings: 'Open settings', bluetooth: 'Turn on', retry: 'Try again', qr: 'Show QR instead'};
+const fixes: Record<Fix, string> = {
+  settings: 'Open settings', bluetooth: 'Turn on', retry: 'Try again', qr: 'Show QR instead', scan: 'Scan again', newcode: 'New code',
+};
 export function failure(message: string, fix: Fix): Failure {
   return {message, fix, label: fixes[fix]};
 }
@@ -105,5 +107,19 @@ export function classifyLinkDetail(detail: string): Failure | null {
   if (/bluetooth.*(unavailable|off|disabled)|bluetooth low energy is unavailable/i.test(detail)) return failure('Bluetooth is off.', 'bluetooth');
   if (/permission|denied|not allowed/i.test(detail)) return failure('Nearby devices access is off.', 'settings');
   if (/expired|closed|ended|failed|lost|unavailable/i.test(detail)) return failure('The connection ended.', 'retry');
+  return null;
+}
+
+/** The other phone's progress as a problem the person can act on; quiet phases return null. */
+export function encounterProblem(role: 'sender' | 'receiver', phase: string | undefined): Failure | null {
+  if (role === 'sender') {
+    if (phase === 'expired') return failure('This code expired.', 'newcode');
+    if (phase === 'rejected') return failure('That code couldn’t be used.', 'newcode');
+    return null;
+  }
+  if (phase === 'expired') return failure('This invite has expired. Ask them for a new code.', 'scan');
+  if (phase === 'rejected') return failure('This invite is no longer available. Ask them for a new code.', 'scan');
+  if (phase === 'mismatch') return failure('This code is from a different phone.', 'scan');
+  if (phase === 'unconfirmed') return failure('Couldn’t confirm the invite arrived. Check Invitations on the Nearby page, or scan again.', 'scan');
   return null;
 }

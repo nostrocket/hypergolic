@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {backPage, classifyLinkDetail, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
+import {backPage, classifyLinkDetail, encounterProblem, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
   phoneName, phoneStatus, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
 
 const key = 'ab12' + '0'.repeat(60);
@@ -69,4 +69,14 @@ test('native detail text becomes a cause with a fix, and quiet states raise noth
   assert.equal(classifyLinkDetail('Looking for a nearby phone.'), null);
   assert.deepEqual(classifyLinkDetail('Bluetooth is unavailable. Check the iPhone’s Bluetooth settings.'), {message: 'Bluetooth is off.', fix: 'bluetooth', label: 'Turn on'});
   assert.equal(classifyLinkDetail('Bluetooth pairing expired.')?.fix, 'retry');
+});
+
+test('each side turns a dead invitation into the fix that suits it', () => {
+  assert.equal(encounterProblem('sender', 'showing'), null);
+  assert.equal(encounterProblem('sender', 'consumed'), null);
+  assert.deepEqual(encounterProblem('sender', 'expired'), {message: 'This code expired.', fix: 'newcode', label: 'New code'});
+  assert.equal(encounterProblem('receiver', 'expired')?.message, 'This invite has expired. Ask them for a new code.');
+  assert.equal(encounterProblem('receiver', 'expired')?.label, 'Scan again');
+  assert.equal(encounterProblem('receiver', 'received'), null);
+  for (const phase of ['mismatch', 'rejected', 'unconfirmed']) assert.equal(encounterProblem('receiver', phase)?.fix, 'scan');
 });
