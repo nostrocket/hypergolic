@@ -52,10 +52,6 @@ public final class NappletHostModule: Module {
       return SHA256.hash(data: key.publicKey).map { String(format: "%02x", $0) }.joined()
     }
     Function("hasNeighborFips") { NeighborBluetooth.supportsFips }
-    Function("hasMycoNeighbor") { NeighborBluetooth.supportsMycoRoom }
-    AsyncFunction("joinMycoNeighbor") { (account: String, invitation: String) async throws in
-      try await neighbor.startBluetooth(account: account, fips: true, invitation: invitation)
-    }
     AsyncFunction("startFipsNeighbor") { (account: String) async throws in try await neighbor.startBluetooth(account: account, fips: true) }
     AsyncFunction("startBluetoothNeighbor") { (account: String) async throws in try await neighbor.startBluetooth(account: account) }
     AsyncFunction("approveNeighbor") { (session: String, code: String) async throws in try await neighbor.approve(session, code: code) }

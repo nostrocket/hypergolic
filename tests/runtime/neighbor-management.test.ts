@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import test, {type TestContext} from 'node:test';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
-import {finalizeEvent} from 'nostr-tools/pure';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
-import {defaultOffer} from '../../src/neighbor/catalog-types.ts';
 import {NativeIdentityVault} from '../../src/security/native-identity-vault.ts';
 import type {VaultSnapshot} from '../../src/security/identity-vault-model.ts';
 import {first,harness,pubkey,second} from '../security/native-vault-harness.ts';
@@ -19,64 +17,6 @@ async function fixture(t:TestContext) {
   t.after(()=>disk.cleanup());
   return {catalog:await open(),open};
 }
-
-test('an authenticated room relay is a room route, never a saved phone or a directly addressable guest peer',async t=>{
-  const {catalog}=await fixture(t);
-  const peer=random(), wire=random(), session='first', name='Workshop';
-  await catalog.setLink(owner,'phone','local','Colleague',{session:'ordinary',nearby:false});
-  await catalog.connectRoomRelay(owner,peer,session,wire,name);
-  const rooms=await catalog.list(owner), room=rooms.find(r=>r.name===name)!;
-  assert.equal(room.reachable,1);
-  assert.equal(rooms.find(r=>r.name==='nearby')!.reachable,0);
-  const route=await catalog.resolve(owner,room.address);
-  assert.deepEqual(route.peers,[{peerKey:peer,session,link:'proximity',offer:defaultOffer()}]);
-  const [carrier]=await catalog.peers(owner,room.id);
-  assert.deepEqual(carrier,{id:carrier.id,reachable:true,link:'proximity',services:[]});
-  assert.equal(room.peers,1);
-  const management=await catalog.management(owner);
-  assert.equal(management.rooms[0].reachable,1);
-  assert.deepEqual(management.rooms[0].carriers,[]);
-  assert.deepEqual(management.peers.map(row=>row.name),['Colleague']);
-  assert.deepEqual((await catalog.listConnections(owner)).map(row=>row.peerKey),['phone']);
-  const other=await catalog.create(owner,{name:'Other'});
-  assert.deepEqual(await catalog.inviteChoices(owner,other.id),[]);
-  await assert.rejects(catalog.resolve(owner,'neighborhood://'+carrier.id),/not found/);
-  await assert.rejects(catalog.invite(owner,other.id,[carrier.id]),/not found/);
-  await assert.rejects(catalog.inviteManaged(owner,route.channelKey,peer),/not found/);
-  await assert.rejects(catalog.incomingRoute(owner,peer,session,'nearby'),/denied/);
-  await assert.rejects(catalog.channelsForPeer(owner,peer,session),/denied/);
-  assert.deepEqual(await catalog.forwardPeers(owner,peer,session,wire,false),[]);
-  await catalog.close();
-});
-
-test('retiring a room relay preserves signed room history and membership; fresh reconnect binds only its new session',async t=>{
-  const {catalog,open}=await fixture(t);
-  const peer=random(), wire=random(), name='Workshop';
-  await catalog.connectRoomRelay(owner,peer,'first',wire,name);
-  const room=(await catalog.list(owner)).find(r=>r.name===name)!;
-  const target=await catalog.incomingRoute(owner,peer,'first',wire);
-  assert.deepEqual(target.remoteOffer,defaultOffer());
-  const event=finalizeEvent({kind:1,created_at:123,tags:[],content:'Catalog check'},new Uint8Array(32).fill(3));
-  const signed=JSON.parse(JSON.stringify(event)) as typeof event;
-  assert.equal(await catalog.content.putEvent(owner,target,signed,{peerKey:peer,session:'first'}),true);
-  await assert.rejects(catalog.content.putEvent(owner,{...target,peerKey:peer},signed,{peerKey:peer,session:'first'}),/not found/);
-  await catalog.retireLink(owner.user,peer,'first');
-  await assert.rejects(catalog.incomingRoute(owner,peer,'first',wire),/denied/);
-  assert.equal((await catalog.management(owner)).rooms[0].reachable,0);
-  await catalog.close();
-  const reopened=await open();
-  assert.deepEqual((await reopened.resolve(owner,room.address)).peers,[]);
-  assert.deepEqual(await reopened.listConnections(owner),[]);
-  assert.deepEqual((await reopened.content.query(owner,target,[{}])).map(r=>r.id),[signed.id]);
-  await reopened.connectRoomRelay(owner,peer,'second',wire,name);
-  await reopened.retireLink(owner.user,peer,'first');
-  await assert.rejects(reopened.incomingRoute(owner,peer,'first',wire),/denied/);
-  assert.equal((await reopened.resolve(owner,room.address)).peers[0].session,'second');
-  assert.equal((await reopened.peers(owner,room.id))[0].address,undefined);
-  await reopened.leave(owner,room.id);
-  await assert.rejects(reopened.resolve(owner,room.address),/not found/);
-  await reopened.close();
-});
 
 test('Settings separates temporary connections, saved phones and pending invitations; nearby remains switchable',async t=>{
   const {catalog:c}=await fixture(t);

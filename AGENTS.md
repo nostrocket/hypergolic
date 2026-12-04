@@ -30,6 +30,18 @@ NIP-46 and Android NIP-55 clients. Value/zaps and incoming signer services are
 outside this scope. Signing-method selection is explicit and has no automatic
 fallback. A verified napplet remains untrusted web content.
 
+## External dependencies
+
+Minimize external dependencies to reduce supply-chain exposure. Prefer the
+standard library, platform APIs and dependencies already approved for this
+use. Obtain the maintainer's explicit permission before adding an external
+dependency, including build, test and CI tools, Git fetches, vendored code
+and new transitive packages. Before adoption, identify the source and pinned
+version, explain why existing options fall short, and disclose new transitive
+dependencies, licence terms and any code executed during installation or
+build. Record the approval in the change review. Apply this rule to experiments
+in this repository as well as release builds.
+
 ## Checks and evidence
 
 Use pnpm and the pinned lockfiles. Do not fall back to npm, regenerate lockfiles
@@ -64,6 +76,21 @@ Check the owning NAP/NIP specification and immutable revision before changing it
 surface. Compare fields, direction, errors, lifecycle and caller trust; library
 exports and tests are implementation evidence, not protocol authority. Resolve
 product and draft-contract decisions before widening capabilities.
+
+Keep the shell independent of particular peer apps and napplets. For a new interop feature,
+cite the pinned NAP section that defines the shared behavior. When a NAP leaves
+transport or peering to the implementation, choose a peer-independent mechanism.
+A peer app's invite format, private service, identity, or API is outside that
+contract. Keep experiments with those conventions in a separate lab repository,
+including experiments intended only for development builds. Bring them into
+the shell when a NAP specifies the behavior, and test against that contract.
+Use real napplets as external acceptance cases. A demo must open through the
+same loader, permissions and signing paths available to any napplet.
+
+Reusable transport libraries may come from another app's repository. Review
+the API actually used, preserve attribution, and exercise it with independent
+peers. Apply the same boundary to Settings, native bridges, feature flags,
+build scripts and the runtime. Review the whole change before merging.
 
 Carry accepted fields through every shell/host adapter and permission check.
 Test denial, cancellation, stale replies, sender binding, payload integrity,

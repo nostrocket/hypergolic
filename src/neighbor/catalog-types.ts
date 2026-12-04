@@ -66,7 +66,7 @@ export interface StoredCatalog {
   outgoing:Ticket[]; incoming:Ticket[]; replies:(Ticket & {accepted:boolean})[];
 }
 export interface CatalogState extends StoredCatalog {readonly proximityAvailable:boolean}
-export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean; relayChannelKey?:string}
+export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean}
 export interface Route {
   channelKey:string; wireKey:string; peerKey?:string; offer:NeighborOffer; muted:string[];
   peers:{peerKey:string; session:string; link:LinkClass; offer?:NeighborOffer}[];

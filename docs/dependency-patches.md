@@ -53,17 +53,17 @@ duplicates when that field was absent.
 Root overrides pin compatible security or tooling updates for fast-uri,
 ip-address, brace-expansion, source-map-js, proxy-addr, compression, shell-quote,
 MCP SDK, Hono, Zod, qs, body-parser, Hono's Node server, Fallow, xcode's uuid,
-node-forge, minimatch and its optimizer dependency.
+node-forge, minimatch, Terser and ws.
 The manifests are the version authority. Runtime and lab projects have separate
 lockfiles and pins; review all installed projects when auditing the repository.
 
-Expo CLI and its certificate library use `node-forge@1.4.3`. This release rejects
-small-order Ed25519 public keys and fixes HTTP header parsing and TLS error
-handling advisories. Existing RSA DigestInfo and PEM Buffer fixes remain.
+Expo CLI and its certificate library use `node-forge@1.4.4` to address
+GHSA-w73w-hhm4-q25p. Earlier fixes for Ed25519, HTTP header parsing, TLS error
+handling, RSA DigestInfo and PEM buffers remain.
 `pnpm run test:quality` checks forged and valid signatures, malformed RSA
 encodings against OpenSSL, and Expo certificate generation and parsing with
 disposable certificates.
-[Upstream changelog](https://github.com/digitalbazaar/forge/blob/v1.4.3/CHANGELOG.md).
+[Upstream changelog](https://github.com/digitalbazaar/forge/blob/v1.4.4/CHANGELOG.md).
 
 The Expo 58.0.24 update retains the Config merge and Metro workspace patches on
 58.0.12 and 58.0.22. SecureStore 58.0.3 adds SwiftPM packaging; its native bridge
@@ -78,8 +78,8 @@ their specific compatibility checks:
   runtime range `<0.0.0` has an intentional intersection difference. Keep the
   actual-consumer and Expo/Metro/Worklets checks; do not generalize the override
   to every SemVer 6 caller.
-- Expo Fingerprint and ESLint consumers select minimatch 11.0.2 with the
-  nonrecursive matcher 1.0.2. Tests exercise their installed APIs, expansion
+- Expo Fingerprint and ESLint consumers select minimatch 11.0.9 with the
+  nonrecursive matcher 1.1.0. Tests exercise their installed APIs, expansion
   limits, ordinary matching, ignore rules and default CJS/ESM bundles.
   Expo CLI 58.1.20 and Fingerprint 0.21.10 no longer depend on `glob`; its
   override and path-scurry override are retired. The consumer tests now exercise
