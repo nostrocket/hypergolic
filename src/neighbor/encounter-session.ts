@@ -3,9 +3,9 @@ import type {EncounterInvite} from './encounter-invite.ts';
 
 type ClaimOutcome = 'received' | 'rejected' | 'unconfirmed';
 type EncounterPhase = 'showing' | 'waiting' | 'requested' | 'consumed' | 'expired' | 'mismatch' | ClaimOutcome;
-export interface EncounterStatus {role: 'sender' | 'receiver'; phase: EncounterPhase}
+export interface EncounterStatus {role: 'sender' | 'receiver'; phase: EncounterPhase; peerKey?: string; ticketToken?: string}
 type Offer = {role:'sender'; channelKey:string};
-type Claim = {role:'receiver'; request:string; session?:string};
+type Claim = {role:'receiver'; request:string; session?:string; ticketToken?:string};
 type Active = {owner:NeighborOwner; invite:EncounterInvite} & (Offer | Claim);
 
 export class EncounterSession {
@@ -22,8 +22,9 @@ export class EncounterSession {
   };
   status = (user:string) => this.#status?.user === user ? this.#status.value : null;
 
-  #set(active:Active, phase:EncounterPhase) {
-    this.#status = {user:active.owner.user, value:{role:active.role, phase}};
+  #set(active:Active, phase:EncounterPhase, peerKey?:string) {
+    const ticketToken = active.role === 'receiver' && phase === 'received' ? active.ticketToken : undefined;
+    this.#status = {user:active.owner.user, value:{role:active.role, phase, ...(peerKey ? {peerKey} : {}), ...(ticketToken ? {ticketToken} : {})}};
     for (const listener of this.#listeners) listener();
   }
   #clear() {
@@ -31,10 +32,10 @@ export class EncounterSession {
     this.#timer = undefined;
     this.#active = undefined;
   }
-  #finish(active:Active, phase:EncounterPhase) {
+  #finish(active:Active, phase:EncounterPhase, peerKey?:string) {
     if (active !== this.#active) return;
     this.#clear();
-    this.#set(active, phase);
+    this.#set(active, phase, peerKey);
   }
   #live(user:string) {
     const active = this.#active;
@@ -94,7 +95,8 @@ export class EncounterSession {
   }
 
   #busy?: Active;
-  async redeem(peer:NeighborOwner, uri:unknown, issue:(owner:NeighborOwner,channelKey:string)=>Promise<void>) {
+  // The redeeming phone is recorded on the final status so the sender can follow its decision.
+  async redeem(peer:NeighborOwner, uri:unknown, issue:(owner:NeighborOwner,channelKey:string)=>Promise<void>, redeemer?:string) {
     const active = this.#live(peer.user);
     if (active?.role !== 'sender' || this.#busy === active || active.invite.uri !== uri) return false;
     // Reserve synchronously. A second reader cannot enter while the SQLite transaction is pending.
@@ -106,7 +108,7 @@ export class EncounterSession {
     try {
       owner.assertActive();
       await issue(owner, active.channelKey);
-      this.#finish(active, 'consumed');
+      this.#finish(active, 'consumed', redeemer);
       return true;
     } catch {
       this.#finish(active, 'rejected');

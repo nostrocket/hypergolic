@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import test, {type TestContext} from 'node:test';
+import {finalizeEvent} from 'nostr-tools/pure';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {NativeIdentityVault} from '../../src/security/native-identity-vault.ts';
@@ -62,6 +63,23 @@ test('Settings separates temporary connections, saved phones and pending invitat
   await c.close();
 });
 
+test('encounter tickets bind the token to one neighborhood even when display names repeat',async t=>{
+  const {catalog}=await fixture(t);
+  await catalog.setLink(owner,'phone','proximity','Phone',{session:'paired'});
+  await catalog.createManaged(owner,'Studio',false);
+  await catalog.createManaged(owner,'Studio',false);
+  const [older,newer]=(await catalog.management(owner)).rooms;
+  const scanned=hex(99);
+  await catalog.inviteManaged(owner,older.channelKey,'phone','paired');
+  await catalog.inviteManaged(owner,newer.channelKey,'phone','paired',scanned);
+  await catalog.inviteManaged(owner,older.channelKey,'phone','paired',hex(100));
+  const {invitations}=await catalog.pendingForPeer(owner,'phone','paired');
+  assert.equal(invitations.length,2);
+  assert.equal(invitations.find(ticket=>ticket.token===scanned)?.wireKey,newer.wireKey);
+  assert.equal(invitations.some(ticket=>ticket.token===hex(100)),false);
+  await catalog.close();
+});
+
 test('committed native account deletion cleans only that account and recovers from an interrupted key deletion',async t=>{
   const {catalog,open}=await fixture(t),{module}=harness();
   let current=catalog, failErase=true;
@@ -112,4 +130,25 @@ test('unrelated vaults, present identities and pending native deletions cannot c
   await c.reconcileIdentityErasures(first.vaultId,[pubkey],null,erase);
   assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
   await c.close();
+});
+
+test('storage usage reports events and file bytes per neighborhood and ends when the room is left',async t=>{
+  const {catalog}=await fixture(t);
+  await catalog.createManaged(owner,'Studio',false);
+  await catalog.createManaged(owner,'Garden',false);
+  const rooms=(await catalog.management(owner)).rooms;
+  const studio=rooms.find(r=>r.name==='Studio')!, garden=rooms.find(r=>r.name==='Garden')!;
+  assert.deepEqual((await catalog.storageUsage(owner))[studio.channelKey],{events:0,fileBytes:0});
+  const target={channelKey:studio.channelKey};
+  const event=finalizeEvent({kind:1,created_at:123,tags:[],content:'Studio note'},new Uint8Array(32).fill(3));
+  await catalog.content.putEvent(owner,target,JSON.parse(JSON.stringify(event)));
+  const file=new Uint8Array(2048).fill(7);
+  await catalog.content.putBlob(owner,target,hash(file),file);
+  const usage=await catalog.storageUsage(owner);
+  assert.deepEqual(usage[studio.channelKey],{events:1,fileBytes:2048});
+  assert.deepEqual(usage[garden.channelKey],{events:0,fileBytes:0});
+  assert.equal(Object.keys(usage).length,3);
+  await catalog.leaveManaged(owner,studio.channelKey);
+  assert.equal((await catalog.storageUsage(owner))[studio.channelKey],undefined);
+  await catalog.close();
 });

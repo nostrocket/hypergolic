@@ -1,3 +1,4 @@
+import {NearbyDeveloperTools} from './NearbyDeveloperTools';
 import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
 import { AboutSettings } from './AboutSettings';
@@ -176,6 +177,7 @@ function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<
   if (!developerToolsEnabled) return null;
   return <>
       <NativeSignerCheck />
+      <NearbyDeveloperTools />
       {runtime && <Action title="Open NAP Support" testID="settings-open-nap-support" onPress={() => openStateLab('nap-support')} />}
       {runtime && <>
         <Text accessibilityRole="header" style={styles.title}>Signed host test</Text>
@@ -236,6 +238,7 @@ function SettingsRooms(props: SettingsRoomProps) {
   if (room === 'relays') return <RelaySettings service={relaySettings} onBack={onBack} />;
   if (room === 'downloads') return <ResourceSettings service={resourceSettings} onBack={onBack} />;
   if (room === 'uploads') return <UploadSettings service={uploadSettings ?? null} onBack={onBack} />;
+  if (room === 'nearby') return <NeighborSettings key={props.identity.session.epoch} onBack={onBack} />;
   return <SettingsRoomBody {...props} />;
 }
 
@@ -252,7 +255,6 @@ function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, 
       {room === 'identity' && <IdentityRoom {...identity} />}
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}
       {room === 'connections' && <ConnectionsIndex open={open} />}
-      {room === 'nearby' && <NeighborSettings key={identity.session.epoch} />}
       {room === 'access' && <NappletAccessRoom session={identity.session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />}
       {room === 'developer' && <DeveloperSettings onSignedLab={onSignedLab} openBundledTest={settings.openBundledTest} openStateLab={settings.openStateLab} />}
       {room === 'about' && <AboutSettings />}

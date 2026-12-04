@@ -7,7 +7,7 @@ import {Worker} from 'node:worker_threads';
 import {makeEncounterInvite} from '../../../src/neighbor/encounter-invite.ts';
 
 type Codec = {name:string; command:string[]};
-type Snapshot = {wires:string[]; phase?:string; invitations:{name:string}[];
+type Snapshot = {wires:string[]; phase?:string; ticketToken?:string; invitations:{name:string; token:string}[];
   rooms:{name:string; carriers:string[]; invited:string[]}[]};
 type Case = {issued:boolean; bound:boolean; exact:boolean; fresh:boolean; consent:boolean; redeem:boolean; joined:boolean};
 const codecs:Codec[] = JSON.parse(readFileSync(process.argv[2]!, 'utf8'));
@@ -81,6 +81,8 @@ async function replay(hostCodec:Codec, guestCodec:Codec) {
       if (!row.redeem) continue;
       const before:Snapshot = await guest.call('snapshot');
       assert.ok(!before.rooms.some(room => room.name === name), 'A ticket is not membership');
+      assert.ok(before.ticketToken, 'Only the received encounter can expose its ticket');
+      assert.equal(before.invitations.find(ticket => ticket.name === name)?.token, before.ticketToken);
       await guest.call('decide', row.consent);
       await settle((issuer, reader) => {
         const local = issuer.rooms.find(room => room.name === name)!;

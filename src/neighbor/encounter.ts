@@ -3,7 +3,7 @@ import {getRandomValues} from 'expo-crypto';
 import {getNeighborCatalog} from './catalog-native.ts';
 import type {NeighborOwner} from './catalog-types.ts';
 import {makeEncounterInvite, parseEncounterInvite} from './encounter-invite.ts';
-import {encounter, sendEncounterClaim} from './encounter-transport.ts';
+import {encounter, encounterTicketToken, sendEncounterClaim} from './encounter-transport.ts';
 import {connectedNeighbor} from './link-service.ts';
 import {neighborLink} from './native.ts';
 
@@ -47,8 +47,11 @@ export async function requestEncounterInvite(owner:NeighborOwner, uri:string):Pr
   const local = await neighborLink.identityFingerprint(owner.user);
   check();
   if (local === invite.issuer) throw Error('This invitation is from this phone');
+  const request = randomKey();
+  const ticketToken = await encounterTicketToken(invite.uri, request);
+  check();
   parseEncounterInvite(uri);
-  encounter.start(owner, invite, {role:'receiver', request:randomKey()});
+  encounter.start(owner, invite, {role:'receiver', request, ticketToken});
   // The native link may have reached connected while the camera or tag reader was open.
   const state = await neighborLink.status();
   check();
