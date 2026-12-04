@@ -24,8 +24,14 @@ struct SystemFilePolicy: FilePolicy {
     fresh.removeAllCachedResourceValues()
     let values = try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey, .isSymbolicLinkKey])
     let attributes = try FileManager.default.attributesOfItem(atPath: fresh.path)
-    guard values.isExcludedFromBackup == true, values.isSymbolicLink == false,
-      attributes[.protectionKey] as? String == FileProtectionType.complete.rawValue,
+    #if HYPERGOLIC_SIMULATOR_IDENTITY && targetEnvironment(simulator)
+    // Simulator test builds only: no data-protection attribute exists to read back.
+    let protectionKey = attributes[.protectionKey] as? String
+    let protected = protectionKey == nil || protectionKey == FileProtectionType.complete.rawValue
+    #else
+    let protected = attributes[.protectionKey] as? String == FileProtectionType.complete.rawValue
+    #endif
+    guard values.isExcludedFromBackup == true, values.isSymbolicLink == false, protected,
       (attributes[.posixPermissions] as? NSNumber)?.intValue == (directory ? 0o700 : 0o600) else { throw StoreFailure.unavailable }
     #else
     throw StoreFailure.unavailable
