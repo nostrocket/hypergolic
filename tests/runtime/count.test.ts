@@ -32,6 +32,11 @@ test('correlates responses, strips payloads and projects HLL only on request', (
   assert.deepEqual(readCountReply(frame,'s',{approximate:false,hll:false}),{ok:true,count:9});
   assert.deepEqual(readCountReply(frame,'s',{approximate:false,hll:true}),{ok:true,count:9,hll});
   assert.deepEqual(readCountReply(['COUNT','s',{count:1,hll}],'s',{approximate:false,hll:true}),{ok:false,error:'exact-count-unavailable'});
+  const capped = ['COUNT','s',{count:100,limited:true}];
+  for (const approximate of [true,false]) {
+    assert.deepEqual(readCountReply(capped,'s',{approximate,hll:false}),
+      {ok:false,error:approximate ? 'count-unavailable' : 'exact-count-unavailable'});
+  }
   for (const bad of [['COUNT','x',{count:0}],['EVENT','s',{}],['COUNT','s',{count:-1}],['COUNT','s',{count:1.2}],['COUNT','s',{count:0,approximate:'false'}]])
     assert.deepEqual(readCountReply(bad,'s',{approximate:true,hll:true}),{ok:false,error:'count-unavailable'});
   assert.deepEqual(readCountReply(['CLOSED','s','not supported'],'s',{approximate:false,hll:false}),{ok:false,error:'relay-refused'});

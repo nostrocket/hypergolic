@@ -54,7 +54,7 @@ export function readCountReply(frame: unknown, subscription: string, options: Co
   if (frame[0] === 'CLOSED' && typeof frame[2] === 'string') return {ok:false,error:'relay-refused'};
   const body: unknown = frame[2];
   if (frame[0] !== 'COUNT' || !record(body) || typeof body.count !== 'number' ||
-      !Number.isSafeInteger(body.count) || body.count < 0 ||
+      !Number.isSafeInteger(body.count) || body.count < 0 || body.limited === true ||
       (Object.hasOwn(body,'approximate') && typeof body.approximate !== 'boolean')) return unavailableCount(options);
   const estimated = body.approximate !== false;
   if (estimated && !options.approximate) return {ok:false,error:'exact-count-unavailable'};
