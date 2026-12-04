@@ -50,6 +50,10 @@ metadata is not a live operation test. Change the support-profile revision when
 availability, supported operations or limits change; display-only corrections
 that preserve authority do not require a new fingerprint.
 
+## v0.4.0 capability scope
+
+FS imports one selected device file into private napplet Documents. Gamepad input follows the focused napplet. Neighbor supports foreground phone pairing, invitations and approved sharing. FIPS is a Bluetooth transport for Neighbor. NAP-COUNT remains unavailable because there is no verified exact-count provider. Payments and additional FIPS transports remain outside this release.
+
 ## Game controllers
 
 A requested and approved Gamepad domain exposes `window.napplet.gamepad`.
