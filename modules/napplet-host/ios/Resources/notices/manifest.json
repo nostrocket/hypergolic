@@ -1371,8 +1371,8 @@
   ],
   "mainJavaScriptProfile": {
     "platform": "ios",
-    "reviewedMetroBundleSha256": "b476cefc5e0c74f93ef14e4355ac3a5bf057e7aab80b87693cc38c541c6e2549",
-    "sourceMapSha256": "2a57c2776eab63fda4370a2d4bc26a96c6b4b7ae7b05fe43e8e83c553f08f6db",
+    "reviewedMetroBundleSha256": "44d23d602da2c087c0cdd65e6e72f4dfe1e9420d83bddf419028d2039e08f6f6",
+    "sourceMapSha256": "a2a52eebf3f706dd58655e88acd0f2e96ebfdec03fd7fa5011bf47d2333d64e5",
     "packageIdentityCount": 58,
     "suppliedOriginalFileCount": 55,
     "sharedOriginalPackageCount": 4,
