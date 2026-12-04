@@ -1,4 +1,4 @@
-import {CountRequestError, unavailableCount,type CountResult} from '../count/count-contract.ts';
+import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
@@ -157,6 +157,18 @@ function createNeighborCapability(registration:NativeRegistration, owner:Capabil
   };
 }
 
+async function readCountReply(request: CountRequest, count: RelayQueryService['count'], pending: CapabilityReadAdmission,
+  token: string, active: () => void): Promise<CapabilityReply> {
+  let answer: CountResult;
+  try {
+    answer = count ? await pending.schedule(active, signal => count(token, request, signal, active)) : unavailableCount(request.options);
+  } catch (error) {
+    active();
+    answer = error instanceof CapabilityReadBusy ? {ok: false, error: 'too-expensive'} : unavailableCount(request.options);
+  }
+  return {type: 'count.query.result', id: request.id, ...answer};
+}
+
 async function readCommonReply(request:CommonRequest, registration:NativeRegistration, pending:CapabilityReadAdmission,
   active:()=>void, services:Parameters<typeof readCommon>[4]) {
   const work = (signal:AbortSignal) => readCommon(request,registration,signal,active,services);
@@ -233,16 +245,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         if (domain === 'common') {
           result = await readCommonReply(request as CommonRequest,registration,pending,()=>assertActive(token),{queries,identity:identityData,outbox,token});
         } else if (request.type === 'count.query') {
-          let answer: CountResult;
-          try {
-            const count = queries?.count;
-            answer = count ? await pending.schedule(() => assertActive(token),signal => count(token,request,signal,() => assertActive(token))) :
-              unavailableCount(request.options);
-          } catch (error) {
-            assertActive(token);
-            answer = error instanceof CapabilityReadBusy ? {ok:false,error:'too-expensive'} : unavailableCount(request.options);
-          }
-          result = {type:'count.query.result',id:request.id,...answer};
+          result = await readCountReply(request, queries?.count, pending, token, () => assertActive(token));
         } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, () => assertActive(token), token);
         else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, () => assertActive(token));
         else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, () => assertActive(token));
