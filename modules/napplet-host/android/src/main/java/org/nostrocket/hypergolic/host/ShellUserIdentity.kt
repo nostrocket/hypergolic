@@ -3,18 +3,18 @@ package org.nostrocket.hypergolic.host
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Main-thread only. A retiring view may observe only the empty public identity. */
+/** Main-thread only. A view can learn only its own connected signer or an empty key. */
 internal object ShellUserIdentity {
   private data class Owner(val user: String, val epoch: Long, val connected: Boolean)
   private var owner: Owner? = null
-  private val views = mutableMapOf<String, () -> Unit>()
+  private val views = mutableMapOf<String, (String) -> Unit>()
   private val retiring = mutableMapOf<String, CompletableDeferred<Unit>>()
 
-  fun register(generation: String, user: String, epoch: Long, clear: () -> Unit): String {
+  fun register(generation: String, user: String, epoch: Long, deliver: (String) -> Unit): String {
     val current = owner ?: return ""
-    if (current.user != user || current.epoch != epoch || !current.connected) return ""
-    views[generation] = clear
-    return user
+    if (current.user != user || current.epoch != epoch) return ""
+    views[generation] = deliver
+    return if (current.connected) user else ""
   }
 
   fun remove(generation: String) {
@@ -32,11 +32,15 @@ internal object ShellUserIdentity {
     owner = next
     val old = views.toMap()
     views.clear()
-    if (previous?.connected != true || (previous.user == user && connected)) return
+    if (previous == null) return
+    val wasConnected = previous.connected
+    val nowConnectedForPreviousUser = previous.user == user && connected
+    if (wasConnected == nowConnectedForPreviousUser) return
+    val pubkey = if (nowConnectedForPreviousUser) previous.user else ""
     val acknowledgements = old.mapValues { CompletableDeferred<Unit>() }
     retiring.putAll(acknowledgements)
-    for ((generation,clear) in old) {
-      try { clear() } catch (_: RuntimeException) { remove(generation) }
+    for ((generation,deliver) in old) {
+      try { deliver(pubkey) } catch (_: RuntimeException) { remove(generation) }
     }
     try {
       withTimeoutOrNull(500) { for (receipt in acknowledgements.values) receipt.await() }

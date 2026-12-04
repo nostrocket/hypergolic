@@ -167,7 +167,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       return;
     }
     if (message.type === 'error') {
-      try { binding.hostFailed?.(); } catch { /* This document may already have closed. */ }
+      try { binding.hostFailed?.(message.code); } catch { /* This document may already have closed. */ }
       clearZoomTarget(); binding.revoke(); setError(true);
     }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);

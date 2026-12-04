@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 
 // Browser-only native transport double. Genuine shipped State Lab + Kehto remain unchanged.
-async function open(page: Page, fixture = 'state-lab') {
-  await page.addInitScript(() => {
+async function open(page: Page, fixture = 'state-lab', connected = true) {
+  await page.addInitScript(connected => {
     if (window !== window.top) return;
     const root = window as any;
     const data = new Map<string, string>();
@@ -23,7 +23,7 @@ async function open(page: Page, fixture = 'state-lab') {
         const request = JSON.parse(envelope.message);
         state.requests.push({ envelope, request });
         const base = { type: request.type + '.result', id: request.id };
-        if (request.type === 'identity.getPublicKey') { respond(envelope, {...base,pubkey:'1'.repeat(64)}); return; }
+        if (request.type === 'identity.getPublicKey') { respond(envelope, {...base,pubkey:connected?'1'.repeat(64):''}); return; }
         if (request.type === 'identity.getBlocked') {
           respond(envelope, {...base,pubkeys:[],error:'identity block list unsupported'});
           return;
@@ -44,10 +44,11 @@ async function open(page: Page, fixture = 'state-lab') {
       },
     };
     Object.defineProperty(window, 'localStorage', {get() {throw Error('DOM storage unavailable');}});
-  });
+  },connected);
   await page.goto(`/assets/runtime/index.html?sessionId=native-client-test&fixture=${fixture}`);
   const guest = page.frameLocator('#napplet');
-  await expect(guest.locator('#identity')).toContainText('111111');
+  if (connected) await expect(guest.locator('#identity')).toContainText('111111');
+  else await expect(guest.locator('#identity-status')).toHaveText('No signer connected. Workspace storage is available.');
   return page.frames().find(frame => frame.parentFrame() === page.mainFrame())!;
 }
 
@@ -76,7 +77,7 @@ test('State Lab processes a signer disconnect before retirement and ignores late
   await open(page);
   const disconnected = page.frameLocator('#napplet').locator('#identity-status');
   await page.evaluate(() => {
-    for (const receive of (window as any).nativeTest.listeners) receive({data:JSON.stringify({type:'identity.retire',sessionId:'native-client-test'})});
+    for (const receive of (window as any).nativeTest.listeners) receive({data:JSON.stringify({type:'identity.retire',sessionId:'native-client-test',pubkey:''})});
   });
   await expect(disconnected).toHaveText('No signer connected. Workspace storage is available.');
   await expect.poll(()=>page.evaluate(()=>(window as any).nativeTest.retired)).toBe(1);
@@ -86,6 +87,18 @@ test('State Lab processes a signer disconnect before retirement and ignores late
   });
   await expect(disconnected).toHaveText('No signer connected. Workspace storage is available.');
   await expect(page.frameLocator('#napplet').locator('#identity')).toBeEmpty();
+});
+
+test('State Lab observes reconnect for its own account before retiring its generation', async ({page}) => {
+  await open(page,'state-lab',false);
+  await page.evaluate(()=>{
+    const state=(window as any).nativeTest;
+    const push=(id:string)=>state.listeners.forEach((receive:any)=>receive({data:JSON.stringify({type:'identity.retire',sessionId:id,pubkey:'1'.repeat(64)})}));
+    push('other-generation');
+    push('native-client-test');
+  });
+  await expect(page.frameLocator('#napplet').locator('#identity')).toHaveText('1'.repeat(64));
+  await expect.poll(()=>page.evaluate(()=>(window as any).nativeTest.retired)).toBe(1);
 });
 
 test('shipped State Lab uses genuine SDK identity and every storage operation through the native adapter', async ({ page }) => {

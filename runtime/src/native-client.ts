@@ -37,7 +37,7 @@ type StreamState={legacy?:true;domain:'relay'|'outbox';subId:string; filters:rea
 type StreamRequest = ReturnType<typeof parseRelaySubscribe> | ReturnType<typeof parseOutboxSubscribe>;
 type WaitingStream = Readonly<{request:StreamRequest;deliver:StreamState['deliver'];expiresAt:number;timer:number}>;
 type StreamEnvelope={sequence:number;delivery:number;response:unknown};
-type NativeClientOptions = Readonly<{ requestTimeoutsMs?: Readonly<Record<string, number>>; onIdentity?: (pubkey: string) => void; onIdentityRetired?: (ack:()=>void)=>void; onRouting?: (message: NappletMessage, acknowledge: () => void) => void; onMedia?: (message: MediaEvent) => void; onCvm?: (message:unknown)=>void; mesh?: NativeMeshContext }>;
+type NativeClientOptions = Readonly<{ requestTimeoutsMs?: Readonly<Record<string, number>>; onIdentity?: (pubkey: string) => void; onIdentityRetired?: (pubkey:string,ack:()=>void)=>void; onRouting?: (message: NappletMessage, acknowledge: () => void) => void; onMedia?: (message: MediaEvent) => void; onCvm?: (message:unknown)=>void; mesh?: NativeMeshContext }>;
 function receiveStream(envelope:StreamEnvelope,streams:Map<number,StreamState>,stopStream:(counter:number,notify:boolean)=>void,acknowledge:(envelope:StreamEnvelope)=>void, released:()=>void):void {
   const stream=streams.get(envelope.sequence);if(!stream)return;
   try {
@@ -88,14 +88,15 @@ function receiveControl(envelope:ControlEnvelope,generation:string,streams:Map<n
 /** Internal native revocation: settle transport bookkeeping without a guest receipt. */
 export {NativeRequestRevoked} from './native-revocation.ts';
 interface NativeReceiveState {generation: string; pending: Map<number, PendingRequest>; streams: Map<number, StreamState>; uploads: Map<number, UploadState>;
-  stopStream(counter: number, notify: boolean): void; acknowledge(envelope: StreamEnvelope): void; released():void; requestReleased():void; routing(raw: unknown): boolean; media: NativeClientOptions['onMedia']; identity: NativeClientOptions['onIdentity']; retireIdentity():void}
+  stopStream(counter: number, notify: boolean): void; acknowledge(envelope: StreamEnvelope): void; released():void; requestReleased():void; routing(raw: unknown): boolean; media: NativeClientOptions['onMedia']; identity: NativeClientOptions['onIdentity']; retireIdentity(pubkey:string):void}
 function receiveNative(raw: unknown, state: NativeReceiveState): void {
   const {generation, pending, streams, uploads, stopStream, acknowledge, released} = state;
     if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > maxBytes) return;
     try {
       const envelope = JSON.parse(raw);
-      if (envelope?.type === 'identity.retire' && envelope.sessionId === generation && Object.keys(envelope).length === 2) {
-        state.retireIdentity(); return;
+      if (envelope?.type === 'identity.retire' && envelope.sessionId === generation && Object.keys(envelope).length === 3 &&
+          typeof envelope.pubkey === 'string' && (envelope.pubkey === '' || envelope.pubkey.length === 64 && /^[0-9a-f]{64}$/.test(envelope.pubkey))) {
+        state.retireIdentity(envelope.pubkey); return;
       }
       if (envelope?.type === 'identity.snapshot') {
         if (envelope.sessionId === generation && Object.keys(envelope).length === 3 &&
@@ -330,7 +331,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native sequence exhausted');
     native.postMessage(JSON.stringify({type: 'routing-ack', sessionId: generation, sequence: ++sequence, delivery}));
   });
-  const retireIdentity = () => options.onIdentityRetired?.(() => {
+  const retireIdentity = (pubkey:string) => options.onIdentityRetired?.(pubkey,() => {
     if (!disposed) native.postMessage(JSON.stringify({type:'identity.retired',sessionId:generation}));
   });
   const receiving: NativeReceiveState = {generation, pending, streams, uploads, stopStream, acknowledge, released:admission.released, requestReleased: resources.released, routing, media:options.onMedia, identity:options.onIdentity, retireIdentity};

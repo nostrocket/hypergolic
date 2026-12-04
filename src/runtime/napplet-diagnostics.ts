@@ -12,6 +12,10 @@ const publicOperations = new Set<string>([
   'system.nappletStorage', 'system.scopes', 'system.scope',
 ]);
 
+const hostFailureCodes = new Set([
+  'invalid-session', 'bridge-unavailable', 'fixture-integrity', 'artifact-integrity',
+  'gamepad-isolation', 'runtime-bootstrap', 'runtime-timeout', 'frame-navigation', 'webview-update-required',
+]);
 const publicDomains = new Set(NAP_CATALOGUE.map(row => row.domain));
 function domainSummary(domains: readonly string[]) {
   const named = domains.filter(domain => publicDomains.has(domain));
@@ -51,7 +55,10 @@ export function createNappletDiagnostics(now = Date.now) {
         'Granted: ' + domainSummary(granted), 'Unavailable: ' + domainSummary(unavailable),
       ].join('\n'));
     },
-    hostError: () => add('Host failed', 'The native host stopped this document.'),
+    hostError(code?: string) {
+      const detail = code && hostFailureCodes.has(code) ? code : 'The native host stopped this document.';
+      add('Host failed', detail);
+    },
     openFailed: () => add('Open failed', 'The shell could not prepare the pinned document.'),
     requestFailed(type: unknown, unavailable = false) {
       const domain = typeof type === 'string' && type.length <= 128 ? type.split('.', 1)[0] : undefined;

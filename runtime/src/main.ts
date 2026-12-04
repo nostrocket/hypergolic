@@ -175,8 +175,8 @@ function guestStartup() {
 function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, send: (message: unknown) => void,
   account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>, afterDelivery:(ack:()=>void)=>void) {
   return createNativeClient(hostWindow.HypergolicHost!, sessionId, {
-    ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(ack:()=>void)=>{
-      account.update('',true);
+    ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(key:string,ack:()=>void)=>{
+      account.update(key,true);
       afterDelivery(ack);
     }}),
     requestTimeoutsMs:approvalTimeouts(artifact),

@@ -276,9 +276,9 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               ready = true
               RoutingTransport.ready(generation)
               configuration?.takeIf { "identity" in it.grantedDomains }?.let { config ->
-                val pubkey = ShellUserIdentity.register(generation,config.user,config.epoch) {
+                val pubkey = ShellUserIdentity.register(generation,config.user,config.epoch) { key ->
                   if (live && !disposed && view === webView && view.url == expectedUrl)
-                    reply.postMessage(JSONObject().put("type","identity.retire").put("sessionId",generation).toString())
+                    reply.postMessage(JSONObject().put("type","identity.retire").put("sessionId",generation).put("pubkey",key).toString())
                 }
                 reply.postMessage(JSONObject().put("type", "identity.snapshot").put("sessionId", generation)
                   .put("pubkey", pubkey).toString())

@@ -120,7 +120,7 @@ final class WorkspaceTests: XCTestCase {
     try until("Live overview has first card") { card.exists && card.isHittable }
     capture("glass-overview")
     card.tap()
-    try until("Overview returns to focused napplet") { overview.exists && menu.isHittable }
+    try until("Overview returns to focused napplet") { guestReady.exists && menu.isHittable }
     record("workspace-navigation", currentTitle() == "UX Lab 1", ["title": currentTitle()])
     try tap("shell-napplet-menu")
     try until("Focused napplet menu is reachable") { app.buttons.matching(identifier: "shell-close").firstMatch.isHittable }

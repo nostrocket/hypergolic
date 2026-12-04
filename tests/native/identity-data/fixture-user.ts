@@ -1,4 +1,4 @@
-import {requireNativeModule} from 'expo-modules-core';
+import {requireNativeModule} from 'expo';
 import type {NativeShellUserPort} from '../../../src/identity/shell-user';
 
 /** The isolated profile/list tracers simulate a connected public signer with no signing implementation. */

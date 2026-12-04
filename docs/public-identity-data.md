@@ -30,7 +30,7 @@ The pinned draft distinguishes hard blocks from mutes and leaves their source to
 
 The selected account remains the workspace and storage owner. Choosing a public-only account or disconnecting its selected signer clears the NAP-IDENTITY key. State Lab keeps workspace Storage available. Disconnecting an unused signing method preserves the current signer key. A transient failure reading the native snapshot retains the last attested key for that live generation.
 
-After a confirmed change, the shell sends a final `identity.changed` with `pubkey: ""` to retiring Identity views. The new account’s key is available only to its own generation. A private-port guest can acknowledge that it processed preceding messages. Retirement waits up to half a second for these views, including a stalled renderer or an older window-message guest.
+After disconnect or an account switch, retiring Identity views receive an empty-key change when they previously had a signer. Connecting a signer to the same public-only account delivers that account’s key to its already-loaded Identity views. A different account’s key is available only in the new account’s generation. A private-port guest can acknowledge that it processed preceding messages. Retirement waits up to half a second for these views, including a stalled renderer or an older window-message guest.
 
 Unknown list categories return empty entries plus an explicit unsupported error.
 Other failed reads carry their canonical empty/null field and `error`, preserving

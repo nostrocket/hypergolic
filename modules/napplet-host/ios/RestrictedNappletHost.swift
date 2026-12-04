@@ -763,9 +763,9 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       RoutingTransport.shared.ready(generation)
       deadline?.cancel()
       if let configuration, configuration.domains.contains("identity"), let view = webView {
-        let publicKey = ShellUserIdentity.shared.register(generation,user:configuration.user,epoch:configuration.epoch) { [weak self,weak view] in
+        let publicKey = ShellUserIdentity.shared.register(generation,user:configuration.user,epoch:configuration.epoch) { [weak self,weak view] key in
           guard let self, let view, self.live, !self.disposed, self.webView === view, view.url == self.expectedURL,
-            let bytes = try? JSONSerialization.data(withJSONObject:["type":"identity.retire","sessionId":self.generation]) else { return }
+            let bytes = try? JSONSerialization.data(withJSONObject:["type":"identity.retire","sessionId":self.generation,"pubkey":key]) else { return }
           let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(String(decoding:bytes,as:UTF8.self)) + "}, '*')"
           view.evaluateJavaScript(script,in:nil,in:self.bridgeWorld) { _ in }
         }
