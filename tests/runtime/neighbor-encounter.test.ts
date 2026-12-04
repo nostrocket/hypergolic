@@ -78,6 +78,15 @@ test('concurrent claims are reserved once and cancellation revokes an outstandin
   assert.equal(state.status(owner.user),null);
 });
 
+test('a redeemed invitation reports which phone received it', async t => {
+  const state = new EncounterSession(()=>now);
+  t.after(()=>state.cancel(owner.user));
+  state.start(owner,original,{role:'sender',channelKey:'room'});
+  assert.equal(state.status(owner.user)?.peerKey,undefined);
+  assert.equal(await state.redeem(owner,original.uri,async()=>{},'f'.repeat(64)),true);
+  assert.deepEqual(state.status(owner.user),{role:'sender',phase:'consumed',peerKey:'f'.repeat(64)});
+});
+
 test('authority rotation, reissue, and restart invalidate the old bearer', async t => {
   let active = true;
   const scoped = {user:owner.user,assertActive(){assert.ok(active);}};

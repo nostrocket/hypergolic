@@ -31,7 +31,7 @@ export async function receiveEncounter(catalog:NeighborCatalog, peer:ConnectedPe
     return true;
   }
   const accepted = await encounter.redeem(owner, frame.invite, (lease, channelKey) =>
-    catalog.inviteManaged(lease, channelKey, peerKey, session));
+    catalog.inviteManaged(lease, channelKey, peerKey, session), peerKey);
   // The catalog owns the pending invitation after redemption, including retries on reconnect.
   if (accepted) await announce(catalog, peer);
   owner.assertActive();

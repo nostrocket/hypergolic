@@ -221,8 +221,21 @@ function peerPresence({edit,random}: CatalogContext) {
   };
 }
 
-function managementOperations({random, read, edit, namedKey}: CatalogContext) {
+function managementOperations({random, read, edit, namedKey, serial, storage}: CatalogContext) {
   return {
+    // Events and file bytes held on this phone, by neighborhood. Read-only; used for leave confirmations.
+    storageUsage:(owner:NeighborOwner)=>serial(owner,()=>storage.access(owner,false,async(s,io)=>{
+      const rows=await io.all<{channel:string;kind:string;count:number;bytes:number}>(
+        'SELECT channel, kind, COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes FROM neighbor_objects WHERE user=? GROUP BY channel, kind',owner.user);
+      const usage:Record<string,{events:number;fileBytes:number}>={};
+      for(const {channelKey} of [s.nearby,...s.rooms]) usage[channelKey]={events:0,fileBytes:0};
+      for(const row of rows) {
+        const entry=usage[row.channel];
+        if(!entry)continue;
+        if(row.kind==='event')entry.events+=row.count; else entry.fileBytes+=row.bytes;
+      }
+      return usage;
+    })),
     management:(owner:NeighborOwner)=>read(owner,async(s,links)=>({
       proximityAvailable:s.proximityAvailable,nearbyEnabled:s.nearbyEnabled,nearbyChoice:updateChoice(s.nearby),
       peers:s.peers.map(peer=>({

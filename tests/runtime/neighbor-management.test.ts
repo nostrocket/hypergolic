@@ -173,3 +173,24 @@ test('unrelated vaults, present identities and pending native deletions cannot c
   assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
   await c.close();
 });
+
+test('storage usage reports events and file bytes per neighborhood and ends when the room is left',async t=>{
+  const {catalog}=await fixture(t);
+  await catalog.createManaged(owner,'Studio',false);
+  await catalog.createManaged(owner,'Garden',false);
+  const rooms=(await catalog.management(owner)).rooms;
+  const studio=rooms.find(r=>r.name==='Studio')!, garden=rooms.find(r=>r.name==='Garden')!;
+  assert.deepEqual((await catalog.storageUsage(owner))[studio.channelKey],{events:0,fileBytes:0});
+  const target={channelKey:studio.channelKey};
+  const event=finalizeEvent({kind:1,created_at:123,tags:[],content:'Studio note'},new Uint8Array(32).fill(3));
+  await catalog.content.putEvent(owner,target,JSON.parse(JSON.stringify(event)));
+  const file=new Uint8Array(2048).fill(7);
+  await catalog.content.putBlob(owner,target,hash(file),file);
+  const usage=await catalog.storageUsage(owner);
+  assert.deepEqual(usage[studio.channelKey],{events:1,fileBytes:2048});
+  assert.deepEqual(usage[garden.channelKey],{events:0,fileBytes:0});
+  assert.equal(Object.keys(usage).length,3);
+  await catalog.leaveManaged(owner,studio.channelKey);
+  assert.equal((await catalog.storageUsage(owner))[studio.channelKey],undefined);
+  await catalog.close();
+});
