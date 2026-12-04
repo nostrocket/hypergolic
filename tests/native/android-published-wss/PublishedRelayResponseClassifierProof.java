@@ -14,6 +14,17 @@ public final class PublishedRelayResponseClassifierProof {
     rejectsRequest("[\"REQ\",\"sub-1\",{}] trailing", "sub-1");
     rejectsRequest("[\"REQ\",\"sub-1\",{}]", "bad id");
 
+    PublishedRelayResponseClassifier.ResponseProfile countProfile = PublishedRelayResponseClassifier.ResponseProfile.COUNT;
+    PublishedRelayResponseClassifier.validateRequest("[\"COUNT\",\"sub-1\",{\"kinds\":[1111]}]", "sub-1", countProfile);
+    rejectsRequest("[\"COUNT\",\"sub-1\",{}]", "sub-1");
+    PublishedRelayResponseClassifier count = new PublishedRelayResponseClassifier("sub-1", countProfile);
+    equal(PublishedRelayWssQuery.TextKind.EOSE, count.classify("[\"COUNT\",\"sub-1\",{\"count\":0,\"approximate\":false}]"));
+    equal(PublishedRelayWssQuery.TextKind.EOSE, count.classify("[\"CLOSED\",\"sub-1\",\"unsupported\"]"));
+    try { count.classify("[\"COUNT\",\"other\",{\"count\":0}]"); throw new AssertionError("wrong COUNT id"); }
+    catch (IOException expected) { checks++; }
+    try { count.classify("[\"EVENT\",\"sub-1\",{}]"); throw new AssertionError("event in COUNT"); }
+    catch (IOException expected) { checks++; }
+
     PublishedRelayResponseClassifier classifier = new PublishedRelayResponseClassifier("sub-1");
     equal(PublishedRelayWssQuery.TextKind.EVENT, classifier.classify("[\"EVENT\",\"sub-1\",{\"id\":\"x\",\"tags\":[[\"t\",1]]}]"));
     equal(PublishedRelayWssQuery.TextKind.EOSE, classifier.classify("[\"EOSE\",\"sub-1\"]"));

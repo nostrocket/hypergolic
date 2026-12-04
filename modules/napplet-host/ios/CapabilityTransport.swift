@@ -82,7 +82,7 @@ struct CapabilityConfiguration {
     case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad"]
+      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count"]
       if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {

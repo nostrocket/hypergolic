@@ -15,7 +15,7 @@ import { parseRelaySubscribe, parseRelayClose } from '../../src/network/relay-su
 
 const privilegedRequests = new Set([...COMMON_OPERATIONS,'identity.getPublicKey', 'identity.getRelays', 'identity.getProfile',
   'identity.getFollows', 'identity.getMutes', 'identity.getBlocked', 'identity.getList',
-  'identity.getZaps', 'identity.getBadges', 'storage.get', 'storage.set', 'storage.remove', 'storage.keys', 'relay.query', 'outbox.query', 'outbox.getEvent', 'outbox.resolveRelays', 'outbox.publish', 'resource.info', 'resource.bytes', 'resource.bytesMany', 'resource.cancel']);
+  'identity.getZaps', 'identity.getBadges', 'count.query', 'storage.get', 'storage.set', 'storage.remove', 'storage.keys', 'relay.query', 'outbox.query', 'outbox.getEvent', 'outbox.resolveRelays', 'outbox.publish', 'resource.info', 'resource.bytes', 'resource.bytesMany', 'resource.cancel']);
 const additionalCorrelatedRequests = new Set(['lists.supported','lists.add','lists.remove','relay.publish', 'relay.publishEncrypted', 'inc.subscribe', 'theme.get', 'link.open', 'upload.info',
   'upload.upload', 'upload.status', 'intent.invoke', 'intent.available', 'intent.handlers', 'inc.channel.open',
   'inc.channel.list', 'config.get', 'config.registerSchema', 'keys.registerAction', 'notify.send',
@@ -29,6 +29,7 @@ export function quotaReply(value: unknown, domains: readonly string[], error: 'q
       typeof id !== 'string' || !id.length || id.length > 128 || new TextEncoder().encode(id).length > 128) return null;
 
   if (type.startsWith('neighbor.')) return {type: type + '.result', id, error: error === 'quota-exceeded' ? 'denied' : 'invalid'};
+  if (type === 'count.query') return {type:'count.query.result',id,ok:false,error:error === 'quota-exceeded' ? 'too-expensive' : 'invalid-filter'};
   if (type.startsWith('fs.')) return {type:type + '.result',id,error};
   if (type === 'relay.subscribe' || type === 'outbox.subscribe') {
     if (typeof subId !== 'string' || !subId.length || subId.length > 128 || new TextEncoder().encode(subId).length > 128) return null;

@@ -7,6 +7,7 @@ const variants: readonly BundledVariant[] = ['napplet-discovery', 'close-lab', '
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
 const previousSupportVersions = [
+  '2d98a33d2de274693e69191347614149f768844281a2bd0c184ba506e03cf341',
   'a03b45352c3123bca712ecdd4f4ee659694b9299a10aa7d1478e0f14dcd8e66c',
   'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
 ];

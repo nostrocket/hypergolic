@@ -610,6 +610,17 @@ index 523bcf1..593043e 100644
        )
      };
    }
+@@ -2375,8 +2619,8 @@ function nappletNamespacePrelude(domains) {
+   function makeCount() {
+     return {
+       query: (filters, options) => request(
+-        { type: "count.query", filters: Array.isArray(filters) ? filters : [filters], ...options ? { options } : {} },
++        { type: "count.query", filters: Array.isArray(filters) ? filters : [filters], ...options === void 0 ? {} : { options } },
+         "count.query.result",
+-        resultOrError,
++        withoutEnvelope,
+         { rejectOnError: false }
+       )
 @@ -2383,9 +2627,9 @@ function nappletNamespacePrelude(domains) {
      };
    }

@@ -17,6 +17,12 @@
     "revision": "448013e6d8cb8c75dce49576b3e7c0d46d960eac",
     "path": "naps/NAP-CONFIG.md"
   },
+  "NAP-COUNT": {
+    "repo": "napplet/naps",
+    "ref": "nap-count",
+    "revision": "9353a0c6c02c595f7e65ebd6df3802a7a45fc6bf",
+    "path": "naps/NAP-COUNT.md"
+  },
   "NAP-CVM": {
     "repo": "napplet/naps",
     "ref": "nap-cvm",

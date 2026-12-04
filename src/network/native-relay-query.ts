@@ -8,6 +8,7 @@ import { utf8Bytes } from '../storage/codec.ts';
 import { OUTBOX_QUERY_COUNTS, parseQueryFilters, QUERY_LIMITS, RelayQueryBusyError, RelayQueryDataError, RelayQueryError, relayQueryWire, selectQueryEvents, captureQueryEvent, verifyQueryEvent, type QueryFilter } from './relay-query-contract.ts';
 
 export interface RelayQueryService {
+  readonly count?: ReturnType<typeof import('../count/count-service.ts').createCountService>;
   readonly destinations?: () => readonly string[];
   query(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, publicOnly?: boolean): Promise<readonly Readonly<{ event: NostrEvent }>[]>;
   queryDetailed?(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;

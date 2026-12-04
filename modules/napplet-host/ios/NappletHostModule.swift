@@ -193,6 +193,9 @@ public final class NappletHostModule: Module {
         throw Exception(name: "RelayTransportException", description: "Relay connection unavailable", code: "ERR_RELAY_TRANSPORT")
       }
     }
+    AsyncFunction("countRelay") { (token: String, operationId: String, url: String, wire: String, subscriptionId: String) async throws -> [String] in
+      try await publishedRelay.count(token: token, operationId: operationId, url: url, wire: wire, subscriptionId: subscriptionId)
+    }
     AsyncFunction("queryOutboxRelay") { (token: String, operationId: String, url: String, requestText: String,
                                          subscriptionId: String, timeoutMs: Double) async throws -> [String] in
       try await publishedRelay.queryOutbox(token: token, operationId: operationId, url: url,

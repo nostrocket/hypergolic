@@ -1,10 +1,11 @@
-name: Gamepad and Neighbor models
+name: Capability models
 on:
   pull_request:
     paths:
       - tools/conformance/gamepad/**
       - tools/conformance/neighbor/**
       - native/fips/**
+      - tools/conformance/count/**
       - .github/workflows/gamepad-model.yml
   push:
     branches: [main]
@@ -12,6 +13,7 @@ on:
       - tools/conformance/gamepad/**
       - tools/conformance/neighbor/**
       - native/fips/**
+      - tools/conformance/count/**
       - .github/workflows/gamepad-model.yml
   workflow_dispatch:
 permissions:
@@ -21,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Check Gamepad and Neighbor proofs and reproduce their fixtures with Lean 4.36.0
+      - name: Verify Gamepad, Neighbor and Count models with Lean 4.36.0
         shell: bash
         run: |
           set -euo pipefail
@@ -33,3 +35,4 @@ jobs:
           tar --zstd -xf "$compiler/archive" --strip-components=1 -C "$compiler"
           "$compiler/bin/lean" --run tools/conformance/gamepad/Gamepad.lean | diff - tools/conformance/gamepad/trace.json
           python3 -B tools/conformance/neighbor/check.py --models-only --lean "$compiler/bin/lean"
+          "$compiler/bin/lean" --run tools/conformance/count/Count.lean | diff - tools/conformance/count/trace.json

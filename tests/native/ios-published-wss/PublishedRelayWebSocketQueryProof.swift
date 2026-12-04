@@ -155,6 +155,11 @@ struct PublishedRelayWebSocketQueryProof {
       "content": "hello", "sig": String(repeating: "c", count: 128),
     ]
     let eventEnvelope = try jsonText(["EVENT", sid, event])
+    let count = #"["COUNT","count-1",{"count":7,"approximate":false}]"#
+    try check(PublishedRelayEnvelope.classify(count, subscriptionId:"count-1", count:true) == .eose, "count is terminal")
+    try check(PublishedRelayEnvelope.classify(count, subscriptionId:"other", count:true) == .invalid, "count id is bound")
+    try check(PublishedRelayEnvelope.classify(count, subscriptionId:"count-1") == .invalid, "COUNT rejected on ordinary REQ")
+    try check(PublishedRelayEnvelope.classify(eventEnvelope, subscriptionId:sid, count:true) == .invalid, "no EVENT on count channel")
     try check(PublishedRelayEnvelope.classify(eventEnvelope, subscriptionId: sid) == .event, "valid EVENT classified")
     try check(PublishedRelayEnvelope.classify(eventEnvelope, subscriptionId: "other") == .invalid, "wrong EVENT subscription rejected")
     try check(PublishedRelayEnvelope.classify(try jsonText(["EOSE", sid]), subscriptionId: sid) == .eose,

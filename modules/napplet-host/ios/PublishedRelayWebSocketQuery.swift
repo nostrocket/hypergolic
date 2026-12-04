@@ -16,9 +16,9 @@ enum PublishedRelayWebSocketQuery {
   static let maxTextBytes = 2 * 1024 * 1024
 
   enum ResponseProfile: Sendable {
-    case standard, outbox
+    case standard, outbox, count
     var events: Int { self == .outbox ? 200 : PublishedRelayWebSocketQuery.maxEvents }
-    var frames: Int { self == .outbox ? 256 : PublishedRelayWebSocketQuery.maxTextMessages }
+    var frames: Int { self == .count ? 4 : self == .outbox ? 256 : PublishedRelayWebSocketQuery.maxTextMessages }
   }
   enum TextKind: Equatable { case event, other, eose, invalid }
 

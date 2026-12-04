@@ -1,3 +1,4 @@
+import {CountRequestError, unavailableCount,type CountResult} from '../count/count-contract.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
@@ -99,6 +100,11 @@ async function readIdentity(request: IdentityRequest, service: IdentityDataPort 
   const read = (signal: AbortSignal) => service.read(request, registration, signal, active);
   try {return await (deferred ? pending.schedule(active, read) : pending.run(active, read));}
   catch (error) {return identityFailure(request, error instanceof CapabilityReadBusy ? 'identity data busy' : 'identity data unavailable');}
+}
+function countFailure(payload:unknown, error:string): CapabilityReply | null {
+  if (!payload || typeof payload !== 'object' || !('type' in payload) || payload.type !== 'count.query' ||
+      !('id' in payload) || typeof payload.id !== 'string' || !payload.id || utf8Bytes(payload.id)>128) return null;
+  return {type:'count.query.result',id:payload.id,ok:false,error};
 }
 function invalidRequestReply(payload: unknown, {domains, user}: NativeRegistration): CapabilityReply | null {
   const common = domains.includes('common') ? commonFailure(payload) : null;
@@ -211,21 +217,32 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         }
         let request: CapabilityRequest;
         try { request = parseCapabilityRequest(payload); }
-        catch {
-          const failure = invalidRequestReply(payload, registration);
+        catch (error) {
+          const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration);
           if (failure) response = JSON.stringify(failure);
           return;
         }
         const domain = request.type.split('.')[0]!;
         if (!registration.domains.includes(domain)) return;
         if (seen.claim(request.id, request.type)) {
-          const failure = refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
+          const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
           if (failure) response = JSON.stringify(failure);
           return;
         }
         let result: CapabilityReply;
         if (domain === 'common') {
           result = await readCommonReply(request as CommonRequest,registration,pending,()=>assertActive(token),{queries,identity:identityData,outbox,token});
+        } else if (request.type === 'count.query') {
+          let answer: CountResult;
+          try {
+            const count = queries?.count;
+            answer = count ? await pending.schedule(() => assertActive(token),signal => count(token,request,signal,() => assertActive(token))) :
+              unavailableCount(request.options);
+          } catch (error) {
+            assertActive(token);
+            answer = error instanceof CapabilityReadBusy ? {ok:false,error:'too-expensive'} : unavailableCount(request.options);
+          }
+          result = {type:'count.query.result',id:request.id,...answer};
         } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, () => assertActive(token), token);
         else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, () => assertActive(token));
         else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, () => assertActive(token));

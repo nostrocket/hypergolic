@@ -57,3 +57,11 @@ Run the [Neighbor proof and native replays](../tools/conformance/neighbor/README
 the runtime and guest tests. Physical acceptance covers comparison on both phones, delivery in both
 directions with Wi-Fi and cellular off, loss of reachability and reconnect. Record the receiving
 guest's visible bell or message text for each direction.
+
+## Count
+
+The local Lean oracle checks how relay accuracy and the caller’s options determine whether Count returns a certified exact value, a disclosed estimate or an unavailable result. Its generated cases include both zero and positive counts. The published-guest replay checks those cases on Chromium and WebKit with only the Count grant. The replay also checks Printable Detail’s single-filter call and verifies the canonical list on the wire. Separate native transport tests verify that a correlated COUNT response terminates the operation and that ordinary REQ exchanges retain their original envelope rules.
+
+```sh
+lean --run tools/conformance/count/Count.lean | diff - tools/conformance/count/trace.json
+```

@@ -79,6 +79,14 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
       ...(supported.has('upload') ? { upload: { descriptor: { name: 'upload', version: '1.0.0' }, handleMessage: unavailable } } : {}), ...(supported.has('identity') ? { identity } : {}),
       ...(supported.has('resource') ? { resource: { descriptor: { name: 'resource', version: '1.0.0' }, handleMessage: unavailable } } : {}),
       ...(supported.has('common') ? {common} : {}),
+      ...(supported.has('count') ? {count:{descriptor:{name:'count',version:'1.0.0'},
+        handleMessage(_windowId:string,message:NappletMessage,send:(value:NappletMessage)=>void) {
+          if (message.type !== 'count.query' || !('id' in message) || typeof message.id !== 'string') return;
+          const live = captureRecipient();
+          void native.request(message).then(result => {if (live()) send(result);}, () => {
+            if (live()) send({type:'count.query.result',id:message.id,ok:false,error:'count-unavailable'} as NappletMessage);
+          });
+        }}} : {}),
       ...(supported.has('cvm')?{cvm:{descriptor:{name:'cvm',version:'1.0.0'},handleMessage:unavailable}}:{}),
       ...(supported.has('outbox') ? {outbox: {descriptor: {name: 'outbox', version: '1.0.0'}, handleMessage: unavailable}} : {}),
       ...(supported.has('relay') ? { relay: { descriptor: { name: 'relay', version: '1.0.0' }, handleMessage: unavailable } } : {}) },
@@ -95,7 +103,7 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
     } } : {}),
     capabilities: {
       ...(artifact.appData?{appData:artifact.appData}:{}),
-      disabledDomains: ['lists','link', 'upload', 'resource', 'relay', 'identity', 'storage', 'intent', 'inc', 'keys', 'media', 'notify', 'config', 'outbox', 'common', 'cvm', 'mesh'].filter(domain => !supported.has(domain)),
+      disabledDomains: ['count','lists','link', 'upload', 'resource', 'relay', 'identity', 'storage', 'intent', 'inc', 'keys', 'media', 'notify', 'config', 'outbox', 'common', 'cvm', 'mesh'].filter(domain => !supported.has(domain)),
       resolveEnvironment: () => ({ domains: [...supported], services: ['theme', ...(supported.has('identity') ? ['identity'] : [])] }),
     },
   };

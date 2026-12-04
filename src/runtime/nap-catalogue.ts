@@ -224,7 +224,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Proposed",
     "description": "Define runtime-mediated filter counts",
     "source": "https://github.com/napplet/naps/pull/69",
-    "revision": "c7447f7e3e33e08dad0448851f750044ef75965f"
+    "revision": "9353a0c6c02c595f7e65ebd6df3802a7a45fc6bf"
   },
   {
     "domain": "blossom",

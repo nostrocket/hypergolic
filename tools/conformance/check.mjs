@@ -1,3 +1,4 @@
+import {observeCount} from './count.mjs';
 import {execFileSync} from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -25,6 +26,7 @@ for (const engine of ['chromium', 'webkit']) {
   checks[engine + '-early-discovery'] = async () => (await beforeReady()).beforeShellInit;
   checks[engine + '-environment'] = async () => (await observe()).exposesTheme;
   checks[engine + '-sandbox'] = async () => (await observe()).sandbox === 'allow-scripts';
+  checks[engine + '-count-oracle'] = () => observeCount(engine);
   checks[engine + '-srcdoc'] = async () => (await observe()).srcdoc;
   checks[engine + '-hello'] = async () => {
     const {messages, portThemeReply} = await observe();

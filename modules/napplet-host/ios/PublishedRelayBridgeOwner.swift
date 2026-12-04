@@ -33,6 +33,20 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
     revokeAll()
   }
 
+  func count(token: String, operationId: String, url: String, wire: String, subscriptionId: String) async throws -> [String] {
+    let leases = CapabilityTransport.leases
+    guard let snapshot = leases.borrowedSnapshot(token),
+          let row = try JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as? [String:Any],
+          let registration = row["registration"] as? [String:Any], let grants = registration["domains"] as? [String],
+          grants.contains("count"), let raw = row["request"] as? String,
+          let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
+          request["type"] as? String == "count.query", let filters = request["filters"] as? NSArray,
+          let frame = try JSONSerialization.jsonObject(with: Data(wire.utf8)) as? [Any], frame.count >= 3,
+          filters.isEqual(to: Array(frame.dropFirst(2))), leases.isActive(token) else { throw Failure.inactive }
+    return try await query(operationId: operationId, url: url, requestText: wire, subscriptionId: subscriptionId,
+                           profile: .count, readAuthorized: { leases.isActive(token) })
+  }
+
   func queryOutbox(token: String, operationId: String, url: String, requestText: String, subscriptionId: String,
     timeoutMs: Double) async throws -> [String] {
     guard timeoutMs.isFinite, timeoutMs >= 1, timeoutMs <= 10_000,
@@ -47,7 +61,7 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
     profile: PublishedRelayWebSocketQuery.ResponseProfile = .standard, timeoutMs: Int = 10_000,
     readAuthorized: @escaping @Sendable () -> Bool = { true }) async throws -> [String] {
     guard UUID(uuidString: operationId)?.uuidString.lowercased() == operationId else { throw Failure.invalidOperation }
-    guard (1...10_000).contains(timeoutMs), Self.validRequest(requestText, subscriptionId: subscriptionId) else { throw Failure.invalidRequest }
+    guard (1...10_000).contains(timeoutMs), Self.validRequest(requestText, subscriptionId: subscriptionId, count: profile == .count) else { throw Failure.invalidRequest }
     return try await withCheckedThrowingContinuation { continuation in
       lock.lock()
       guard foreground, pending.count < 4, NativeTransportTickets.shared.consume(operationId) else {
@@ -105,7 +119,7 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
     do {
       let operation = try PublishedRelayWebSocketQuery.query(url, subscription: requestText, profile: profile, timeoutMs: timeoutMs,
         readAuthorized: readAuthorized, classifyText: { text in
-        PublishedRelayEnvelope.classify(text, subscriptionId: subscriptionId)
+        PublishedRelayEnvelope.classify(text, subscriptionId: subscriptionId, count: profile == .count)
       }) { [weak self] result in
         self?.complete(operationId: operationId, result: readAuthorized() ? result : .failure(Failure.inactive))
       }
@@ -134,13 +148,13 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
     }
   }
 
-  private static func validRequest(_ text: String, subscriptionId: String) -> Bool {
+  private static func validRequest(_ text: String, subscriptionId: String, count: Bool) -> Bool {
     guard !subscriptionId.isEmpty, subscriptionId.utf8.count <= 64,
           subscriptionId.utf8.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
           text.utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
           let data = text.data(using: .utf8),
           let value = try? JSONSerialization.jsonObject(with: data), let message = value as? [Any],
-          message.count >= 3, message[0] as? String == "REQ", message[1] as? String == subscriptionId else { return false }
+          message.count >= 3, message[0] as? String == (count ? "COUNT" : "REQ"), message[1] as? String == subscriptionId else { return false }
     return message.dropFirst(2).allSatisfy { $0 is [String: Any] }
   }
 }
