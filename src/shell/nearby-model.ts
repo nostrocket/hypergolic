@@ -123,3 +123,12 @@ export function encounterProblem(role: 'sender' | 'receiver', phase: string | un
   if (phase === 'unconfirmed') return failure('Couldn’t confirm the invite arrived. Check Invitations on the Nearby page, or scan again.', 'scan');
   return null;
 }
+
+/** A failure that already names its cause and the way to fix it. */
+export class NearbyError extends Error {
+  readonly failure: Failure;
+  constructor(value: Failure) { super(value.message); this.failure = value; }
+}
+export function asFailure(reason: unknown, fallback: Failure): Failure {
+  return reason instanceof NearbyError ? reason.failure : fallback;
+}

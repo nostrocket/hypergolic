@@ -2,9 +2,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {NeighborOwner} from '../neighbor/catalog-types';
 import {cancelEncounterInvite, createEncounterInvite, encounterStatus, parseEncounterInvite,
   requestEncounterInvite, subscribeEncounter, type EncounterInvite} from '../neighbor/encounter';
-import {neighborLink} from '../neighbor/native';
-import {asFailure} from './nearby-link';
-import {failure, type Failure} from './nearby-model';
+import {asFailure, failure, type Failure} from './nearby-model';
 import {nearbyInviteCarriers as carriers} from './nearby-invite-carriers';
 
 export type Screen =
@@ -83,7 +81,7 @@ export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<
     return run(async active => {
       try { await carriers.present(uri); }
       finally { if (active()) setScreen({...shown, presenting: false}); }
-    }, () => setProblem(failure('Couldn’t share by tapping.', 'qr')));
+    }, reason => { if (!wasCancelled(reason)) setProblem(failure('Couldn’t share by tapping.', 'qr')); });
   }
   function showQr() {
     if (screen.kind !== 'sender') return;
@@ -123,9 +121,8 @@ export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<
         : asFailure(reason, failure('Couldn’t reach the inviting phone.', 'retry')));
     });
   }
-  /** The two phones showed different codes: drop the connection, then offer the way forward. */
-  function codesDiffer(session: string, next: 'newcode' | 'scan') {
-    void neighborLink.closeSession(session).catch(() => {});
+  /** The two phones showed different codes. The caller has dropped the connection; offer the way forward. */
+  function codesDiffer(next: 'newcode' | 'scan') {
     cancelEncounterInvite(owner);
     setScreen(next === 'scan' ? {kind: 'intro'} : screen);
     setProblem(failure('The codes didn’t match, so the connection was closed.', next));

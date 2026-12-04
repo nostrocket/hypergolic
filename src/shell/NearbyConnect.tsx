@@ -2,8 +2,8 @@ import {useEffect, useRef, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
 import type {IdentityTransition} from '../security/identity-transition';
-import {classifyLinkDetail, connectionLine, failure, searchTimeoutMs, type Directory, type Failure, type LinkMode} from './nearby-model';
-import {asFailure, openConnection, runSystemFix} from './nearby-link';
+import {asFailure, classifyLinkDetail, connectionLine, failure, searchTimeoutMs, type Directory, type Failure, type LinkMode} from './nearby-model';
+import {openConnection, runSystemFix} from './nearby-link';
 import {CodeCheck, otherPhone} from './NearbyInvite';
 import {Button, Group, Heading, Notice, Row} from './NearbyUi';
 import {useShellStyles, type ShellFonts, type ShellPalette} from './theme';
@@ -74,7 +74,7 @@ export function SearchPage({mode, transition, directory, link}: {
       line={connectionLine(link, directory?.peers ?? [])} on={link?.phase === 'connected'} />
     <Notice problem={problem ?? ended} fix={fix} />
     {link?.phase === 'confirm' && !!link.code && <CodeCheck link={link} who={otherPhone(directory, link.peerKey)}
-      onDiffer={() => void neighborLink.closeSession(link.session)}
+      onDiffer={() => void neighborLink.closeSession(link.session).catch(() => {})}
       onFail={() => setProblem(failure('The connection changed. Try again.', 'retry'))} />}
     {searching && <>
       {!!link?.detail && <Text accessibilityLiveRegion="polite" style={styles.line}>{link.detail}</Text>}

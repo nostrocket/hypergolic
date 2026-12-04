@@ -1,10 +1,10 @@
 # FIPS for Nearby
 
-The optional mobile build exposes **Find phones using FIPS** in **Settings → Nearby**. Its foreground Bluetooth radio implements the FIPS service and opens an LE credit-based channel. Android and iOS supply the platform radio callbacks. The pinned Rust node authenticates its peer with Noise and carries the application stream. Hypergolic then runs its existing Neighbor handshake and asks both people to confirm before exposing their nearby connection to napplets.
+The optional mobile build exposes **FIPS over Bluetooth** in **Settings → Nearby → How phones connect**. Its foreground Bluetooth radio implements the FIPS service and opens an LE credit-based channel. Android and iOS supply the platform radio callbacks. The pinned Rust node authenticates its peer with Noise and carries the application stream. Hypergolic then runs its existing Neighbor handshake and asks both people to confirm before exposing their nearby connection to napplets.
 
 The node generates a fresh FIPS identity for each discovery session. Its app-owned network stack serves Hypergolic's private Neighbor stream on mesh TCP port 49381. Only a directly attached FIPS peer can reach the application stream. No listening port is opened on the host network for that service. The native adapter receives a local socket descriptor. Closing Nearby or backgrounding the app shuts down the foreground radio and its socket. The FIPS radio can maintain links to other FIPS nodes and forward their encrypted mesh traffic during discovery and the connection. Hypergolic offers one application connection at a time. People compare the code on the intended phone and can disconnect if the codes differ.
 
-iOS development builds can also join a named Myco room. In Settings → Nearby, the user reviews a single-room invitation. Hypergolic verifies the invited peer’s signed relay offer and opens a room-scoped WebSocket over FIPS. Napplets access the room through the existing Neighbor, relay and Outbox APIs.
+iOS development builds can also join a named Myco room. In Settings → Developer tools, the user reviews a single-room invitation. Hypergolic verifies the invited peer’s signed relay offer and opens a room-scoped WebSocket over FIPS. Napplets access the room through the existing Neighbor, relay and Outbox APIs.
 
 ## Build
 

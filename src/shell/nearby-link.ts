@@ -2,13 +2,7 @@ import {Linking, PermissionsAndroid, Platform} from 'react-native';
 import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink} from '../neighbor/native';
 import type {IdentityTransition} from '../security/identity-transition';
-import {classifyLinkDetail, failure, type Failure, type Fix, type LinkMode} from './nearby-model';
-
-/** A connection failure that already names its cause and the way to fix it. */
-export class NearbyError extends Error {
-  readonly failure: Failure;
-  constructor(value: Failure) { super(value.message); this.failure = value; }
-}
+import {classifyLinkDetail, failure, NearbyError, type Fix, type LinkMode} from './nearby-model';
 
 async function allowBluetooth() {
   if (Platform.OS !== 'android') return true;
@@ -36,10 +30,6 @@ export async function openConnection(transition: IdentityTransition, mode: LinkM
   beginNeighborPair(transition);
   try { await neighborLink[mode](account.user); }
   catch { throw new NearbyError(classifyLinkDetail((await neighborLink.status().catch(() => null))?.detail ?? '') ?? failure('Couldn’t start Bluetooth.', 'bluetooth')); }
-}
-
-export function asFailure(reason: unknown, fallback: Failure): Failure {
-  return reason instanceof NearbyError ? reason.failure : fallback;
 }
 
 /** Runs the system-level fixes. Retry and QR fixes belong to the flow that raised them. */

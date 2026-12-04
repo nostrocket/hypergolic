@@ -110,7 +110,7 @@ function SenderBody({screen, flow, link, directory, fix, canTap}: {
       </>}
     </>}
     {!linked && !delivered && screen.tab === 'tap' && <Text accessibilityLiveRegion="polite" style={styles.body}>Hold the backs of the phones together</Text>}
-    {confirming && <CodeCheck link={link} who={them} onDiffer={() => flow.codesDiffer(link.session, 'newcode')}
+    {confirming && <CodeCheck link={link} who={them} onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('newcode'); }}
       onFail={() => flow.fail(failure('The connection changed. Make a new code.', 'newcode'))} />}
     {linked && !confirming && !delivered && <Text accessibilityLiveRegion="polite" style={styles.muted}>Waiting for their phone to finish…</Text>}
     <Notice problem={problem} fix={fix} />
@@ -256,7 +256,7 @@ export function ReceiverSheet({flow, directory, link, act, busy, fix, problem}: 
   return <JoinSheet visible inviter={inviter} name={invite.name} busy={busy} done={done} problem={dead ?? problem ?? flow.problem} fix={fix}
     onJoin={() => void flow.join(invite)} onDecline={close}
     stage={!joining ? undefined : confirming
-      ? <CodeCheck link={link} who={inviter} onDiffer={() => flow.codesDiffer(link.session, 'scan')}
+      ? <CodeCheck link={link} who={inviter} onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('scan'); }}
         onFail={() => flow.fail(failure('The connection changed. Scan the code again.', 'scan'))} />
       : dead ? <></> : <Muted>{ticket ? 'Joining…' : 'Connecting…'}</Muted>} />;
 }
