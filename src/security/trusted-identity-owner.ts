@@ -178,15 +178,11 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
-    await closeStartupStores([notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
-      uploadSettings, resourceSettings, relaySettings, database]);
+    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
+      uploadSettings, resourceSettings, relaySettings, database];
+    // Each store owns its SQLite connection. A close failure must preserve the original startup error.
+    await Promise.allSettled(stores.map(async store => store?.close()));
     throw new WorkspaceStartupError();
-  }
-}
-
-async function closeStartupStores(stores: readonly ({close(): Promise<void>} | null)[]) {
-  for (const store of stores) {
-    try { await store?.close(); } catch { /* Preserve the workspace failure and close the remaining stores. */ }
   }
 }
 
