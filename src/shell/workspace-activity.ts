@@ -5,6 +5,12 @@ export function isWorkspaceFullscreen(workspace: Pick<Workspace, 'focusedId' | '
   return workspace.focusedId !== null && !workspace.overview && window.height > 0 && window.width > window.height;
 }
 
+export function isFullWidthPortrait(workspace: Pick<Workspace, 'focusedId' | 'overview' | 'home'>,
+  window: {width: number; height: number}, enabled: boolean): boolean {
+  return enabled && workspace.focusedId !== null && !workspace.overview && !workspace.home &&
+    window.width > 0 && window.height > window.width;
+}
+
 /** Review input occlusion is separate from changing the committed native source. */
 export function workspaceSessionActivity(context: Readonly<{
   focused: boolean; overview: boolean; busy: boolean; interactive: boolean; checkingClose: boolean;

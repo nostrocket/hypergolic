@@ -2,6 +2,7 @@ export const roomTitles = {
   'open-napplet': 'Open a napplet',
   identity: 'Identity',
   'device-privacy': 'Device privacy',
+  display: 'Display',
   connections: 'Connections',
   nearby: 'Nearby',
   access: 'Napplet access',
@@ -38,6 +39,7 @@ export function settingsLinks({identities, lock, published, developer, version}:
   rows.push(
     {room: 'identity', detail: `${identities} saved ${identities === 1 ? 'identity' : 'identities'} · Signing and backup`},
     {room: 'device-privacy', detail: privacy, accent: lock === true},
+    {room: 'display', detail: 'Portrait layout'},
     {room: 'connections', detail: 'Relays, downloads and file uploads'},
     {room: 'nearby', detail: 'Invite phones and manage neighborhoods'},
     {room: 'access', detail: 'Notifications, public lists and handlers'},

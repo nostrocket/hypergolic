@@ -2,6 +2,7 @@ import {NearbyDeveloperTools} from './NearbyDeveloperTools';
 import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
 import { AboutSettings } from './AboutSettings';
+import {DisplaySettings} from './DisplaySettings';
 import { backgroundIdentitySettings } from './identity-settings-lifecycle';
 import { DevicePrivacySettings, useDevicePrivacyPreferences } from './DevicePrivacySettings';
 import { SignerSettings } from './SignerSettings';
@@ -259,6 +260,7 @@ function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, 
         published={Boolean(runtime)} lock={privacy.preferences?.workspace} open={open} />}
       {room === 'identity' && <IdentityRoom {...identity} />}
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}
+      {room === 'display' && <DisplaySettings />}
       {room === 'connections' && <ConnectionsIndex open={open} />}
       {room === 'access' && <NappletAccessRoom session={identity.session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />}
       {room === 'developer' && <DeveloperSettings onSignedLab={onSignedLab} openBundledTest={settings.openBundledTest} openStateLab={settings.openStateLab} />}
