@@ -84,7 +84,10 @@ async function fixture(t) {
       require('node:fs').writeFileSync(args[args.indexOf('--out')+1],'controlled signed APK');
     } else assert.equal(options.env.HYPERGOLIC_KEYSTORE_PASSWORD,undefined);
     if(name==='git') return args[0]==='status'?'':commit;
-    if(args[1]==='badging') return badging;
+    if(args[1]==='badging') {
+      assert.equal(path.basename(name),'aapt2');
+      return badging;
+    }
     if(args[1]==='permissions') return permissions;
     if(args[0]==='verify') return `Signer #1 certificate SHA-256 digest: ${cert}`;
     if(args[0]==='-P') require('node:fs').writeFileSync(args.at(-1),'aligned fixture');
