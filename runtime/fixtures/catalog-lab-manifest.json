@@ -1,0 +1,30 @@
+{
+  "kind": 35129,
+  "created_at": 1796380455,
+  "tags": [
+    [
+      "d",
+      "catalog-lab"
+    ],
+    [
+      "path",
+      "/index.html",
+      "b86aeaf5e8d9ccacb19451ee63b0349d8132bdba2db9ee79d1dab3e1ae0dc6d2"
+    ],
+    [
+      "x",
+      "e23ab791795c637f14bea3a22d862fbe807a002f7cea3713180230b5ee7252eb",
+      "aggregate"
+    ],
+    [
+      "requires",
+      "intent"
+    ],
+    [
+      "requires",
+      "catalog"
+    ]
+  ],
+  "content": "",
+  "aggregateHash": "e23ab791795c637f14bea3a22d862fbe807a002f7cea3713180230b5ee7252eb"
+}

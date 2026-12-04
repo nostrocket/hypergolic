@@ -4,7 +4,7 @@ import {ActivityIndicator, AppState, StyleSheet, Text, View} from 'react-native'
 import { ShellPressable as Pressable } from './ShellPressable';
 import { ShellTextInput as TextInput } from './ShellTextInput';
 import type {FixturePublisher} from '../fixture-release/publisher';
-import {BUNDLED_FIXTURES} from '../runtime/bundled-catalog';
+import {BUNDLED_FIXTURES, isArchivedFixture} from '../runtime/bundled-catalog';
 import destinations from '../config/fixture-release.json';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 
@@ -31,7 +31,7 @@ export function FixturePublisherLab({service,format}: {service: FixturePublisher
       <Text style={styles.detail}>Manifest relays, one per line</Text>
       <TextInput testID="fixture-release-relays" accessibilityLabel="Fixture manifest relays" value={relays} onChangeText={setRelays}
         autoCapitalize="none" autoCorrect={false} maxLength={16*1024} multiline style={styles.input}/>
-      {Object.keys(BUNDLED_FIXTURES).flatMap(fixture => ['nap-support','approval-lab-v1','approval-lab-v2', 'approval-lab-v3','feed-lab-v1'].includes(fixture) ? [] : [<View key={fixture}>
+      {Object.keys(BUNDLED_FIXTURES).flatMap(fixture => fixture === 'nap-support' || isArchivedFixture(fixture) ? [] : [<View key={fixture}>
         {action(`Review ${fixture}`,`fixture-release-prepare-${fixture}`,()=>{void service.prepare(fixture,server,relays.split(/\s+/).filter(Boolean));})}
       </View>])}
     </>}

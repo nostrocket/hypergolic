@@ -21,7 +21,7 @@ export function verifiedLaunchMetadata(artifact: VerifiedNappletArtifact): Verif
   const { manifest, htmlHash, aggregateHash: version } = artifact;
   const { title, appId, kind } = verifiedPublicationIdentity(manifest);
   const reference = kind === 5129 ? neventEncode({ id: manifest.eventId, kind, author: manifest.pubkey })
-    : naddrEncode({ kind, pubkey: manifest.pubkey, identifier: appId });
+    : naddrEncode({ kind, pubkey: manifest.pubkey, identifier: kind === 15129 ? '' : appId });
   const descriptions = manifest.tags.filter(tag => tag[0] === 'description');
   const [legacyDescription] = descriptions;
   const legacyText = descriptions.length === 1 && legacyDescription?.length === 2 ? legacyDescription[1]! : '';

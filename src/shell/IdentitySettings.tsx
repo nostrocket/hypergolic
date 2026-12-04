@@ -190,6 +190,9 @@ function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<
       {runtime && <>
         <Action title="Open Upload Lab" testID="settings-open-upload-lab" onPress={() => openStateLab('upload-lab')} />
         <Action title="Open Resource Lab" testID="settings-open-resource-lab" onPress={() => openStateLab('resource-lab')} />
+        <Action title="Open System Lab" testID="settings-open-system-lab" onPress={() => openStateLab('system-lab')} />
+        <Action title="Open Keyboard Lab" testID="settings-open-keyboard-lab" onPress={() => openStateLab('keyboard-lab')} />
+        <Action title="Open Catalog Lab" testID="settings-open-catalog-lab" onPress={() => openStateLab('catalog-lab')} />
         <Action title="Open Routing Lab" testID="settings-open-routing-lab" onPress={() => openStateLab('routing-lab')} />
         <Action title="Open Routing Lab Peer" testID="settings-open-routing-lab-peer" onPress={() => openStateLab('routing-lab-peer')} />
         <Action title="Open Feed Lab" testID="settings-open-feed-lab" onPress={() => openStateLab('feed-lab')} />

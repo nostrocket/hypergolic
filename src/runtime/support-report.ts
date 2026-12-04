@@ -11,10 +11,11 @@ const LIVE_MEDIA_SUPPORT_PROFILE = `${PROFILE_PREFIX}-media-live-mp3-v1`;
 const COMMON_SOCIAL_SUPPORT_PROFILE=`${PROFILE_PREFIX}-common-social-v1`;
 const CVM_SUPPORT_PROFILE=`${PROFILE_PREFIX}-cvm-free-foreground-v1`;
 const LISTS_SUPPORT_PROFILE = 'public-napplet-recommendations-v1';
-export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1`;
-const beforeCountDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'count'));
+export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1/verified-catalog-v1/scoped-system-v1/resource-hashtree-read-v1`;
+const beforeCatalogDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'catalog' && domain !== 'system'));
+const beforeCountDomains = Object.freeze(beforeCatalogDomains.filter(domain => domain !== 'count'));
 const beforeNeighborDomains = Object.freeze(beforeCountDomains.filter(domain => domain !== 'neighbor'));
-export type ReviewedSupportProfile = 'current' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
+export type ReviewedSupportProfile = 'current' | 'before-catalog' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
 const beforeGamepadDomains = Object.freeze(beforeNeighborDomains.filter(domain => domain !== 'gamepad'));
 const beforeFsDomains = Object.freeze(beforeGamepadDomains.filter(domain => domain !== 'fs'));
 const beforeListsDomains = Object.freeze(beforeFsDomains.filter(domain => domain !== 'lists'));
@@ -27,12 +28,14 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   theme: 'Shell colours are delivered; the selected theme profile is bounded.',
   identity: 'Read-only public identity data; protected or encrypted data is unavailable.',
   neighbor: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
+  system: 'Read capability and service status visible to this napplet and details about its own resources.',
+  catalog: 'Read verified named napplets available locally for this account, including their roles and current handlers.',
   count: 'Count matching public events on your first network relay. Some relays cannot report an exact count.',
   gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
   fs: 'Open and save private documents for this napplet and account. Browse device files imports a copy of one file you select.',
   storage: 'Scoped get, set, remove and keys; version and instance isolation apply.',
   relay: 'Bounded query, subscriptions and approved publication. Encrypted publication is unavailable.',
-  resource: 'Bounded HTTPS, Blossom, one-hop Nostr and data bytes; selected audio/video playback. Hashtree, SVG and streaming are unavailable.',
+  resource: 'Bounded HTTPS, Blossom, immutable Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
   lists: 'With Relay access, add one named napplet to your public recommendations after reviewing the publication.',
   link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
@@ -54,6 +57,10 @@ export function supportForDomain(domain: string): Readonly<{status: SupportAvail
 }
 
 function supportProfile(requested: readonly string[], policy: ReviewedSupportProfile,granted:readonly string[]): string {
+  const hashtree = policy === 'current' && granted.includes('resource') && requested.includes('resource');
+  const system = policy === 'current' && granted.includes('system') && requested.includes('system');
+  const catalog = policy === 'current' && granted.includes('catalog') && requested.includes('catalog');
+  if (policy === 'before-catalog') policy = 'current';
   const count = policy === 'current' && granted.includes('count') && requested.includes('count');
   if (policy === 'before-count') policy = 'current';
   if (policy === 'before-neighbor') policy = 'current';
@@ -75,7 +82,10 @@ function supportProfile(requested: readonly string[], policy: ReviewedSupportPro
   const documents = policy === 'current' && granted.includes('fs') && requested.includes('fs') ? lists + '/private-documents-v1' : lists;
   const controllers = gamepad ? documents + '/focus-gamepad-v1' : documents;
   const nearby = granted.includes('neighbor') && requested.includes('neighbor') ? controllers + '/neighborhoods-v1' : controllers;
-  return count ? nearby + '/relay-count-v1' : nearby;
+  const counted = count ? nearby + '/relay-count-v1' : nearby;
+  const cataloged = catalog ? counted + '/verified-catalog-v1' : counted;
+  const scoped = system ? cataloged + '/scoped-system-v1' : cataloged;
+  return hashtree ? scoped + '/resource-hashtree-read-v1' : scoped;
 }
 
 export function capabilityCompatibility(requested: readonly string[], available: readonly string[] = SUPPORTED_CAPABILITY_DOMAINS,
@@ -90,6 +100,6 @@ export function capabilityCompatibility(requested: readonly string[], available:
 }
 
 export function reviewedCapabilityCompatibility(requested: readonly string[], policy: ReviewedSupportProfile,combinedRequested:readonly string[]=requested) {
-  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : policy==='current' ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
+  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : policy==='current' ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-catalog' ? beforeCatalogDomains : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
   return capabilityCompatibility(requested, available, policy,combinedRequested);
 }

@@ -23,6 +23,10 @@ async function open(page: Page, fixture = 'state-lab') {
         state.requests.push({ envelope, request });
         const base = { type: request.type + '.result', id: request.id };
         if (request.type === 'identity.getPublicKey') { respond(envelope, {...base,pubkey:'1'.repeat(64)}); return; }
+        if (request.type === 'identity.getBlocked') {
+          respond(envelope, {...base,pubkeys:[],error:'identity block list unsupported'});
+          return;
+        }
         if (request.type === 'relay.publish') {
           if (state.mode === 'hold') { state.held.push({ envelope, base }); return; }
           respond(envelope, {...base,ok:true,event:{...request.event,id:'e'.repeat(64)},eventId:'e'.repeat(64)}); return;
@@ -45,6 +49,15 @@ async function open(page: Page, fixture = 'state-lab') {
   await expect(guest.locator('#identity')).toContainText('111111');
   return page.frames().find(frame => frame.parentFrame() === page.mainFrame())!;
 }
+
+test('State Lab reports the blocked-user SDK error and clears its result', async ({page}) => {
+  await open(page);
+  const ui = page.frameLocator('#napplet');
+  await ui.locator('#public-blocked').click();
+  await expect(ui.locator('#public-status')).toHaveText('Public blocked read failed: identity block list unsupported');
+  await expect(ui.locator('#public-result')).toHaveAttribute('data-state','error');
+  await expect(ui.locator('#public-result')).toBeEmpty();
+});
 
 test('native State Lab operations work when WebView lacks Object.hasOwn', async ({ page }) => {
   await page.addInitScript(() => {

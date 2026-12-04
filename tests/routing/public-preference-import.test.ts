@@ -9,7 +9,7 @@ import { PublicPreferenceError } from '../../src/routing/public-preference-plan.
 import { ReviewSlot } from '../../src/shell/review-slot.ts';
 import { ShellStorageError } from '../../src/storage/ports.ts';
 import { deferred, DiskSQLite } from '../storage/harness.ts';
-import { modernHandler, snapshotHandler } from './fixtures.ts';
+import { modernHandler, rootHandler, snapshotHandler } from './fixtures.ts';
 
 const role = 'napptest';
 const secret = new Uint8Array(32).fill(23);
@@ -105,7 +105,7 @@ test('newest invalid choice stays unavailable and a lower-ranked choice is never
   }
 });
 
-test('empty, action-only, root, and INC-only preferences leave the existing default unchanged', async t => {
+test('empty, action-only, uninstalled root, and INC-only preferences leave the existing default unchanged', async t => {
   const h = await fixture(t);
   const [named, incOnly] = await Promise.all([modernHandler(), snapshotHandler(['inc'])]);
   const key = {publisher: named.manifest.pubkey, appId: verifiedPublicationIdentity(named.manifest).appId};
@@ -124,6 +124,18 @@ test('empty, action-only, root, and INC-only preferences leave the existing defa
     assert.deepEqual(await h.defaults(), [{archetype: role, ...key}]);
   }
   assert.deepEqual(h.updates, []);
+});
+
+test('public root preference selects the installed publisher root and exact reviewed revision', async t => {
+  const h = await fixture(t), root = await rootHandler(), named = await modernHandler(), other = await rootHandler(11);
+  for (const entry of [named,root,other]) await h.catalog.remember(owner,entry);
+  h.use(signed([['a',`15129:${root.manifest.pubkey}:`]]));
+  const review = await h.service.preview(), row = review.rows[0]!;
+  assert.equal(row.target?.eventId,root.manifest.eventId);
+  assert.deepEqual((await h.catalog.list(owner)).defaults,[]);
+  const saved = await h.service.accept(review,row.id);
+  assert.equal(saved.status,'saved');
+  assert.equal(saved.snapshot.defaults[0]?.appId,verifiedPublicationIdentity(root.manifest).appId);
 });
 
 test('explicit review resolves exact named and snapshot pins without writing until acceptance', async t => {

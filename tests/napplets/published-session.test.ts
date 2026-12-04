@@ -20,7 +20,10 @@ import { ReviewBusyError } from '../../src/shell/review-slot.ts';
 import type { IdentityTransition } from '../../src/security/identity-transition.ts';
 import { createApprovalOwner, createUploadOwner } from '../../src/security/approval-owner.ts';
 import type { ApprovalOrigin, ApprovalService } from '../../src/security/approval-service.ts';
-import {snapshotAppKey} from '../../src/napplets/published-identity.ts';
+import {rootAppKey,snapshotAppKey} from '../../src/napplets/published-identity.ts';
+import {referenceForPublishedPin,resolvePublishedReference} from '../../src/napplets/resolve-link.ts';
+import {publishedRelayFilter} from '../../src/napplets/published-relay-request.ts';
+import {SIGNED_ROUTING_ROOT} from '../native/routing/published-root.ts';
 import {PUBLISHED_ARTIFACT_CACHE_DATABASE} from '../../src/napplets/published-artifact-cache.ts';
 import {decodeNativeRegistration} from '../../src/runtime/capability-protocol.ts';
 
@@ -201,6 +204,72 @@ test('restored exact pins retain prior game access and require approval before s
   const accepted = await service.reopenPinned(restored.sessions[1]!, signal, async () => true);
   assert.deepEqual(JSON.parse(JSON.parse(accepted.hostInput).configuration).domains, ['intent']);
   accepted.revoke();
+});
+
+test('publisher root opens by address, retains an exact pin and reviews replaceable revisions separately', async t => {
+  const {database,sqlite}=await setup(t), {event,address,html,htmlHash} = SIGNED_ROUTING_ROOT;
+  const bytes = new TextEncoder().encode(html), pubkey = event.pubkey, appId = rootAppKey(pubkey);
+  const reference = {kind:15129 as const,pubkey,identifier:'' as const,relayHints:[]};
+  const lookup = {kind:15129 as const,pubkey,identifier:'' as const};
+  const secret = new Uint8Array(32); secret[31] = 2;
+  const sign = (tags:string[][]) => finalizeEvent({kind:15129,created_at:event.created_at+1,content:'New revision',tags},secret);
+  const tags = event.tags.map(tag=>[...tag]);
+  const newer = sign(tags);
+  assert.deepEqual(resolvePublishedReference(address),reference);
+  assert.throws(()=>resolvePublishedReference(naddrEncode({...reference,identifier:'named'})));
+  assert.throws(()=>referenceForPublishedPin('11'.repeat(32),appId,event.id));
+  assert.throws(()=>referenceForPublishedPin(pubkey,snapshotAppKey(newer.id),event.id));
+  assert.deepEqual(publishedRelayFilter(lookup),{kinds:[15129],authors:[pubkey],limit:32});
+  assert.deepEqual(publishedRelayFilter(lookup,event.id),{ids:[event.id],kinds:[15129],authors:[pubkey],limit:32});
+  await assert.rejects(verifyManifest(reference,sign([...tags,['d','']])));
+  await assert.rejects(verifyManifest({...reference,pubkey:'11'.repeat(32)},event));
+  await assert.rejects(verifyManifest({...reference,kind:35129,identifier:'named'},event));
+  const calls:string[]=[], pins:(string|null)[]=[], signal=new AbortController().signal;
+  let showNew=false;
+  const ports:PublishedSessionDependencies={database,sqlite,newInstanceId:()=>SESSION,
+    native:{...native(calls),beginPublishedRoot(_id,publisher,eventId,title,_version,hash,length){
+      assert.equal(publisher,pubkey); assert.equal(title,'Routing Lab root handler'); assert.equal(hash,htmlHash);
+      assert.equal(length,bytes.length); calls.push(eventId); return 'root-upload';
+    }},
+    identity:{sessionAuthority:()=>({user:USER,epoch:1,assertActive(){}}),getSnapshot:()=>({session:{epoch:1}})} as PublishedSessionDependencies['identity'],
+    lookupRelays:()=>['wss://relay.example.org'],
+    source:{async query(ref,_,pin){assert.deepEqual(ref,lookup); pins.push(pin); return showNew ? [newer] : [event];},
+      async readHtml(hash){assert.equal(hash,htmlHash);return bytes;}}};
+  const service=createPublishedSessionCoordinator(ports);
+  await assert.rejects(service.openLink(address,signal,async()=>false));
+  assert.deepEqual(calls,[]);
+  const ready=await service.openLink(address,signal,async review=>{
+    assert.deepEqual(review.root,{kind:15129,publisher:pubkey,eventId:event.id,title:'Routing Lab root handler'});
+    assert.equal(review.metadata.reference,address); return true;
+  });
+  const staged=JSON.parse(ready.hostInput), config=JSON.parse(staged.configuration);
+  assert.equal(staged.appId,appId); assert.equal(staged.eventId,event.id);
+  assert.deepEqual(staged.root,config.root); assert.equal(staged.manifestFormat,'nip-5d');
+  assert.deepEqual(decodeNativeRegistration({...config,generation:SESSION}).root,config.root);
+  for (const fields of [{root:undefined},{root:{...config.root,publisher:'11'.repeat(32)}},{appId:appId.trim()},{snapshot:{}},{appData:{}},{legacyReadOnly:{}}]) {
+    assert.throws(()=>decodeNativeRegistration({...config,...fields,generation:SESSION}));
+  }
+  ready.revoke();
+  const reg=registration({user:USER,publisher:pubkey,appId,version:ready.descriptor.version});
+  await database.bindStorage(reg).port.set('record','root');
+  for (const other of [{publisher:pubkey,appId:appId.trim()},{publisher:pubkey,appId:snapshotAppKey(event.id)},
+    {publisher:'11'.repeat(32),appId:rootAppKey('11'.repeat(32))},{user:'22'.repeat(32),appId}]) {
+    assert.equal(await database.bindStorage({...reg,...other}).port.get('record'),null);
+    assert.equal(await database.bindApp({...reg,...other}).port.readAccessGrant(),null);
+  }
+  const saved=restoreWorkspace(snapshotWorkspace(openNapplet(emptyWorkspace(),ready.descriptor))).sessions[0]!;
+  const restarted=createPublishedSessionCoordinator(ports);
+  const previousLookups=pins.length;
+  const reopened=await restarted.reopenPinned(saved,signal,async()=>assert.fail('saved root grant expected'));
+  assert.equal(reopened.artifact.manifest.id,event.id);assert.equal(pins.length,previousLookups);reopened.revoke();
+  showNew=true;
+  const next=await restarted.prepareUpdate(saved,signal,async review=>{
+    assert.equal(review.previousEventId,event.id);assert.equal(review.nextEventId,newer.id);return true;
+  },async()=>assert.fail('unchanged access should retain grant'));
+  assert.equal(next?.descriptor.appId,appId); assert.equal(next?.artifact.manifest.id,newer.id);next?.revoke();
+  sqlite.raw(PUBLISHED_ARTIFACT_CACHE_DATABASE).prepare('DELETE FROM verified_published_artifacts').run();
+  await assert.rejects(restarted.reopenPinned(saved,signal,async()=>assert.fail('replacement cannot satisfy a pin')));
+  assert.equal(pins.at(-1),event.id);
 });
 
 test('exact snapshots isolate same-HTML grants, data and cache across restore and refetch', async t => {

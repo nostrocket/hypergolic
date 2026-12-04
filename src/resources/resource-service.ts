@@ -1,3 +1,4 @@
+import {readHashtree, type HashtreeDecrypt} from './hashtree-read.ts';
 import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
 import {UPDATE_RESOURCE_MS, updateResourceMime} from './resource-update.ts';
 import { RequestHistory } from '../runtime/request-history.ts';
@@ -20,6 +21,7 @@ export interface ResourceResolvers {
     Promise<{bytes: Uint8Array<ArrayBuffer>; updateFile?:boolean; revalidate: () => Promise<void>}>;
   extendUpdate?(token: string, address: string, hash: string): boolean;
   rasterizeSvg?(svg: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
+  decryptHashtree?: HashtreeDecrypt;
   servers(): readonly string[];
   query?: RelayQueryService;
   sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
@@ -136,20 +138,39 @@ async function resolve(resolvers: ResourceResolvers, active: Active, target: Res
       return new Uint8Array(output);
     } catch { throw new ResourceError('decode-failed'); }
   }
-  const hinted = new Set([...(options.hints ?? []), ...(target.servers ?? [])]);
+  const hints = target.scheme === 'blossom' ? target.servers ?? [] : [];
+  const hinted = new Set([...(options.hints ?? []), ...hints]);
   const servers = [...options.configured].sort((left, right) => Number(hinted.has(right)) - Number(hinted.has(left)));
-  let failure: ResourceErrorCode = 'not-found';
-  for (const server of servers) {
+  const check = () => {
     active(signal, authority);
-    try {
-      const origin = resourceServerOrigin(server);
-      const bytes = await resolvers.https(origin + '/' + target.hash, signal, () => active(signal, authority), authority.nativeToken);
-      active(signal, authority);
-      if (await resolvers.sha256(bytes) !== target.hash) throw new ResourceError('decode-failed');
-      active(signal, authority); return bytes;
-    } catch (error) { active(signal, authority); failure = error instanceof ResourceError ? error.code : 'network-error'; }
+    if (target.scheme === 'htree') {
+      const current = resolvers.servers();
+      if (current.length !== options.configured.length || current.some((value, i) => value !== options.configured[i])) throw new ResourceError('blocked-by-policy');
+    }
+  };
+  let transfers = 0, downloaded = 0;
+  async function readVerified(hash: string) {
+    let failure: ResourceErrorCode = 'not-found';
+    let mismatch = false;
+    for (const server of servers) {
+      check();
+      if (++transfers > 64) throw new ResourceError('quota-exceeded');
+      let bytes: Uint8Array<ArrayBuffer>;
+      try { bytes = await resolvers.https(resourceServerOrigin(server) + '/' + hash, signal, check, authority.nativeToken); }
+      catch (error) { check(); failure = error instanceof ResourceError ? error.code : 'network-error'; continue; }
+      check();
+      downloaded += bytes.length;
+      if (target.scheme === 'htree' && downloaded > 2 * RESOURCE_LIMITS.fileBytes) throw new ResourceError('too-large');
+      const digest = await resolvers.sha256(bytes);
+      check();
+      if (digest === hash) return bytes;
+      mismatch = true;
+    }
+    throw new ResourceError(mismatch ? 'decode-failed' : failure);
   }
-  throw new ResourceError(failure);
+  if (target.scheme === 'blossom') return readVerified(target.hash);
+  if (!resolvers.decryptHashtree) throw new ResourceError('unsupported-scheme');
+  return readHashtree(target.reference, {read: readVerified, decrypt: resolvers.decryptHashtree, active: check});
 }
 async function readReservedResource(signal: AbortSignal, authority: ResourceAuthority, active: Active, release: () => void,
   read: (signal: AbortSignal, extend: (remaining: number) => void) => Promise<ResourceBytes>, publish: (value: ResourceBytes) => ResourceBytes): Promise<ResourceBytes> {
@@ -260,8 +281,10 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           return readScopedResource(resolvers, captured, target.neighborhoods, target.hash, release, signal,
             authority, active, assertOwner, now, charge);
         }
-        const configured = target.scheme === 'blossom' ? resolvers.servers() : [];
-        if (target.scheme === 'blossom' && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
+        if (target.scheme === 'htree' && captured.resourceProfile !== 'hashtree-read-v1') throw new ResourceError('unsupported-scheme');
+        const usesStorageServers = target.scheme === 'blossom' || target.scheme === 'htree';
+        const configured = usesStorageServers ? [...resolvers.servers()] : [];
+        if (usesStorageServers && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');
         }
         const key = target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
@@ -270,7 +293,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         const release = await admission.acquire(signal, () => active(signal, authority));
         try {
           active(signal, authority);
-          if (target.scheme === 'blossom') {
+          if (usesStorageServers) {
             const current = resolvers.servers();
             if (current.length !== configured.length || configured.some((server, index) => server !== current[index])) {
               throw new ResourceError('blocked-by-policy');
@@ -298,7 +321,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         });
       }
       return Object.freeze({ registration: captured, revoke: lifetime.destroy,
-        execute: (request: ResourceRequest, authority: ResourceAuthority) => executeResource(request, authority, active, pending, seen, () => resourceInfo(resolvers.servers().length > 0, Boolean(resolvers.query)), now, bytes) });
+        execute: (request: ResourceRequest, authority: ResourceAuthority) => executeResource(request, authority, active, pending, seen, () => resourceInfo(resolvers.servers().length > 0, Boolean(resolvers.query), captured.resourceProfile === 'hashtree-read-v1' && Boolean(resolvers.decryptHashtree) && resolvers.servers().length > 0), now, bytes) });
 
 }
 type ResourceProcess = { sessions: Set<{ destroy(): void; evict(): number; oldest(): number }>; now: () => number;

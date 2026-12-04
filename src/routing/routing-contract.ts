@@ -110,7 +110,7 @@ export function parseRoutingMessage(value: unknown): RoutingMessage {
   if (owns(message, 'payload')) result.payload = routingPayload(message.payload);
   if (owns(message, 'topic')) {
     const topic = routingText(message.topic, ROUTING_LIMITS.topic);
-    if (type === 'inc.emit' && topic.startsWith('napplet:')) {
+    if (type === 'inc.emit' && /^napplet:[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*[?#]/.test(topic)) {
       const transposed = transposeConvention(topic, owns(message, 'payload'));
       result.topic = transposed.convention;
       if (owns(transposed, 'payload')) result.payload = transposed.payload!;

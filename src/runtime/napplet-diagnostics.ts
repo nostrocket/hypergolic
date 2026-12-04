@@ -1,5 +1,15 @@
 import type {RelaySubscribeRequest, RelaySubscriptionMessage} from '../network/relay-subscription-contract.ts';
 
+import {NAP_CATALOGUE} from './nap-catalogue.ts';
+
+const publicDomains = new Set(NAP_CATALOGUE.map(row => row.domain));
+function domainSummary(domains: readonly string[]) {
+  const named = domains.filter(domain => publicDomains.has(domain));
+  const unknown = domains.length - named.length;
+  if (unknown) named.push(unknown + ' unrecognized');
+  return named.join(', ') || 'none';
+}
+
 export interface DiagnosticEntry {
   id: number;
   elapsed: number;
@@ -19,9 +29,25 @@ export function createNappletDiagnostics(now = Date.now) {
     entries.push(entry);
     return entry;
   }
-  add('Publication verified', 'The shell prepared the pinned document for the native host.');
+  add('Recording started', 'Collecting local diagnostics for this publication.');
   return {
     snapshot: () => entries.map(entry => ({...entry})),
+    verified(required: readonly string[], optional: readonly string[], granted: readonly string[]) {
+      const grantedDomains = new Set(granted);
+      const unavailable = [...new Set([...required, ...optional])].filter(domain => domain !== 'shell' && !grantedDomains.has(domain));
+      add('Publication verified', 'The signed manifest and pinned HTML passed verification.');
+      add('Capability access', [
+        'Required: ' + domainSummary(required), 'Optional: ' + domainSummary(optional),
+        'Granted: ' + domainSummary(granted), 'Unavailable: ' + domainSummary(unavailable),
+      ].join('\n'));
+    },
+    hostError: () => add('Host failed', 'The native host stopped this document.'),
+    openFailed: () => add('Open failed', 'The shell could not prepare the pinned document.'),
+    requestFailed(type: unknown, unavailable = false) {
+      const domain = typeof type === 'string' && type.length <= 128 ? type.split('.', 1)[0] : undefined;
+      const label = domain && publicDomains.has(domain) ? domain : 'Unknown domain';
+      add(unavailable ? 'Unsupported or invalid operation' : 'Capability request failed', label);
+    },
     ready: () => add('Host ready', 'The native host reported the document ready.'),
     resource() {
       const entry = add('Resource request pending', 'Waiting for the resource broker.');
@@ -57,6 +83,9 @@ export function createNappletDiagnostics(now = Date.now) {
 }
 export type NappletDiagnostics = ReturnType<typeof createNappletDiagnostics>;
 
-export function redactedSummary(entries: readonly DiagnosticEntry[]) {
-  return entries.map(row => '+' + row.elapsed + ' ms  ' + row.title + '\n' + row.detail).join('\n');
+export function redactedSummary(entries: readonly DiagnosticEntry[], pin?: {eventId?: string; version: string}) {
+  const ids = [pin?.eventId, pin?.version];
+  const header = ids.every(id => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id))
+    ? 'Publication ' + ids[0] + '\nVersion ' + ids[1] + '\n' : '';
+  return header + entries.map(row => '+' + row.elapsed + ' ms  ' + row.title + '\n' + row.detail).join('\n');
 }

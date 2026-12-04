@@ -14,7 +14,7 @@ The selected installed SDK uses these canonical result fields:
 
 | Read | Source | Result |
 | --- | --- | --- |
-| Public key | Native selected identity | `pubkey` string; unavailable is empty, without `error` |
+| Public key | Native selected identity | Selected shell user’s hex `pubkey`, including a public-only profile. A cleared identity returns the empty string without `error` |
 | Profile | Latest signed kind 0 by selected user | `profile` object or null; `display_name` maps to `displayName` |
 | Relay preferences | Latest signed kind 10002 | `relays` map with read/write directions |
 | Follows | Latest signed kind 3, public p tags | `pubkeys` array |
@@ -25,6 +25,10 @@ The selected installed SDK uses these canonical result fields:
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
 | Blocks | No selected source mapping | Empty `pubkeys` plus explicit unsupported error |
 | Zaps | Deferred to Phase 4 | Empty `zaps` plus explicit deferred error |
+
+The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
+
+A missing response from the native owner preserves the last attested public key. A cleared-identity snapshot for the live generation yields a single empty-key change. Disconnecting a signing method currently restarts the guest generation. Delivery of a final empty-key notification to the departing guest during that transition remains unverified.
 
 Unknown list categories return empty entries plus an explicit unsupported error.
 Other failed reads carry their canonical empty/null field and `error`, preserving

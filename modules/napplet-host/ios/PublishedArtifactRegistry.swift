@@ -43,6 +43,30 @@ final class PublishedArtifactRegistry: @unchecked Sendable {
     private static let invalidTitle = #"\A | \z| {2}|[\x{0}-\x{1f}\x{7f}-\x{9f}\x{a0}\x{ad}\x{61c}\x{1680}\x{2000}-\x{200b}\x{200e}\x{200f}\x{2028}-\x{202f}\x{205f}\x{2060}\x{2066}-\x{206f}\x{3000}\x{feff}]"#
   }
 
+  struct Root: Equatable, Sendable {
+    let publisher: String
+    private let verified: Snapshot
+    var eventId: String { verified.eventId }
+    var title: String { verified.title }
+    var appKey: String { " 15129:" + publisher }
+    var wire: [String: Any] { ["kind":15129, "publisher":publisher, "eventId":eventId, "title":title] }
+    var requester: String { "Root (kind 15129): \(title)\nManifest event ID: \(eventId)\nPublisher: \(publisher)" }
+
+    init?(publisher: String, eventId: String, title: String) {
+      guard PublishedArtifactRegistry.validSnapshotHex(publisher),
+        let verified = Snapshot(eventId: eventId, title: title) else { return nil }
+      self.publisher = publisher
+      self.verified = verified
+    }
+    init?(_ raw: Any) {
+      guard let fields = raw as? [String: Any], Set(fields.keys) == ["kind", "publisher", "eventId", "title"],
+        let kind = fields["kind"] as? NSNumber, CFGetTypeID(kind) != CFBooleanGetTypeID(), kind.doubleValue == 15129,
+        let publisher = fields["publisher"] as? String, let event = fields["eventId"] as? String,
+        let title = fields["title"] as? String else { return nil }
+      self.init(publisher: publisher, eventId: event, title: title)
+    }
+  }
+
   struct Claims: Equatable, Sendable {
     let sessionId: String
     let publisher: String
@@ -51,9 +75,10 @@ final class PublishedArtifactRegistry: @unchecked Sendable {
     let aggregateHash: String
     let htmlHash: String
     let snapshot: Snapshot?
+    let root: Root?
 
     init(sessionId: String, publisher: String, identifier: String, eventId: String,
-         aggregateHash: String, htmlHash: String, snapshot: Snapshot? = nil) {
+         aggregateHash: String, htmlHash: String, snapshot: Snapshot? = nil, root: Root? = nil) {
       self.sessionId = sessionId
       self.publisher = publisher
       self.identifier = identifier
@@ -61,6 +86,7 @@ final class PublishedArtifactRegistry: @unchecked Sendable {
       self.aggregateHash = aggregateHash
       self.htmlHash = htmlHash
       self.snapshot = snapshot
+      self.root = root
     }
   }
 
@@ -126,7 +152,7 @@ final class PublishedArtifactRegistry: @unchecked Sendable {
       guard let staged = pending.removeValue(forKey: handle),
         activeSessions.contains(staged.claims.sessionId),
         Self.validGeneration(viewGeneration), staged.claims == claims,
-        staged.claims.snapshot == nil || UUID(uuidString: viewGeneration)?.uuidString.lowercased() == viewGeneration
+        (staged.claims.snapshot == nil && staged.claims.root == nil) || UUID(uuidString: viewGeneration)?.uuidString.lowercased() == viewGeneration
         else { return nil }
       return ClaimedArtifact(claims: staged.claims, viewGeneration: viewGeneration,
                              htmlBytes: Self.copy(staged.htmlBytes))
@@ -154,7 +180,11 @@ final class PublishedArtifactRegistry: @unchecked Sendable {
 
   static func valid(_ claims: Claims) -> Bool {
     let identityMatches: Bool
-    if let snapshot = claims.snapshot {
+    if let root = claims.root {
+      identityMatches = claims.snapshot == nil && root.appKey == claims.identifier && root.publisher == claims.publisher
+        && root.eventId == claims.eventId && [claims.aggregateHash, claims.htmlHash].allSatisfy(validSnapshotHex)
+        && claims.sessionId.range(of: #"\A[A-Za-z0-9_-]{1,80}\z"#, options: .regularExpression) != nil
+    } else if let snapshot = claims.snapshot {
       identityMatches = snapshot.appKey == claims.identifier && snapshot.eventId == claims.eventId
         && claims.sessionId.range(of: #"\A[A-Za-z0-9_-]{1,80}\z"#, options: .regularExpression) != nil
         && [claims.publisher, claims.aggregateHash, claims.htmlHash].allSatisfy(validSnapshotHex)

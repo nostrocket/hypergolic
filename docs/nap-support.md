@@ -29,6 +29,24 @@ Settings exposes requested/unavailable capabilities for loaded published session
 Warnings also apply to updates and restoration. Their acknowledgement does not
 approve signing, upload, external links or sensitive identity reads.
 
+## Developer diagnostics
+
+Open **Diagnostics** on a published card and choose **Start local recording**.
+Use the napplet, then reopen the panel for a snapshot. The host keeps the latest
+64 entries in memory for this card and account. **Stop recording and clear**,
+closing the card, changing accounts or restarting the shell clears its trace.
+
+A verified load reports the required, optional and granted domains and the
+unavailable requests. Relay, resource and shared broker entries identify selected
+failures. A host failure or an unsuccessful attempt to reopen a pinned document
+can also appear. The native and guest admission layers can reject operations
+before the shared broker receives them. Such refusals may have no timeline entry.
+
+**Copy redacted summary** includes the signed event ID and aggregate version hash.
+Relay hostnames are visible in the panel only. Unknown domain names, arbitrary
+operation names, request payloads, credentials and account keys are omitted from
+the export.
+
 ## Support napplet
 
 The [bundled support napplet](../napplets/nap-support/README.md) reports reviewed

@@ -1,7 +1,9 @@
+import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
+import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
@@ -31,6 +33,7 @@ export interface NativeCapabilityPort {
 }
 export interface CapabilityOwner {
   readonly title?: string;
+  readonly readCatalog?: ReadCatalog;
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
   readonly registration: NativeRegistration;
   /** Must also check the selected identity epoch/revision and workspace session membership. */
@@ -178,6 +181,45 @@ async function readCommonReply(request:CommonRequest, registration:NativeRegistr
   } catch { active(); return commonFailure(request,'relay-timeout')!; }
 }
 
+interface ReadServices {
+  database: ShellDatabase;
+  queries?: RelayQueryService | undefined;
+  identityData?: IdentityDataPort | undefined;
+  outbox?: OutboxReadService | undefined;
+}
+
+async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
+  {database, queries, identityData, outbox}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
+  let request: CapabilityRequest;
+  try { request = parseCapabilityRequest(payload); }
+  catch (error) {
+    const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration);
+    const reply = failure ? JSON.stringify(failure) : null;
+    trace?.requestFailed(type, !failure);
+    return reply;
+  }
+  const domain = request.type.split('.')[0]!;
+  if (!registration.domains.includes(domain)) { trace?.requestFailed(type, true); return null; }
+  if (seen.claim(request.id, request.type)) {
+    const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
+    const reply = failure ? JSON.stringify(failure) : null;
+    return reply;
+  }
+  let result: CapabilityReply;
+  if (domain === 'common') {
+    result = await readCommonReply(request as CommonRequest,registration,pending,active,{queries,identity:identityData,outbox,token});
+  } else if (request.type === 'count.query') {
+    result = await readCountReply(request, queries?.count, pending, token, active);
+  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token);
+  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active);
+  else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
+  else result = await operateStorage(database, registration, request, active);
+  active();
+  if ('error' in result || ('ok' in result && result.ok === false)) trace?.requestFailed(type);
+  return JSON.stringify(result);
+}
+
 /** One broker per registered native view. It is never passed into the WebView. */
 export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>) {
   const registration = decodeNativeRegistration(owner.registration);
@@ -203,10 +245,22 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const captured = decodeNativeRequest(raw);
         if (JSON.stringify(captured.registration) !== expected) return;
         assertActive(token);
+        const trace = owner.diagnostics;
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+        if (typeof type === 'string' && type.startsWith('system.')) {
+          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token));
+          if (result && 'error' in result) trace?.requestFailed(type);
+          response = result ? JSON.stringify(result) : null;
+          return;
+        }
         if (typeof type === 'string' && type.startsWith('neighbor.')) {
           response = await neighbor.dispatch(payload as Record<string,unknown>,type,()=>assertActive(token));
+          return;
+        }
+        if (type === 'catalog.get') {
+          response = await catalogReply(payload as Record<string,unknown>, registration.domains.includes('catalog'), registration.user,
+            seen, pending, () => assertActive(token), owner.readCatalog);
           return;
         }
         if (typeof type === 'string' && type.startsWith('fs.')) {
@@ -227,31 +281,8 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
           response = await prepareList(payload as Record<string,unknown>, seen, pending, recommendations, () => assertActive(token));
           return;
         }
-        let request: CapabilityRequest;
-        try { request = parseCapabilityRequest(payload); }
-        catch (error) {
-          const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration);
-          if (failure) response = JSON.stringify(failure);
-          return;
-        }
-        const domain = request.type.split('.')[0]!;
-        if (!registration.domains.includes(domain)) return;
-        if (seen.claim(request.id, request.type)) {
-          const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
-          if (failure) response = JSON.stringify(failure);
-          return;
-        }
-        let result: CapabilityReply;
-        if (domain === 'common') {
-          result = await readCommonReply(request as CommonRequest,registration,pending,()=>assertActive(token),{queries,identity:identityData,outbox,token});
-        } else if (request.type === 'count.query') {
-          result = await readCountReply(request, queries?.count, pending, token, () => assertActive(token));
-        } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, () => assertActive(token), token);
-        else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, () => assertActive(token));
-        else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, () => assertActive(token));
-        else result = await operateStorage(database, registration, request, () => assertActive(token));
-        assertActive(token);
-        response = JSON.stringify(result);
+        response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
+          token, () => assertActive(token), trace);
       } catch { response = null; }
       finally {
         if (claimed) finishCapability(native, token, response, () => assertActive(token));

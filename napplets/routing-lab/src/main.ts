@@ -8,6 +8,7 @@ const button = (id: string, action: () => void) => element<HTMLButtonElement>(id
 let disposed = false;
 const channels: ReturnType<typeof inc.channel.onOpened>[] = [];
 let topic: ReturnType<typeof inc.on> | null = null;
+let secondTopic: ReturnType<typeof inc.on> | null = null;
 let channel: Awaited<ReturnType<typeof inc.channel.open>> | null = null;
 const topicEvents: unknown[] = [], channelEvents: unknown[] = [];
 function record(rows: unknown[], id: string, value: unknown) {if (rows.length === 16) rows.shift(); rows.push(value); text(id, rows);}
@@ -24,10 +25,32 @@ button('invoke', () => {
   } catch (error) {failure('intent-status', error);}
 });
 function subscribeTopic() {
-  try {topic?.close(); topic = inc.on(input('topic'), event => {if (!disposed) {record(topicEvents, 'topic-events', event); text('topic-status', 'Received topic message.');}}); text('topic-status', 'Topic approval requested.');}
+  try {
+    topic?.close();
+    topic = inc.on(input('topic'), receiveTopic);
+    text('topic-status', 'Topic approval requested.');
+  }
   catch (error) {failure('topic-status', error);}
 }
+function receiveTopic(event: Parameters<Parameters<typeof inc.on>[1]>[0]) {
+  if (disposed) return;
+  record(topicEvents, 'topic-events', event);
+  text('topic-status', 'Received topic message.');
+}
 button('subscribe', subscribeTopic);
+button('second-subscribe', () => {
+  try {
+    secondTopic?.close();
+    secondTopic = inc.on(input('topic'), receiveTopic);
+    text('topic-status', 'Second subscription requested.');
+  } catch (error) {failure('topic-status', error);}
+});
+button('second-unsubscribe', () => {
+  secondTopic?.close();
+  secondTopic = null;
+  text('topic-status', 'Second subscription closed.');
+});
+button('use-ping', () => {element<HTMLInputElement>('topic').value = 'napplet:ping';});
 button('unsubscribe', () => {topic?.close(); topic = null; text('topic-status', 'Topic subscription closed.');});
 button('emit', () => {try {inc.emit(input('topic'), payload()); text('topic-status', 'Topic emission sent.');} catch (error) {failure('topic-status', error);}});
 function bindChannel(value: Awaited<ReturnType<typeof inc.channel.open>>) {
@@ -42,7 +65,7 @@ button('channel-emit', () => {try {if (!channel) throw Error('No channel'); chan
 button('broadcast', () => {try {inc.channel.broadcast(payload());} catch (error) {failure('channel-status', error);}});
 button('close-channel', () => channel?.close());
 button('late-closed', () => channel?.onClosed(record => {if (!disposed) text('late-close-result', record);}));
-window.addEventListener('pagehide', () => {disposed = true; changes?.close(); topic?.close(); channels.forEach(subscription => subscription.close()); channel?.close();}, {once: true});
+window.addEventListener('pagehide', () => {disposed = true; changes?.close(); topic?.close(); secondTopic?.close(); channels.forEach(subscription => subscription.close()); channel?.close();}, {once: true});
 text('status', 'SDK ready for routing.'); element('lab').dataset.ready = 'true';
 
 button('malformed', () => {

@@ -60,14 +60,23 @@ async function run(bulk: boolean): Promise<void> {
       active();items.append(...rows);
       status.textContent = `${result.length} bulk results.`;
     } else {
-      const blob = await resource.bytes(input.value,{signal:controller.signal});active();const sha256 = await hash(blob);active();
+      const source = input.value;
+      const blob = await resource.bytes(source,{signal:controller.signal});active();const sha256 = await hash(blob);active();
       receipt.textContent = `${blob.type}\n${blob.size} bytes\nSHA-256 ${sha256}`;lab.dataset.hash = sha256;lab.dataset.bytes = String(blob.size);lab.dataset.mime = blob.type;
-      await render(blob,preview);active();status.textContent = 'Resource loaded.';
+      await render(blob,preview);active();
+      status.textContent = source.startsWith('htree://') || source.startsWith('nhash1')
+        ? 'Hashtree file verified and loaded.' : 'Resource loaded.';
     }
     lab.dataset.state = 'loaded';
   } catch(error) { if(current === revision && !disposed){release();lab.dataset.state = 'error';status.textContent = controller.signal.aborted ? 'Load cancelled.' : `Load failed: ${error instanceof Error ? error.message : 'unavailable'}`;} }
   finally {if(pending === controller)pending = null;controls();}
 }
+const treeExample = element<HTMLButtonElement>('tree');
+treeExample.addEventListener('click', () => {
+  if (pending || disposed) return;
+  input.value = 'htree://nhash1qqsdf5rd7ml65hl7k3uwg99qavjqh50ckdysg2x02vdr2w0338jskwsagzd0f';
+  void run(false);
+});
 load.addEventListener('click',()=>{void run(false);});many.addEventListener('click',()=>{void run(true);});
 cancel.addEventListener('click',()=>{pending?.abort();});
 element('clear').addEventListener('click',()=>{revision++;pending?.abort();release();receipt.textContent = '';status.textContent = 'Preview released.';});

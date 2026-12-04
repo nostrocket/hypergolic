@@ -190,7 +190,8 @@ async function run(bulk) {
       items.append(...rows);
       status.textContent = `${result.length} bulk results.`;
     } else {
-      const blob = await resource.bytes(input.value, { signal: controller.signal });
+      const source = input.value;
+      const blob = await resource.bytes(source, { signal: controller.signal });
       active();
       const sha256 = await hash(blob);
       active();
@@ -202,7 +203,7 @@ SHA-256 ${sha256}`;
       lab.dataset.mime = blob.type;
       await render(blob, preview);
       active();
-      status.textContent = "Resource loaded.";
+      status.textContent = source.startsWith("htree://") || source.startsWith("nhash1") ? "Hashtree file verified and loaded." : "Resource loaded.";
     }
     lab.dataset.state = "loaded";
   } catch (error) {
@@ -216,6 +217,12 @@ SHA-256 ${sha256}`;
     controls();
   }
 }
+const treeExample = element("tree");
+treeExample.addEventListener("click", () => {
+  if (pending || disposed) return;
+  input.value = "htree://nhash1qqsdf5rd7ml65hl7k3uwg99qavjqh50ckdysg2x02vdr2w0338jskwsagzd0f";
+  void run(false);
+});
 load.addEventListener("click", () => {
   void run(false);
 });
@@ -295,8 +302,8 @@ input{width:100%;min-height:48px;background:#241b14;color:inherit;border:1px sol
 <label for="link-label">Untrusted label hint</label><input id="link-label" type="text" value="Read external page">
 <div class="actions"><button id="open-link" type="button">Open external link</button><button id="link-flood" type="button">Request four links</button></div>
 <p id="link-status" role="status" aria-live="polite">Ready to request a link.</p><pre id="link-result"></pre></section>
-<label for="url">Resource URL</label><input id="url" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" value="https://www.w3.org/assets/logos/w3c-2025-transitional/w3c-72x48.png">
-<div class="actions"><button id="load" type="button">Load resource</button><button id="cancel" type="button" disabled>Cancel</button><button id="info" type="button">Check support</button><button id="clear" type="button">Release preview</button></div>
+<label for="url">Resource URL or immutable Hashtree reference</label><input id="url" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" value="https://www.w3.org/assets/logos/w3c-2025-transitional/w3c-72x48.png">
+<div class="actions"><button id="tree" type="button">Try a verified Hashtree image</button><button id="load" type="button">Load resource</button><button id="cancel" type="button" disabled>Cancel</button><button id="info" type="button">Check support</button><button id="clear" type="button">Release preview</button></div>
 <p id="status" role="status" aria-live="polite">Ready to load.</p><div id="preview"></div><pre id="receipt"></pre>
 <label for="urls">Bulk URLs, one per line</label><textarea id="urls" rows="3">https://www.w3.org/assets/logos/w3c-2025-transitional/w3c-72x48.png
 htree:unsupported

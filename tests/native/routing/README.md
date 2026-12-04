@@ -5,6 +5,8 @@ pinned SDK and production native routing transports. Products use an isolated
 package and disposable public test identities. Locally supplied signatures do not
 prove external relay discovery, protected keys or physical-device behavior.
 
+The signed Routing suite includes a modern publisher root beside its named caller. In the suite’s Settings, open the address labelled `signed-root-address` and approve Intent. Open the signed caller and check `note` availability. Select the root ID for `napplet:note/open`, review the dispatch and inspect the root’s received payload. Its signed HTML uses the public `intent.onDelivery` binding. Regenerate just the local test signature with `node --experimental-strip-types tests/native/routing/stage-published.mjs --root-only`.
+
 Run from the source root with its pinned toolchain. Replace the explicit device
 and unique output placeholders. One Android accessibility observer may run at a
 time. The `settings` and `protocol` suites require a clean isolated app store.

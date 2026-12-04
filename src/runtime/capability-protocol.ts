@@ -1,5 +1,5 @@
 import {captureLegacyReadOnly, type LegacyReadOnlyContext} from '../napplets/legacy-read-only.ts';
-import {captureSnapshotIdentity,type SnapshotIdentity} from '../napplets/published-identity.ts';
+import {captureRootIdentity,captureSnapshotIdentity,type RootIdentity,type SnapshotIdentity} from '../napplets/published-identity.ts';
 import {captureAppDataContext,type AppDataContext} from '../app-data/app-data-context.ts';
 import { parseOutboxRead, type OutboxReadRequest } from '../outbox/query-contract.ts';
 import {COMMON_OPERATIONS,parseCommonRequest,type CommonOperation,type CommonRequest} from '../common/common-contract.ts';
@@ -9,7 +9,7 @@ import { parseCountRequest, type CountRequest } from '../count/count-contract.ts
 import { LIMITS, type Scope } from '../storage/ports.ts';
 
 export const CAPABILITY_LIMITS = Object.freeze({ messageBytes: 2 * 1024 * 1024, sessionRequests: 1024 });
-export const SUPPORTED_CAPABILITY_DOMAINS = Object.freeze(['identity', 'storage', 'theme', 'relay', 'resource', 'upload', 'link', 'intent', 'inc', 'notify', 'config', 'outbox', 'keys', 'media', 'common', 'cvm', 'lists', 'fs', 'gamepad', 'neighbor', 'count']);
+export const SUPPORTED_CAPABILITY_DOMAINS = Object.freeze(['identity', 'storage', 'theme', 'relay', 'resource', 'upload', 'link', 'intent', 'inc', 'notify', 'config', 'outbox', 'keys', 'media', 'common', 'cvm', 'lists', 'fs', 'gamepad', 'neighbor', 'count', 'catalog', 'system']);
 // Published and bundled admission use the same reviewed domain set; operations still enforce grants.
 const NATIVE_CAPABILITY_DOMAINS = SUPPORTED_CAPABILITY_DOMAINS;
 export const IDENTITY_OPERATIONS = ['identity.getPublicKey', 'identity.getRelays', 'identity.getProfile',
@@ -32,8 +32,8 @@ export interface NativeRegistration {
   readonly sessionId: string; readonly generation: string; readonly epoch: number;
   readonly user: string; readonly publisher: string; readonly appId: string;
   readonly version: string; readonly instanceId: string;
-  readonly snapshot?: SnapshotIdentity;
-  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1';
+  readonly root?: RootIdentity; readonly snapshot?: SnapshotIdentity;
+  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1'; readonly resourceProfile?: 'hashtree-read-v1';
 }
 export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
@@ -55,9 +55,10 @@ function fields(value: Record<string, unknown>, required: readonly string[], opt
 }
 export function decodeNativeRegistration(value: unknown): NativeRegistration {
   const data = record(value);
-  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],['snapshot','commonProfile','cvmProfile','mediaProfile','appData','legacyReadOnly']);
+  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],['root','snapshot','commonProfile','cvmProfile','mediaProfile','resourceProfile','appData','legacyReadOnly']);
   const appId=text(data.appId,1024), snapshot=captureSnapshotIdentity(data.snapshot,appId);
-  if (snapshot && (data.fixture !== 'published' || Object.hasOwn(data,'appData') || Object.hasOwn(data,'legacyReadOnly'))) return invalid();
+  const root = captureRootIdentity(data.root,appId,data.publisher);
+  if ((snapshot || root) && (data.fixture !== 'published' || Object.prototype.hasOwnProperty.call(data,'appData') || Object.prototype.hasOwnProperty.call(data,'legacyReadOnly'))) return invalid();
   if (!Array.isArray(data.domains) || data.domains.length > NATIVE_CAPABILITY_DOMAINS.length ||
       data.domains.some(domain => !NATIVE_CAPABILITY_DOMAINS.includes(domain)) || new Set(data.domains).size !== data.domains.length ||
       data.domains.includes('neighbor') && data.fixture !== 'published' ||
@@ -71,9 +72,11 @@ export function decodeNativeRegistration(value: unknown): NativeRegistration {
     publisher: publicKey(data.publisher), appId: text(data.appId, 1024), version: publicKey(data.version),
     eventId: publicKey(record(legacy).eventId), htmlHash: publicKey(record(legacy).htmlHash),
   }, data.domains as string[]);
+  const hashtree=Object.prototype.hasOwnProperty.call(data,'resourceProfile');
+  if(hashtree && (data.resourceProfile !== 'hashtree-read-v1' || !['published','resource-lab'].includes(String(data.fixture)) || !data.domains.includes('resource'))) return invalid();
   const liveMedia=Object.prototype.hasOwnProperty.call(data,'mediaProfile');
   if(liveMedia&&(data.mediaProfile!=='finite-live-mp3-v1'||data.fixture!=='published'||!data.domains.includes('media')))return invalid();
-  return Object.freeze({ ...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:'finite-live-mp3-v1' as const}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
+  return Object.freeze({ ...(hashtree?{resourceProfile:'hashtree-read-v1' as const}:{}),...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:'finite-live-mp3-v1' as const}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
     epoch: revision(data.epoch), user: publicKey(data.user), publisher: publicKey(data.publisher),
     appId, version: publicKey(data.version), instanceId: identifier(data.instanceId),
     fixture: identifier(data.fixture), ...(data.cvmProfile==='free-foreground-v1'?{cvmProfile:'free-foreground-v1' as const}:{}), ...(data.commonProfile==='social-v1'?{commonProfile:'social-v1' as const}:{}), domains: Object.freeze([...data.domains].sort()) });

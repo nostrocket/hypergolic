@@ -3,7 +3,8 @@ import { ReviewBusyError } from '../shell/review-slot.ts';
 import { naddrEncode,neventEncode } from 'nostr-tools/nip19';
 import type { IdentityTransition } from '../security/identity-transition.ts';
 import type { ShellDatabase } from '../storage/database.ts';
-import type { SQLiteModule, TrustedApp } from '../storage/ports.ts';
+import type { SQLiteModule, TrustedApp, TrustedUser } from '../storage/ports.ts';
+import type {CatalogHandler} from '../routing/routing-catalog.ts';
 import { conflictsWithPublishedRevision, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
 import { requestFirstOpenConsent, type NappletConsentReview } from './first-open-consent.ts';
 import { createPublishedRevisionReads } from './published-revision-reads.ts';
@@ -13,6 +14,8 @@ import { descriptorForPublishedArtifact, publishedHostInput } from './published-
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
+import {referenceForPublishedPin} from './resolve-link.ts';
+import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
 import {matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
 
 export class PublishedSessionError extends Error {
@@ -76,9 +79,9 @@ function assertCompatiblePin(ports: SessionPorts, descriptor: NappletDescriptor)
 }
 
 function pinnedLink(pin: NappletDescriptor): string {
-  const snapshotId = snapshotEventId(pin.appId);
-  return snapshotId ? neventEncode({id:snapshotId,kind:5129,author:pin.publisher})
-    : naddrEncode({kind:35129,pubkey:pin.publisher,identifier:pin.appId});
+  const reference = referenceForPublishedPin(pin.publisher,pin.appId,pin.eventId!);
+  return reference.kind === 5129 ? neventEncode({id:reference.eventId,kind:5129,author:pin.publisher})
+    : naddrEncode(reference);
 }
 
 type PrepareRequest = Readonly<{ link?: string; pinned?: NappletDescriptor;
@@ -145,7 +148,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     if (!opensLink && !reopensPin && !appliesUpdate && !opensExact) fail();
     if (selected && (selected.source !== 'published' || !HEX64.test(selected.publisher) ||
         !HEX64.test(selected.version) || !HEX64.test(selected.eventId ?? '') || !selected.appId ||
-        !matchesPublishedAppKey(selected.appId,selected.eventId!))) fail();
+        !matchesPublishedAppKey(selected.appId,selected.eventId!,selected.publisher))) fail();
     const coordinate = selected ?? updateOf ?? exact?.existing;
     const link = request.link ?? (coordinate ? pinnedLink(coordinate) : '');
     const {artifact, cacheHit} = await loadSessionArtifact(ports, request, link, authority, controller.signal, active);
@@ -167,7 +170,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     };
     const expected = selected ?? exact?.existing;
     if (expected && !samePublishedPin(expected, descriptor)) fail();
-    if (updateOf && (artifact.manifest.kind !== 35129 || snapshotEventId(updateOf.appId) || updateOf.source !== 'published' || !HEX64.test(updateOf.version) ||
+    if (updateOf && (artifact.manifest.kind === 5129 || snapshotEventId(updateOf.appId) || updateOf.source !== 'published' || !HEX64.test(updateOf.version) ||
         !HEX64.test(updateOf.eventId ?? '') || updateOf.publisher !== descriptor.publisher ||
         updateOf.appId !== descriptor.appId || updateOf.eventId === descriptor.eventId)) fail();
     const owner: TrustedApp = Object.freeze({ user: authority.user, publisher: descriptor.publisher,
@@ -236,7 +239,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
   const authority = ports.identity.sessionAuthority();
   const active = () => { if (signal.aborted) fail(); authority.assertActive(); if (signal.aborted) fail(); };
   active();
-  const link = naddrEncode({ kind: 35129, pubkey: selected.publisher, identifier: selected.appId });
+  const link = pinnedLink(selected);
   const owner: TrustedApp = Object.freeze({ user: authority.user, publisher: selected.publisher,
     appId: selected.appId, assertActive: active });
   const cache = await cacheFor(ports, authority, owner);
@@ -251,7 +254,8 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
     active();
     const previousDescriptor = descriptorForPublishedArtifact(previous, selected.id);
     if (!samePublishedPin(previousDescriptor, selected)) fail();
-    const nearby = await ports.neighborUpdates?.candidate(authority,selected,previous.manifest.created_at);
+    const nearby = previous.manifest.kind === 35129
+      ? await ports.neighborUpdates?.candidate(authority,selected,previous.manifest.created_at) : undefined;
     if (!nearby && nearbyOnly) return null;
     candidate = nearby?.artifact ?? await ports.revisions.load(link, { source: ports.source,
       lookupRelays: ports.lookupRelays(), signal, assertActive: active }, authority);
@@ -259,7 +263,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
     if (candidate.manifest.eventId === selected.eventId) return null;
     if (candidate.manifest.created_at <= previous.manifest.created_at ||
         candidate.manifest.pubkey !== selected.publisher ||
-        candidate.manifest.tags.find(tag => tag[0] === 'd')?.[1] !== selected.appId) fail();
+        verifiedPublicationIdentity(candidate.manifest).appId !== selected.appId) fail();
     const request = Object.freeze({ publisher: selected.publisher, appId: selected.appId,
       previousEventId: selected.eventId!, nextEventId: candidate.manifest.eventId,
       ...(nearby && {neighborhood:nearby.neighborhood}),
@@ -303,6 +307,17 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
     },
   };
   return Object.freeze({
+    async cachedCatalogEntry(owner: TrustedUser, handler: CatalogHandler, signal: AbortSignal) {
+      const authority = ports.identity.sessionAuthority();
+      owner.assertActive();
+      if (authority.user !== owner.user || signal.aborted) return fail();
+      const cache = await cacheFor(ports, authority, {...owner, publisher:handler.publisher, appId:handler.appId});
+      try {
+        const artifact = await cache.get(handler.appId, handler.eventId, {signal, repairCorrupt:false});
+        try { return artifact?.manifest.aggregateHash === handler.version; }
+        finally { if (artifact) releasePublishedArtifact(artifact); }
+      } finally { await cache.close(); }
+    },
     openLink: async (link: string, signal: AbortSignal, review: ConsentReview) =>
       (await preparePublishedSession(ports, { link }, signal, review)) ?? fail(),
     resolveExact: (link: string, signal: AbortSignal, assertActive: () => void, networkReadGranted = false) =>

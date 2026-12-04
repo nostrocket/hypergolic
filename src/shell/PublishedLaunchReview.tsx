@@ -4,7 +4,7 @@ import { accessIconUri } from './access-icon';
 import { Image } from 'expo-image';
 import { AccessibilityInfo, AppState, ScrollView, StyleSheet, useWindowDimensions, Text, View, type TextInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { boundedPublishedTitle, publishedAppLabel, snapshotEventId } from '../napplets/published-identity';
+import { boundedPublishedTitle, publishedAppLabel, rootPublisher, snapshotEventId } from '../napplets/published-identity';
 import type { VerifiedLaunchMetadata } from '../napplets/verified-launch-metadata';
 import { launchAccessCopy, LEGACY_MANIFEST_NOTICE } from './launch-access-copy';
 import { compactPublisher, formatNpub } from '../security/public-identity';
@@ -137,7 +137,8 @@ function TechnicalDetails({ target, source }: { target: ReviewTarget; source: La
     ['Verified artifact version', version],
     ['Verified HTML hash', htmlHash],
   ];
-  if (!snapshotEventId(target.appId)) fields.splice(1, 0, ['Publication identifier', publishedAppLabel(target.appId)]);
+  if (rootPublisher(target.appId)) fields.splice(1, 0, ['Publication kind', 'Publisher root (15129)']);
+  else if (!snapshotEventId(target.appId)) fields.splice(1, 0, ['Publication identifier', publishedAppLabel(target.appId)]);
   if (source?.publisher) fields.push(['Requesting catalog key', formatNpub(source.publisher)]);
   return <View style={styles.technical}>
     <ShellPressable accessibilityRole="button" accessibilityLabel="Technical details" accessibilityState={{ expanded }} testID="published-review-technical-toggle"

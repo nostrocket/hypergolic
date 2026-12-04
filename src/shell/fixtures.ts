@@ -1,9 +1,9 @@
 import { emptyWorkspace, focusNapplet, openNapplet, type NappletDescriptor, type Workspace } from './workspace.ts';
-import { BUNDLED_FIXTURES, type BundledFixture } from '../runtime/bundled-catalog.ts';
-import { snapshotEventId } from '../napplets/published-identity.ts';
+import { ARCHIVED_FIXTURES, BUNDLED_FIXTURES, type BundledFixture } from '../runtime/bundled-catalog.ts';
+import { rootPublisher, snapshotEventId } from '../napplets/published-identity.ts';
 
-export type BundledVariant = Exclude<BundledFixture, 'approval-lab-v1' | 'approval-lab-v2' | 'approval-lab-v3' | 'feed-lab-v1'> | 'state-lab-other-publisher';
-const variants: readonly BundledVariant[] = ['napplet-discovery', 'close-lab', 'nap-support', 'routing-lab-peer', 'routing-lab', 'upload-lab', 'state-lab-other-publisher', 'resource-lab', 'feed-lab', 'approval-lab', 'state-lab-peer', 'state-lab', 'ux-lab'];
+export type BundledVariant = Exclude<BundledFixture, (typeof ARCHIVED_FIXTURES)[number]> | 'state-lab-other-publisher';
+const variants: readonly BundledVariant[] = ['napplet-discovery', 'keyboard-lab', 'catalog-lab', 'system-lab', 'close-lab', 'nap-support', 'routing-lab-peer', 'routing-lab', 'upload-lab', 'state-lab-other-publisher', 'resource-lab', 'feed-lab', 'approval-lab', 'state-lab-peer', 'state-lab', 'ux-lab'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
 const previousSupportVersions = [
@@ -64,10 +64,10 @@ export function resolveBundledSession(session: NappletDescriptor) {
   if (instance !== String(number) && !uuid.test(instance)) throw new Error('Unavailable saved napplet');
   if (variant === 'ux-lab' && instance !== String(number)) throw new Error('Unavailable saved napplet');
   const expected = bundledDescriptor(variant, number, instance);
-  const archivedFixture = variant === 'approval-lab'
-    ? (['approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3'] as const).find(key => session.version === BUNDLED_FIXTURES[key].aggregateHash)
-    : variant === 'feed-lab' && session.version === BUNDLED_FIXTURES['feed-lab-v1'].aggregateHash
-      ? 'feed-lab-v1' : undefined;
+  const archivedFixture = ARCHIVED_FIXTURES.find(key => {
+    const archived = BUNDLED_FIXTURES[key];
+    return archived.appId === variant && archived.aggregateHash === session.version;
+  });
   if (session.title !== expected.title || session.publisher !== expected.publisher || session.appId !== expected.appId ||
       session.source !== expected.source || !/^[0-9a-f]{64}$/.test(session.version)) throw new Error('Unavailable saved napplet');
   if (session.version !== expected.version && !archivedFixture && !compatiblePackagedVersion(variant, session.version)) {
@@ -76,7 +76,7 @@ export function resolveBundledSession(session: NappletDescriptor) {
   // Archived labs keep their exact bytes. Compatible bundled descriptors use the packaged replacement.
   const fixture = archivedFixture ?? (variant === 'state-lab-other-publisher' ? 'state-lab' : variant);
   const entry = BUNDLED_FIXTURES[fixture];
-  return Object.freeze({ fixture, appId: entry.appId, version: entry.aggregateHash, domains: entry.domains,
+  return Object.freeze({ fixture, ...(fixture === 'resource-lab' ? {resourceProfile:'hashtree-read-v1' as const} : {}), appId: entry.appId, version: entry.aggregateHash, domains: entry.domains,
     // Reserved unsigned-fixture namespace identifiers, never presented as Nostr publisher identities.
     publisher: variant === 'state-lab-other-publisher' ? 'f'.repeat(62) + 'fe' : 'f'.repeat(64),
     instanceId: session.id });
@@ -90,7 +90,8 @@ const validAppId = (value: string): boolean => value.length > 0 && value.trim() 
   !/[\u0000-\u001f\u007f]/.test(value) && new TextEncoder().encode(value).byteLength <= 255;
 function assertPublishedSession(session: NappletDescriptor): void {
   const snapshotId = snapshotEventId(session.appId);
-  const validPin = snapshotId === null ? validAppId(session.appId) : snapshotId === session.eventId;
+  const root = rootPublisher(session.appId);
+  const validPin = snapshotId ? snapshotId === session.eventId : root ? root === session.publisher : validAppId(session.appId);
   if (session.source !== 'published' || !uuid.test(session.id) || !HEX64.test(session.publisher) || !HEX64.test(session.version) ||
       !HEX64.test(session.eventId ?? '') || !validPin || session.title.length === 0 ||
       new TextEncoder().encode(session.title).byteLength > 128) throw new Error('Unavailable saved napplet');

@@ -1,0 +1,30 @@
+{
+  "kind": 35129,
+  "created_at": 1796342400,
+  "tags": [
+    [
+      "d",
+      "system-lab"
+    ],
+    [
+      "path",
+      "/index.html",
+      "0928b77ade0bf1599f759b2659edb61d9acb01e34300ead12775866e3f02801f"
+    ],
+    [
+      "x",
+      "7a1324a607c1ede7247aa5ee15f8b11b57876451d85f87065a1945556226534d",
+      "aggregate"
+    ],
+    [
+      "requires",
+      "storage"
+    ],
+    [
+      "requires",
+      "system"
+    ]
+  ],
+  "content": "",
+  "aggregateHash": "7a1324a607c1ede7247aa5ee15f8b11b57876451d85f87065a1945556226534d"
+}

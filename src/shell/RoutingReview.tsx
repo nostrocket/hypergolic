@@ -1,6 +1,6 @@
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
-import { MEDIA_ACCESS_DETAIL } from '../runtime/support-report';
+import { reviewedAccessDetails } from './launch-access-copy';
 import type { ReviewSlot } from './review-slot';
 import { TrustedBand } from './TrustedBand';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CatalogHandler } from '../routing/routing-catalog';
 import type { RoutingReviewItem, RoutingReviewService, RoutingReviewRequest } from '../routing/routing-review';
 import { formatNpub } from '../security/public-identity';
-import {publishedAppLabel,type SnapshotIdentity} from '../napplets/published-identity';
+import {publishedAppLabel,type RootIdentity,type SnapshotIdentity} from '../napplets/published-identity';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 const subscribe = () => () => {}, empty = () => null;
 export function RoutingReview({service, reviewSlot, blocked = false}: {service: RoutingReviewService | null; reviewSlot?: ReviewSlot; blocked?: boolean}) {
@@ -27,15 +27,16 @@ export function RoutingReview({service, reviewSlot, blocked = false}: {service: 
   return service && item && !blocked && (!reviewSlot || current?.lane === 'routing' && current.item.id === item.id) ? <RoutingReviewSheet key={item.id} service={service} item={item} /> : null;
 }
 type IntentReviewRequest = Extract<RoutingReviewRequest, {kind: 'intent'}>;
-function NappletIdentity({appId, publisher, fixture, snapshot}: {appId: string; publisher: string; fixture: string; snapshot?: SnapshotIdentity | undefined}) {
+function NappletIdentity({appId, publisher, fixture, snapshot, root}: {appId: string; publisher: string; fixture: string; snapshot?: SnapshotIdentity | undefined; root?: RootIdentity | undefined}) {
   const { styles } = useShellStyles(createStyles);
-  return <View style={styles.group}><Text selectable style={styles.text}>{snapshot?.title ?? publishedAppLabel(appId)}</Text>
-    {snapshot && <SnapshotDetails eventId={snapshot.eventId}/>}
+  const publication = root ?? snapshot;
+  return <View style={styles.group}><Text selectable style={styles.text}>{publication?.title ?? publishedAppLabel(appId)}</Text>
+    {publication && <PublicationDetails kind={publication.kind} eventId={publication.eventId}/>}
     <Text selectable style={styles.mono}>{formatNpub(publisher)}</Text>{fixture !== 'published' && <Text style={styles.detail}>Unsigned embedded test napplet</Text>}</View>;
 }
-function SnapshotDetails({eventId}: {eventId:string}) {
+function PublicationDetails({kind,eventId}: {kind:5129|15129;eventId:string}) {
   const {styles} = useShellStyles(createStyles);
-  return <><Text style={styles.detail}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{eventId}</Text></>;
+  return <><Text style={styles.detail}>{kind === 15129 ? 'Publisher root (kind 15129)' : 'Snapshot (kind 5129)'}</Text><Text selectable style={styles.mono}>{eventId}</Text></>;
 }
 type PublishedOpenRequest = Extract<RoutingReviewRequest, {kind: 'published-open'}>;
 type StandardReviewRequest = Exclude<RoutingReviewRequest, PublishedOpenRequest>;
@@ -58,7 +59,7 @@ function IntentReviewDetails({request, selected, onSelect, remember, onRemember}
     <Text style={styles.detail}>{request.newInstance ? 'Approval opens another view.' : 'A matching loaded view is reused; otherwise the saved handler opens.'} {request.request.behavior?.focus === false ? 'Your current view keeps focus.' : 'The handler receives focus.'}</Text>
     <Text style={styles.label}>Handler and publisher</Text>
     {handlers.map(handler => <Pressable key={handler.publisher + ':' + handler.appId} testID={'routing-candidate-' + handler.publisher + '-' + publishedAppLabel(handler.appId)} accessibilityRole="radio" accessibilityState={{selected: selected === handler}} onPress={() => onSelect(handler)} style={[styles.choice, selected === handler && styles.chosen]}>
-      <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind === 5129 && <SnapshotDetails eventId={handler.eventId}/>}
+      <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind !== 35129 && <PublicationDetails kind={handler.manifest.kind} eventId={handler.eventId}/>}
       <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text><Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
     </Pressable>)}
     <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.button}><Text style={styles.action}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
@@ -77,12 +78,12 @@ function PermissionReviewDetails({request}: {request: Extract<RoutingReviewReque
   const { styles } = useShellStyles(createStyles);
   const { consent } = request;
   return <>
-    <Text style={styles.label}>Handler</Text><NappletIdentity appId={consent.appId} publisher={consent.publisher} fixture="published" snapshot={consent.snapshot}/>
+    <Text style={styles.label}>Handler</Text><NappletIdentity appId={consent.appId} publisher={consent.publisher} fixture="published" snapshot={consent.snapshot} root={consent.root}/>
     <Text style={styles.label}>Required capabilities</Text><Text selectable style={styles.text}>{consent.domains.join(', ') || 'None'}</Text>
     {consent.optionalDomains.length > 0 && <><Text style={styles.label}>Optional capabilities</Text><Text selectable style={styles.text}>{consent.optionalDomains.join(', ')}</Text></>}
     {(consent.domains.includes('keys') || consent.optionalDomains.includes('keys')) &&
       <Text style={styles.detail}>Keys lets this napplet use hardware shortcuts while it has focus.</Text>}
-    {(consent.domains.includes('media') || consent.optionalDomains.includes('media')) && <Text style={styles.text}>{MEDIA_ACCESS_DETAIL}</Text>}
+    {reviewedAccessDetails(consent.domains, consent.optionalDomains).map(detail => <Text key={detail} style={styles.text}>{detail}</Text>)}
     {consent.unsupportedDomains.length > 0 && <Text style={styles.detail}>Unavailable required capabilities: {consent.unsupportedDomains.join(', ')}.</Text>}
     {consent.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Unavailable optional capabilities: {consent.unsupportedOptionalDomains.join(', ')}.</Text>}
     <Text style={styles.detail}>Hypergolic saves available access for this identity, publisher and app. Uploads, intent dispatch and new communication permissions still need their own approval.</Text>

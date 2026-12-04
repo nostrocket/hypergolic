@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Catalog Lab</title></head><body>
+<main><h1>Catalog Lab</h1>
+<button id="refresh">Read catalog</button><p id="status" role="status">Ready to read this account’s catalog.</p>
+<section><h2>Verified applications</h2><pre id="snapshot">No snapshot yet.</pre></section>
+<section><h2>Intent handler</h2><label>Advertised action<select id="action"></select></label>
+<label>Payload (JSON)<textarea id="payload">{}</textarea></label>
+<button id="choose" disabled>Choose handler</button><button id="default" disabled>Use implicit handler</button>
+<pre id="result" role="status"></pre></section></main><script type="module" src="/src/main.ts"></script></body></html>

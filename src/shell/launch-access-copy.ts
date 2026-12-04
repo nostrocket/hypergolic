@@ -8,13 +8,15 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
   ['lists', ['Public recommendations', 'Ask to add an app to your public recommendations. You review the app and relays before publishing.']],
   ['identity', ['Public profile', 'Read your public account information. Some public lists need separate approval.']],
   ['neighbor', ['Nearby phones', 'Use the nearby channel shared with your paired phone. You review each outgoing event.']],
+  ['catalog', ['Local app catalog', 'See verified named apps available on this device for your account, their supported actions, and your selected handlers.']],
+  ['system', ['Runtime status', 'Read capabilities granted to this app and limited service status. With Storage access it can also check its own storage use.']],
   ['count', ['Event counts', 'Ask your first network relay how many public events match a filter.']],
   ['gamepad', ['Game controller', 'Read controller buttons and sticks while this napplet has focus.']],
   ['fs', ['Documents', 'Read, create and change files in this napplet’s Documents folder for your selected account.']],
   ['storage', ['App storage', 'Save data for this napplet under your selected identity.']],
   ['theme', ['Appearance', 'Follow Hypergolic’s light or dark theme.']],
   ['relay', ['Nostr relays', 'Read events and ask to publish through your configured relays.']],
-  ['resource', ['Resources', 'Download bounded public resources through Hypergolic. Files stay in memory while this napplet is open.']],
+  ['resource', ['Resources', 'Download bounded resources through Hypergolic. Verified Hashtree files can be retrieved from your configured Blossom servers and decrypted on this device.']],
   ['upload', ['File uploads', 'Ask to upload files you choose to Blossom. Each upload needs your approval.']],
   ['link', ['Open links', 'Ask to open web pages or review a published napplet.']],
   ['intent', ['Actions in other napplets', 'Ask an installed napplet to perform an action. Each dispatch needs your approval.']],
@@ -29,6 +31,13 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
   ['common', ['Nostr utilities', 'Use common Nostr tools. Profile lookup, public lists and social actions may need additional access.']],
 ]);
 
+
+/** Details for compact access sheets that otherwise list only protocol domain names. */
+export function reviewedAccessDetails(required: readonly string[], optional: readonly string[]) {
+  const requested = new Set([...required, ...optional]);
+  return ['catalog', 'system', 'resource', 'media'].filter(domain => requested.has(domain))
+    .map(domain => capabilityCopy.get(domain)![1]);
+}
 
 /** Publisher declarations are requests, never grants or proof of safety. */
 export function launchAccessCopy(domain: string, unavailable: boolean) {

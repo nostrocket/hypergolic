@@ -41,3 +41,14 @@ test('forged ownership and missing identity grant never invoke the data resolver
   }
   assert.equal(calls,0);
 });
+
+test('blocked-user reads return the exact correlated unsupported result without reading mutes or querying relays', async t => {
+  const {sqlite, database} = await setup(t);
+  const cache = await openIdentityCache(sqlite, 'android');
+  const native = new NativeLeases();
+  const service = createIdentityDataService(cache, {async query() {assert.fail('Unexpected identity query');}});
+  const broker = createCapabilityBroker(database, native, {registration:config, assertActive() {}}, undefined, undefined, undefined, service);
+  const token = native.add(config, {type:'identity.getBlocked', id:'blocked-list'});
+  await broker.dispatch(token);
+  assert.deepEqual(native.results.get(token), {type:'identity.getBlocked.result', id:'blocked-list', pubkeys:[], error:'identity block list unsupported'});
+});

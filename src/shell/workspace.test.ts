@@ -121,6 +121,17 @@ for (const archive of ['feed-lab-v1'] as const) test(`saved Feed Lab ${archive} 
 });
 
 
+for (const variant of ['routing-lab', 'routing-lab-peer'] as const) {
+  test(`saved ${variant} retains its v1 bytes when a new instance opens`, async () => {
+    const {bundledDescriptor, resolveBundledSession} = await import('./fixtures.ts');
+    const latest = bundledDescriptor(variant, 8);
+    const previous = {...latest, version: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e'};
+    assert.equal(resolveBundledSession(previous).fixture, variant + '-v1');
+    assert.equal(resolveBundledSession(previous).version, previous.version);
+    assert.equal(resolveBundledSession(latest).fixture, variant);
+    assert.notEqual(latest.version, previous.version);
+  });
+}
 test('saved Discover uses the reviewed portable catalog replacement', async () => {
   const {bundledDescriptor, resolveBundledSession} = await import('./fixtures.ts');
   const latest = bundledDescriptor('napplet-discovery', 1);

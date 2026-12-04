@@ -18,7 +18,7 @@ export async function setup(t: {after(action: () => void | Promise<void>): void}
   const source: NativeRegistration = {user, epoch: 0, publisher: '03'.repeat(32), appId: 'caller', version: '04'.repeat(32), sessionId: 'caller-view', generation: 'source-generation', instanceId: 'caller-view', fixture: 'published', domains: ['intent', 'inc']};
   const publication = verifiedPublicationIdentity(a.manifest);
   const target: NativeRegistration = {...source, publisher:a.manifest.pubkey,appId:publication.appId,
-    ...(publication.kind===5129?{snapshot:publication.snapshot}:{}),version:a.manifest.versionId,
+    ...(publication.kind===5129?{snapshot:publication.snapshot}:{}), ...(publication.kind===15129?{root:publication.root}:{}),version:a.manifest.versionId,
     sessionId:'handler-view',generation:'handler-generation',instanceId:'handler-view',domains};
   let state: RoutingNativeState = {user, epoch: 0, revision: 1, available: true, ownerAvailable: true, foreground: true};
   const revoked = new Set<string>(), live = new Set<string>(), slots = new Map<string, string>(), replies = new Map<string, unknown>();

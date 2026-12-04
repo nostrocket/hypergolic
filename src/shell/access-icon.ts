@@ -2,6 +2,8 @@ import { base64 } from '@scure/base';
 
 // Outline artwork in a 24 × 24 view box, keyed by the declared NAP domain.
 const paths = new Map<string, string>([
+  ['catalog', 'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z'],
+  ['system', 'M3 4h18v13H3z M7 11h2l2-4 2 7 2-3h2 M12 17v4 M8 21h8'],
   ['count', 'M5 5v14 M9 5v14 M13 5v14 M17 5v14 M3 16l17-9'],
   ['neighbor', 'M2 6h7v13H2z M15 5h7v13h-7z M5 16h1m12-1h1 M10 9h3l-1.5-1.5 M14 14h-3l1.5 1.5'],
   ['gamepad', 'M7 6h10c2 0 3 2 3.5 4l1 5c.6 3-1.6 4.8-3.7 2.6L15.2 15H8.8l-2.6 2.6C4.1 19.8 1.9 18 2.5 15l1-5C4 8 5 6 7 6z M6 10.5h4m-2-2v4 M15.7 10.8h.1m2-1.8h.1'],

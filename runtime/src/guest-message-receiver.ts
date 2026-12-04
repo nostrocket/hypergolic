@@ -9,6 +9,7 @@ type GuestMessageRoutes = Readonly<{
   routing: ReturnType<typeof createGuestRouting>;
   keys: ReturnType<typeof createKeysSession> | null;
   sendMedia: ReturnType<typeof createNativeClient>['sendMedia'] | null;
+  snapshots?: (value:unknown)=>boolean;
   neighbor?: ((value:unknown)=>boolean) | undefined;
   gamepad?: ((value: unknown) => boolean) | undefined;
   files?: ((value:Record<string,unknown>)=>void) | undefined;
@@ -49,7 +50,7 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
       if (routes.live()) routes.keys?.receive(event.data);
       return;
     }
-    if (!event.ports.length && (routes.neighbor?.(event.data) || routes.gamepad?.(event.data))) return;
+    if (!event.ports.length && (routes.snapshots?.(event.data) || routes.neighbor?.(event.data) || routes.gamepad?.(event.data))) return;
     if (routes.live() && handleMediaRequest(event.data, routes.sendMedia, value => source.postMessage(value, '*'))) return;
     if(typeof event.data?.type==='string'&&event.data.type.startsWith('fs.')){routes.files?.(event.data);return;}
     if(typeof event.data?.type==='string'&&event.data.type.startsWith('cvm.')){routes.cvm?.(event.data);return;}

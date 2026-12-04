@@ -302,6 +302,14 @@ private func waitForReplies(_ replies: Replies, count: Int) async {
   #expect(throws: (any Error).self) {
     _ = try CapabilityConfiguration(raw(fixture: "approval-lab-v4", domains: ["identity", "relay", "theme"]), generation: "generation")
   }
+  for fixture in ["routing-lab-v1", "routing-lab-peer-v1"] {
+    let domains = ["intent", "inc", "notify", "config", "theme"]
+    let restored = try CapabilityConfiguration(raw(fixture: fixture, domains: domains), generation: "generation")
+    #expect(restored.fixture == fixture)
+    #expect(throws: (any Error).self) {
+      _ = try CapabilityConfiguration(raw(fixture: fixture, domains: domains + ["relay"]), generation: "generation")
+    }
+  }
   let archivedFeed = try CapabilityConfiguration(raw(fixture: "feed-lab-v1",
     domains: ["identity", "outbox", "relay", "theme"]), generation: "feed-generation")
   #expect(archivedFeed.fixture == "feed-lab-v1")

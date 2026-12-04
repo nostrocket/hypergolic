@@ -33,7 +33,7 @@ export type VerifiedNappletManifest = Readonly<{
   versionId: string;
   pubkey: string;
   created_at: number;
-  kind: 35129 | 5129;
+  kind: 35129 | 15129 | 5129;
   tags: readonly (readonly string[])[];
   content: string;
   sig: string;
@@ -146,15 +146,18 @@ export function authenticateManifestEvent(coordinate: NappletReference, signedEv
   if (typeof input.id !== 'string' || !HEX64.test(input.id) || typeof input.pubkey !== 'string' || !HEX64.test(input.pubkey) ||
       typeof input.sig !== 'string' || !HEX128.test(input.sig) || typeof input.content !== 'string' ||
       typeof input.created_at !== 'number' || !Number.isSafeInteger(input.created_at) || input.created_at < 0 ||
-      (coordinate.kind !== 35129 && coordinate.kind !== 5129) || input.kind !== coordinate.kind ||
+      (coordinate.kind !== 35129 && coordinate.kind !== 15129 && coordinate.kind !== 5129) || input.kind !== coordinate.kind ||
       (coordinate.pubkey !== undefined && input.pubkey !== coordinate.pubkey) ||
       new TextEncoder().encode(JSON.stringify({ ...input, tags })).byteLength > MAX_MANIFEST_BYTES) return fail();
 
   const dTags = tags.filter(tag => tag[0] === 'd');
-  const snapshot = coordinate.kind === 5129;
-  if (snapshot ? input.id !== coordinate.eventId || dTags.length !== 0
-    : input.pubkey !== coordinate.pubkey || !isNappletIdentifier(coordinate.identifier) ||
-      dTags.length !== 1 || dTags[0]!.length !== 2 || dTags[0]![1] !== coordinate.identifier) return fail();
+  if (coordinate.kind === 35129) {
+    if (input.pubkey !== coordinate.pubkey || !isNappletIdentifier(coordinate.identifier) ||
+        dTags.length !== 1 || dTags[0]!.length !== 2 || dTags[0]![1] !== coordinate.identifier) return fail();
+  } else {
+    if (dTags.length !== 0) return fail();
+    if (coordinate.kind === 5129 ? input.id !== coordinate.eventId : input.pubkey !== coordinate.pubkey || coordinate.identifier !== '') return fail();
+  }
   // Verify a newly constructed plain object, so no nostr-tools verification cache can confer trust.
   const event = {
     id: input.id, pubkey: input.pubkey, created_at: input.created_at, kind: coordinate.kind,
@@ -177,7 +180,7 @@ export async function verifyManifest(coordinate: NappletReference, signedEvent: 
     const [hash] = hashes;
     let expectedHtmlHash: string;
     if (format === 'legacy-path') {
-      if (snapshot || paths.length !== 1 || path?.length !== 3 || path[1] !== '/index.html' || !HEX64.test(path[2]!) ||
+      if (coordinate.kind !== 35129 || paths.length !== 1 || path?.length !== 3 || path[1] !== '/index.html' || !HEX64.test(path[2]!) ||
           hashes.length > 1 || (hash && (hash.length !== 3 || hash[2] !== 'aggregate' || !HEX64.test(hash[1]!))) ||
           tags.some(tag => MODERN_ONLY_TAGS.has(tag[0]!))) throw new UnsupportedNappletManifestError();
       expectedHtmlHash = path[2]!;

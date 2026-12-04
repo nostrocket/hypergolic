@@ -166,7 +166,10 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       onHostEvent({...event, nativeEvent: {type: 'ready', sessionId: session.id, generation: message.generation}});
       return;
     }
-    if (message.type === 'error') { clearZoomTarget(); binding.revoke(); setError(true); }
+    if (message.type === 'error') {
+      try { binding.hostFailed?.(); } catch { /* This document may already have closed. */ }
+      clearZoomTarget(); binding.revoke(); setError(true);
+    }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);
   }, [binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
   if (NativeHost === null) return <Text>Napplet execution is available in the Android and iOS builds.</Text>;

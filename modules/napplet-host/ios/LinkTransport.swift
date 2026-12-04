@@ -43,7 +43,14 @@ enum LinkTransport {
     }
     if let error = shape ? LinkUrl.error(url) : "invalid-url" {reply(result(id, "denied", error)); return}
     let requester: String
-    if config.appId.hasPrefix(" 5129:") {
+    if config.appId.hasPrefix(" 15129:") {
+      guard let registration = try? JSONSerialization.jsonObject(with: Data(config.snapshot.utf8)) as? [String:Any],
+        let root = registration["root"].flatMap(PublishedArtifactRegistry.Root.init),
+        root.publisher == config.publisher, root.appKey == config.appId else {
+        reply(result(id, "denied", "blocked-by-policy")); return
+      }
+      requester = root.requester
+    } else if config.appId.hasPrefix(" 5129:") {
       guard let registration = try? JSONSerialization.jsonObject(with: Data(config.snapshot.utf8)) as? [String: Any],
         let rawSnapshot = registration["snapshot"],
         let snapshot = PublishedArtifactRegistry.Snapshot(rawSnapshot), snapshot.appKey == config.appId else {

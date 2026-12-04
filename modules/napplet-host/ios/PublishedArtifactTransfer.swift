@@ -69,9 +69,19 @@ final class PublishedArtifactTransfer: @unchecked Sendable {
     return begin(claims: claims, byteLength: byteLength)
   }
 
+  func beginPublishedRoot(sessionId: String, publisher: String, eventId: String,
+                          verifiedTitle: String, aggregateHash: String, htmlHash: String, byteLength: Int) -> String? {
+    guard let root = PublishedArtifactRegistry.Root(publisher: publisher, eventId: eventId, title: verifiedTitle) else { return nil }
+    let claims = PublishedArtifactRegistry.Claims(sessionId: sessionId, publisher: publisher, identifier: root.appKey,
+      eventId: eventId, aggregateHash: aggregateHash, htmlHash: htmlHash, root: root)
+    return begin(claims: claims, byteLength: byteLength)
+  }
+
   private func begin(claims: PublishedArtifactRegistry.Claims, byteLength: Int) -> String? {
     guard (1...PublishedArtifactRegistry.maximumHTMLBytes).contains(byteLength),
-      claims.snapshot != nil || !claims.identifier.hasPrefix(" 5129:") else { return nil }
+      claims.snapshot != nil || !claims.identifier.hasPrefix(" 5129:"),
+      claims.root != nil || !claims.identifier.hasPrefix(" 15129:"),
+      claims.root == nil || PublishedArtifactRegistry.valid(claims) else { return nil }
     let sessionId = claims.sessionId
     return lock.withLock {
       pruneLocked()

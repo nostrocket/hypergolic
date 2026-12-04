@@ -112,7 +112,7 @@ export function restoreWorkspace(value: unknown): Workspace {
         !bounded(item.title, 128) || !bounded(item.publisher, 128) || !bounded(item.appId, 256) ||
         !bounded(item.version, 128) || (item.source !== 'bundled' && item.source !== 'published')) throw new Error('Invalid napplet');
     if (item.source === 'published' && (typeof item.eventId !== 'string' || !/^[0-9a-f]{64}$/.test(item.eventId) ||
-        !matchesPublishedAppKey(item.appId,item.eventId))) throw new Error('Invalid published event pin');
+        !matchesPublishedAppKey(item.appId,item.eventId,item.publisher))) throw new Error('Invalid published event pin');
     if (item.source === 'bundled' && item.eventId !== undefined) throw new Error('Invalid bundled event pin');
     if (item.legacyReadOnly !== undefined && (item.legacyReadOnly !== true || typeof item.legacyReadOnlyUser !== 'string' || !/^[0-9a-f]{64}$/.test(item.legacyReadOnlyUser) || item.source !== 'published' ||
         !supportsLegacyReadOnly({publisher: item.publisher, appId: item.appId, eventId: item.eventId as string, version: item.version}))) throw new Error('Invalid legacy read-only pin');

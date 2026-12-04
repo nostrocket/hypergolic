@@ -21,6 +21,8 @@ import {IdentityShell} from '../../../src/shell/IdentityShell';
 import {bindLinkOwner,type NativeLinkOwner} from '../../../src/links/link-owner';
 import {loadNativeResourceHost} from '../../../src/resources/native-resource-port';
 import {SIGNED_ROUTING_ARTIFACTS} from './published-fixture';
+import {SIGNED_ROUTING_ROOT} from './published-root';
+
 import {openRoutingCatalog} from '../../../src/routing/routing-catalog';
 import {RoutingBroker} from '../../../src/routing/routing-broker';
 import {RoutingReviewService} from '../../../src/routing/routing-review';
@@ -28,6 +30,7 @@ import {createRoutingTargets} from '../../../src/routing/routing-targets';
 import {loadRoutingNativePort} from '../../../src/routing/routing-native';
 import {bindRoutingOwner,type NativeRoutingOwner} from '../../../src/routing/routing-owner';
 import type {RuntimeOwner} from '../../../src/runtime/runtime-owner';
+const signedArtifacts = [...SIGNED_ROUTING_ARTIFACTS, SIGNED_ROUTING_ROOT] as const;
 const USERS=['79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798','c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5'];
 initializeNativeRandom();
 async function openFixture():Promise<TrustedIdentityOwner>{
@@ -53,8 +56,10 @@ async function openFixture():Promise<TrustedIdentityOwner>{
  const broker=new RoutingBroker(capability,native,catalog,reviews,createRoutingTargets(transition,()=>runtime,reviews,native));
  const routing=Object.freeze({broker,catalog,reviews,settings:createRoutingSettings(transition,native,catalog,broker)});
  runtime=createRuntimeOwner(database,transition,capability,undefined,{sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
-  source:{async query(coordinate){const value=SIGNED_ROUTING_ARTIFACTS.find(value=>value.event.pubkey===coordinate.pubkey&&value.appId===coordinate.identifier);if(!value)throw Error('Unknown signed local artifact');return [value.event];},
-   async readHtml(hash){const value=SIGNED_ROUTING_ARTIFACTS.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}},query,undefined,loadNativeResourceHost(()=>[],query),undefined,undefined,routing);
+  source:{async query(coordinate,_relays,pin){
+   if (coordinate.kind === 5129) return [];
+   return signedArtifacts.filter(value=>value.event.kind===coordinate.kind && value.event.pubkey===coordinate.pubkey && value.appId===coordinate.identifier && (!pin || value.event.id===pin)).map(value=>value.event);
+  },async readHtml(hash){const value=signedArtifacts.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}},query,undefined,loadNativeResourceHost(()=>[],query),undefined,undefined,routing);
  return Object.freeze({transition,formatNpub,runtime,routing,relaySettings:null,resourceSettings:null});
 }
 function Fixture(){
@@ -62,7 +67,7 @@ function Fixture(){
  useEffect(()=>{let live=true;void openFixture().then(value=>{if(live)setOwner(value);else value.runtime?.revokeAllPublished();}).catch(()=>{if(live)setFailed(true);});return()=>{live=false;};},[]);
  return <GestureHandlerRootView style={styles.root}><SafeAreaProvider><View style={styles.root}><SafeAreaView edges={['top']}>
   <Text style={styles.notice}>Signed Routing QA · disposable public identities · locally supplied signed artifacts</Text>
-  {SIGNED_ROUTING_ARTIFACTS.map(artifact=><Text selectable key={artifact.event.pubkey+'-'+artifact.appId} testID={'signed-'+artifact.role+'-address'} accessibilityLabel={artifact.address} style={styles.address}>{artifact.address}</Text>)}
+  {signedArtifacts.map(artifact=><Text selectable key={artifact.address} testID={'signed-'+artifact.role+'-address'} accessibilityLabel={artifact.address} style={styles.address}>{artifact.address}</Text>)}
  </SafeAreaView>{owner?<IdentityShell owner={owner}/>:<Text style={styles.notice}>{failed?'Signed Routing QA unavailable':'Opening signed routing fixture…'}</Text>}
  </View></SafeAreaProvider></GestureHandlerRootView>;
 }

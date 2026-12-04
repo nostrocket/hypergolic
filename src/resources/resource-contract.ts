@@ -1,3 +1,4 @@
+import {immutableHashtreeReference, type HashtreeReference} from './hashtree-reference.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 
@@ -22,6 +23,7 @@ export type ResourceRequest = Readonly<{ type: 'resource.info'; id: string }> | 
 export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string; updateHash?:string; revalidate?: () => Promise<void> }>;
 export type ResourceURL = Readonly<{ scheme: 'https'; url: string }>
   | Readonly<{ scheme: 'blossom'; hash: string; servers?: readonly string[]; neighborhoods?: readonly string[] }>
+  | Readonly<{scheme: 'htree'; reference: HashtreeReference}>
   | Readonly<{ scheme: 'nostr'; reference: string }>
   | Readonly<{ scheme: 'data'; url: string }>;
 const fail = (code: ResourceErrorCode = 'invalid-request'): never => { throw new ResourceError(code); };
@@ -163,6 +165,10 @@ export function parseResourceURL(value: string): ResourceURL {
   if (value.startsWith('https:')) return Object.freeze({ scheme: 'https', url: publicResourceHttps(value) });
   if (value.startsWith('data:')) return Object.freeze({ scheme: 'data', url: value });
   if (value.startsWith('blossom:')) return blossomURL(value);
+  if (value.startsWith('htree://nhash1') || value.startsWith('nhash1')) {
+    try { return {scheme: 'htree', reference: immutableHashtreeReference(value)}; }
+    catch { return fail('decode-failed'); }
+  }
   if (value.startsWith('nostr:')) {
     const reference = value.slice(6);
     if (!/^(?:note|nevent|naddr)1[023456789acdefghjklmnpqrstuvwxyz]+$/.test(reference)) return fail('decode-failed');
@@ -178,7 +184,7 @@ export function resourceFailure(value: unknown, error: ResourceErrorCode): Reado
     return Object.freeze({ type: data.type + '.error', id: data.id, error });
   } catch { return null; }
 }
-export function resourceInfo(blossom = true, nostr = true) {
+export function resourceInfo(blossom = true, nostr = true, hashtree = false) {
   return Object.freeze({ schemes: Object.freeze(['https', 'blossom', 'nostr', 'data', 'htree'].map(scheme =>
-    Object.freeze({ scheme, enabled: scheme === 'blossom' ? blossom : scheme === 'nostr' ? nostr : scheme !== 'htree' }))), maxBytes: RESOURCE_LIMITS.fileBytes, maxUrls: RESOURCE_LIMITS.urls });
+    Object.freeze({ scheme, enabled: scheme === 'blossom' ? blossom : scheme === 'nostr' ? nostr : (scheme !== 'htree' || hashtree) }))), maxBytes: RESOURCE_LIMITS.fileBytes, maxUrls: RESOURCE_LIMITS.urls });
 }

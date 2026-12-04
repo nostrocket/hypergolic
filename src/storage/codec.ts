@@ -67,7 +67,7 @@ function descriptor(value: unknown): NappletDescriptor {
   const appId = field(item.appId, 256), selectedVersion = field(item.version, 128);
   if (item.source !== 'bundled' && item.source !== 'published') return fail('INVALID_INPUT');
   if (item.source === 'published' && (typeof item.eventId !== 'string' || !/^[0-9a-f]{64}$/.test(item.eventId) ||
-      !matchesPublishedAppKey(appId,item.eventId))) return fail('INVALID_INPUT');
+      !matchesPublishedAppKey(appId,item.eventId,publisher))) return fail('INVALID_INPUT');
   if (legacy && (item.legacyReadOnly !== true || !supportsLegacyReadOnly({publisher, appId,
       version: selectedVersion, eventId: item.eventId as string}))) return fail('INVALID_INPUT');
   let icon;

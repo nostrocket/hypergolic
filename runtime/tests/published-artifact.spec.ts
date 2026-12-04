@@ -1,5 +1,6 @@
 import { test, expect, type Page } from './published-wire';
 import {tracePort} from './port-trace';
+import {SIGNED_ROUTING_ROOT} from '../../tests/native/routing/published-root';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
@@ -14,9 +15,11 @@ const identity = {
 };
 
 type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
-  | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery';
+  | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery'
+  | 'root-handler' | 'root-mismatch' | 'root-publisher-mismatch' | 'root-missing-format';
 
 function artifactFor(mode: Mode): Buffer {
+  if (mode.startsWith('root-')) return Buffer.from(SIGNED_ROUTING_ROOT.html);
   if (mode === 'file-documents' && process.env.HYPERGOLIC_NOTEPAD_ARTIFACT) {
     const bytes = readFileSync(process.env.HYPERGOLIC_NOTEPAD_ARTIFACT);
     expect(digest(bytes)).toBe('a4dacb9ff7ae3e3543dad675437f0a1817b4d47abd9d97ddedfc869c1f31797e');
@@ -61,7 +64,8 @@ function artifactFor(mode: Mode): Buffer {
 async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '') {
   const artifact = artifactFor(mode);
   const artifactHash = digest(artifact);
-  const artifactIdentity = {...identity,htmlHash:artifactHash,version:digest(`${artifactHash} /index.html\n`)};
+  const artifactIdentity = {...identity,...(mode.startsWith('root-') ? {publisher:SIGNED_ROUTING_ROOT.event.pubkey,eventId:SIGNED_ROUTING_ROOT.event.id} : {}),
+    htmlHash:artifactHash,version:digest(`${artifactHash} /index.html\n`)};
   await page.addInitScript(({ generation, htmlBase64, htmlLength, identity, badHashVersion, mode }) => {
     if (window !== window.top) return;
     let delivery = 0;
@@ -104,14 +108,21 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
           title:mode==='snapshot-title-change'&&sequence>0?'Changed title':'Immutable snapshot'},
         ...(mode==='snapshot-discovery'?{publishedOpen:true}:{}),
       } : {};
+      const root = mode.startsWith('root-') ? {
+        appId:' 15129:'+identity.publisher,
+        root:{kind:15129,publisher:mode==='root-publisher-mismatch'?'a'.repeat(64):identity.publisher,
+          eventId:mode==='root-mismatch'?'a'.repeat(64):identity.eventId,title:'Routing Lab root handler'},
+        ...(mode==='root-missing-format'?{}:{manifestFormat:'nip-5d'}),
+      } : {};
       const envelope = {
         type: 'artifact.chunk', sessionId: generation,
         sequence: mode === 'replayed-sequence' ? sequence + 1 : sequence,
         ...part, byteLength: mode === 'wrong-byte-length' ? part.byteLength + 1 : part.byteLength,
-        ...claims, ...snapshot, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
+        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
           mode === 'invalid-format' ? {manifestFormat:'unknown'} : {}), ...((mode==='soy-policy'||mode==='soy-policy-change')?{appData:{sourceKind:35129,policy:{profile:'soy.app-data/1',scope:mode==='soy-policy-change'&&sequence>0?'f'.repeat(64):'b7890c0793a7fa9c2570c56500f403724b1a4c0e453a9194ec7200132c634f8b',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']}}}:{}),
         domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
       };
+      if (mode.startsWith('root-')) envelope.domains = ['intent'];
       const wire = window.nativeMessage(envelope);
       for (const listener of listenerSet) listener({ data: wire });
     };
@@ -333,7 +344,19 @@ test('published snapshot uses its verified title and only the existing native gr
   expect(await guest.evaluate(()=>(window as any).napplet.shell.supports('intent'))).toBe(false);
 });
 
-for(const mode of ['snapshot-mismatch','snapshot-title-change','snapshot-discovery'] as const){
+test('signed Routing Lab root handler receives the reviewed payload on its private port', async ({page}) => {
+  await openPublished(page,'root-handler');
+  await expect(page.locator('#napplet')).toHaveAttribute('title','Routing Lab root handler');
+  const guest = page.frameLocator('#napplet');
+  await expect(guest.locator('#status')).toHaveText('Waiting for a reviewed intent.');
+  await page.evaluate(()=> (window as any).__publishedTest.pushIntent({type:'intent.deliver',delivery:{
+    sender:'named-caller',archetype:'note',action:'open',convention:'napplet:note/open',payload:{text:'from caller'}}}));
+  await expect(guest.locator('#status')).toHaveText('Received reviewed intent.');
+  await expect(guest.locator('#delivery')).toHaveText(JSON.stringify({
+    sender:'named-caller',archetype:'note',action:'open',convention:'napplet:note/open',payload:{text:'from caller'}}));
+});
+
+for(const mode of ['snapshot-mismatch','snapshot-title-change','snapshot-discovery','root-mismatch','root-publisher-mismatch','root-missing-format'] as const){
   test(`published artifact rejects ${mode} before guest mount`,async({page})=>{
     await openPublished(page,mode);
     await expect.poll(()=>page.evaluate(()=>(window as any).__publishedTest.diagnostics)).toEqual([

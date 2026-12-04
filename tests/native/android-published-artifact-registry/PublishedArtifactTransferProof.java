@@ -262,11 +262,45 @@ public final class PublishedArtifactTransferProof {
         key, EVENT, c.aggregateHash, c.htmlHash, snapshot, VIEW);
     check(claimed != null && claimed.getViewGeneration().equals(VIEW));
     check(Arrays.equals(claimed.takeHtmlBytes(), c.bytes) && claimed.takeHtmlBytes() == null);
-    check(claimed.getSnapshot().requester(PUBLISHER).equals(
+    check(claimed.getIdentity().requester(PUBLISHER).equals(
         "Snapshot (kind 5129): " + title + "\nManifest event ID: " + EVENT + "\nPublisher: " + PUBLISHER));
   }
 
+  private static void rootTransfer() {
+    Fixture f = new Fixture();
+    Claims bytes = new Claims("<html>publisher root</html>".getBytes(StandardCharsets.UTF_8));
+    PublishedArtifactRegistry.Root root = PublishedArtifactRegistry.Root.create(PUBLISHER, EVENT, "Root title");
+    check(root != null && root.appKey().equals(" 15129:" + PUBLISHER));
+    check(f.transfer.registerPublishedSession(SESSION));
+    check(f.transfer.beginPublishedArtifact(SESSION, PUBLISHER, root.appKey(), EVENT,
+        bytes.aggregateHash, bytes.htmlHash, bytes.bytes.length) == null);
+    check(!PublishedArtifactRegistry.validClaims("e".repeat(64), root.appKey(), EVENT,
+        bytes.aggregateHash, bytes.htmlHash, root));
+    for (boolean mismatch : new boolean[]{true, false}) {
+      String upload = f.transfer.beginPublishedRoot(SESSION, PUBLISHER, EVENT, "Root title",
+          bytes.aggregateHash, bytes.htmlHash, bytes.bytes.length);
+      check(upload != null && f.transfer.appendPublishedArtifact(upload, 0, encode(bytes.bytes)));
+      String handle = f.transfer.finishPublishedArtifact(upload);
+      check(handle != null);
+      if (mismatch) {
+        check(f.transfer.claimForHost(handle, SESSION, PUBLISHER, root.appKey(), EVENT, bytes.aggregateHash, bytes.htmlHash,
+            PublishedArtifactRegistry.Root.create(PUBLISHER, EVENT, "Different root"), VIEW) == null);
+        check(f.transfer.claimForHost(handle, SESSION, PUBLISHER, root.appKey(), EVENT, bytes.aggregateHash, bytes.htmlHash, root, VIEW) == null);
+      } else {
+        PublishedArtifactRegistry.ClaimedArtifact result = f.transfer.claimForHost(handle, SESSION, PUBLISHER,
+            root.appKey(), EVENT, bytes.aggregateHash, bytes.htmlHash, root, VIEW);
+        check(result != null && Arrays.equals(result.takeHtmlBytes(), bytes.bytes));
+        check(result.getIdentity().requester(PUBLISHER).contains("Root (kind 15129)"));
+      }
+    }
+    String fileHandle = f.transfer.stageOwned(bytes.bytes, SESSION, PUBLISHER, root.appKey(), EVENT, bytes.aggregateHash, bytes.htmlHash, root);
+    check(fileHandle != null);
+    check(f.transfer.claimForHost(fileHandle, SESSION, PUBLISHER, root.appKey(), EVENT, bytes.aggregateHash, bytes.htmlHash, VIEW) == null);
+    f.transfer.revokeAllPublishedArtifacts();
+  }
+
   public static void main(String[] args) {
+    rootTransfer();
     snapshotGenerationAndClaims();
     check(PublishedArtifactTransfer.INSTANCE.registerPublishedSession("default-transfer-test"));
     PublishedArtifactTransfer.INSTANCE.revokePublishedSession("default-transfer-test");

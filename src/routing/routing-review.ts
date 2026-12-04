@@ -81,5 +81,12 @@ export class RoutingReviewService {
     this.publish();
   }
   cancelAll() { for (const entry of this.pending) this.end(entry, denied); this.publish(); }
+  cancelTopic(generation: string, topic: string) {
+    for (const entry of this.pending) {
+      const request = entry.request;
+      if (request.kind === 'topic' && request.origin.generation === generation && request.topic === topic) this.end(entry, denied);
+    }
+    this.publish();
+  }
   close(generation: string) { for (const entry of this.pending) if ((entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation))) this.end(entry, denied); this.publish(); }
 }

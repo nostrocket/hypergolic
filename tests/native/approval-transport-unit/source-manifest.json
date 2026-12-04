@@ -9,12 +9,12 @@
     "modules/napplet-host/ios/NativeCommonNpub.swift": "d74c599eb1129b560e7ba23e9ab6eadb5c93efa6dc5cfb36660f5ccc608affad",
     "modules/napplet-host/ios/PublishedRelayWebSocketClientFrames.swift": "8bc1af1653d83f2756f582f059d782fae16e1b2f69d4de36fbdebb755bedbed7",
     "modules/napplet-host/ios/CapabilityLeaseRegistry.swift": "6003897789665ccb38f2b74f3822434f880afec4d76e5bef6344c4e6ae2b15eb",
-    "modules/napplet-host/ios/CapabilityTransport.swift": "8f4d8135098dc0816db97f3a0853c036484c67fae01f7f0253e7da931ea2416a",
+    "modules/napplet-host/ios/CapabilityTransport.swift": "c499470bf2dff632029b4dec93b5913d95aad2db3a705fb7dfadb96ec75a477e",
     "modules/napplet-host/ios/ApprovalTransport.swift": "76ef786e0d312e5c237910108ebf4bdfe27cd807abb8136658a40d50b2a86482",
     "modules/napplet-host/ios/LegacyReadOnlyContext.swift": "d22e3d6b1133e3fd946ff4d17d78298a08ae16114056df13e814b2b8f6b07300"
   },
   "testSources": {
-    "Tests/ApprovalTransportTests.swift": "efe43c6b27b1b031486cf1d2901a46992e845c33774cd2581a95be598e9baf01"
+    "Tests/ApprovalTransportTests.swift": "4a7ab240edb82ed84b30f3afbec948ee7d482e14cea962bb33c6cbaf52a3c58e"
   },
   "harnessFiles": {
     "README.md": "79476da0c20abd3abdf511c1b50f94276a39ccafbbdabc770c7412b7848dad5a",

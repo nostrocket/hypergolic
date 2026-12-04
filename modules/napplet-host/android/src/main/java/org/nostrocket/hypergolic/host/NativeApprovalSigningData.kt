@@ -3,8 +3,26 @@ package org.nostrocket.hypergolic.host
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun PublishedArtifactRegistry.Snapshot.toWire(): JSONObject =
-  JSONObject().put("kind", 5129).put("eventId", eventId).put("title", title)
+internal val PublishedArtifactRegistry.PublicationIdentity.wireField: String
+  get() = if (rootPublisher == null) "snapshot" else "root"
+
+internal fun PublishedArtifactRegistry.PublicationIdentity.toWire(): JSONObject =
+  JSONObject().put("kind", if (rootPublisher == null) 5129 else 15129).put("eventId", eventId).put("title", title)
+    .apply { rootPublisher?.let { put("publisher", it) } }
+
+internal fun parseRootMetadata(fields: JSONObject): PublishedArtifactRegistry.Root? {
+  if (fields.keys().asSequence().toSet() != setOf("kind", "publisher", "eventId", "title") || fields.opt("kind") != 15129) return null
+  return PublishedArtifactRegistry.Root.create(fields.opt("publisher") as? String, fields.opt("eventId") as? String, fields.opt("title") as? String)
+}
+
+internal fun publicationIdentity(fields: JSONObject): PublishedArtifactRegistry.PublicationIdentity? = when {
+  fields.has("root") -> {
+    require(!fields.has("snapshot"))
+    requireNotNull(parseRootMetadata(fields.getJSONObject("root")))
+  }
+  fields.has("snapshot") -> requireNotNull(parseSnapshotMetadata(fields.getJSONObject("snapshot")))
+  else -> null
+}
 
 internal fun parseSnapshotMetadata(fields: JSONObject): PublishedArtifactRegistry.Snapshot? {
   if (fields.keys().asSequence().toSet() != setOf("kind", "eventId", "title") || fields.get("kind") != 5129) return null
@@ -15,12 +33,12 @@ internal fun parseSnapshotMetadata(fields: JSONObject): PublishedArtifactRegistr
 internal fun signingRequester(registration: JSONObject): String {
   val publisher = registration.getString("publisher")
   val app = registration.getString("appId")
-  val label = if (registration.has("snapshot")) {
-    val snapshot = parseSnapshotMetadata(registration.getJSONObject("snapshot")) ?: error("Invalid snapshot registration")
-    require(snapshot.appKey() == app)
-    snapshot.requester(publisher)
+  val identity = publicationIdentity(registration)
+  val label = if (identity != null) {
+    require(identity.appKey() == app && (identity.rootPublisher == null || identity.rootPublisher == publisher))
+    identity.requester(publisher)
   } else {
-    require(!app.startsWith(" 5129:"))
+    require(!app.startsWith(" 5129:") && !app.startsWith(" 15129:"))
     "Napplet: ${LinkUrl.displayIdentity(app)}\nPublisher: $publisher"
   }
   return "$label\nVersion: ${registration.getString("version")}"

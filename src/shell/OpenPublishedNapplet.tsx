@@ -34,7 +34,7 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
   };
   const address = link.trim();
   const valid = isValidAddress(address);
-  const message = address && !valid ? 'Enter a valid named napplet address (naddr) or snapshot event link (nevent).' : error;
+  const message = address && !valid ? 'Enter a valid root or named napplet address (naddr) or snapshot event link (nevent).' : error;
   const start = () => {
     if (busy || pending.current || !valid) return;
     Keyboard.dismiss();
@@ -60,7 +60,7 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
     <SettingsRoomHeader title="Open a napplet" onBack={onBack} />
     <View style={styles.space} />
     <SettingsComposer>
-      <Text style={styles.detail}>Paste a named napplet address (naddr) or a snapshot link (nevent). This version cannot open root napplets. We’ll verify the signed release and show you its publisher and requested access.</Text>
+      <Text style={styles.detail}>Paste a root or named napplet address (naddr) or a snapshot link (nevent). We’ll verify the signed release and show you its publisher and requested access.</Text>
       <SettingsField testID="settings-napplet-address" accessibilityLabel="Napplet address" value={link}
         onChangeText={value => { setLink(value); setError(''); }} maxLength={8192} editable={!busy}
         placeholder="naddr1… or nevent1…" returnKeyType="go" submitBehavior="submit" onSubmitEditing={start} />
