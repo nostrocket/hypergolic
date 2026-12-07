@@ -1227,8 +1227,8 @@
   ],
   "mainJavaScriptProfile": {
     "platform": "android",
-    "reviewedMetroBundleSha256": "52299f3e2207306a7b0e69e66e0ae68932bdc4aceeb4f6479a40e3fc336b2c5b",
-    "sourceMapSha256": "93cfae10723bc684e77f37fad9713abf034f5bd2fbf1501daa9e86c43d91f2ca",
+    "reviewedMetroBundleSha256": "643dae6a925cd196c8fc78cd60570830f15a3fda3497fc92861fa34651536618",
+    "sourceMapSha256": "ebf36799cf82c051da021fb4e67a51842311eb53e3b742dd47b5b40b5f38b346",
     "packageIdentityCount": 58,
     "suppliedOriginalFileCount": 55,
     "sharedOriginalPackageCount": 4,
