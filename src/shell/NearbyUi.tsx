@@ -1,7 +1,8 @@
 import type {ReactNode} from 'react';
-import {StyleSheet, Switch, Text, View} from 'react-native';
+import {ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {Failure} from './nearby-model';
+import {SettingsKeyboardViewport} from './SettingsKeyboardViewport';
 import {ShellModal} from './ShellModal';
 import {ShellPressable} from './ShellPressable';
 import {useShellStyles, type ShellFonts, type ShellPalette} from './theme';
@@ -71,8 +72,14 @@ export function Sheet({visible, onClose, label, children}: {visible: boolean; on
   const {styles} = useShellStyles(createStyles);
   return <ShellModal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
     <View style={styles.scrim}>
-      <ShellPressable accessibilityRole="button" accessibilityLabel={`Close ${label}`} dimOnPress={false} onPress={onClose} style={styles.scrimTarget} />
-      <SafeAreaView edges={['bottom']} style={styles.sheet} accessibilityViewIsModal>{children}</SafeAreaView>
+      <SettingsKeyboardViewport>
+        <ShellPressable accessibilityRole="button" accessibilityLabel={`Close ${label}`} dimOnPress={false} onPress={onClose} style={styles.scrimTarget} />
+        <SafeAreaView edges={['bottom']} style={styles.sheet} accessibilityViewIsModal>
+          <ScrollView keyboardShouldPersistTaps="handled" style={styles.sheetScroll} contentContainerStyle={styles.sheetContent}>
+            {children}
+          </ScrollView>
+        </SafeAreaView>
+      </SettingsKeyboardViewport>
     </View>
   </ShellModal>;
 }
@@ -124,7 +131,9 @@ const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
   noticeText: {fontFamily: f.body, color: c.accessRequiredUnavailable, fontSize: 15, lineHeight: 21},
   scrim: {flex: 1, justifyContent: 'flex-end', backgroundColor: c.shade},
   scrimTarget: {flex: 1},
-  sheet: {backgroundColor: c.background, borderTopLeftRadius: 14, borderTopRightRadius: 14, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 12, gap: 12},
+  sheet: {flexShrink: 1, maxHeight: '100%', backgroundColor: c.background, borderTopLeftRadius: 14, borderTopRightRadius: 14},
+  sheetScroll: {flexGrow: 0},
+  sheetContent: {paddingHorizontal: 24, paddingTop: 20, paddingBottom: 12, gap: 12},
   scrimCentered: {flex: 1, justifyContent: 'center', padding: 24, backgroundColor: c.shade},
   dialog: {backgroundColor: c.background, borderRadius: 12, padding: 20, gap: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border},
   dialogTitle: {fontFamily: f.strong, color: c.text, fontSize: 20},
