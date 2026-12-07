@@ -66,7 +66,7 @@ const metro = registerHooks({resolve(specifier, context, next) {
       && specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(specifier + '.ts', context);
   return next(specifier, context);
 }});
-const {useEncounterInvite} = await import('../../src/shell/useEncounterInvite.ts');
+const {receiverSheetVisible, useEncounterInvite} = await import('../../src/shell/useEncounterInvite.ts');
 const owner = {user:'tester', assertActive:noop};
 function render() {
   cursor = 0;
@@ -108,6 +108,22 @@ try {
   await current;
   visible('second', false);
   assert.equal(render().problem, null);
+
+  render().intro();
+  assert.ok(receiverSheetVisible(render().screen));
+  let finishScan!: (value: string) => void;
+  scans.push(() => new Promise(resolve => { finishScan = resolve; }));
+  const reading = render().read('scan');
+  assert.equal(render().screen.kind, 'opening');
+  assert.ok(receiverSheetVisible(render().screen), 'The sheet presenting the camera stays open');
+  finishScan('current');
+  await reading;
+  const review = render().screen;
+  assert.equal(review.kind, 'review');
+  assert.ok(receiverSheetVisible(review), 'The same sheet hosts Join after the camera dismisses');
+  if (review.kind === 'review') assert.equal(review.joining, false);
+  render().close();
+  assert.equal(receiverSheetVisible(render().screen), false);
 
   // Scanning: each failure stays in the join sheet with its cause and fix, and clears on retry or close.
   scans.push(async () => { throw new Error('Camera permission required.'); });

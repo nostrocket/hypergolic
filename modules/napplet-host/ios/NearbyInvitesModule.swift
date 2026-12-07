@@ -23,7 +23,7 @@ import UIKit
     guard UIApplication.shared.applicationState == .active else {
       promise.reject(InviteReaderError.unavailable.code, InviteReaderError.unavailable.description); return
     }
-    guard active == nil else {
+    guard active == nil && navigation == nil else {
       promise.reject(InviteReaderError.busy.code, InviteReaderError.busy.description); return
     }
     let id = UUID()
@@ -43,11 +43,19 @@ import UIKit
     session?.invalidate()
     camera?.stop()
     camera = nil
-    navigation?.dismiss(animated: true)
-    navigation = nil
-    switch result {
-    case .success(let value): job.promise.resolve(value)
-    case .failure(let error): job.promise.reject(error.code, error.description)
+    let deliver = {
+      switch result {
+      case .success(let value): job.promise.resolve(value)
+      case .failure(let error): job.promise.reject(error.code, error.description)
+      }
+    }
+    if let navigation {
+      navigation.dismiss(animated: true) {
+        self.navigation = nil
+        deliver()
+      }
+    } else {
+      deliver()
     }
   }
 

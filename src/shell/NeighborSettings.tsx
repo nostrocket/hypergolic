@@ -7,7 +7,7 @@ import {nearbyInviteCarriers as carriers} from './nearby-invite-carriers';
 import {openConnection, runSystemFix} from './nearby-link';
 import {asFailure, backPage, confirmCopy, failure, hubPage, livePage, pageTitle, type Confirm, type Failure, type LinkMode, type Page} from './nearby-model';
 import {ConnectPage, SearchPage} from './NearbyConnect';
-import {ChooseSheet, IntroSheet, ReceiverSheet, SenderScreen, WaitingInviteSheet} from './NearbyInvite';
+import {ChooseSheet, ReceiverSheet, SenderScreen, WaitingInviteSheet} from './NearbyInvite';
 import {HubPage, NeighborhoodPage, PhonePage, UpdatesPage} from './NearbyPages';
 import {Button, Dialog, Notice, Sheet, SwitchRow} from './NearbyUi';
 import {SettingsRoomHeader} from './SettingsRoom';
@@ -190,8 +190,7 @@ function Overlays({ctx}: {ctx: Ctx}) {
     <ChooseSheet visible={choosing} rooms={directory?.rooms ?? []} busy={busy} problem={choosing ? problem : null} fix={fix}
       onClose={() => { dir.clear(); flow.close(); }} onContinue={choice => void choose(choice)} />
     <SenderScreen flow={flow} directory={directory} link={link} canTap={nfc.present} fix={fix} onClose={closeSender} />
-    <IntroSheet flow={flow} carriers={nfc} fix={fix} />
-    <ReceiverSheet flow={flow} directory={directory} link={link} act={dir.act} busy={busy} problem={problem} fix={fix} clear={dir.clear} />
+    <ReceiverSheet flow={flow} carriers={nfc} directory={directory} link={link} act={dir.act} busy={busy} problem={problem} fix={fix} clear={dir.clear} />
     <WaitingInviteSheet ticket={directory?.invitations.find(row => row.token === sheets.waiting) ?? null} directory={directory} act={dir.act}
       busy={busy} problem={sheets.waiting ? problem : null} fix={fix} close={() => sheets.wait(null)} />
     <NewNeighborhoodSheet visible={sheets.creating} busy={busy} problem={sheets.creating ? problem : null} fix={fix}

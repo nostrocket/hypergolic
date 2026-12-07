@@ -9,6 +9,9 @@ export type Screen =
   | {kind: 'idle' | 'choose' | 'intro' | 'opening'}
   | {kind: 'sender'; channelKey: string; invite?: EncounterInvite; image?: string; tab: 'qr' | 'tap'; presenting: boolean}
   | {kind: 'review'; invite: EncounterInvite; joining: boolean};
+export function receiverSheetVisible(screen: Screen): boolean {
+  return screen.kind === 'intro' || screen.kind === 'opening' || screen.kind === 'review';
+}
 type SetScreen = Dispatch<SetStateAction<Screen>>;
 
 function wasCancelled(reason: unknown) {
