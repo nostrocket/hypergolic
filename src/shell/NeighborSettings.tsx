@@ -4,7 +4,7 @@ import {neighborLink, type NeighborLinkState} from '../neighbor/native';
 import type {IdentityTransition} from '../security/identity-transition';
 import {useIdentityOwner} from './IdentityOwnerContext';
 import {nearbyInviteCarriers as carriers} from './nearby-invite-carriers';
-import {openConnection, runSystemFix} from './nearby-link';
+import {openConnection, openInviteConnection, runSystemFix} from './nearby-link';
 import {asFailure, backPage, confirmCopy, failure, hubPage, livePage, pageTitle, type Confirm, type Failure, type LinkMode, type Page} from './nearby-model';
 import {ConnectPage, SearchPage} from './NearbyConnect';
 import {ChooseSheet, ReceiverSheet, SenderScreen, WaitingInviteSheet} from './NearbyInvite';
@@ -97,7 +97,7 @@ export function NeighborSettings({onBack}: {onBack(): void}) {
   const dir = useNearbyDirectory(transition);
   const {link} = useNearbyLink();
   const [page, setPage] = useState<Page>(hubPage);
-  const flow = useEncounterInvite(dir.owner, () => openConnection(transition, 'bluetooth'));
+  const flow = useEncounterInvite(dir.owner, (role, signal) => openInviteConnection(transition, role, signal));
   const search = useSearch(transition, page, link);
   const confirmation = useConfirm(dir, setPage);
   const sheets = useSheets(dir);

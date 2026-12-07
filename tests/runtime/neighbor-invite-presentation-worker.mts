@@ -20,6 +20,7 @@ const link = source('shell/nearby-link.ts');
 const pending:{uri:string; reject:(error:Error)=>void}[] = [];
 const scans:(()=>Promise<string>)[] = [];
 const noop = () => {};
+let cancelledOffers = 0;
 mock.module('react', {exports:{
   useState, useRef:<T,>(initial:T) => useState({current:initial})[0],
   useEffect:(effect: () => unknown) => effects.push(effect), useCallback:(fn: unknown) => fn,
@@ -27,7 +28,7 @@ mock.module('react', {exports:{
 }});
 mock.module(source('neighbor/encounter.ts'), {exports:{
   createEncounterInvite:async (_owner:unknown, uri:string) => ({uri}),
-  cancelEncounterInvite:noop, encounterStatus:()=>null,
+  cancelEncounterInvite:() => { cancelledOffers++; }, encounterStatus:()=>null,
   parseEncounterInvite:(uri:string) => {
     if (uri === 'expired') throw new Error('Invitation expired');
     if (uri === 'bad') throw new Error('Invalid invitation');
@@ -43,6 +44,8 @@ mock.module(source('shell/nearby-invite-carriers.ts'), {exports:{nearbyInviteCar
   present:(uri:string) => new Promise<void>((_resolve, reject) => { pending.push({uri, reject}); }),
 }}});
 let openCount = 0;
+let nativePhase = 'idle';
+const nativeState = () => ({phase:nativePhase, transport:'bluetooth', session:nativePhase === 'idle' ? '' : 'radio', code:'', detail:''});
 let answerPermissions!: (value: Record<string, string>) => void;
 const catalog = {management: async () => ({}), storageUsage: async () => ({})};
 mock.module('react-native', {exports:{
@@ -54,7 +57,7 @@ mock.module('react-native', {exports:{
   },
 }});
 mock.module(source('neighbor/native.ts'), {exports:{neighborLink:{
-  proximity: () => 'available', status: async () => ({phase: 'idle'}), bluetooth: async () => { openCount++; },
+  proximity: () => 'available', status: async () => nativeState(), bluetooth: async () => { openCount++; nativePhase = 'inviting'; },
 }}});
 mock.module(source('neighbor/broker.ts'), {exports:{beginNeighborPair: noop}});
 mock.module(source('neighbor/catalog-native.ts'), {exports:{getNeighborCatalog: async () => catalog}});
@@ -68,12 +71,13 @@ const metro = registerHooks({resolve(specifier, context, next) {
 }});
 const {receiverSheetVisible, useEncounterInvite} = await import('../../src/shell/useEncounterInvite.ts');
 const owner = {user:'tester', assertActive:noop};
+let startInvite = async () => ({session:'radio'});
 function render() {
   cursor = 0;
-  return useEncounterInvite(owner, async () => {});
+  return useEncounterInvite(owner, startInvite);
 }
 function visible(uri:string, presenting:boolean, tab:'qr'|'tap' = 'tap') {
-  assert.deepEqual(render().screen, {kind:'sender', channelKey:uri, invite:{uri}, image:'code-' + uri, tab, presenting});
+  assert.deepEqual(render().screen, {kind:'sender', channelKey:uri, invite:{uri}, image:'code-' + uri, tab, presenting, session:'radio'});
 }
 const cancelled = (message:string) => Object.assign(new Error(message), {code:'ERR_CANCELED'});
 try {
@@ -152,6 +156,17 @@ try {
   assert.deepEqual(render().screen, {kind:'review', invite:{uri:'good', issuer:'issuer', name:'Studio', expiresAt:1}, joining:false});
   assert.equal(render().problem, null);
 
+  await render().join({uri:'good', issuer:'issuer', name:'Studio', expiresAt:1});
+  assert.deepEqual(render().screen, {kind:'review', invite:{uri:'good', issuer:'issuer', name:'Studio', expiresAt:1}, joining:true, session:'radio'});
+
+  const cancellationsBefore = cancelledOffers;
+  startInvite = async () => {
+    assert.equal(cancelledOffers, cancellationsBefore + 1, 'Replacing a code revokes it before Bluetooth can fail');
+    throw Error('Bluetooth failed');
+  };
+  await render().issue('replacement');
+  assert.equal(render().problem?.fix,'retry');
+
   const transition = {sessionAuthority: () => owner} as Parameters<typeof import('../../src/shell/nearby-link.ts').openConnection>[0];
   const {openConnection} = await import('../../src/shell/nearby-link.ts');
   const controller = new AbortController();
@@ -168,6 +183,15 @@ try {
   answerPermissions(allowed);
   await activeSearch;
   assert.equal(openCount, 1);
+  const {openInviteConnection} = await import('../../src/shell/nearby-link.ts');
+  const firstWindow = await openInviteConnection(transition,'sender',new AbortController().signal);
+  assert.equal(firstWindow?.session,'radio');
+  assert.ok(firstWindow?.expiresAt);
+  nativePhase = 'confirm';
+  assert.deepEqual(await openInviteConnection(transition,'sender',new AbortController().signal), firstWindow);
+  nativePhase = 'connected';
+  assert.deepEqual(await openInviteConnection(transition,'sender',new AbortController().signal), {session:'radio'});
+  assert.equal(openCount, 1, 'Minting on an existing link keeps the same pairing window and session');
 
   const {useNearbyDirectory} = await import('../../src/shell/useNearbyDirectory.ts');
   slots.length = 0;

@@ -24,7 +24,15 @@ test('QR/NFC use the same bounded canonical URI with the exact Unicode room and 
   }
   assert.throws(()=>makeEncounterInvite(issuer,secret,'\ud800',now));
   assert.throws(()=>parseEncounterInvite(original.uri,original.expiresAt));
-  assert.throws(()=>parseEncounterInvite(original.uri,now-encounterLifetime*2));
+  assert.equal(original.expiresAt - now, encounterLifetime);
+  const remint = makeEncounterInvite(issuer,secret,'New',now+90_000,original.expiresAt);
+  assert.equal(remint.expiresAt,original.expiresAt);
+  assert.throws(()=>makeEncounterInvite(issuer,secret,'New',original.expiresAt,original.expiresAt),/expired/);
+  assert.equal(encounterLifetime, 180_000);
+  const legacyExpiry = Math.floor(now / 1000) + 900;
+  const legacy = original.uri.replace('.' + original.expiresAt / 1000 + '.', '.' + legacyExpiry + '.');
+  assert.equal(parseEncounterInvite(legacy,now).expiresAt, legacyExpiry * 1000);
+  assert.throws(()=>parseEncounterInvite(legacy,now-61_000));
 });
 
 test('only a response for the claimed session, issuer, owner and request resolves the review', t => {

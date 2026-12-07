@@ -6,6 +6,22 @@ export type Directory = Awaited<ReturnType<NeighborCatalog['management']>>;
 export type Room = Directory['rooms'][number];
 export type Phone = Directory['peers'][number];
 export type Usage = Awaited<ReturnType<NeighborCatalog['storageUsage']>>;
+export type NearbyLink = NeighborLinkState & {endedSession?: string};
+export function observeNearbyLink(previous: NearbyLink | null, next: NeighborLinkState): NearbyLink {
+  if (next.phase !== 'idle' || !previous) return next;
+  if (previous.phase === 'idle' && next.detail !== previous.detail) return next;
+  const endedSession = previous.phase === 'idle' ? previous.endedSession : previous.session;
+  return endedSession ? {...next, endedSession} : next;
+}
+
+/** An initial idle read or the end of a previous search cannot fail the current invitation. */
+export function endedInviteLink(link: NearbyLink | null, session: string | undefined, role: 'sender' | 'receiver'): Failure | null {
+  if (!session || link?.phase !== 'idle' || link.endedSession !== session) return null;
+  const reason = classifyLinkDetail(link.detail);
+  if (reason && reason.fix !== 'retry') return reason;
+  return role === 'sender' ? failure('Bluetooth pairing stopped. Make a new code.', 'newcode')
+    : failure('Bluetooth pairing stopped. Ask the other phone for a new code.', 'scan');
+}
 export type LinkMode = 'bluetooth' | 'fips';
 
 export function receivedEncounterTicket(directory: Directory | null, status: EncounterStatus | null, issuer: string) {
@@ -110,8 +126,8 @@ export function failure(message: string, fix: Fix): Failure {
 /** Maps native detail text to a cause and a fix. Anything unrecognized is a retryable connection failure. */
 export function classifyLinkDetail(detail: string): Failure | null {
   if (!detail) return null;
-  if (/bluetooth.*(unavailable|off|disabled)|bluetooth low energy is unavailable/i.test(detail)) return failure('Bluetooth is off.', 'bluetooth');
-  if (/permission|denied|not allowed/i.test(detail)) return failure('Nearby devices access is off.', 'settings');
+  if (/bluetooth.*(unavailable|off|disabled)|turn on bluetooth/i.test(detail)) return failure('Bluetooth is off.', 'bluetooth');
+  if (/permission|denied|not allowed|allow .* to use bluetooth/i.test(detail)) return failure('Nearby devices access is off.', 'settings');
   if (/expired|closed|ended|failed|lost|unavailable/i.test(detail)) return failure('The connection ended.', 'retry');
   return null;
 }
@@ -147,22 +163,22 @@ export function otherPhone(directory: Directory | null, peerKey: string | undefi
 
 /** Everything the sender screen shows, derived from the link, the invitation status and the neighborhood. */
 export interface SenderView {
-  linked: boolean; delivered: boolean; confirming: boolean; remaining: number; problem: Failure | null; them: string; outcome: Outcome | null; last: string;
+  delivered: boolean; confirming: boolean; remaining: number; problem: Failure | null; them: string; outcome: Outcome | null; last: string;
 }
-export function senderView({invite, status, link, room, directory, now, flowProblem}: {
+export function senderView({invite, status, link, session, room, directory, now, flowProblem}: {
   invite: {expiresAt: number} | undefined; status: {phase: string; peerKey?: string | undefined} | null; link: NeighborLinkState | null;
-  room: Room | undefined; directory: Directory | null; now: number; flowProblem: Failure | null;
+  session: string | undefined; room: Room | undefined; directory: Directory | null; now: number; flowProblem: Failure | null;
 }): SenderView {
   const delivered = status?.phase === 'consumed';
-  const linked = !!link && link.phase !== 'idle' && link.phase !== 'inviting';
+  const paired = session && link?.session === session ? link : null;
   const remaining = invite ? invite.expiresAt - now : 0;
-  const lapsed = !!invite && remaining <= 0 && !delivered && !linked;
-  const problem = flowProblem ?? encounterProblem('sender', status?.phase) ?? (lapsed ? failure('This code expired.', 'newcode') : null);
+  const lapsed = !!invite && remaining <= 0 && !delivered;
+  const problem = flowProblem ?? encounterProblem('sender', status?.phase) ?? (delivered ? null : endedInviteLink(link, session, 'sender')) ?? (lapsed ? failure('This code expired.', 'newcode') : null);
   const them = otherPhone(directory, status?.peerKey ?? link?.peerKey);
   const outcome = delivered ? inviteOutcome(room, status?.peerKey) : null;
   const last = outcome === 'joined' ? `${them} joined` : outcome === 'declined' ? `${them} declined`
     : delivered ? 'Delivered. They can join or decline' : 'They join';
-  return {linked, delivered, remaining, problem, them, outcome, last, confirming: link?.phase === 'confirm' && !!link.code && !delivered};
+  return {delivered, remaining, problem, them, outcome, last, confirming: paired?.phase === 'confirm' && !!paired.code && !delivered};
 }
 
 export type Confirm = {kind: 'leave'; channelKey: string} | {kind: 'forget'; peerKey: string} | {kind: 'off'};

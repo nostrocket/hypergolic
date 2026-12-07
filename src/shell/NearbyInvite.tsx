@@ -4,7 +4,7 @@ import {Image} from 'expo-image';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {EncounterInvite} from '../neighbor/encounter';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
-import {encounterProblem, failure, formatCountdown, memberCount, otherPhone, receivedEncounterTicket, senderView, type Directory, type Failure, type Room,
+import {encounterProblem, endedInviteLink, failure, formatCountdown, memberCount, otherPhone, receivedEncounterTicket, senderView, type Directory, type Failure, type Room,
   type SenderView} from './nearby-model';
 import {Button, Notice, Sheet} from './NearbyUi';
 import {ShellModal} from './ShellModal';
@@ -90,7 +90,7 @@ function QrPanel({screen, view, flow}: {screen: Sender; view: SenderView; flow: 
 
 function Steps({view, active}: {view: SenderView; active: boolean}) {
   const {styles} = useShellStyles(createStyles);
-  const done = view.linked || view.delivered;
+  const done = view.delivered;
   return <View style={styles.steps}>
     <Step done={done} active={!done}>{done ? `Scanned by ${view.them}` : 'Waiting for a scan'}</Step>
     <Step done={view.delivered} active={active}>Check the matching code</Step>
@@ -111,22 +111,25 @@ function LinkedPanel({view, link, flow}: {view: SenderView; link: NeighborLinkSt
       onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('newcode'); }}
       onFail={() => flow.fail(failure('The connection changed. Make a new code.', 'newcode'))} />;
   }
-  return view.delivered ? null : <Muted>Waiting for their phone to finish…</Muted>;
+  return null;
 }
-
-const stillWaiting = (link: NeighborLinkState | null) => !link || link.phase === 'idle' || link.phase === 'inviting';
 
 function SenderBody({screen, flow, link, directory, fix, canTap}: {
   screen: Sender; flow: InviteFlow; link: NeighborLinkState | null; directory: Directory | null; fix: Fixer; canTap: boolean;
 }) {
   const status = flow.status?.role === 'sender' ? flow.status : null;
   const room = directory?.rooms.find(item => item.channelKey === screen.channelKey);
-  const now = useClock(!!screen.invite && stillWaiting(link) && status?.phase !== 'consumed');
-  const view = senderView({invite: screen.invite, status, link, room, directory, now, flowProblem: flow.problem});
+  const now = useClock(!!screen.invite && status?.phase === 'showing');
+  const view = senderView({invite: screen.invite, status, link, session: screen.session, room, directory, now, flowProblem: flow.problem});
   return <>
-    {view.linked || view.delivered ? <LinkedPanel view={view} link={link} flow={flow} /> : <OpenPanel screen={screen} view={view} flow={flow} canTap={canTap} />}
+    {!view.problem && !view.delivered && <>
+      <LinkedPanel view={view} link={link} flow={flow} />
+      <OpenPanel screen={screen} view={view} flow={flow} canTap={canTap} />
+    </>}
     <Notice problem={view.problem} fix={fix} />
-    <Steps view={view} active={view.confirming} />
+    {(view.problem?.fix === 'settings' || view.problem?.fix === 'bluetooth') &&
+      <Button label="Try again" onPress={() => void flow.issue(screen.channelKey)} />}
+    {!view.problem && <Steps view={view} active={view.confirming} />}
   </>;
 }
 
@@ -211,9 +214,9 @@ function Bullets() {
 }
 
 /** The one decision a receiver makes. Used for a scanned invite and for one already waiting on this phone. */
-function JoinContent({inviter, name, onJoin, onDecline, busy, problem, fix, progress, done}: {
+function JoinContent({inviter, name, onJoin, onDecline, busy, problem, fix, progress, done, showJoin = true}: {
   inviter: string; name: string; onJoin(): void; onDecline(): void; busy: boolean; problem: Failure | null; fix: Fixer;
-  progress?: ReactNode; done?: boolean;
+  progress?: ReactNode; done?: boolean; showJoin?: boolean;
 }) {
   const {styles} = useShellStyles(createStyles);
   return <>
@@ -225,7 +228,7 @@ function JoinContent({inviter, name, onJoin, onDecline, busy, problem, fix, prog
       <Text accessibilityRole="header" style={styles.sheetTitle}>Join {name}?</Text>
       {progress}
       <Notice problem={problem} fix={fix} />
-      {!progress && <>
+      {showJoin && !progress && <>
         <Bullets />
         <Button testID="nearby-join" kind="primary" label={`Join ${name}`} disabled={busy} onPress={onJoin} />
       </>}
@@ -245,7 +248,7 @@ export function ReceiverSheet(props: {
   function close() {
     if (reviewing) {
       if (busy) return;
-      if (screen.joining && flow.status?.phase !== 'received' && link?.session) void neighborLink.closeSession(link.session).catch(() => {});
+      if (screen.session && screen.session === link?.session && flow.status?.phase !== 'received') void neighborLink.closeSession(link.session).catch(() => {});
       props.clear();
     }
     flow.close();
@@ -253,7 +256,7 @@ export function ReceiverSheet(props: {
   return <Sheet visible={receiverSheetVisible(screen)}
     onClose={close} label={reviewing ? 'invitation' : 'join with a code'}>
     {reviewing
-      ? <ReceiverBody key={screen.invite.uri} {...props} invite={screen.invite} joining={screen.joining} close={close} />
+      ? <ReceiverBody key={screen.invite.uri} {...props} invite={screen.invite} joining={screen.joining} session={screen.session} close={close} />
       : <IntroContent flow={flow} carriers={props.carriers} fix={props.fix} />}
   </Sheet>;
 }
@@ -277,13 +280,12 @@ function ReceiverProgress({flow, link, inviter, waitingForSave}: {
       onDiffer={() => { void neighborLink.closeSession(link.session).catch(() => {}); flow.codesDiffer('scan'); }}
       onFail={() => flow.fail(failure('The connection changed. Scan the code again.', 'scan'))} />;
   }
-  if (encounterProblem('receiver', flow.status?.phase)) return null;
   return <Muted>{waitingForSave ? 'Joining…' : 'Connecting…'}</Muted>;
 }
 
-function ReceiverBody({flow, directory, link, act, busy, fix, problem, close, invite, joining}: {
+function ReceiverBody({flow, directory, link, act, busy, fix, problem, close, invite, joining, session}: {
   flow: InviteFlow; directory: Directory | null; link: NeighborLinkState | null; act: Act; busy: boolean; fix: Fixer; problem: Failure | null;
-  invite: EncounterInvite; joining: boolean; close(): void;
+  invite: EncounterInvite; joining: boolean; session: string | undefined; close(): void;
 }) {
   const ticket = receivedEncounterTicket(directory, flow.status, invite.issuer);
   const done = useEncounterTicket(ticket, act, joining && !busy);
@@ -296,10 +298,11 @@ function ReceiverBody({flow, directory, link, act, busy, fix, problem, close, in
       <Button kind="primary" label="Back to Nearby" onPress={close} />
     </>;
   }
-  const progress = joining && <ReceiverProgress flow={flow} link={link} inviter={inviter} waitingForSave={!!ticket} />;
+  const ended = encounterProblem('receiver', phase) ?? (!received ? endedInviteLink(link, session, 'receiver') : null);
+  const progress = joining && !ended && !flow.problem && <ReceiverProgress flow={flow} link={session === link?.session ? link : null} inviter={inviter} waitingForSave={!!ticket} />;
   return <JoinContent inviter={inviter} name={invite.name} busy={busy} done={done}
-    problem={encounterProblem('receiver', phase) ?? problem ?? flow.problem} fix={fix}
-    onJoin={() => void flow.join(invite)} onDecline={close} progress={progress} />;
+    problem={ended ?? problem ?? flow.problem} fix={fix}
+    onJoin={() => void flow.join(invite)} onDecline={close} progress={progress} showJoin={!ended || ended.fix === 'bluetooth' || ended.fix === 'settings'} />;
 }
 
 /** An invitation already waiting on this phone from a saved phone. No code step: the phones are paired. */

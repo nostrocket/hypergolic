@@ -2,7 +2,9 @@ import {base64urlnopad, utf8} from '@scure/base';
 import {hexKey, validName} from './catalog-types.ts';
 
 const prefix = 'hypergolic:nearby/1#';
-export const encounterLifetime = 15 * 60 * 1000;
+// Both mobile transports close an unconfirmed pairing attempt after three minutes.
+export const encounterLifetime = 3 * 60 * 1000;
+const legacyLifetime = 15 * 60 * 1000;
 export interface EncounterInvite {
   readonly uri: string;
   readonly issuer: string;
@@ -17,8 +19,9 @@ function encodeName(name: string) {
   return base64urlnopad.encode(bytes);
 }
 
-export function makeEncounterInvite(issuer: string, secret: string, name: string, now: number): EncounterInvite {
-  const expiresAt = Math.floor((now + encounterLifetime) / 1000) * 1000;
+export function makeEncounterInvite(issuer: string, secret: string, name: string, now: number, deadline = now + encounterLifetime): EncounterInvite {
+  const expiresAt = Math.floor(Math.min(now + encounterLifetime, deadline) / 1000) * 1000;
+  if (!(expiresAt > now)) throw Error('Bluetooth pairing expired.');
   const uri = prefix + [hexKey(issuer), hexKey(secret), expiresAt / 1000, encodeName(name)].join('.');
   return {uri, name, issuer, expiresAt};
 }
@@ -34,7 +37,7 @@ export function parseEncounterInvite(value: unknown, now = Date.now()): Encounte
   const expiresAt = Number(seconds) * 1000;
   if (expiresAt <= now) throw Error('Invitation expired');
   // Allow modest clock skew while bounding timers for untrusted QR and NFC input.
-  if (expiresAt > now + encounterLifetime + 60_000) throw Error('Invalid invitation time');
+  if (expiresAt > now + legacyLifetime + 60_000) throw Error('Invalid invitation time');
   const name = utf8.encode(base64urlnopad.decode(encoded));
   if (encodeName(name) !== encoded) throw Error('Invalid invitation name');
   return {uri: value, issuer, expiresAt, name};
