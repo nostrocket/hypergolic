@@ -507,8 +507,8 @@ test('compact phone feed keeps search, publisher, age and touch actions visible 
   await boot(page, {fullHost: true, community: 'populated'});
   const card = page.locator('#community-recommendation');
   await expect(card.locator('.community-attribution')).toHaveText('Recommended by River Studio');
-  await expect(card.locator('img')).toHaveCount(1);
-  await expect(card.locator('img')).toHaveJSProperty('naturalWidth', 150);
+  await expect(card.locator('.app-icon img')).toHaveJSProperty('naturalWidth', 150);
+  await expect(card.locator('.community-cover img')).toHaveJSProperty('naturalWidth', 150);
   const first = page.locator('#results .row').first();
   await expect(first.locator('.row-publisher')).toContainText('by ');
   await expect(first.locator('time')).toHaveAttribute('datetime', /T/);
@@ -819,13 +819,14 @@ test('Details anchors Open while a large-text disclosure scrolls and releases it
   expect(await page.evaluate(() => (window as any).fixture.opens)).toEqual([]);
 });
 
-test('a short publication without preview keeps the final row beside its Open action', async ({page}) => {
+test('a short publication keeps secondary actions visible and Open anchored below them', async ({page}) => {
   await boot(page, {fullHost: true});
   await page.getByRole('button', {name: 'Details for Relay Tool'}).click();
   await expect(page.locator('.detail-art')).toBeEmpty();
   const row = (await page.getByRole('button', {name: 'Recommend publicly'}).boundingBox())!;
   const open = (await page.getByRole('button', {name: 'Open Napplet'}).boundingBox())!;
-  expect(open.y - (row.y + row.height)).toBeLessThanOrEqual(24);
+  expect(row.y).toBeGreaterThanOrEqual(0);
+  expect(row.y + row.height).toBeLessThanOrEqual(open.y);
   expect(open.y).toBeGreaterThanOrEqual(844 * .65);
 });
 

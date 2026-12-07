@@ -113,7 +113,12 @@ export class CommunityFeed {
     target.setAttribute('aria-label', `Details for ${app.title} recommended by ${item.recommender.label}`);
     const copy = node('span', 'community-copy');
     copy.append(node('strong', 'community-title', app.title), node('span', 'community-description', app.description));
-    target.append(artwork(app, this.media), copy);
+    const cover = node('span', 'community-cover');
+    target.append(cover, artwork(app, this.media), copy);
+    this.media.showFirstScreenshot(cover, app.screenshots, img => {
+      img.alt = '';
+      cover.replaceChildren(img);
+    });
     this.content.replaceChildren(target, node('p', 'community-attribution', `Recommended by ${item.recommender.label}`));
     this.appButton = target;
     this.previous.disabled = this.index === 0;

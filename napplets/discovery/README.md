@@ -2,6 +2,10 @@
 
 Browse, search and inspect signed named Napplet publications. The guest reads the shell’s relays and can ask the shell to open the selected publication.
 
+## Try Discover
+
+[Open the playable gallery](https://macro88.github.io/napplets/discovery/). Inspect the recommended Profile listing, or search for **Orbit** and open **Orbit Tiles**. The browser host supplies an offline sample catalog. A compatible Nostr shell supplies its own relays, artwork and actions.
+
 ## Build and verify
 
 From the workspace root, use Node.js 24.20.0 and pnpm 10.34.5.
@@ -12,7 +16,13 @@ pnpm --filter @napplets/discovery exec playwright install chromium webkit
 pnpm --filter @napplets/discovery verify
 ```
 
-The build writes one unsigned `dist/index.html` and prints its size and SHA-256. The artifact includes its runtime license notices. When a signed publication has no usable screenshot, Details shows the official Hypergolic Home launch photograph for the current theme. The bundled JPEGs in `artwork/` are landscape crops of `assets/shell/launch-morning.jpg` and `assets/shell/launch-night.jpg` in the Hypergolic repository. From this package there, run `python3 prepare-artwork.py` with Pillow to refresh the crops when the Home originals change. The browser tests inject a test shell and signed fixtures. The shipped directory reads from the active shell.
+The build writes `dist/index.html` and `dist/.nip5a-manifest.json`. The unsigned kind-35129 template declares the identifier `napplet-discovery`, the HTML hash, required Relay access and the optional domains below. CI retains both files as `discover-unsigned`. The browser tests use signed fixtures in Chromium and WebKit.
+
+## Bundling and updates
+
+This package owns the portable Discover source. Use the same HTML bytes for the gallery, Hypergolic’s bundled starting version and a signed release of that revision. The publisher signs the named publication with the same publisher key and identifier across releases. Hypergolic can then check that address in-app, verify a newer artifact and review changed access. Discover’s production publisher and update address are awaiting setup.
+
+The gallery serves the [HTML artifact](https://macro88.github.io/napplets/discovery/guest.txt) and its [unsigned manifest](https://macro88.github.io/napplets/discovery/unsigned-manifest.json). The image on a recommendation and the preview on Details come from the selected publication. When no screenshot loads, Details uses the Hypergolic launch photograph for the current appearance.
 
 ## Guest contracts
 
@@ -21,7 +31,7 @@ The build writes one unsigned `dist/index.html` and prints its size and SHA-256.
 - Open uses NAP-LINK with the exact signed publication’s `nostr:naddr` address. The shell chooses how to present the publication. An accepted handoff does not confirm installation, execution, or the revision opened. A listing remains browsable if the shell lacks Link or denies Nostr links.
 - Access details show publisher declarations. Capability and format checks for another napplet belong to the shell. Home pinning also belongs to the shell.
 - Community recommendations come from verified public lists. For referenced publications outside the loaded feed, Discover checks up to eight distinct addresses per refresh using standard Relay. Each filter names one publisher and exact app identifier. Verified results appear in Recommended while Recent keeps its own paging order. When NAP-LISTS supports address items in kind 30267 sets, the user can ask their shell to add a public recommendation to the `napplets` set. The shell owns the account, preservation of existing entries and publication.
-- Media tries up to four validated HTTPS server origins from the signed publication through the host’s existing Resource proxy, then its configured Blossom download origins. Publisher hints do not change the host’s Blossom settings or destination policy. The guest checks SHA-256, byte size, static image format and dimensions before decoding and displaying a Blob image. Unavailable media leaves the listing intact.
+- Media tries up to four validated HTTPS server origins from the signed publication through the host’s existing Resource proxy, as available. Publisher hints do not change the host’s Blossom settings or destination policy. The guest checks SHA-256, byte size, static image format and dimensions before decoding and displaying a Blob image. Unavailable media leaves the listing intact.
 
 ## Coverage
 

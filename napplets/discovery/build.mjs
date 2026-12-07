@@ -39,4 +39,15 @@ const bytes = Buffer.from(artifact);
 if (bytes.length > 2 * 1024 * 1024) throw new Error('Catalog exceeds the 2 MiB artifact limit.');
 await mkdir(new URL('dist/', base), { recursive: true });
 await writeFile(new URL('dist/index.html', base), bytes);
-process.stdout.write(`dist/index.html  ${bytes.length} bytes  SHA256 ${createHash('sha256').update(bytes).digest('hex')}\n`);
+const artifactHash = createHash('sha256').update(bytes).digest('hex');
+const manifest = {
+  kind: 35129,
+  created_at: Math.floor(Date.now() / 1000),
+  content: 'Find published napplets and open them in your workspace.',
+  tags: [
+    ['d', 'napplet-discovery'], ['title', 'Discover'], ['x', artifactHash], ['R', 'relay'],
+    ...['link', 'resource', 'theme', 'lists', 'outbox'].map(domain => ['O', domain]),
+  ],
+};
+await writeFile(new URL('dist/.nip5a-manifest.json', base), JSON.stringify(manifest, null, 2) + '\n');
+process.stdout.write(`dist/index.html  ${bytes.length} bytes  SHA256 ${artifactHash}\n`);

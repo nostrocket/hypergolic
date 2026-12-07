@@ -258,6 +258,19 @@ jobs:
           node ../../scripts/import-discovery.mjs --check dist/index.html
           pnpm run test:browser
           pnpm audit --audit-level=high
+      - name: Check out the canonical Discover revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: macro88/napplets
+          ref: 1abd60e42c7e76cd7a4c790759a13cbea56580ed
+          path: .canonical-napplets
+          persist-credentials: false
+      - name: Compare the bundled HTML with the Studio build
+        working-directory: .canonical-napplets
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @napplets/discovery build
+          node ../scripts/import-discovery.mjs --check apps/discovery/dist/index.html
       - name: Build the runtime and run its SDK suites on Chromium and WebKit
         id: runtime-verification
         run: pnpm verify
