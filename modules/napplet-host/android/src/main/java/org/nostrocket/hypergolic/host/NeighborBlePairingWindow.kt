@@ -23,6 +23,13 @@ internal class NeighborBlePairingWindow(val session: String, val deadline: Long)
       displayedCode != null && expectedCode == displayedCode && expectedCode.matches(Regex("[0-9]{6}"))
 
   companion object {
+    fun requireRadioPower(enabled: Boolean, reportIdle: (String) -> Unit) {
+      if (enabled) return
+      val reason = "Bluetooth is off."
+      reportIdle(reason)
+      throw IllegalStateException(reason)
+    }
+
     fun supportsShell(packageName: String): Boolean =
       packageName == "org.nostrocket.hypergolic.dev" || packageName == "space.hypergolic"
   }
