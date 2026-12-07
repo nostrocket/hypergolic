@@ -4,7 +4,7 @@ import {Image} from 'expo-image';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {EncounterInvite} from '../neighbor/encounter';
 import {neighborLink, type NeighborLinkState} from '../neighbor/native';
-import {encounterProblem, endedInviteLink, failure, formatCountdown, memberCount, otherPhone, receivedEncounterTicket, senderView, type Directory, type Failure, type Room,
+import {receiverView, failure, formatCountdown, memberCount, otherPhone, receivedEncounterTicket, senderView, type Directory, type Failure, type Room,
   type SenderView} from './nearby-model';
 import {Button, Notice, Sheet} from './NearbyUi';
 import {ShellModal} from './ShellModal';
@@ -298,11 +298,11 @@ function ReceiverBody({flow, directory, link, act, busy, fix, problem, close, in
       <Button kind="primary" label="Back to Nearby" onPress={close} />
     </>;
   }
-  const ended = encounterProblem('receiver', phase) ?? (!received ? endedInviteLink(link, session, 'receiver') : null);
-  const progress = joining && !ended && !flow.problem && <ReceiverProgress flow={flow} link={session === link?.session ? link : null} inviter={inviter} waitingForSave={!!ticket} />;
+  const view = receiverView(link, session, phase);
+  const progress = joining && !view.ended && !flow.problem && <ReceiverProgress flow={flow} link={view.link} inviter={inviter} waitingForSave={!!ticket} />;
   return <JoinContent inviter={inviter} name={invite.name} busy={busy} done={done}
-    problem={ended ?? problem ?? flow.problem} fix={fix}
-    onJoin={() => void flow.join(invite)} onDecline={close} progress={progress} showJoin={!ended || ended.fix === 'bluetooth' || ended.fix === 'settings'} />;
+    problem={view.ended ?? problem ?? flow.problem} fix={fix}
+    onJoin={() => void flow.join(invite)} onDecline={close} progress={progress} showJoin={view.canJoin} />;
 }
 
 /** An invitation already waiting on this phone from a saved phone. No code step: the phones are paired. */

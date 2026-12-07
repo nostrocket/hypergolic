@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {backPage, classifyLinkDetail, endedInviteLink, observeNearbyLink, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
+import {backPage, classifyLinkDetail, endedInviteLink, observeNearbyLink, receiverView, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
   phoneName, phoneStatus, receivedEncounterTicket, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
 
 const key = 'ab12' + '0'.repeat(60);
@@ -118,6 +118,9 @@ test('a native stop belongs only to the invitation that opened that session', ()
   const waiting = {...idle, phase:'inviting', session:'first'} as const;
   const stopped = observeNearbyLink(waiting, {...idle, detail:'Turn on Bluetooth to pair a phone.'});
   assert.equal(endedInviteLink(stopped, 'first', 'sender')?.fix, 'bluetooth');
+  assert.equal(receiverView(stopped,'first','waiting').canJoin, true);
+  assert.equal(receiverView(stopped,'first','received').ended, null);
+  assert.equal(receiverView(stopped,'first','mismatch').canJoin, false);
   assert.equal(endedInviteLink(stopped, 'replacement', 'receiver'), null);
   assert.equal(endedInviteLink(observeNearbyLink(stopped,{...idle,detail:'A different failure'}), 'first', 'sender'), null);
   assert.equal(endedInviteLink(idle, 'first', 'sender'), null);

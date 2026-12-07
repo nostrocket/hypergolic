@@ -22,6 +22,15 @@ export function endedInviteLink(link: NearbyLink | null, session: string | undef
   return role === 'sender' ? failure('Bluetooth pairing stopped. Make a new code.', 'newcode')
     : failure('Bluetooth pairing stopped. Ask the other phone for a new code.', 'scan');
 }
+export function receiverView(link: NearbyLink | null, session: string | undefined, phase: string | undefined) {
+  const ended = encounterProblem('receiver', phase) ?? (phase === 'received' ? null : endedInviteLink(link, session, 'receiver'));
+  return {
+    link: link?.session === session ? link : null,
+    ended,
+    canJoin: !ended || ended.fix === 'settings' || ended.fix === 'bluetooth',
+  };
+}
+
 export type LinkMode = 'bluetooth' | 'fips';
 
 export function receivedEncounterTicket(directory: Directory | null, status: EncounterStatus | null, issuer: string) {
