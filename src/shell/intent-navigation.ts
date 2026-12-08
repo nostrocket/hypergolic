@@ -17,7 +17,7 @@ export function intentCaller(state: Workspace): NappletDescriptor | undefined {
 export function recordIntentFocus(before: Workspace, next: Workspace, source: string, target: string): Workspace {
   if (before.home || before.overview || before.focusedId !== source || next.focusedId !== target ||
       !before.sessions.some(item => item.id === source) || !next.sessions.some(item => item.id === target)) return next;
-  if (source === target) return {...next, intentTrail: before.intentTrail};
+  if (source === target) return before.intentTrail ? {...next, intentTrail: before.intentTrail} : clearIntentTrail(next);
   const path = intentCaller(before) ? before.intentTrail! : [source];
   const prior = path.indexOf(target);
   const trail = prior < 0 ? [...path, target] : path.slice(0, prior + 1);
