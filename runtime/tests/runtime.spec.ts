@@ -370,6 +370,18 @@ test('Kehto refuses to emit a request when secure randomness is unavailable', as
 });
 
 
+test('startup canvas follows the active theme before the deferred host program runs', async ({page}) => {
+  await page.route('**/host.js', route => route.abort());
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.goto('/assets/runtime/index.html?sessionId=startup-test');
+  const root = page.locator('html');
+  await expect(root).toHaveCSS('color-scheme', 'dark');
+  await expect(root).toHaveCSS('background-color', 'rgb(33, 30, 29)');
+  await page.emulateMedia({colorScheme: 'light'});
+  await expect(root).toHaveCSS('color-scheme', 'light');
+  await expect(root).toHaveCSS('background-color', 'rgb(245, 242, 233)');
+});
+
 test('host theme follows system appearance and pushes the complete current palette', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const frame = await open(page, 'shell-appearance');

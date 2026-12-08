@@ -101,7 +101,8 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(editorKeyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorKeyboardDidHide), name: UIResponder.keyboardDidHideNotification, object: nil)
     clipsToBounds = true
-    backgroundColor = UIColor(red: 18/255, green: 14/255, blue: 10/255, alpha: 1)
+    // The opaque shell surface supplies the active palette until the guest paints.
+    backgroundColor = .clear
   }
 
   @available(*, unavailable)

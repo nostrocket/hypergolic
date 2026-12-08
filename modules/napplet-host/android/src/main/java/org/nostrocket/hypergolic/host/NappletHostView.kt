@@ -72,7 +72,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     synchronized(publishedViews) { publishedViews.add(this) }
     if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, true)
     webView.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    webView.setBackgroundColor(0xff120e0a.toInt())
+    // The opaque shell surface supplies the active palette until the guest paints.
+    webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
