@@ -44,3 +44,37 @@ struct TestPermit {
   func notification() { refresh(); launch.changed() }
   // ACTUAL_SESSION_METHODS
 }
+
+// Fake only the system prompt and scene; the confirmation and lifecycle methods
+// below are compiled from NativeDevicePrivacy.
+@MainActor final class UIWindowScene {
+  enum State { case foregroundActive, foregroundInactive, background }
+  var activationState = State.foregroundActive
+}
+@MainActor final class LAContext {
+  enum Policy { case deviceOwnerAuthentication }
+  static var onEvaluate: () -> Bool = { false }
+  static var retired = false
+  var touchIDAuthenticationAllowableReuseDuration = 0
+  func canEvaluatePolicy(_ policy: Policy, error: UnsafeMutablePointer<NSError?>?) -> Bool { true }
+  func evaluatePolicy(_ policy: Policy, localizedReason: String) async throws -> Bool { Self.onEvaluate() }
+  func invalidate() { Self.retired = true }
+}
+@MainActor final class PrivacyUnderTest {
+  var scene: UIWindowScene? = UIWindowScene()
+  var generation = 0, locked = false, enabled = false
+  var away: ContinuousClock.Instant?
+  var authentication: LAContext?, signingOperation: UUID?
+  let activation = NativeVaultLaunchGate()
+  func show() {}
+  func hide() {}
+  func enterBackground() { scene?.activationState = .background; background() }
+  func becomeActive() { scene?.activationState = .foregroundActive; active() }
+  func authenticate(operation: UUID? = nil) -> Task<Bool, Never> {
+    UIApplication.shared.isProtectedDataAvailable = true
+    LAContext.retired = false
+    LAContext.onEvaluate = { self.scene?.activationState = .foregroundInactive; return true }
+    return Task { await self.confirm("Test confirmation", operation: operation) }
+  }
+  // ACTUAL_PRIVACY_METHODS
+}

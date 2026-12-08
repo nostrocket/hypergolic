@@ -10,6 +10,7 @@ import UIKit
   private var away: ContinuousClock.Instant?
   private var curtain: UIWindow?
   private var signingOperation: UUID?
+  private let activation = NativeVaultLaunchGate()
   private var authentication: LAContext?
   private var generation = 0
   private var installed = false
@@ -41,6 +42,7 @@ import UIKit
 
   @objc func lockNow() {
     generation += 1
+    activation.cancel()
     authentication?.invalidate()
     locked = true
     if enabled { show() }
@@ -49,6 +51,7 @@ import UIKit
   @objc private func background() {
     if away == nil { away = .now }
     generation += 1
+    activation.cancel()
     authentication?.invalidate()
     if enabled { show() }
   }
@@ -56,6 +59,7 @@ import UIKit
     if let away, away.duration(to: .now) >= .seconds(60) { locked = true }
     away = nil
     if enabled && locked { show() } else { hide() }
+    activation.changed()
   }
 
   private func show() {
@@ -95,23 +99,39 @@ import UIKit
   }
 
   func cancelSigning(_ operation: UUID) {
-    if signingOperation == operation { authentication?.invalidate() }
+    guard signingOperation == operation else { return }
+    signingOperation = nil
+    authentication?.invalidate()
+    activation.cancel()
   }
   func confirm(_ reason: String, operation: UUID? = nil) async -> Bool {
-    guard authentication == nil, scene?.activationState == .foregroundActive,
+    guard authentication == nil, let promptScene = scene, promptScene.activationState == .foregroundActive,
       UIApplication.shared.isProtectedDataAvailable else { return false }
     let context = LAContext(), attempt = generation
     context.touchIDAuthenticationAllowableReuseDuration = 0
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
     authentication = context
     signingOperation = operation
-    defer { context.invalidate(); authentication = nil; signingOperation = nil }
-    guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true else { return false }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while scene?.activationState == .foregroundInactive && ContinuousClock.now < deadline {
-      do { try await Task.sleep(for: .milliseconds(30)) } catch { return false }
+    defer { authentication = nil; signingOperation = nil }
+    let accepted = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    context.invalidate()
+    guard accepted == true else { return false }
+
+    // Face ID may finish while its surface still owns the foreground. Retire the
+    // system prompt, then wait for this same scene and authentication attempt.
+    let state: () -> NativeVaultLaunchGate.State = { [self] in
+      guard attempt == generation, signingOperation == operation, scene === promptScene,
+        UIApplication.shared.isProtectedDataAvailable else { return .denied }
+      switch promptScene.activationState {
+      case .foregroundActive: return .ready
+      case .foregroundInactive: return .waiting
+      default: return .denied
+      }
     }
-    return !Task.isCancelled && attempt == generation && scene?.activationState == .foregroundActive && UIApplication.shared.isProtectedDataAvailable
+    do {
+      try await activation.open(state: state, timeout: .seconds(30)) {}
+      return !Task.isCancelled && state() == .ready
+    } catch { return false }
   }
 
   func requiresSigning(_ pubkey: String, external: Bool) -> Bool {

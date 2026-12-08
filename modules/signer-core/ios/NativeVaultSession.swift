@@ -617,7 +617,7 @@ private func nativeSigningDeadlineValid(_ event: ExactSignerEvent) -> Bool {
 }
 
 
-/// One launch admission wait. No storage work runs until the caller rechecks its native epoch.
+/// One bounded activation wait. Each caller rechecks its own authority after resuming.
 @MainActor final class NativeVaultLaunchGate {
   enum State { case waiting, ready, denied }
   private(set) var isOpening = false
@@ -627,8 +627,8 @@ private func nativeSigningDeadlineValid(_ event: ExactSignerEvent) -> Bool {
   private var ticket: UUID?
   private var deadline: ContinuousClock.Instant?
 
-  func open(state: @escaping () -> State, timeout: Duration = .seconds(5),
-    operation: () async throws -> String) async throws -> String {
+  func open<Value: Sendable>(state: @escaping () -> State, timeout: Duration = .seconds(5),
+    operation: () async throws -> Value) async throws -> Value {
     guard !isOpening else { throw NativeVaultFailure.busy }
     isOpening = true
     defer { isOpening = false }

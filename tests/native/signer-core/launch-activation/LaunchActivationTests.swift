@@ -80,6 +80,27 @@ import Foundation
       await pause(); ready = true; gate.changed(); gate.changed()
       expect(await result(second) == "second", "old cancellation and duplicate notification do not consume next wait")
     }
+    do {
+      let privacy = PrivacyUnderTest(), confirmation = privacy.authenticate()
+      await pause()
+      expect(LAContext.retired && privacy.activation.isOpening, "successful Face ID releases its system prompt before waiting")
+      try? await Task.sleep(for: .milliseconds(2100))
+      privacy.becomeActive()
+      expect(await confirmation.value, "same scene can resume more than two seconds after successful Face ID")
+    }
+    for loss in ["background", "protected data", "replacement scene", "cancelled task", "cancelled signature"] {
+      let privacy = PrivacyUnderTest(), operation = UUID(), confirmation = privacy.authenticate(operation: operation)
+      await pause()
+      switch loss {
+      case "background": privacy.enterBackground()
+      case "protected data": UIApplication.shared.isProtectedDataAvailable = false; privacy.lockNow()
+      case "replacement scene": privacy.scene = UIWindowScene()
+      case "cancelled task": confirmation.cancel()
+      default: privacy.cancelSigning(operation)
+      }
+      privacy.becomeActive()
+      expect(await confirmation.value == false, "successful Face ID cannot authorize after " + loss)
+    }
     let failed = checks.filter { ($0["passed"] as? Bool) != true }
     let report: [String: Any] = ["passed": failed.isEmpty, "assertions": checks.count, "failures": failed, "checks": checks,
       "scope": "Actual launch gate/mutation gate and extracted owning session admission methods; UIKit/Expo ownership/core storage dispatch are host doubles, not phone or protected-store proof"]
