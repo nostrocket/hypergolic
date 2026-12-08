@@ -127,6 +127,30 @@ import Foundation
       expect(NativeSignerReviewWindow(panel: review, presenter: host) == nil,
         "a background presenter cannot open a signing window")
     }
+    for trigger in ["resume", "lock now", "timeout"] {
+      let privacy = PrivacyUnderTest(), scene = UIWindowScene()
+      privacy.scene = scene; privacy.enabled = true
+      let signer = UIWindow(windowScene: scene); signer.makeKeyAndVisible()
+      privacy.becomeInactive()
+      let cover = privacy.curtain
+      expect(cover?.isHidden == false && privacy.unlockButton?.isHidden == true && scene.keyWindow === signer,
+        "inactive unlocked workspace masks content without offering unlock or taking the key window")
+      switch trigger {
+      case "resume":
+        privacy.becomeActive()
+        expect(privacy.curtain == nil && !privacy.locked && scene.keyWindow === signer,
+          "returning from transient inactivity reveals the existing signer")
+      case "lock now": privacy.lockNow()
+      default:
+        privacy.enterBackground(); privacy.away = .now - .seconds(61); privacy.becomeActive()
+      }
+      if trigger != "resume" {
+        expect(privacy.locked && privacy.curtain === cover && privacy.unlockButton?.isHidden == false && scene.keyWindow === cover,
+          trigger + " upgrades the existing cover to the interactive key lock screen")
+        privacy.endCurtain()
+        expect(scene.keyWindow === signer, trigger + " preserves the previous key window for dismissal")
+      }
+    }
     let failed = checks.filter { ($0["passed"] as? Bool) != true }
     let report: [String: Any] = ["passed": failed.isEmpty, "assertions": checks.count, "failures": failed, "checks": checks,
       "scope": "Actual launch gate/mutation gate and extracted owning session admission methods; UIKit/Expo ownership/core storage dispatch are host doubles, not phone or protected-store proof"]

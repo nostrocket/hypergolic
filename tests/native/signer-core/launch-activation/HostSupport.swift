@@ -86,7 +86,13 @@ struct TestPermit {
   var away: ContinuousClock.Instant?
   var authentication: LAContext?, signingOperation: UUID?
   let activation = NativeVaultLaunchGate()
-  func show() {}
+  final class Button { var isHidden = false }
+  var unlockButton: Button?
+  func makeCurtain(in scene: UIWindowScene) -> UIWindow {
+    unlockButton = Button()
+    return UIWindow(windowScene: scene)
+  }
+  func becomeInactive() { scene?.activationState = .foregroundInactive; inactive() }
   var curtain: UIWindow?
   weak var previousKeyWindow: UIWindow?
   // ACTUAL_HIDE

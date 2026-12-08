@@ -9,6 +9,7 @@ import UIKit
   private var locked = true
   private var away: ContinuousClock.Instant?
   private var curtain: UIWindow?
+  private weak var unlockButton: UIButton?
   private weak var previousKeyWindow: UIWindow?
   private var signingOperation: UUID?
   private let activation = NativeVaultLaunchGate()
@@ -64,18 +65,28 @@ import UIKit
   }
 
   private func show() {
-    guard curtain == nil, let scene else { return }
-    previousKeyWindow = scene.keyWindow
+    guard let scene else { return }
+    if curtain == nil {
+      previousKeyWindow = scene.keyWindow
+      curtain = makeCurtain(in: scene)
+    }
+    unlockButton?.isHidden = !locked
+    curtain?.isHidden = false
+    if locked { curtain?.makeKey() }
+  }
+
+  private func makeCurtain(in scene: UIWindowScene) -> UIWindow {
     let window = UIWindow(windowScene: scene)
     let view = UIViewController()
     view.view.backgroundColor = .systemBackground
+    view.view.isOpaque = true
     let button = UIButton(type: .system)
     button.setTitle("Unlock Hypergolic", for: .normal)
     button.titleLabel?.font = .preferredFont(forTextStyle: .title2)
     button.titleLabel?.adjustsFontForContentSizeCategory = true
     button.addAction(UIAction { [weak self] _ in
       Task { @MainActor in
-        guard let self, await self.confirm("Unlock your Hypergolic workspace.") else { return }
+        guard let self, self.locked, await self.confirm("Unlock your Hypergolic workspace.") else { return }
         self.locked = false
         self.hide()
         self.opening?.resume(returning: true)
@@ -89,9 +100,8 @@ import UIKit
     window.rootViewController = view
     window.windowLevel = .alert + 2
     window.accessibilityViewIsModal = true
-    curtain = window
-    window.isHidden = false
-    if locked { window.makeKey() }
+    unlockButton = button
+    return window
   }
   private func hide() {
     guard let window = curtain else { return }
