@@ -13,11 +13,11 @@
     [
       "path",
       "/index.html",
-      "e69d16782c10c892560d4c8722ea477a9d166528359f693eb6c6f0877006248a"
+      "9e39fcf97175246b69d94a356079dab5b243668867bc96a248450246a1f6b1ce"
     ],
     [
       "x",
-      "22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2",
+      "10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743",
       "aggregate"
     ],
     [
@@ -45,5 +45,5 @@
       "outbox"
     ]
   ],
-  "aggregateHash": "22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2"
+  "aggregateHash": "10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743"
 }

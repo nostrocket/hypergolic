@@ -77,7 +77,7 @@ export function DevicePrivacySettings({privacy}: {privacy: ReturnType<typeof use
           </ShellPressable>
           <Switch testID={`device-privacy-${mode}`} accessibilityLabel={title} accessibilityHint={helper}
             hitSlop={8} disabled={busy} value={checked} onValueChange={value => { void toggle(mode, value); }}
-            trackColor={{false: trackOff, true: isDark ? '#E29547' : colors.accent}} ios_backgroundColor={trackOff} thumbColor="#FFFFFF" />
+            trackColor={{false: trackOff, true: colors.accent}} ios_backgroundColor={trackOff} thumbColor="#FFFFFF" />
         </View>
         {mode === 'workspace' && checked && <ShellPressable accessibilityRole="button" testID="device-privacy-lock-now"
           disabled={busy} onPress={() => { void lockNow(); }} style={styles.lockAction}>

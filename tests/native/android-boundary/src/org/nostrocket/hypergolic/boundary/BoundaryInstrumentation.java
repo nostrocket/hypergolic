@@ -245,7 +245,7 @@ public final class BoundaryInstrumentation extends Instrumentation {
       // The runtime projects the shell palette's accent into the guest's primary color.
       String background = light ? "#F5F2E9" : "#211E1D";
       String text = light ? "#252C29" : "#F7EFE6";
-      String primary = light ? "#286A5D" : "#AADBC3";
+      String primary = light ? "#AA4708" : "#F5A04B";
       check(background.equals(colors.getString("background")) && text.equals(colors.getString("text"))
           && primary.equals(colors.getString("primary")), "Exact theme palette for the host appearance");
     }

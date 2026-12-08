@@ -349,7 +349,7 @@ test('Kehto request IDs use secure random bytes when randomUUID is unavailable',
     return { theme, lengths };
   });
   expect(result.lengths).toEqual([16]);
-  expect(['#AADBC3', '#286A5D']).toContain(result.theme.colors.primary);
+  expect(['#F5A04B', '#AA4708']).toContain(result.theme.colors.primary);
   const requests = await page.evaluate(() => (window as any).portTrace.requests.filter((value: any) => value?.type === 'theme.get'));
   expect(requests.at(-1).id).toMatch(/^hg-[1-9][0-9]*-[0-9a-f]{32}$/);
 });
@@ -386,16 +386,16 @@ test('host theme follows system appearance and pushes the complete current palet
   await page.emulateMedia({ colorScheme: 'dark' });
   const frame = await open(page, 'shell-appearance');
   const read = () => frame.evaluate(() => (window as any).napplet.theme.get());
-  expect((await read()).colors).toEqual({ background: '#211E1D', text: '#F7EFE6', primary: '#AADBC3' });
+  expect((await read()).colors).toEqual({ background: '#211E1D', text: '#F7EFE6', primary: '#F5A04B' });
   await frame.evaluate(() => {
     (window as any).__themeChanges = [];
     (window as any).napplet.theme.onChanged((theme: unknown) => (window as any).__themeChanges.push(theme));
   });
   await page.emulateMedia({ colorScheme: 'light' });
   await expect.poll(() => frame.evaluate(() => (window as any).__themeChanges.at(-1)?.colors)).toEqual({
-    background: '#F5F2E9', text: '#252C29', primary: '#286A5D',
+    background: '#F5F2E9', text: '#252C29', primary: '#AA4708',
   });
-  expect((await read()).colors).toEqual({ background: '#F5F2E9', text: '#252C29', primary: '#286A5D' });
+  expect((await read()).colors).toEqual({ background: '#F5F2E9', text: '#252C29', primary: '#AA4708' });
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(() => frame.evaluate(() => (window as any).__themeChanges.at(-1)?.colors.background)).toBe('#211E1D');
 });
