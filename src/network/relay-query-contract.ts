@@ -41,7 +41,7 @@ function dense(value: unknown, max: number): unknown[] {
   return output;
 }
 export function parseQueryFilters(input: unknown, maximumLimit: number = QUERY_LIMITS.events,
-  maximumFilters: number = QUERY_LIMITS.filters, allowSearch = false, defaultLimit: number = QUERY_LIMITS.events): readonly QueryFilter[] {
+  maximumFilters: number = QUERY_LIMITS.filters, allowSearch = false, defaultLimit: number | null = QUERY_LIMITS.events): readonly QueryFilter[] {
   const filters = dense(input, maximumFilters);
   if (filters.length === 0) return fail();
   const result = filters.map(value => {
@@ -72,7 +72,7 @@ export function parseQueryFilters(input: unknown, maximumLimit: number = QUERY_L
     }
     if (typeof filter.since === 'number' && typeof filter.until === 'number' && filter.since > filter.until) return fail();
     // Bound broad requests without changing caller-selected narrower limits.
-    if (filter.limit === undefined) filter.limit = defaultLimit;
+    if (filter.limit === undefined && defaultLimit !== null) filter.limit = defaultLimit;
     return Object.freeze(filter);
   });
   if (utf8Bytes(JSON.stringify(result)) > QUERY_LIMITS.requestBytes) return fail();

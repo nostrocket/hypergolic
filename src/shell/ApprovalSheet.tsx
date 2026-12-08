@@ -1,4 +1,4 @@
-import {reviewTextPage} from './review-text-page';
+import {reviewTextPage, signingReviewText} from './review-text-page';
 import {useReviewControl} from './useReviewControl';
 import { ThumbAction } from './ThumbAction';
 import { LaunchHorizon } from './ShellBackdrop';
@@ -61,21 +61,21 @@ function requestedAction(item: ApprovalItem): string {
 function AppDataRecordReview({record, content}: {record: NonNullable<ApprovalItem['appData']>['record']; content: string}) {
   const { styles } = useShellStyles(createStyles);
   return <View testID="app-data-approval-record" style={styles.record}>
-    <Text style={styles.label}>Record title</Text><Text selectable style={styles.value}>{record.body.title}</Text>
+    <Text style={styles.label}>Record title</Text><Text selectable style={styles.value}>{signingReviewText(record.body.title)}</Text>
     <Text style={styles.value}>{record.body.deleted
       ? 'This publishes a public deletion marker. Older copies and linked files may remain available.'
       : 'Anyone may read and copy this record, including its links.'}</Text>
-    <Text style={styles.label}>Record format</Text><Text selectable style={styles.mono}>{record.body.schema} · version {record.body.version}</Text>
-    <Text style={styles.label}>Collection / record ID</Text><Text selectable style={styles.mono}>{record.collection} / {record.id}</Text>
+    <Text style={styles.label}>Record format</Text><Text selectable style={styles.mono}>{signingReviewText(record.body.schema)} · version {record.body.version}</Text>
+    <Text style={styles.label}>Collection / record ID</Text><Text selectable style={styles.mono}>{signingReviewText(record.collection)} / {signingReviewText(record.id)}</Text>
     <Text style={styles.value}>{new TextEncoder().encode(content).byteLength} bytes · All listed relays must accept this change.</Text>
     <Text style={styles.label}>Exact record content</Text>
   </View>;
 }
 
-function ReviewText({text, style, testID}: {text: string; style: StyleProp<TextStyle>; testID?: string}) {
+function ReviewText({text, style, testID, format}: {text: string; style: StyleProp<TextStyle>; testID?: string; format?: 'json'}) {
   const { styles } = useShellStyles(createStyles);
   const [page, setPage] = useState(0);
-  const current = reviewTextPage(text, page);
+  const current = reviewTextPage(text, page, format);
   return <View>
     {current.count > 1 && <View style={styles.pageControls}>
       <Pressable accessibilityRole="button" disabled={current.index === 0} onPress={() => setPage(current.index - 1)} style={styles.details}>
@@ -107,7 +107,7 @@ function RecommendationDetails({item}: {item: ApprovalItem}) {
   return <><Text style={styles.value}>{item.recommendationExcludedRelays
             ? 'Add this napplet to your public list on the reachable Network relays for this request only.'
             : 'Add this napplet to your public list on the selected Network relays.'}</Text>
-            <Text selectable style={styles.mono}>{item.recommendation}</Text>
+            <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
             {item.recommendationExcludedRelays && <View testID="approval-recommendation-limited" style={styles.record}>
               <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
               <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
@@ -158,7 +158,7 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
-    {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{item.common.request.reason}</Text></>}
+    {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
     <ReviewText testID="approval-sheet-content" style={styles.content} text={item.event.event.content}/>
   </View>;
 }
@@ -191,7 +191,7 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
           {stacked && secondary}
           <View style={styles.hero}><LaunchHorizon /><View style={styles.heading}>
             <Text accessibilityRole="header" style={[styles.title, {fontSize: displayFontSize(30, fontScale)}]}>{requestedAction(item)}</Text>
-            <Text style={styles.requester}>Requested by <Text style={styles.source}>{nappletTitle}</Text></Text>
+            <Text style={styles.requester}>Requested by <Text style={styles.source}>{signingReviewText(nappletTitle)}</Text></Text>
           </View></View>
           <SigningRoute item={item}/>
           <EventReview item={item} busy={busy} confirmedNewList={confirmedNewList}
@@ -205,7 +205,7 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
           <Pressable testID="approval-sheet-details" accessibilityRole="button" accessibilityState={{ expanded: details, disabled: busy }} disabled={busy} onPress={() => setDetails(value => !value)} style={({ pressed }) => [styles.details, pressed && styles.pressed]}>
             <Text style={styles.detailsText}>{details ? 'Hide exact event' : 'Show exact event'}</Text>
           </Pressable>
-          {details && <ReviewText style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
+          {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
         </ScrollView>
         <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>

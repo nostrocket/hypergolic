@@ -14,7 +14,7 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
   private static final int MAX_NOTICE_BYTES = 256;
   private static final int MAX_DEPTH = 32;
   enum ResponseProfile {
-    STANDARD(PublishedRelayWssQuery.MAX_EVENTS, PublishedRelayWssQuery.MAX_TEXT_MESSAGES), OUTBOX(200, 256);
+    STANDARD(PublishedRelayWssQuery.MAX_EVENTS, PublishedRelayWssQuery.MAX_TEXT_MESSAGES), OUTBOX(200, 256), COUNT(0, 4);
     final int events, frames;
     ResponseProfile(int events, int frames) { this.events = events; this.frames = frames; }
   }
@@ -34,12 +34,16 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
 
   /** Rejects a mismatched or malformed outbound REQ before a socket is opened. */
   public static void validateRequest(String text, String subscriptionId) throws IOException {
+    validateRequest(text, subscriptionId, ResponseProfile.STANDARD);
+  }
+  static void validateRequest(String text, String subscriptionId, ResponseProfile profile) throws IOException {
     if (text == null || text.length() > PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES ||
         text.getBytes(StandardCharsets.UTF_8).length > PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES ||
         subscriptionId == null || !subscriptionId.matches("[A-Za-z0-9_-]{1,64}")) throw invalid();
     Parser parser = new Parser(text);
     parser.expect('[');
-    if (!"REQ".equals(parser.string())) throw invalid();
+    String expected = profile == ResponseProfile.COUNT ? "COUNT" : "REQ";
+    if (!expected.equals(parser.string())) throw invalid();
     parser.expect(',');
     if (!subscriptionId.equals(parser.string())) throw invalid();
     parser.expect(',');
@@ -58,6 +62,20 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
     parser.expect('[');
     String kind = parser.string();
     parser.expect(',');
+    if (profile == ResponseProfile.COUNT) {
+      if (text.getBytes(StandardCharsets.UTF_8).length > 4096) throw invalid();
+      if ("COUNT".equals(kind) || "CLOSED".equals(kind)) {
+        requireSubscription(parser.string());
+        parser.expect(',');
+        if ("COUNT".equals(kind)) {
+          if (parser.value(0) != Value.OBJECT) throw invalid();
+        } else { parser.string(); }
+        parser.expect(']');
+        parser.end();
+        return TextKind.EOSE;
+      }
+      if (!"AUTH".equals(kind) && !"NOTICE".equals(kind)) throw invalid();
+    }
     switch (kind) {
       case "EVENT":
         requireSubscription(parser.string());

@@ -44,9 +44,9 @@ internal class FipsBleChannels(
     }
   }
   private fun attach(sock: BluetoothSocket, dial: Long, peer: Long) {
+    val writeSize = runCatching { sock.maxTransmitPacketSize }.getOrDefault(0)
     val id = try {
-      if (running) FipsCore.opened(node,dial,peer,sock.maxTransmitPacketSize.coerceIn(20,1500),
-        sock.maxReceivePacketSize.coerceIn(20,1500)) else 0
+      if (running && writeSize > 0) FipsCore.opened(node,dial,peer) else 0
     } catch (_: Exception) { 0 }
     if (id <= 0) { runCatching { sock.close() }; slots.release(); return }
     val bond = when (runCatching { sock.remoteDevice.bondState }.getOrNull()) {
@@ -76,7 +76,14 @@ internal class FipsBleChannels(
         while (running && channels[id] === sock) {
           val count = FipsCore.nextSend(node,id,buffer)
           if (count < 0) break
-          if (count == 0) Thread.sleep(10) else output.write(buffer,0,count)
+          if (count == 0) Thread.sleep(10)
+          // A complete FMP record can span several negotiated L2CAP SDUs.
+          var offset = 0
+          while (offset < count) {
+            val length = minOf(writeSize, count - offset)
+            output.write(buffer, offset, length)
+            offset += length
+          }
         }
       } catch (_: Exception) { /* The whole FMP stream must close on a partial failure. */ }
       finally { disconnect(id) }

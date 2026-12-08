@@ -57,7 +57,8 @@ export type CatalogChange = {type:'neighborhood'; change:'added'|'removed'|'chan
   | {type:'peer'; change:'added'|'removed'|'reachable'|'unreachable'|'changed'; channelKey:string; peerKey:string};
 export interface NeighborInvitation {wireKey:string; name:string; autoAccept:boolean}
 export interface RoomRecord extends NeighborInvitation {
-  channelKey:string; shareUpdates?:boolean; getUpdates?:boolean; offer:NeighborOffer; muted:string[]; carriers:string[];
+  channelKey:string; relayOwnRevision?:string; blobOwnRevision?:string;
+  shareUpdates?:boolean; getUpdates?:boolean; offer:NeighborOffer; muted:string[]; carriers:string[];
 }
 export interface PeerRecord {peerKey:string; name?:string; nickname?:string; offers:Record<string, NeighborOffer>}
 export interface Ticket extends NeighborInvitation {peerKey:string; token:string}
@@ -68,7 +69,7 @@ export interface StoredCatalog {
 export interface CatalogState extends StoredCatalog {readonly proximityAvailable:boolean}
 export interface NeighborSession {session:string; link:LinkClass; ephemeral:boolean; name?:string; nearby:boolean}
 export interface Route {
-  channelKey:string; wireKey:string; peerKey?:string; offer:NeighborOffer; muted:string[];
+  channelKey:string; wireKey:string; conversationName?:string; peerKey?:string; offer:NeighborOffer; muted:string[];
   peers:{peerKey:string; session:string; link:LinkClass; offer?:NeighborOffer}[];
 }
 export const NEARBY = 'nearby';

@@ -138,7 +138,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
-    const approvals = new ApprovalService(loadNativeApprovalPort(), createApprovalOwner(transition, (origin,domain) => {
+    const approvals = new ApprovalService(loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local'), createApprovalOwner(transition, (origin,domain) => {
       if (!runtime) throw new Error('APPROVAL_DENIED');
       runtime.assertPublishedApproval(origin,domain);
     }), {

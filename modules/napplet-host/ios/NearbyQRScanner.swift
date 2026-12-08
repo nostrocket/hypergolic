@@ -8,6 +8,7 @@ import UIKit
   private let complete: (Result<String, InviteReaderError>) -> Void
   private lazy var preview = AVCaptureVideoPreviewLayer(session: capture)
   private var active = true
+  private var started = false
 
   init(complete: @escaping (Result<String, InviteReaderError>) -> Void) {
     self.complete = complete
@@ -24,6 +25,12 @@ import UIKit
     })
     preview.videoGravity = .resizeAspectFill
     view.layer.addSublayer(preview)
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    guard active && !started else { return }
+    started = true
     let capture = self.capture
     let output = AVCaptureMetadataOutput()
     output.setMetadataObjectsDelegate(self, queue: .main)

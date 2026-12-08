@@ -137,6 +137,8 @@ class SignerCoreModule : Module() {
       override fun erase(pubkey: String, vault: String, revision: Long) {
         synchronized(session.lock) {
           session.requireAction(expectedEpoch, ::active)
+          val context = appContext.runtime.reactContext ?: throw NativeVault.Error("NOT_READY")
+          ConversationTrust.clear(context, pubkey)
           if (localRemoval) vaultOwned().deleteLocal(appContext, pubkey, vault, revision)
           else vaultOwned().delete(appContext, pubkey, vault, revision)
         }
@@ -266,6 +268,18 @@ class SignerCoreModule : Module() {
       effect
     }
     cleanup()
+  }
+
+  private suspend fun conversationGrants(user: String, vaultId: String, value: Double, revoke: String?): String {
+    val records = synchronized(session.lock) { vaultOwned() }
+    val expected = revision(value)
+    return vaultData(session.epoch) {
+      records.assertRevision(appContext, vaultId, expected)
+      if (JSONObject(records.publicSnapshot(appContext)).getString("selectedPubkey") != user) throw NativeVault.Error("AUTHORIZATION_DENIED")
+      val context = appContext.runtime.reactContext ?: throw NativeVault.Error("NOT_READY")
+      if (revoke != null) ConversationTrust.revoke(context, user, revoke)
+      ConversationTrust.list(context, user)
+    }
   }
 
   override fun definition() = ModuleDefinition {
@@ -580,6 +594,13 @@ class SignerCoreModule : Module() {
       } }
     } }
 
+    AsyncFunction("listConversationTrustAsync") Coroutine { user: String, vaultId: String, revision: Double -> vaultAction {
+      conversationGrants(user, vaultId, revision, null)
+    } }
+    AsyncFunction("revokeConversationTrustAsync") Coroutine { user: String, vaultId: String, revision: Double, id: String -> vaultAction {
+      conversationGrants(user, vaultId, revision, id)
+    } }
+
     AsyncFunction("deleteNativeIdentityAsync") Coroutine { pubkey: String, vaultId: String, value: Double -> vaultAction {
       val records = synchronized(session.lock) { vaultOwned() }
       mutationAction(records) {
@@ -675,15 +696,46 @@ class SignerCoreModule : Module() {
               }
             }
             if (remote == null && android == null) {
-              panel.showConfirmed(activity, current, appContext, review, source.requester, "Local protected identity", source.destinations,
-                valid, confirm, { done -> done.accept(source.sign {
+              val scope = source.conversationScope()
+              val remembered = scope != null && ConversationTrust.has(activity, scope)
+              var remember = false
+              fun liveConversation() = scope != null && source.conversationScope() == scope
+              fun permitted() = valid() && NativeDevicePrivacy.accessible(activity) &&
+                (!remembered || liveConversation() && ConversationTrust.has(activity, scope!!)) &&
+                (!remember || liveConversation())
+              val sign = java.util.function.Consumer<java.util.function.Consumer<String>> { done ->
+                done.accept(source.sign {
                   synchronized(session.lock) {
                     session.require(pending.epoch, ::active)
-                    if (signing !== pending) throw NativeVault.Error("AUTHORIZATION_DENIED")
+                    if (signing !== pending || !permitted()) throw NativeVault.Error("AUTHORIZATION_DENIED")
                     records.assertRevision(appContext, vaultId, expected)
-                    current.approveOnce(appContext, review)
+                    val signed = current.approveOnce(appContext, review)
+                    if (remember && (!liveConversation() || !ConversationTrust.grant(activity, scope!!))) throw NativeVault.Error("AUTHORIZATION_DENIED")
+                    signed
                   }
-                }) }, completed)
+                })
+              }
+              if (remembered) {
+                confirm.confirm { accepted ->
+                  if (accepted && permitted() && current.canReview(appContext, review)) {
+                    try { sign.accept(completed) } catch (_: RuntimeException) { completed(null) }
+                  } else completed(null)
+                }
+              } else {
+                val description = scope?.let {
+                  val fields = org.json.JSONArray(it)
+                  val metadata = fields.getString(7)
+                  val tags = if (metadata.isEmpty()) org.json.JSONArray() else org.json.JSONArray(metadata)
+                  val labels = (0 until tags.length()).joinToString(", ") { index ->
+                    val tag = tags.getJSONArray(index)
+                    tag.getString(0) + "=" + tag.getString(1)
+                  }
+                  val restriction = if (labels.isEmpty()) "without tags" else "with these exact tags: $labels"
+                  "Trust this napplet version to send future kind ${fields.getInt(6)} messages in ${fields.getString(5)} $restriction. Revoke in Settings."
+                }
+                panel.showConversation(activity, current, appContext, review, source.requester, "Local protected identity",
+                  source.destinations, valid, confirm, sign, completed, description) { remember = it }
+              }
             } else {
               val method = if (remote != null) {
                 "Saved NIP-46 signer\nPeer: ${remote.peer}\nSigner relays:\n${remote.relays.joinToString("\n")}\n\nPublication destinations are listed separately below."

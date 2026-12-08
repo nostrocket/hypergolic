@@ -78,7 +78,9 @@ export class CatalogView {
       const offer=this.state.peers.find(row=>row.peerKey===key)?.offers[room.wireKey];
       return [{peerKey:key,session:path.session,link:path.link,...(offer?{offer}:{})}];
     });
-    return {channelKey:room.channelKey,wireKey:room.wireKey,...(peerKey?{peerKey}:{}),peers,offer:room.offer,muted:[...room.muted]};
+    const namedRoom = room.wireKey !== NEARBY && !room.autoAccept && !peerKey &&
+      !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(room.name);
+    return {channelKey:room.channelKey,wireKey:room.wireKey,...(namedRoom ? {conversationName:room.name} : {}),...(peerKey?{peerKey}:{}),peers,offer:room.offer,muted:[...room.muted]};
   }
 }
 

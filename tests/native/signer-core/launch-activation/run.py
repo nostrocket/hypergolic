@@ -25,15 +25,22 @@ receipt = {'passed': False, 'deviceOperations': 0, 'root': str(root), 'sessionSo
 try:
     methods = '\n'.join(block(session.read_text(), marker) for marker in [
         '  private func refresh()', '  private func activeEpoch()', '  private func current(', '  private func idle()', '  func open()'])
+    privacy = root/'modules/signer-core/ios/NativeDevicePrivacy.swift'
+    privacy_methods = '\n'.join(block(privacy.read_text(), marker) for marker in [
+        '  private func show()', '  @objc private func inactive()', '  func cancelSigning(', '  func confirm(', '  @objc func lockNow()', '  @objc private func background()', '  @objc private func active()'])
     adapter = (here/'HostSupport.swift').read_text().replace('  // ACTUAL_SESSION_METHODS', methods)
+    adapter = adapter.replace('  // ACTUAL_PRIVACY_METHODS', privacy_methods.replace('@objc ', ''))
+    panel = root/'modules/signer-core/ios/NativeSignerReviewPanel.swift'
+    adapter += '\n' + block(panel.read_text(), '@MainActor final class NativeSignerReviewWindow')
+    adapter = adapter.replace('  // ACTUAL_HIDE', block(privacy.read_text(), '  private func hide()'))
     (out/'SessionUnderTest.swift').write_text(adapter)
     (out/'NativeVaultFailure.swift').write_text(block(failures.read_text(), 'enum NativeVaultFailure:')+'\n')
     (out/'NativeVaultLaunchGate.swift').write_text('import Foundation\n'+block(gate.read_text(), '@MainActor final class NativeVaultLaunchGate')+'\n')
-    inputs = [session, gate, mutation, failures, here/'HostSupport.swift', here/'LaunchActivationTests.swift', Path(__file__)]
+    inputs = [session, gate, mutation, failures, privacy, panel, here/'HostSupport.swift', here/'LaunchActivationTests.swift', Path(__file__)]
     receipt['sourceHashes'] = {str(p): sha(p) for p in inputs}
     developer = Path('/Applications/Xcode.app/Contents/Developer')
     swift = developer/'Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc'
-    sdk = developer/'Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk'
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
     command = [str(swift), '-swift-version', '6', '-sdk', str(sdk), '-module-cache-path', str(out/'module-cache'),
         str(out/'NativeVaultLaunchGate.swift'), str(mutation), str(out/'NativeVaultFailure.swift'), str(out/'SessionUnderTest.swift'), str(here/'LaunchActivationTests.swift'), '-o', str(out/'launch-tests')]
     receipt['compileCommand'] = command

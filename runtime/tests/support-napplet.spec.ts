@@ -10,6 +10,7 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
   const frame = page.frameLocator('#napplet');
   await expect(frame.locator('#host')).toContainText('Hypergolic');
   await expect(frame.locator('#naps > li')).toHaveCount(36);
+  await expect(frame.locator('li[data-domain="count"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="gamepad"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="fs"] .support')).toHaveText('✓Available');
   await expect(frame.locator('li[data-domain="media"] .support')).toHaveText('✓Available');

@@ -3,6 +3,8 @@ package org.nostrocket.hypergolic.signercore;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Typeface;
+import android.icu.lang.UCharacter;
+import android.icu.lang.UProperty;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
@@ -10,6 +12,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -43,6 +46,13 @@ public final class NativeReviewPanel {
   public void showConfirmed(Activity activity, NativeSignerCore core, Object owner, NativeSignerCore.Review review,
       String requester, String method, java.util.List<String> destinations, BooleanSupplier ownerActive,
       Confirmation confirmation, Consumer<Consumer<String>> approve, Consumer<String> completed) {
+    showConversation(activity, core, owner, review, requester, method, destinations, ownerActive, confirmation,
+      approve, completed, null, selected -> {});
+  }
+  public void showConversation(Activity activity, NativeSignerCore core, Object owner, NativeSignerCore.Review review,
+      String requester, String method, java.util.List<String> destinations, BooleanSupplier ownerActive,
+      Confirmation confirmation, Consumer<Consumer<String>> approve, Consumer<String> completed,
+      String conversationDescription, Consumer<Boolean> trustSelection) {
     if (Looper.myLooper() != Looper.getMainLooper() || dialog != null || activity.isFinishing() || activity.isDestroyed() || !ownerActive.getAsBoolean() || !core.canReview(owner, review)) throw new NativeSignerCore.Denied();
     TextView details = new TextView(activity);
     int inset = (int)(20 * activity.getResources().getDisplayMetrics().density);
@@ -52,6 +62,16 @@ public final class NativeReviewPanel {
     content.setOrientation(LinearLayout.VERTICAL);
     content.setPadding(inset, inset, inset, inset);
     content.addView(details);
+    if (conversationDescription != null) {
+      android.widget.CheckBox remember = new android.widget.CheckBox(activity);
+      remember.setText(displayReviewText(conversationDescription, false));
+      remember.setFilterTouchesWhenObscured(true);
+      remember.setOnCheckedChangeListener((button, checked) -> {
+        trustSelection.accept(checked);
+        if (dialog != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(checked ? "Trust and send" : "Approve once");
+      });
+      content.addView(remember);
+    }
     content.addView(new EventPages(activity, review.unsignedEvent()));
     ScrollView scroll = new ScrollView(activity); scroll.addView(content);
     boolean[] settled = {false}, dispatching = {false}, confirming = {false};
@@ -105,6 +125,20 @@ public final class NativeReviewPanel {
       if(!ownerActive.getAsBoolean() || !(dispatching[0] ? core.canFinish(owner,review) : core.canReview(owner,review)))finishDenied.run();else main.postDelayed(this,200);
     } };main.postDelayed(expiration,200);
   }
+  private static String displayReviewText(String value, boolean isJson) {
+    StringBuilder display = new StringBuilder(value.length());
+    for (int i = 0; i < value.length(); i++) {
+      char unit = value.charAt(i);
+      if (UCharacter.hasBinaryProperty(unit, UProperty.BIDI_CONTROL)) {
+        display.append(String.format(Locale.ROOT, "\\u%04X", (int) unit));
+      } else {
+        if (!isJson && unit == '\\') display.append('\\');
+        display.append(unit);
+      }
+    }
+    return display.toString();
+  }
+
   private static final class EventPages extends LinearLayout {
     private static final int PAGE_SIZE = 4096;
     private final String text;
@@ -143,12 +177,18 @@ public final class NativeReviewPanel {
 
     private int boundary(int offset) {
       if (offset >= text.length()) return text.length();
+      if (text.charAt(offset) == '\\') {
+        int start = offset;
+        while (start > 0 && text.charAt(start - 1) == '\\') start--;
+        return offset - (offset - start) % 2;
+      }
       return offset > 0 && Character.isSurrogatePair(text.charAt(offset - 1), text.charAt(offset)) ? offset - 1 : offset;
     }
 
     private void show(int index) {
       page = index;
-      event.setText(text.substring(boundary(page * PAGE_SIZE), boundary((page + 1) * PAGE_SIZE)));
+      String slice = text.substring(boundary(page * PAGE_SIZE), boundary((page + 1) * PAGE_SIZE));
+      event.setText(displayReviewText(slice, true));
       label.setText("Page " + (page + 1) + " of " + count);
       previous.setEnabled(page > 0);
       next.setEnabled(page + 1 < count);

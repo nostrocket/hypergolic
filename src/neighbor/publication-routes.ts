@@ -9,10 +9,10 @@ type Binding = {
   released: boolean; tail: Promise<void>; stop(): void;
 };
 const bindings = new Map<string, Binding>();
-type Destination = {address: string; wireKey: string; peerKey?: string; peers: {peerKey: string; session: string}[]};
+type Destination = {conversationName?: string; address: string; wireKey: string; peerKey?: string; peers: {peerKey: string; session: string}[]};
 
 function destination(address: string, route: Route): Destination {
-  return {address, wireKey: route.wireKey, ...(route.peerKey ? {peerKey: route.peerKey} : {}),
+  return {address, wireKey: route.wireKey, ...(route.conversationName ? {conversationName:route.conversationName} : {}), ...(route.peerKey ? {peerKey: route.peerKey} : {}),
     peers: route.peers.flatMap(({peerKey,session,offer}) => (offer?.relayWrite ?? route.wireKey===NEARBY) ? [{peerKey,session}] : [])};
 }
 function replace(catalog: NeighborCatalog, binding: Binding) {

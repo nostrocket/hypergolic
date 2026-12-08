@@ -20,7 +20,8 @@ export const store = {
 const mocks = {
  'expo-constants': `export default {expoConfig:{extra:{hypergolic:{variant:'production'}}}};`,
  'test:fixture': fixture,
- 'expo': `import {fixture,store} from 'test:fixture'; export function requireNativeModule(name) { fixture.calls.push('module:'+name); if(name==='HypergolicSignerCore'&&!fixture.missingStore) return store; throw Error('TEST: module unavailable'); }`,
+ 'expo': `import {fixture,store} from 'test:fixture'; export function requireNativeModule(name) { fixture.calls.push('module:'+name); if(name==='HypergolicSignerCore'&&!fixture.missingStore) return store; throw Error('TEST: module unavailable'); }
+ export function requireOptionalNativeModule(name) { try { return requireNativeModule(name); } catch { return null; } }`,
  'react-native': `import {forbidden} from 'test:fixture'; export const Platform={OS:'ios'}; export const Alert={alert:()=>forbidden('native-alert')};
  export const AppState={addEventListener:()=>forbidden('native-app-state-listener')};
  export function useWindowDimensions() { return {width:390,height:844,scale:3,fontScale:1}; }

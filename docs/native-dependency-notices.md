@@ -49,8 +49,11 @@ license material as a verified upstream original.
 The recorded Kehto source revision is
 `f031d5d2264d047cd40e2524bf12b7f68c74caa6`. Its selected source-map contents were
 matched to upstream source; that does not reproduce patched compiled packages.
-Napplet core's immutable owning source and the missing original attribution remain
-unresolved. Final distribution review must reconcile these gaps. Build tools are
+For `@napplet/core@0.31.1`, all four files embedded in the published source map
+match the Git blobs in [napplet/web at 8b6a3ca6](https://github.com/napplet/web/tree/8b6a3ca6bf00d369b9299528c02cdf373a7618ed/packages/core).
+The release package omits a Git revision, so this comparison establishes source
+content, while the original license and copyright notices for the six packages
+still require distribution review. Build tools are
 included in the shipped inventory only when actual bundle/package evidence shows
 their code contributes.
 

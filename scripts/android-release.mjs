@@ -50,7 +50,7 @@ function sourceCommit(invoke) {
 function tools(env) {
   const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
   assert(sdk, 'Set ANDROID_HOME to the Android SDK.');
-  return Object.fromEntries(['aapt', 'apksigner', 'zipalign'].map(name =>
+  return Object.fromEntries(['aapt', 'aapt2', 'apksigner', 'zipalign'].map(name =>
     [name, path.resolve(sdk, 'build-tools/36.0.0', name)]));
 }
 
@@ -73,7 +73,7 @@ export function verifyCertificate(output, expected) {
 }
 
 function inspectApk(apk, config, sdk, invoke) {
-  const metadata = invoke(sdk.aapt, ['dump', 'badging', apk], true);
+  const metadata = invoke(sdk.aapt2, ['dump', 'badging', apk], true);
   verifyApkMetadata(metadata, invoke(sdk.aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], true), config);
   verifyReleasePermissions(invoke(sdk.aapt, ['dump', 'permissions', apk], true), config.applicationId);
   invoke('python3', ['scripts/verify-release-apk.py', apk, config.version, String(config.versionCode)]);

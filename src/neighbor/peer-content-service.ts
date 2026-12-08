@@ -32,15 +32,23 @@ export async function contentTarget(catalog:NeighborCatalog,peer:ConnectedPeer,t
     const offer = remote ? room.remoteOffer : room.offer;
     if (!offer?.[flag[mode]]) throw new Error('denied');
   }
-  return {channelKey:room.channelKey,...(scope === 'peer' ? {peerKey:peer.peerKey} : {})};
+  const ownRevision=mode==='fetchEvents' ? room.relayOwnRevision : mode==='fetchBlob' ? room.blobOwnRevision : undefined;
+  return {channelKey:room.channelKey,ownRevision,...(scope === 'peer' ? {peerKey:peer.peerKey} : {})};
 }
 type Serving = {peer:ConnectedPeer; wireKey:string; scope:Delivery; mode:Mode; bytes:Uint8Array<ArrayBuffer>;
-  size:number; digest:string; next:number; step:number; busy:boolean; cancelled:boolean; expires:number; timer?:ReturnType<typeof setTimeout>};
+  source?:{channelKey:string; ownRevision?:string}; size:number; digest:string; next:number; step:number; busy:boolean; cancelled:boolean; expires:number; timer?:ReturnType<typeof setTimeout>};
+
+async function activeTarget(catalog:NeighborCatalog,row:Serving) {
+  const target=await contentTarget(catalog,row.peer,row,false);
+  if(row.source)checkContent(row.source.channelKey===target.channelKey && row.source.ownRevision===target.ownRevision);
+  return target;
+}
 
 async function open(catalog:NeighborCatalog,row:Serving,p:Message,hash:Hash,own:OwnContent) {
   const {peer,mode}=row;
   let manifest:NostrEvent|undefined;
-  const target=await contentTarget(catalog,peer,row,false);
+  const target=await activeTarget(catalog,row);
+  row.source=target;
   if(mode==='uploadBlob') {
     row.size=sizeOf(p.size);
     row.bytes=new Uint8Array(row.size);
@@ -61,12 +69,14 @@ async function open(catalog:NeighborCatalog,row:Serving,p:Message,hash:Hash,own:
     sizeOf(row.bytes.length);
     row.digest=await hash(row.bytes);
   }
+  // An Own lookup or hash can overlap a committed change to the room's sharing choice.
+  if(mode==='fetchBlob' || mode==='fetchEvents')await activeTarget(catalog,row);
   row.size=sizeOf(row.bytes.length,mode==='fetchUpdateFile'?MAX_HTML_BYTES:maxBytes);
   return {size:row.size,digest:row.digest,...(manifest && {manifest})};
 }
 async function advance(catalog:NeighborCatalog,row:Serving,p:Message,hash:Hash) {
   const {peer,mode}=row;
-  const target=await contentTarget(catalog,peer,row,false);
+  const target=await activeTarget(catalog,row);
   checkContent(sizeOf(p.offset, mode==='fetchUpdateFile'?MAX_HTML_BYTES:maxBytes)===row.next);
   if(p.op==='commit') {
     checkContent(mode==='uploadBlob' && row.next===row.size && await hash(row.bytes)===row.digest && !row.cancelled);

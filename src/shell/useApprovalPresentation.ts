@@ -26,7 +26,13 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
   if(reviewSlot ? !reviewSlot.holdApproval(item) : state?.busy)return;
   const pending:Presentation={service,epoch,id:item.id,sessionId:item.origin.sessionId,held:item,busy:true,receipt:null,outcome:null};setStored(pending);
   void service.approve(item.id,confirmedNewListId).then(results=>{
-   const receipt=service.outboxReceipt(results),outcome=receipt?null:item.appData?appDataPublicationStatus(results):publicationStatus(results);
+   const report=service.outboxReceipt(results);
+   if (item.conversation && report?.primary.ok) {
+    reviewSlot?.releaseApproval(item.id);
+    setStored(current=>current===pending?null:current);
+    return;
+   }
+   const receipt=report,outcome=receipt?null:item.appData?appDataPublicationStatus(results):publicationStatus(results);
    if(!receipt)reviewSlot?.releaseApproval(item.id);
    setStored(current=>current===pending?{...pending,held:null,busy:false,receipt,outcome}:current);
   }).catch(error=>{

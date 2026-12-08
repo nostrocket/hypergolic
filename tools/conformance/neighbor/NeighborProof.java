@@ -154,6 +154,23 @@ public final class NeighborProof {
     denied(() -> verified.forPeer(key,target,event,2));
   }
 
+  static void pairingWithRadioOff() {
+    var states = new java.util.ArrayList<String>();
+    kotlin.jvm.functions.Function1<String, kotlin.Unit> reportIdle = reason -> {
+      states.add(reason);
+      return kotlin.Unit.INSTANCE;
+    };
+    try {
+      NeighborBlePairingWindow.Companion.requireRadioPower(false, reportIdle);
+      throw new AssertionError("powered-off pairing started");
+    } catch (IllegalStateException expected) {
+      check(states.equals(java.util.List.of(expected.getMessage())), "pairing publishes its rejection before returning");
+      check("Bluetooth is off.".equals(expected.getMessage()), "power failure remains actionable");
+    }
+    NeighborBlePairingWindow.Companion.requireRadioPower(true, reportIdle);
+    check(states.size() == 1, "restored radio starts without another failure");
+  }
+
   static void firstPairInterruption() {
     var invitation = new NeighborBlePairingWindow("first", 180);
     check(!invitation.waitForBond(true, false, 12), "no pending system bond");
@@ -181,6 +198,7 @@ public final class NeighborProof {
     var plan = new JSONObject(read(args[2]));
     for (int i = 0; i < traces.length(); i++) trace(traces.getJSONArray(i), plan);
     records(new JSONObject(read(args[1])));
+    pairingWithRadioOff();
     firstPairInterruption();
     var psm = FipsPsm.INSTANCE;
     check(Arrays.equals(psm.encode(133), new byte[]{(byte) 133, 0}), "standard FIPS PSM service-data octets");

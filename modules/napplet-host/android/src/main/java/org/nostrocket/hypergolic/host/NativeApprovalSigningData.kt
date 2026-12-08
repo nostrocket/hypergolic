@@ -28,7 +28,13 @@ internal fun signingRequester(registration: JSONObject): String {
 
 /** First immutable source/destination capture. This is correlation metadata, never user consent. */
 internal class NativeApprovalSigningData private constructor(val source: String,val user: String,val template: String,
-  val requester: String,val destinations: List<String>,val eventId: String) {
+  val requester: String,val destinations: List<String>,val eventId: String, private val outbox: NativeOutboxPlan?) {
+  fun conversationScope(): String? {
+    val room = outbox?.conversationName() ?: return null
+    val registration = JSONObject(source).getJSONObject("registration")
+    val event = JSONObject(template)
+    return conversationEventScope(registration, event, destinations.single(), room)
+  }
   fun unsigned(): String=JSONObject(template).put("pubkey",user).toString()
   companion object {
     fun capture(source: String,raw: String,plan: Any?): NativeApprovalSigningData {
@@ -60,7 +66,36 @@ internal class NativeApprovalSigningData private constructor(val source: String,
       if(common)require(plan is NativeCommonPlan && plan.matches(event,user,destinations,eventId))
       if(type=="outbox.publish" || NativeAppDataPolicy.claims(request))require(plan is NativeOutboxPlan && plan.matchesSigning(event,user,destinations,eventId))
       val requester = signingRequester(registration) + "\nSession: ${registration.getString("sessionId")}\nEpoch: ${registration.getLong("epoch")}"
-      return NativeApprovalSigningData(source,user,template,requester,destinations.toList(),eventId)
+      return NativeApprovalSigningData(source,user,template,requester,destinations.toList(),eventId, if (type == "outbox.publish") plan as? NativeOutboxPlan else null)
     }
   }
+}
+
+internal fun conversationEventScope(registration: JSONObject, event: JSONObject, address: String, room: String): String? {
+  val kind = event.getInt("kind")
+  if (kind != 1 && kind != 9 || event.getString("content").toByteArray(Charsets.UTF_8).size !in 1..4096) return null
+  val tags = event.getJSONArray("tags")
+  if (tags.length() > 16) return null
+  var group = ""
+  var hasLabel = false
+  for (i in 0 until tags.length()) {
+    val tag = tags.optJSONArray(i) ?: return null
+    if (tag.length() != 2) return null
+    val value = tag.opt(1) as? String ?: return null
+    when (tag.opt(0)) {
+      "t" -> if (!value.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return null
+      "n" -> {
+        if (hasLabel || value.length !in 1..64 || value.trim() != value || !value.all { it.code in 32..126 }) return null
+        hasLabel = true
+      }
+      "h" -> {
+        if (kind != 9 || group.isNotEmpty() || !value.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) return null
+        group = value
+      }
+      else -> return null
+    }
+  }
+  if (kind == 9 && group.isEmpty()) return null
+  return JSONArray(listOf(registration.getString("user"),registration.getString("publisher"),registration.getString("appId"),
+    registration.getString("version"),address,room,kind,if (tags.length() == 0) "" else tags.toString())).toString()
 }

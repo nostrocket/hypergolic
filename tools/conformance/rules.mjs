@@ -25,6 +25,7 @@ export const rules = [
   ['cleartext-publication', 'NIP-5D', 'security-considerations', 'Refuse encrypted Relay and Outbox requests before review'],
   ...['chromium', 'webkit'].flatMap(engine => [
     ...browserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-NEIGHBOR',section,engine+' '+title]),
+    [engine + '-count-oracle', 'NAP-COUNT', 'operation-rules', engine + ' returns exact, estimated and unavailable counts through the published Count binding'],
     [engine + '-gamepad-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the local Lean focus, disconnect and subscription trace'],
     [engine + '-gamepad-native-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the Lean trace through the native controller subscription bridge'],
     [engine + '-gamepad-admission', 'NAP-GAMEPAD', 'shell-behavior', engine + ' refuses to run publisher code when the frame retains direct device access'],

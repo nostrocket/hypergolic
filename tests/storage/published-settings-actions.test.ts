@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
 import {publishedSettingsActions} from '../../src/shell/published-settings-actions.ts';
+import {pinNapplet} from '../../src/shell/pins.ts';
 import {emptyWorkspace, openNapplet, type NappletDescriptor} from '../../src/shell/workspace.ts';
 import {openWorkspaceController} from '../../src/storage/workspace-controller.ts';
 import {deferred, registration, setup} from './harness.ts';
@@ -13,7 +14,7 @@ const approve = async () => true;
 async function fixture(t: TestContext, updating = false) {
   const {database} = await setup(t);
   const controller = await openWorkspaceController(database.bindWorkspace(registration()),
-    () => updating ? openNapplet(emptyWorkspace(), previous) : emptyWorkspace(), () => {});
+    () => updating ? pinNapplet(openNapplet(emptyWorkspace(), previous), previous) : emptyWorkspace(), () => {});
   const staged = deferred();
   const discarded: string[] = [];
   const navigation: string[] = [];
@@ -60,6 +61,7 @@ test('a refused update releases only the new stage and keeps the previous pin', 
   staged.resolve();
   await assert.rejects(updating, /could not be added/);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [previous]);
+  assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), previous);
   assert.deepEqual(discarded, [next.id]);
   assert.deepEqual(navigation, []);
 });
@@ -69,6 +71,7 @@ test('an accepted update transfers the stage and releases the previous runtime',
   staged.resolve();
   assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve), true);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [next]);
+  assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), next);
   assert.deepEqual(discarded, [previous.id]);
   assert.deepEqual(navigation, ['position', 'progress', 'settings']);
   await controller.flush();

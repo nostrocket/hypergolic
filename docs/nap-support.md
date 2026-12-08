@@ -50,6 +50,10 @@ metadata is not a live operation test. Change the support-profile revision when
 availability, supported operations or limits change; display-only corrections
 that preserve authority do not require a new fingerprint.
 
+## v0.4.0 capability scope
+
+FS imports one selected device file into private napplet Documents. Gamepad input follows the focused napplet. Neighbor supports foreground phone pairing, invitations and approved sharing. FIPS is a Bluetooth transport for Neighbor. NAP-COUNT queries the first configured network relay. Exact requests require a response that establishes an exact count. A relay that omits accuracy information can supply an estimate only when the Napplet permits it. Payments and additional FIPS transports remain outside this release.
+
 ## Game controllers
 
 A requested and approved Gamepad domain exposes `window.napplet.gamepad`.
@@ -90,7 +94,7 @@ require the same Bluetooth peer check and a Join or Decline review. If the sende
 older build, or already has a pending invitation for that neighborhood, open
 **Invitations** in Nearby to review and join the pending invitation. The inviting
 phone then follows the other phone's decision. Closing the
-invite invalidates it. It can be redeemed once and expires after 15 minutes.
+invite invalidates it. A newly issued code can be redeemed once and expires after three minutes, the Bluetooth pairing window. Earlier codes keep their original expiry.
 Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.
 
 A napplet uses Relay and Outbox for events, Resource for hash-verified files, and
@@ -111,3 +115,9 @@ Run `pnpm run test:capabilities` and the support napplet's documented checks.
 Exercise first review, denial preservation, legacy grants, unchanged reopen and
 changed-profile review. Browser discovery does not prove native execution or
 complete conformance. Full Phase 2/3 acceptance remains open; see [testing](testing.md).
+
+### Event counts
+
+A napplet granted Count can call `window.napplet.count.query(filters, options?)` independently of Relay access. Hypergolic sends one NIP-45 COUNT request to the first configured network relay. Several filters form one OR query. The mobile profile accepts up to four filters with explicit public kinds and a tag, event ID or author constraint. It declines filter limits and broad or private queries.
+
+An exact result requires the relay to explicitly report `approximate: false`. NIP-45 allows an estimate to omit its accuracy marker. An exact request receives `exact-count-unavailable` in that case. A relay-certified zero is a successful count. Estimates carry an uncertainty marker. A caller can request a 256-byte HLL sketch when the relay supplies one. The result omits relay addresses and event payloads. [NAP-Count draft](https://github.com/napplet/naps/blob/9353a0c6c02c595f7e65ebd6df3802a7a45fc6bf/naps/NAP-COUNT.md) · [NIP-45](https://github.com/nostr-protocol/nips/blob/master/45.md)

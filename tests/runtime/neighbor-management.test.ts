@@ -32,6 +32,11 @@ test('Settings separates temporary connections, saved phones and pending invitat
   await assert.rejects(c.createManaged(owner,'nearby',true),/unsupported/);
   const privateNearby=await c.create(owner,{name:'nearby',autoAccept:false});
   assert.notEqual(privateNearby.address,nearby.address);
+  assert.equal((await c.resolve(owner,nearby.address)).conversationName,undefined);
+  assert.equal((await c.resolve(owner,privateNearby.address)).conversationName,'nearby');
+  const openRoom=await c.create(owner,{name:'Open',autoAccept:true});
+  assert.equal((await c.resolve(owner,openRoom.address)).conversationName,undefined);
+  await c.leave(owner,openRoom.id);
   await c.createManaged(owner,'nearby',false);
   assert.equal((await c.management(owner)).rooms.length,2);
   await c.setNearbyEnabled(owner,false);

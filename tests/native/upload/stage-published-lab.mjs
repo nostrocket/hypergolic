@@ -4,7 +4,12 @@ import {createHash} from 'node:crypto';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {naddrEncode} from 'nostr-tools/nip19';
 const root = new URL('../../../', import.meta.url);
-const html = await readFile(new URL('runtime/fixtures/upload-lab.html', root), 'utf8');
+const original = await readFile(new URL('runtime/fixtures/upload-lab.html', root), 'utf8');
+// The bundled fixture uses a single-file input. The signed fixture exercises a
+// multiple-file input through the same Android and iOS one-file system pickers.
+const input = '<input id="selection" type="file">';
+if (!original.includes(input)) throw new Error('Missing reviewed file input');
+const html = original.replace(input, '<input id="selection" type="file" multiple>');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const digest = hash(html), aggregate = hash(digest + ' /index.html\n');
 const secret = new Uint8Array(32); secret[31] = 2;

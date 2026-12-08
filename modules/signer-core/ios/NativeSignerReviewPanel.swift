@@ -1,5 +1,31 @@
 import UIKit
 
+/// The shell can dismiss its own modal when Face ID makes the scene inactive.
+/// Keep this native review attached to the same scene until its operation settles.
+@MainActor final class NativeSignerReviewWindow {
+  private let window: UIWindow
+  private weak var previousKeyWindow: UIWindow?
+
+  init?(panel: UIViewController, presenter: UIViewController) {
+    guard let scene = presenter.viewIfLoaded?.window?.windowScene,
+      scene.activationState == .foregroundActive, let previous = scene.keyWindow else { return nil }
+    previousKeyWindow = previous
+    window = UIWindow(windowScene: scene)
+    window.windowLevel = .normal + 1
+    window.rootViewController = panel
+    window.accessibilityViewIsModal = true
+    window.makeKeyAndVisible()
+  }
+
+  func dismiss() {
+    let ownedKey = window.isKeyWindow
+    window.isHidden = true
+    window.rootViewController = nil
+    if ownedKey, let previousKeyWindow, !previousKeyWindow.isHidden,
+      previousKeyWindow.windowScene === window.windowScene { previousKeyWindow.makeKey() }
+  }
+}
+
 /// Native controls hold the private handle. Neither approval nor handles cross Expo.
 @MainActor final class NativeSignerReviewPanel: UIViewController {
   private let event: ExactSignerEvent
@@ -10,6 +36,8 @@ import UIKit
   private let signerPeer: String?
   private let reviewTitle: String
   private let decide: (Bool) -> Void
+  var conversationDescription: String?
+  private(set) var rememberConversation = false
   private var decided = false
   init(review: SignerReview, decide: @escaping (Bool) -> Void) {
     event = review.event; requester = review.requester; destinations = []; method = "Disposable native key"
@@ -65,6 +93,23 @@ import UIKit
     actions.distribution = .fillEqually; actions.spacing = 12
     let header = UIStackView(arrangedSubviews: [title, account, identity])
     header.axis = .vertical; header.spacing = 16
+    if let conversationDescription {
+      let trust = UIButton(type: .system)
+      trust.setTitle("Trust this conversation", for: .normal)
+      trust.accessibilityIdentifier = "signer.trust"
+      let explanation = UILabel()
+      explanation.text = displayReviewText(conversationDescription, isJSON: false)
+      explanation.numberOfLines = 0
+      explanation.font = .preferredFont(forTextStyle: .body)
+      explanation.adjustsFontForContentSizeCategory = true
+      trust.addAction(UIAction { [weak self] _ in
+        guard let self, !decided else { return }
+        rememberConversation = true
+        decideOnce(true)
+      }, for: .touchUpInside)
+      header.addArrangedSubview(explanation)
+      header.addArrangedSubview(trust)
+    }
     let content = UIStackView(arrangedSubviews: [header, details])
     content.axis = .vertical; content.spacing = 20; content.translatesAutoresizingMaskIntoConstraints = false
     let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -85,6 +130,19 @@ import UIKit
       actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
     ])
   }
+}
+
+private func displayReviewText(_ value: String, isJSON: Bool) -> String {
+  var display = ""
+  for scalar in value.unicodeScalars {
+    if scalar.properties.isBidiControl {
+      display += String(format: "\\u%04X", scalar.value)
+    } else {
+      if !isJSON && scalar.value == 0x5C { display += "\\" }
+      display.unicodeScalars.append(scalar)
+    }
+  }
+  return display
 }
 
 @MainActor private final class SignerEventPages: UIStackView {
@@ -131,6 +189,11 @@ import UIKit
 
   private func boundary(_ offset: Int) -> Int {
     guard offset < text.length else { return text.length }
+    if text.character(at: offset) == 0x5C {
+      var start = offset
+      while start > 0 && text.character(at: start - 1) == 0x5C { start -= 1 }
+      return offset - (offset - start) % 2
+    }
     guard offset > 0, (0xdc00...0xdfff).contains(text.character(at: offset)),
       (0xd800...0xdbff).contains(text.character(at: offset - 1)) else { return offset }
     return offset - 1
@@ -141,7 +204,8 @@ import UIKit
   private func showPage() {
     let start = boundary(page * Self.pageSize)
     let end = boundary((page + 1) * Self.pageSize)
-    event.text = text.substring(with: NSRange(location: start, length: end - start))
+    let slice = text.substring(with: NSRange(location: start, length: end - start))
+    event.text = displayReviewText(slice, isJSON: true)
     label.text = "Page \(page + 1) of \(count)"
     previousButton.isEnabled = page > 0
     nextButton.isEnabled = page + 1 < count

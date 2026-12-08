@@ -110,12 +110,14 @@ test('cancels every outstanding operation on abort and ignores late completions'
   await new Promise(resolve => setTimeout(resolve, 0));
 });
 
-test('a relay failure does not cancel a sibling that can still return a valid EOSE', async () => {
+test('a relay failure does not cancel a sibling that can still return the signed publication', async () => {
   const slow = deferred<string[]>();
   const fixture = harness((_url, _request, _sub, index) => index === 0 ? Promise.reject(new Error('native failure')) : slow.promise);
   const pending = createNativePublishedRelayLookup(fixture.port).query(coordinate, [relayA, relayB], null, new AbortController().signal);
-  slow.resolve([eose(fixture.calls[1]!.subscriptionId)]);
-  assert.deepEqual(await pending, []);
+  const sub = fixture.calls[1]!.subscriptionId;
+  const hit = event('published');
+  slow.resolve([eventFrame(sub, hit), eose(sub)]);
+  assert.deepEqual(await pending, [hit]);
   assert.deepEqual(fixture.cancelled, []);
 });
 
@@ -342,6 +344,18 @@ test('ignores bounded NOTICE before EOSE and keeps successful events from other 
   assert.deepEqual(result, [event('e'.repeat(64))]);
 });
 
+test('ordinary lookup reports absence only after every selected relay completes empty', async () => {
+  const empty = harness((_url, _request, sub) => [eose(sub)]);
+  const query = (port: NativePublishedRelayPort) => createNativePublishedRelayLookup(port)
+    .query(coordinate, [relayA, relayB], null, new AbortController().signal);
+  assert.deepEqual(await query(empty.port), []);
+  const partial = harness((url, _request, sub) => {
+    if (url === relayA) throw new Error('unavailable');
+    return [eose(sub)];
+  });
+  await assert.rejects(query(partial.port), NativePublishedRelayError);
+});
+
 test('rejects when every selected relay fails', async () => {
   const fixture = harness(() => Promise.reject(new Error('unavailable')));
   await assert.rejects(createNativePublishedRelayLookup(fixture.port).query(coordinate, [relayA, relayB], null,
@@ -356,8 +370,8 @@ test('keeps operation IDs unique for the entire lookup even after completion', a
     cancelPublishedRelay() {},
     revokeAllPublishedRelay() {},
   };
-  const events = await createNativePublishedRelayLookup(port).query(coordinate, [relayA, relayB], null, new AbortController().signal);
-  assert.deepEqual(events, []);
+  await assert.rejects(createNativePublishedRelayLookup(port).query(coordinate, [relayA, relayB], null,
+    new AbortController().signal), NativePublishedRelayError);
   assert.equal(calls, 1);
 });
 

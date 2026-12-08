@@ -9,16 +9,18 @@ public final class NativeSigningSourceCapture: @unchecked Sendable {
   public let uploadHash: String?
   public let uploadSize: Int?
   public let uploadType: String?
+  private let conversation: @Sendable () -> String?
+  public func conversationScope() -> String? { live() ? conversation() : nil }
   private let live: @Sendable () -> Bool
   private let claim: @Sendable () -> Bool
   private let cancelOperation: @Sendable () -> Void
   private let pauseOperation: @Sendable (Bool) -> Bool
   init(identity: String, requester: String, destinations: [String], eventJSON: String?, uploadHash: String? = nil,
-    uploadSize: Int? = nil, uploadType: String? = nil, live: @escaping @Sendable () -> Bool,
+    uploadSize: Int? = nil, uploadType: String? = nil, conversation: @escaping @Sendable () -> String? = { nil }, live: @escaping @Sendable () -> Bool,
     claim: @escaping @Sendable () -> Bool, cancel: @escaping @Sendable () -> Void, pause: @escaping @Sendable (Bool) -> Bool) {
     self.identity = identity; self.requester = requester; self.destinations = destinations; self.eventJSON = eventJSON
     self.uploadHash = uploadHash; self.uploadSize = uploadSize; self.uploadType = uploadType
-    self.live = live; self.claim = claim; cancelOperation = cancel; pauseOperation = pause
+    self.conversation = conversation; self.live = live; self.claim = claim; cancelOperation = cancel; pauseOperation = pause
   }
   public func isLive() -> Bool { live() }
   /// The signer invokes this only after its own native button gesture.
@@ -81,8 +83,12 @@ public enum NativeSigningSourceFacade {
         let registration = object["registration"] as? [String: Any], let identity = registration["user"] as? String,
         let description = requester(registration), let event = object["event"], let destinations = object["destinations"] as? [String],
         let data = try? JSONSerialization.data(withJSONObject: event, options: .withoutEscapingSlashes) else { return nil }
+      let stamp = ConversationEvent(registration: registration, event: event, destinations: destinations)
       return NativeSigningSourceCapture(identity: identity, requester: description, destinations: destinations,
-        eventJSON: String(decoding: data, as: UTF8.self), live: { registry.isSigningLive(token) },
+        eventJSON: String(decoding: data, as: UTF8.self), conversation: {
+          guard let stamp, let room = registry.conversationName(token) else { return nil }
+          return stamp.scope(room)
+        }, live: { registry.isSigningLive(token) },
         claim: { registry.claimNativeSigning(token, expected: raw) }, cancel: { registry.cancel(token) }, pause: { registry.pauseNativeSigning(token, paused: $0) })
     case "upload":
       let registry = UploadTransport.leases

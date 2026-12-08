@@ -108,13 +108,19 @@ test('a reopened napplet can publish to its saved address without another list r
   h.native.bindNeighborDestination=async(captured,address,active)=>{
     active();assert.equal(captured,registration);
     const route=await catalog.resolve({...captured,assertActive:active},address);
-    assert.deepEqual(route.peers.map(p=>p.peerKey),[peer]);bound.push(address);active();
+    assert.deepEqual(route.peers.map(p=>p.peerKey),[peer]);bound.push(address);active();return route.conversationName;
   };
   const options={relays:[room.address],toOutbox:false,toInboxes:[]};
   h.native.issue('resume',options,registration);
   await settled(h,'resume');
+  assert.equal(h.service.getSnapshot().current?.conversation,undefined);
   assert.deepEqual(bound,[room.address]);assert.deepEqual(h.discoveries,[]);
   assert.equal(h.service.getSnapshot().current?.outbox?.destinations[0]?.relay,room.address);
+  h.service.close('resume');
+  const named=await catalog.create(owner,{name:'Private workshop',autoAccept:false});
+  h.native.bindNeighborDestination=async(reg,address,active)=>(await catalog.resolve({...reg,assertActive:active},address)).conversationName;
+  h.native.issue('resume',{...options,relays:[named.address]},registration);
+  assert.equal((await settled(h,'resume'))?.conversation,'Private workshop');
   h.service.close('resume');
   const other={...registration,appId:'different',sessionId:'foreign',generation:'foreign',instanceId:'foreign'};
   h.native.bindNeighborDestination=async(reg,address,active)=>{await catalog.resolve({...reg,assertActive:active},address);};

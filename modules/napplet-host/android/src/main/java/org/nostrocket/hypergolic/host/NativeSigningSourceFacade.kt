@@ -9,7 +9,9 @@ object NativeSigningSourceFacade {
   class Capture internal constructor(val identity: String,val unsigned: String,val requester: String,val destinations: List<String>,
     private val monitor: Any,private val valid: () -> Boolean,private val claim: () -> Boolean,
     private val hold: (Long) -> NativeSigningHold?, private val held: (NativeSigningHold) -> Boolean,
-    private val resume: (NativeSigningHold) -> Boolean) {
+    private val resume: (NativeSigningHold) -> Boolean,
+    private val conversation: () -> String? = { null }) {
+    fun conversationScope(): String? = synchronized(monitor) { if (valid()) conversation() else null }
     private var consumed = false
     private var handoff: NativeSigningHold? = null
     /** Only native browser/activity consent calls this after the native signing claim. */
@@ -58,7 +60,7 @@ object NativeSigningSourceFacade {
           { ApprovalTransport.leases.claimNativeSigning(token,metadata) },
           { deadline -> ApprovalTransport.leases.holdSigning(token,metadata,deadline) },
           { hold -> ApprovalTransport.leases.signingHeld(token,metadata,hold) },
-          { hold -> ApprovalTransport.leases.resumeSigning(token,metadata,hold) })
+          { hold -> ApprovalTransport.leases.resumeSigning(token,metadata,hold) }, metadata::conversationScope)
       }
       "upload" -> synchronized(UploadTransport.leases) {
         val row=UploadTransport.leases.signingCapture(token) ?: error("Native upload unavailable")

@@ -4,13 +4,22 @@ import Foundation
 /// Structural classifier for one relay text envelope. Subscription ids are compared
 /// exactly; no substring matching is used to detect EOSE.
 enum PublishedRelayEnvelope {
-  static func classify(_ text: String, subscriptionId: String) -> PublishedRelayWebSocketQuery.TextKind {
+  static func classify(_ text: String, subscriptionId: String, count: Bool = false) -> PublishedRelayWebSocketQuery.TextKind {
     guard text.utf8.count <= PublishedRelayWebSocketFrames.maxBytes,
           subscriptionId.utf8.count > 0, subscriptionId.utf8.count <= 64,
           let data = text.data(using: .utf8),
           let value = try? JSONSerialization.jsonObject(with: data),
           let envelope = value as? [Any], let command = envelope.first as? String else { return .invalid }
 
+    if count {
+      guard text.utf8.count <= 4096 else { return .invalid }
+      if command == "COUNT" || command == "CLOSED" {
+        guard envelope.count == 3, envelope[1] as? String == subscriptionId,
+              command == "COUNT" ? envelope[2] is [String: Any] : envelope[2] is String else { return .invalid }
+        return .eose
+      }
+      guard command == "AUTH" || command == "NOTICE" else { return .invalid }
+    }
     switch command {
     case "EVENT":
       guard envelope.count == 3, envelope[1] as? String == subscriptionId,

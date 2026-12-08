@@ -1,5 +1,6 @@
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {OutboxPublicationPlan,createOutboxPublicationPlanner} from './publication-plan.ts';
+import {isConversationText} from '../security/private-message.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
 import {OutboxPublicationError} from './publication-contract.ts';
@@ -12,10 +13,10 @@ export class OutboxApprovalPreparation {
   private readonly owner:TrustedApprovalOwner;
   private readonly planner:OutboxPublicationPlanner|undefined;
   private readonly foreground:()=>boolean;
-  private readonly ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan)=>void;
+  private readonly ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string)=>void;
   private readonly changed:()=>void;
   constructor(native:NativeApprovalLeasePort,owner:TrustedApprovalOwner,planner:OutboxPublicationPlanner|undefined,
-    foreground:()=>boolean,ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan)=>void,changed:()=>void){
+    foreground:()=>boolean,ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string)=>void,changed:()=>void){
     this.native=native;this.owner=owner;this.planner=planner;this.foreground=foreground;this.ready=ready;this.changed=changed;
   }
   origins():readonly ApprovalOrigin[]{return this.rows.map(row=>row.taken.origin);}
@@ -36,12 +37,13 @@ export class OutboxApprovalPreparation {
       // Private routing never enters public relay discovery. Native approval validates the live, scoped address.
       const privateOnly = isNeighborhoodAddress(address) && request.options.relays.length === 1 &&
         !request.options.toOutbox && !request.options.toInboxes.length;
+      let room: string|void = undefined;
       if (privateOnly) {
         const registration=taken.outboxRegistration;
         if (!registration || !this.native.bindNeighborDestination ||
             registration.fixture!=='published' || !registration.domains.includes('neighbor') ||
             !registration.domains.includes('outbox')) throw new Error('APPROVAL_DENIED');
-        await this.native.bindNeighborDestination(registration,address,()=>this.owner.assertActive(taken.origin,'outbox'));
+        room = await this.native.bindNeighborDestination(registration,address,()=>this.owner.assertActive(taken.origin,'outbox'));
         this.active(row);
       }
       const plan: OutboxPublicationPlan = privateOnly ? {
@@ -50,7 +52,7 @@ export class OutboxApprovalPreparation {
       } : await this.planner!.plan(request,taken.origin.user,controller.signal,()=>this.active(row));
       this.active(row);
       if(!this.native.prepareOutbox!(taken.lease,plan))throw new Error('APPROVAL_DENIED');this.active(row);
-      this.ready(taken,plan);
+      this.ready(taken,plan,room && isConversationText(plan.event.event) ? room : undefined);
     } catch(error) {
       if(this.rows.includes(row))try{this.native.failOutbox!(taken.lease,error instanceof OutboxPublicationError ? error.message : 'approval denied');}catch{try{this.native.cancel(taken.lease);this.native.finish(taken.lease);}catch{/* Native revocation wins. */}}
     } finally {clearInterval(watch);controller.abort();this.rows=this.rows.filter(value=>value!==row);this.changed();}

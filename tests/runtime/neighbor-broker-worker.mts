@@ -24,7 +24,7 @@ mock.module(source('neighbor/peer-content.ts'),{exports:{fetchEvents:unexpected}
 mock.module(source('neighbor/native.ts'),{exports:{neighborLink:{
   async setRoutes(origin:string,routes:string){nativeCalls.push({registration:JSON.parse(origin),routes:JSON.parse(routes)});},
 }}});
-mock.module('expo',{exports:{requireNativeModule:()=>({})}});
+mock.module('expo',{exports:{requireNativeModule:()=>({}),requireOptionalNativeModule:()=>null}});
 // Metro resolves extensionless siblings in this production entry point.
 const nativePort=source('runtime/native-approval-port.ts');
 const metro=registerHooks({resolve(specifier,context,next){

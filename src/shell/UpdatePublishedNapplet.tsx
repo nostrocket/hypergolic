@@ -3,7 +3,7 @@ import { LEGACY_MANIFEST_NOTICE } from './launch-access-copy';
 import { publishedOpenFailureText } from './published-settings-actions';
 import { PublishedLoadError } from '../napplets/loader';
 import { MEDIA_ACCESS_DETAIL } from '../runtime/support-report';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
@@ -11,13 +11,25 @@ import type { NappletDescriptor } from './workspace';
 import { publishedCapabilityCompatibility, type NappletConsentReview } from '../napplets/first-open-consent';
 import type { PublishedUpdateReview } from '../napplets/published-session';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
-import { useIdentityOwner } from './IdentityOwnerContext';
+import { RuntimeContext } from '../runtime/RuntimeContext';
+import { snapshotEventId } from '../napplets/published-identity';
+
+import { PublishedUpdateContext } from './PublishedUpdateContext';
+
+export function FailedPinUpdate({session, active, inputBlocked}: {
+  session: NappletDescriptor; active: boolean | undefined; inputBlocked: boolean | undefined;
+}) {
+  const runtime = useContext(RuntimeContext);
+  const check = useContext(PublishedUpdateContext);
+  if (!runtime || !active || inputBlocked || !check || snapshotEventId(session.appId)) return null;
+  return <UpdatePublishedNapplet session={session} check={check} compact />;
+}
 
 type Review = { kind: 'update'; request: PublishedUpdateReview } | { kind: 'access'; request: NappletConsentReview };
 
 function PublishedCapabilityDetails({session}: {session: NappletDescriptor}) {
   const { styles } = useShellStyles(createStyles);
-  const {runtime} = useIdentityOwner();
+  const runtime = useContext(RuntimeContext);
   let requested: ReturnType<NonNullable<typeof runtime>['publishedCapabilities']> = null;
   try { requested = runtime?.publishedCapabilities(session) ?? null; } catch { /* Closed or stale sessions have no live claims. */ }
   if (!requested) return null;
@@ -32,11 +44,11 @@ function PublishedCapabilityDetails({session}: {session: NappletDescriptor}) {
 }
 
 /** Discover first; a verified candidate never changes the running pin without a separate decision. */
-export function UpdatePublishedNapplet({ session, check }: {
-  session: NappletDescriptor; check: SettingsActions['checkPublishedUpdate'];
+export function UpdatePublishedNapplet({ session, check, compact = false }: {
+  session: NappletDescriptor; check: SettingsActions['checkPublishedUpdate']; compact?: boolean;
 }) {
   const { styles, colors } = useShellStyles(createStyles);
-  const {runtime}=useIdentityOwner();
+  const runtime = useContext(RuntimeContext);
   const [nearby,setNearby]=useState<string|undefined>();
   useEffect(()=>{
     let sequence=0, live=true;
@@ -84,7 +96,7 @@ export function UpdatePublishedNapplet({ session, check }: {
         } else if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_NO_DOWNLOAD_SERVER') {
           setStatus(publishedOpenFailureText(error));
         } else {
-          setStatus('Update cancelled or unavailable. The current version remains open.');
+          setStatus('Update cancelled or unavailable. Your current version is still selected.');
         }
       })
       .finally(() => {
@@ -95,9 +107,11 @@ export function UpdatePublishedNapplet({ session, check }: {
   if (review?.kind === 'update') return <UpdateVersionReview sessionId={session.id} request={review.request} decide={decide} />;
   if (review?.kind === 'access') return <UpdateAccessReview sessionId={session.id} request={review.request} decide={decide} />;
   return <View style={styles.card}>
-    <Text style={styles.title}>{session.title}</Text>
-    <Text selectable style={styles.claim}>Pinned event {session.eventId}</Text>
-    <PublishedCapabilityDetails session={session} />
+    {!compact && <>
+      <Text style={styles.title}>{session.title}</Text>
+      <Text selectable style={styles.claim}>Pinned event {session.eventId}</Text>
+      <PublishedCapabilityDetails session={session} />
+    </>}
     {status !== '' && <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>}
     <Pressable accessibilityRole="button" testID={`published-update-check-${session.id}`} disabled={busy} accessibilityState={{ disabled: busy }} onPress={start} style={styles.secondary}>
       {busy ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.secondaryText}>{nearby ? 'Review update from '+nearby : 'Check for update'}</Text>}

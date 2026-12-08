@@ -98,7 +98,9 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       }
       override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
         if (callback == null) return true
-        if (view !== webView || params == null || params.mode != FileChooserParams.MODE_OPEN || params.isCaptureEnabled || !maySelectFile()) {
+        val openMode = params?.mode
+        val opensFiles = openMode == FileChooserParams.MODE_OPEN || openMode == FileChooserParams.MODE_OPEN_MULTIPLE
+        if (view !== webView || !opensFiles || params?.isCaptureEnabled != false || !maySelectFile()) {
           callback.onReceiveValue(null); return true
         }
         SelectedFilePicker.choose(appContext.currentActivity, generation, { maySelectFile() }, callback)
@@ -664,6 +666,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
         request.length() == 3 &&
         (request.opt("target") as? String)?.let { it.toByteArray(Charsets.UTF_8).size in 1..5000 } == true
       "common.follows" -> "common" in config.grantedDomains && request.length() == 2
+      "count.query" -> "count" in config.grantedDomains
       "relay.query" -> config.allowsRelay
       "outbox.query", "outbox.getEvent", "outbox.resolveRelays" -> "outbox" in config.grantedDomains
       "storage.get", "storage.keys", "storage.set", "storage.remove" -> "storage" in config.grantedDomains
@@ -741,10 +744,25 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       onHostEvent(mapOf("type" to "capability", "lane" to "approval", "sessionId" to config.sessionId, "generation" to generation, "token" to approval))
       return
     }
+    val pollType = request?.optString("type")
+    val pollId = request?.opt("id") as? String
+    val ordinaryReply = if ((pollType == "neighbor.poll" || pollType == "neighbor.outboxPoll") &&
+      pollId != null && pollId.length in 1..128) {
+      val leases = CapabilityTransport.leases
+      val revision = leases.backgroundRevision()
+      val document = generation
+      val callback: (String?) -> Unit = { response ->
+        if (response == null && leases.pollInterrupted(document, revision)) {
+          // The individual lease expired. The next poll must acquire a fresh lease.
+          reply(JSONObject().put("type", "$pollType.result").put("id", pollId).put("events", org.json.JSONArray()).toString())
+        } else reply(response)
+      }
+      callback
+    } else reply
     val token = if (request?.optString("type") == "fs.pickFile" && "fs" in config.grantedDomains)
       CapabilityTransport.admitUserSelection(generation, sequence, config.request(message), reply)
-    else CapabilityTransport.admit(generation, sequence, config.request(message), reply)
-    if (token == null) { reply(null); return }
+    else CapabilityTransport.admit(generation, sequence, config.request(message), ordinaryReply)
+    if (token == null) { ordinaryReply(null); return }
     onHostEvent(mapOf("type" to "capability", "sessionId" to config.sessionId, "generation" to generation, "token" to token))
   }
 

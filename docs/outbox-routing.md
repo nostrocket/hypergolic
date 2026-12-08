@@ -111,3 +111,23 @@ Local and selected external methods use the same exact approval binding; [extern
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.
 
 Run `pnpm run test:outbox`, `pnpm run typecheck`, original-SDK runtime tests and the [native Outbox runners](../tests/native/outbox/README.md) / [publication proofs](../tests/native/outbox/publication/README.md). Require ordinary app-UID/Expo/guest/protected-signer composition, exact independent frames and signer counters, all-required/ancillary fanout, lifecycle/cache/race/faults and published parity on both hosts. Standalone shell-UID/pre-signed TLS proofs establish only their named primitives.
+
+## Private conversation approval
+
+A published napplet with Outbox and Neighbor access can ask the local signer to
+remember a conversation when it publishes only to one invitation-only named
+Neighbor room. The native signer offers a one-time approval and a persistent
+grant on the same review. The grant follows the local account, publisher,
+napplet identifier, verified version, room address and name, event kind and
+exact ordered tags. A topic, nickname, version or room change requires fresh
+review. Device authentication settings still apply.
+
+Eligible events contain 1–4096 UTF-8 bytes of nonblank text. Kind 1 accepts
+bounded topic tags and one optional printable ASCII display name. Kind 9 also
+requires one group identifier. Automatic nearby, peer-only destinations, public
+relays and all other event shapes retain their existing review path. Revoke a
+grant under Settings → Napplet access → Private conversations. Deleting the
+account or its local key clears that account’s grants.
+
+This is shell signing policy over ordinary [NAP-Neighbor](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md)
+and Outbox requests.

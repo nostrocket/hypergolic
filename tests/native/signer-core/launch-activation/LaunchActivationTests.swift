@@ -80,6 +80,77 @@ import Foundation
       await pause(); ready = true; gate.changed(); gate.changed()
       expect(await result(second) == "second", "old cancellation and duplicate notification do not consume next wait")
     }
+    do {
+      let privacy = PrivacyUnderTest(), confirmation = privacy.authenticate()
+      await pause()
+      expect(LAContext.retired && privacy.activation.isOpening, "successful Face ID releases its system prompt before waiting")
+      try? await Task.sleep(for: .milliseconds(2100))
+      privacy.becomeActive()
+      expect(await confirmation.value, "same scene can resume more than two seconds after successful Face ID")
+    }
+    for loss in ["background", "protected data", "replacement scene", "cancelled task", "cancelled signature"] {
+      let privacy = PrivacyUnderTest(), operation = UUID(), confirmation = privacy.authenticate(operation: operation)
+      await pause()
+      switch loss {
+      case "background": privacy.enterBackground()
+      case "protected data": UIApplication.shared.isProtectedDataAvailable = false; privacy.lockNow()
+      case "replacement scene": privacy.scene = UIWindowScene()
+      case "cancelled task": confirmation.cancel()
+      default: privacy.cancelSigning(operation)
+      }
+      privacy.becomeActive()
+      expect(await confirmation.value == false, "successful Face ID cannot authorize after " + loss)
+    }
+    do {
+      let scene = UIWindowScene(), workspace = UIWindow(windowScene: scene)
+      let host = UIViewController(), review = UIViewController()
+      workspace.rootViewController = host; workspace.makeKeyAndVisible()
+      let owner = NativeSignerReviewWindow(panel: review, presenter: host)
+      let reviewWindow = review.window
+      workspace.rootViewController = nil // Shell modal dismissed when Face ID makes it inactive.
+      expect(reviewWindow != nil && review.window === reviewWindow && scene.keyWindow === reviewWindow,
+        "native review stays attached after its shell presenter disappears")
+      let privacy = PrivacyUnderTest()
+      privacy.curtain = UIWindow(windowScene: scene); privacy.curtain?.isHidden = false
+      privacy.endCurtain()
+      expect(scene.keyWindow === reviewWindow, "a non-key privacy curtain preserves the signer key window")
+      owner?.dismiss()
+      expect(review.window == nil && reviewWindow?.isHidden == true && scene.keyWindow === workspace,
+        "signer teardown removes its window and restores input to the workspace")
+
+      workspace.rootViewController = host
+      let next = NativeSignerReviewWindow(panel: review, presenter: host)
+      let curtain = UIWindow(windowScene: scene); curtain.makeKeyAndVisible()
+      next?.dismiss()
+      expect(scene.keyWindow === curtain, "signer teardown cannot displace the active privacy lock")
+      scene.activationState = .background
+      expect(NativeSignerReviewWindow(panel: review, presenter: host) == nil,
+        "a background presenter cannot open a signing window")
+    }
+    for trigger in ["resume", "lock now", "timeout"] {
+      let privacy = PrivacyUnderTest(), scene = UIWindowScene()
+      privacy.scene = scene; privacy.enabled = true
+      let signer = UIWindow(windowScene: scene); signer.makeKeyAndVisible()
+      privacy.becomeInactive()
+      let cover = privacy.curtain
+      expect(cover?.isHidden == false && privacy.unlockButton?.isHidden == true && scene.keyWindow === signer,
+        "inactive unlocked workspace masks content without offering unlock or taking the key window")
+      switch trigger {
+      case "resume":
+        privacy.becomeActive()
+        expect(privacy.curtain == nil && !privacy.locked && scene.keyWindow === signer,
+          "returning from transient inactivity reveals the existing signer")
+      case "lock now": privacy.lockNow()
+      default:
+        privacy.enterBackground(); privacy.away = .now - .seconds(61); privacy.becomeActive()
+      }
+      if trigger != "resume" {
+        expect(privacy.locked && privacy.curtain === cover && privacy.unlockButton?.isHidden == false && scene.keyWindow === cover,
+          trigger + " upgrades the existing cover to the interactive key lock screen")
+        privacy.endCurtain()
+        expect(scene.keyWindow === signer, trigger + " preserves the previous key window for dismissal")
+      }
+    }
     let failed = checks.filter { ($0["passed"] as? Bool) != true }
     let report: [String: Any] = ["passed": failed.isEmpty, "assertions": checks.count, "failures": failed, "checks": checks,
       "scope": "Actual launch gate/mutation gate and extracted owning session admission methods; UIKit/Expo ownership/core storage dispatch are host doubles, not phone or protected-store proof"]

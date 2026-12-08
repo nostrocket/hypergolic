@@ -890,6 +890,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         request.count == 3 &&
         (request["target"] as? String).map { (1...5000).contains($0.utf8.count) } == true
     case "common.follows": return configuration.domains.contains("common") && request.count == 2
+    case "count.query": return configuration.domains.contains("count")
     case "relay.query": return configuration.domains.contains("relay")
     case "outbox.query", "outbox.getEvent", "outbox.resolveRelays": return configuration.domains.contains("outbox")
     case "storage.get", "storage.keys", "storage.set", "storage.remove": return configuration.domains.contains("storage")
@@ -1000,10 +1001,21 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         "generation": generation, "token": token, "lane": "approval"])
       return
     }
-    let fileSelection = configuration.domains.contains("fs") &&
-      (try? UploadWire.object(message, limit: 16 * 1024))?["type"] as? String == "fs.pickFile"
-    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, userSelection: fileSelection, reply: respond) else {
-      respond(nil); return
+    let ordinary = try? UploadWire.object(message, limit: 16 * 1024)
+    let fileSelection = configuration.domains.contains("fs") && ordinary?["type"] as? String == "fs.pickFile"
+    let ordinaryReply: @MainActor @Sendable (String?) -> Void
+    if let type = ordinary?["type"] as? String, ["neighbor.poll", "neighbor.outboxPoll"].contains(type),
+      let id = ordinary?["id"] as? String, (1...128).contains(id.utf8.count) {
+      let leases = CapabilityTransport.leases, revision = leases.pollRevision(), document = generation
+      ordinaryReply = { response in
+        guard response == nil, leases.pollInterrupted(document, revision: revision),
+          let bytes = try? JSONSerialization.data(withJSONObject: ["type": type + ".result", "id": id, "events": []] as [String: Any])
+        else { respond(response); return }
+        respond(String(decoding: bytes, as: UTF8.self))
+      }
+    } else { ordinaryReply = respond }
+    guard let token = CapabilityTransport.admit(generation, sequence: counter, snapshot: snapshot, userSelection: fileSelection, reply: ordinaryReply) else {
+      ordinaryReply(nil); return
     }
     onEvent?(["type": "capability", "sessionId": configuration.sessionId, "generation": generation, "token": token])
   }
@@ -1134,7 +1146,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   @available(iOS 18.4, *)
   func webView(_ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
-    guard view === webView, maySelectFile(), !frame.isMainFrame, !parameters.allowsDirectories, !parameters.allowsMultipleSelection,
+    guard view === webView, maySelectFile(), !frame.isMainFrame, !parameters.allowsDirectories,
       ["about:srcdoc", "about:blank"].contains(frame.request.url?.absoluteString ?? "") else { completionHandler(nil); return }
     var responder: UIResponder? = self
     while let current = responder, !(current is UIViewController) {responder = current.next}

@@ -9,6 +9,7 @@ internal class NativeOutboxPlan private constructor(
   val requestId: String, private val template: String, private val identity: String,
   private val hash: String, val destinations: List<String>, private val ancillary: String?, private val neighbor: NeighborRoutes.Lease?
 ) {
+  internal fun conversationName(): String? = neighbor?.let(NeighborRoutes::conversationName)
   private val consumed = mutableSetOf<String>()
   private var primary: String? = null
   private var deadline: Long? = null

@@ -292,6 +292,25 @@ class NappletHostModule : Module() {
         }
       }
     }
+    AsyncFunction("countRelay") Coroutine { token: String, operationId: String, url: String, wire: String, subscription: String ->
+      val leases = CapabilityTransport.leases
+      val snapshot = leases.borrowedSnapshot(token) ?: throw java.io.IOException("Inactive count query")
+      val row = org.json.JSONObject(snapshot)
+      val request = org.json.JSONObject(row.getString("request"))
+      val domains = row.getJSONObject("registration").getJSONArray("domains")
+      if ((0 until domains.length()).none { domains.optString(it) == "count" } || request.optString("type") != "count.query") {
+        throw java.io.IOException("Count access unavailable")
+      }
+      val filters = request.getJSONArray("filters")
+      val actual = org.json.JSONArray(wire)
+      if (actual.length() != filters.length() + 2 || (0 until filters.length()).any {
+          actual.getJSONObject(it + 2).toString() != filters.getJSONObject(it).toString()
+        }) throw java.io.IOException("Count filters differ from the admitted request")
+      val job = currentCoroutineContext()[Job]
+      withContext(Dispatchers.IO) {
+        PublishedRelayWssRequestOwner.INSTANCE.count(operationId, url, wire, subscription) { job?.isActive == true && leases.isActive(token) }
+      }
+    }
     AsyncFunction("queryOutboxRelay") Coroutine { token: String, operationId: String, url: String,
       requestText: String, subscriptionId: String, timeoutMs: Double ->
       if (!timeoutMs.isFinite() || timeoutMs < 1 || timeoutMs > PublishedRelayWssQuery.TOTAL_TIMEOUT_MS ||

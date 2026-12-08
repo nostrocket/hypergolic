@@ -1,12 +1,13 @@
 import {randomUUID} from 'expo-crypto';
 import { UnavailableBundledVersion } from '../shell/fixtures';
+import { FailedPinUpdate } from '../shell/UpdatePublishedNapplet';
 import { PublishedLaunchReview } from '../shell/PublishedLaunchReview';
 import type { CloseCheckEvent } from '../shell/close-check';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import {useNativeZoomTarget} from './useNativeZoomTarget';
 import type {NativeZoomReply, ZoomResetRegistration} from '../shell/zoom-reset';
 import { requireNativeView } from 'expo';
-import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
+import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import { ShellPressable as Pressable } from '../shell/ShellPressable';
 import type { NappletDescriptor } from '../shell/workspace';
 import type { NativeCapabilityEvent, PublishedRuntimeBinding } from './runtime-owner';
@@ -173,9 +174,11 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}
       importantForAccessibility={isRestoring ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={isRestoring}
       style={styles.fill} active={props.active} publishedArtifact={binding.publishedArtifact} onHostEvent={receive} /> :
-      <View style={styles.center}>{error || !runtime ? <><Text accessibilityRole="header" style={styles.heading}>Unable to open</Text><Text style={styles.detail}>The saved version could not be opened. You can try again or return to your napplets.</Text>
-        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(false); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable></> :
-        <><ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text><Text style={styles.detail}>Checking the saved version and its access.</Text></>}</View>}
+      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Unable to open</Text><Text style={styles.detail}>The saved version could not be opened.</Text>
+        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(false); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
+        <FailedPinUpdate session={pinned} active={props.active} inputBlocked={props.inputBlocked} />
+      </ScrollView> :
+        <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text><Text style={styles.detail}>Checking the saved version and its access.</Text></View>}
     {isRestoring && !error && <View style={[StyleSheet.absoluteFill, styles.restoring]}>
       <ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Restoring draft…</Text>
     </View>}
@@ -187,6 +190,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   container: { flex: 1 }, fill: { flex: 1 }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 20 },
+  failure: { flexGrow: 1, justifyContent: 'center', gap: 16, padding: 20 },
   restoring: { justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background, gap: 16 },
   detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, textAlign: 'center' },
   heading: { fontFamily: fonts.display, color: colors.text, fontSize: 28, },

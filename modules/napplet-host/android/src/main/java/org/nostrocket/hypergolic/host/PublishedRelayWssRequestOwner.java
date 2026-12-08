@@ -49,6 +49,11 @@ public final class PublishedRelayWssRequestOwner {
     return query(operationId, url, request, subscriptionId, ResponseProfile.OUTBOX, timeoutMs, job);
   }
 
+  List<String> count(String operationId, String url, String request, String subscriptionId, JobState job)
+      throws IOException {
+    return query(operationId, url, request, subscriptionId, ResponseProfile.COUNT, PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job);
+  }
+
   private List<String> query(String operationId, String url, String request, String subscriptionId,
       ResponseProfile profile, int timeoutMs, JobState job) throws IOException {
     if (timeoutMs < 1 || timeoutMs > PublishedRelayWssQuery.TOTAL_TIMEOUT_MS) throw new IOException("Invalid relay deadline");
@@ -56,7 +61,7 @@ public final class PublishedRelayWssRequestOwner {
     if (subscriptionId == null || !subscriptionId.matches("[A-Za-z0-9_-]{1,64}")) {
       throw new IOException("Invalid relay subscription id");
     }
-    PublishedRelayResponseClassifier.validateRequest(request, subscriptionId);
+    PublishedRelayResponseClassifier.validateRequest(request, subscriptionId, profile);
     Operation operation = new Operation();
     synchronized (lock) {
       if (!foreground) throw new IOException("Published relay transport is inactive");

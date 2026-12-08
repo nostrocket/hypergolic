@@ -11,7 +11,7 @@ internal object FipsCore {
   external fun stop(node: Long)
   external fun poll(node: Long, command: LongArray): Int
   external fun seen(node: Long, peer: Long, psm: Int, rssi: Int)
-  external fun opened(node: Long, dial: Long, peer: Long, tx: Int, rx: Int): Long
+  external fun opened(node: Long, dial: Long, peer: Long): Long
   external fun dialFailed(node: Long, dial: Long, peer: Long)
   external fun closed(node: Long, channel: Long)
   external fun received(node: Long, channel: Long, data: ByteArray, count: Int): Boolean

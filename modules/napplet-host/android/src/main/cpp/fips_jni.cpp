@@ -23,8 +23,8 @@ JNIEXPORT jint JNICALL HG_JNI(poll)(JNIEnv* env, jobject, jlong n, jlongArray ou
 JNIEXPORT void JNICALL HG_JNI(seen)(JNIEnv*, jobject, jlong n, jlong peer, jint psm, jint rssi) {
   hg_fips_seen(n, peer, static_cast<uint16_t>(psm), static_cast<int16_t>(rssi));
 }
-JNIEXPORT jlong JNICALL HG_JNI(opened)(JNIEnv*, jobject, jlong n, jlong dial, jlong peer, jint tx, jint rx) {
-  return hg_fips_opened(n, dial, peer, static_cast<uint16_t>(tx), static_cast<uint16_t>(rx));
+JNIEXPORT jlong JNICALL HG_JNI(opened)(JNIEnv*, jobject, jlong n, jlong dial, jlong peer) {
+  return hg_fips_opened(n, dial, peer);
 }
 JNIEXPORT void JNICALL HG_JNI(dialFailed)(JNIEnv*, jobject, jlong n, jlong dial, jlong peer) { hg_fips_dial_failed(n, dial, peer); }
 JNIEXPORT void JNICALL HG_JNI(closed)(JNIEnv*, jobject, jlong n, jlong channel) { hg_fips_closed(n, channel); }

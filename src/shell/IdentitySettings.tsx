@@ -32,6 +32,7 @@ import { RelaySettings } from './RelaySettings';
 import { PublishedHostLab } from './PublishedHostLab';
 import { SettingsForm } from './SettingsForm';
 import { OpenPublishedNapplet } from './OpenPublishedNapplet';
+import { ConversationTrustSettings } from './ConversationTrustSettings';
 import { UpdatePublishedNapplet } from './UpdatePublishedNapplet';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 
@@ -219,6 +220,7 @@ function NappletAccessRoom({session, publishedSessions, checkPublishedUpdate}: P
   return <>
     {routing && <RoutingSettings key={`routing-${session.epoch}`} service={routing.settings} />}
     {notificationSettings && <NotificationSettings key={`notifications-${session.epoch}`} service={notificationSettings} />}
+    <ConversationTrustSettings vault={session.vault} napplets={publishedSessions} />
     <IdentityListSettings service={listAccess ?? null} user={session.vault.selectedPubkey} />
     {runtime && publishedCount > 0 && <SettingsSection title="Published napplet updates"
       detail={`${publishedCount} ${publishedCount === 1 ? 'napplet' : 'napplets'} in this workspace`} id="published-updates">

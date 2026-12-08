@@ -44,3 +44,66 @@ struct TestPermit {
   func notification() { refresh(); launch.changed() }
   // ACTUAL_SESSION_METHODS
 }
+
+// Fake only the system prompt and scene; the confirmation and lifecycle methods
+// below are compiled from NativeDevicePrivacy.
+@MainActor final class UIWindowScene {
+  enum State { case foregroundActive, foregroundInactive, background }
+  var activationState = State.foregroundActive
+  weak var keyWindow: UIWindow?
+}
+
+@MainActor final class UIWindow {
+  struct Level { static let normal = Level(); static func + (level: Level, offset: Int) -> Level { level } }
+  var windowLevel = Level.normal
+  var accessibilityViewIsModal = false
+  let windowScene: UIWindowScene?
+  var rootViewController: UIViewController? {
+    didSet { oldValue?.window = nil; rootViewController?.window = self }
+  }
+  var isHidden = true
+  var isKeyWindow: Bool { windowScene?.keyWindow === self }
+  init(windowScene: UIWindowScene) { self.windowScene = windowScene }
+  func makeKey() { windowScene?.keyWindow = self }
+  func makeKeyAndVisible() { isHidden = false; makeKey() }
+}
+@MainActor final class UIViewController {
+  weak var window: UIWindow?
+  var viewIfLoaded: UIViewController? { self }
+}
+@MainActor final class LAContext {
+  enum Policy { case deviceOwnerAuthentication }
+  static var onEvaluate: () -> Bool = { false }
+  static var retired = false
+  var touchIDAuthenticationAllowableReuseDuration = 0
+  func canEvaluatePolicy(_ policy: Policy, error: UnsafeMutablePointer<NSError?>?) -> Bool { true }
+  func evaluatePolicy(_ policy: Policy, localizedReason: String) async throws -> Bool { Self.onEvaluate() }
+  func invalidate() { Self.retired = true }
+}
+@MainActor final class PrivacyUnderTest {
+  var scene: UIWindowScene? = UIWindowScene()
+  var generation = 0, locked = false, enabled = false
+  var away: ContinuousClock.Instant?
+  var authentication: LAContext?, signingOperation: UUID?
+  let activation = NativeVaultLaunchGate()
+  final class Button { var isHidden = false }
+  var unlockButton: Button?
+  func makeCurtain(in scene: UIWindowScene) -> UIWindow {
+    unlockButton = Button()
+    return UIWindow(windowScene: scene)
+  }
+  func becomeInactive() { scene?.activationState = .foregroundInactive; inactive() }
+  var curtain: UIWindow?
+  weak var previousKeyWindow: UIWindow?
+  // ACTUAL_HIDE
+  func endCurtain() { hide() }
+  func enterBackground() { scene?.activationState = .background; background() }
+  func becomeActive() { scene?.activationState = .foregroundActive; active() }
+  func authenticate(operation: UUID? = nil) -> Task<Bool, Never> {
+    UIApplication.shared.isProtectedDataAvailable = true
+    LAContext.retired = false
+    LAContext.onEvaluate = { self.scene?.activationState = .foregroundInactive; return true }
+    return Task { await self.confirm("Test confirmation", operation: operation) }
+  }
+  // ACTUAL_PRIVACY_METHODS
+}

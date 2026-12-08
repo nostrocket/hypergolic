@@ -10,7 +10,7 @@ internal object NeighborRoutes {
   data class Endpoint(val peerKey: String, val session: String)
   data class Scope(val user: String, val epoch: Long, val publisher: String, val appId: String,
     val version: String, val instanceId: String, val sessionId: String, val generation: String)
-  data class Path(val wireKey: String, val peerKey: String?, val peers: Set<Endpoint>)
+  data class Path(val wireKey: String, val peerKey: String?, val peers: Set<Endpoint>, val conversationName: String? = null)
   class Entry(val owner: Scope, val address: String, val path: Path)
   class Lease(val entry: Entry, val peer: Peer) {
     val wireKey get() = entry.path.wireKey
@@ -40,7 +40,8 @@ internal object NeighborRoutes {
   }
 
   private fun path(row: JSONObject): Path {
-    require(row.keys().asSequence().toSet() == setOf("address","wireKey","peers") + (if (row.has("peerKey")) setOf("peerKey") else emptySet()))
+    val optional = setOf("peerKey", "conversationName").filter(row::has)
+    require(row.keys().asSequence().toSet() == setOf("address","wireKey","peers") + optional)
     val channel = (row.get("wireKey") as String).also { require(wireKey(it)) }
     val target = if (row.has("peerKey")) checked(row, "peerKey", hex) else null
     val peers = row.getJSONArray("peers")
@@ -51,7 +52,10 @@ internal object NeighborRoutes {
       Endpoint(checked(peer, "peerKey", hex), checked(peer, "session", id))
     }.toSet()
     require(endpoints.size == peers.length() && (target == null || endpoints.all { it.peerKey == target }))
-    return Path(channel, target, endpoints)
+    val name = if (row.has("conversationName")) row.getString("conversationName").also {
+      require(target == null && channel != "nearby" && it.isNotBlank() && it.length <= 128 && it.none(Char::isISOControl))
+    } else null
+    return Path(channel, target, endpoints, name)
   }
 
   @Synchronized fun replace(registration: String, routes: String) {
@@ -89,6 +93,8 @@ internal object NeighborRoutes {
       Lease(entry,peer)
     }
   }
+  fun conversationName(lease: Lease): String? = lease.entry.path.conversationName?.takeIf { live(lease) }
+
   fun live(lease: Lease): Boolean = live(lease, currentPeer())
   @Synchronized fun live(lease: Lease, current: Peer?): Boolean =
     current == lease.peer && tables[lease.entry.owner]?.get(lease.entry.address) === lease.entry

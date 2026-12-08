@@ -5,7 +5,7 @@ export const BUNDLED_FIXTURES = Object.freeze({
   'napplet-discovery': DISCOVERY_BUNDLE,
   'close-lab': Object.freeze({title: 'Close Lab', appId: 'close-lab', sha256: 'b57c0dd6a86e9254c268cb72b26c5a8cd43db07906953cac2b959fb4ecb13a91', aggregateHash: '4bbc33b8f202b1ae603bf8aa0f5a37acb68470519a58bd0cfeb071b626dc280a', domains: Object.freeze(['theme'])}),
   'nap-support': Object.freeze({title: 'NAP Support', appId: 'nap-support',
-    sha256: 'c93c5d8bcc2fc651e7556b12583857c71828a37446175891d59cedaa84c780ee', aggregateHash: '2d98a33d2de274693e69191347614149f768844281a2bd0c184ba506e03cf341', domains: Object.freeze(['link', 'theme'])}),
+    sha256: 'c33ea12cec04e7b301862027a29d81d5761b3af7ab9d3ebe837460950fb8e2db', aggregateHash: '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b', domains: Object.freeze(['link', 'theme'])}),
   'routing-lab-peer': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'routing-lab': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'upload-queue-lab': Object.freeze({title: 'Upload Queue Lab', appId: 'upload-queue-lab',
