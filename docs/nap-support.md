@@ -112,7 +112,7 @@ require the same Bluetooth peer check and a Join or Decline review. If the sende
 older build, or already has a pending invitation for that neighborhood, open
 **Invitations** in Nearby to review and join the pending invitation. The inviting
 phone then follows the other phone's decision. Closing the
-invite invalidates it. It can be redeemed once and expires after 15 minutes.
+invite invalidates it. A newly issued code can be redeemed once and expires after three minutes, the Bluetooth pairing window. Earlier codes keep their original expiry.
 Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.
 
 A napplet uses Relay and Outbox for events, Resource for hash-verified files, and

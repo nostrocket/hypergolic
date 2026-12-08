@@ -1,5 +1,6 @@
 package org.nostrocket.hypergolic.host
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -74,8 +75,10 @@ internal class NeighborBluetooth {
   }
   @Synchronized fun start(context:Context, account: String, fips: Boolean = false) {
     check(foreground && NeighborBlePairingWindow.supportsShell(context.packageName) && link==null)
-    val id=UUID.randomUUID().toString()
     transport = if (fips) "fips" else "bluetooth"
+    val adapter = checkNotNull(context.getSystemService(BluetoothManager::class.java)?.adapter)
+    NeighborBlePairingWindow.requireRadioPower(adapter.isEnabled) { reason -> change("idle", reason) }
+    val id=UUID.randomUUID().toString()
     val ready = {
       synchronized(this) { if (link?.id==id && phase=="inviting") change("inviting","Looking for a nearby phone.") }
     }

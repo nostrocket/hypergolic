@@ -158,8 +158,11 @@ import Foundation
     let reply = Task { try await group.signReplyOnly(operation: id) }
     while group.signReply == nil { await Task.yield() }
     let source = group.signSource!
+    let window = NativeSignerReviewWindow()
+    group.signWindow = window
     group.decideYes(operation: id, source: source)
     _ = try? await reply.value
+    check(window.dismissed && group.signWindow == nil, "authentication outcome always removes its native review window")
     check(group.core.signCalls == (approved ? 1 : 0), "system confirmation gates dispatch")
     check(source.consumes == (approved ? 1 : 0), "failed authentication cannot consume review")
   }

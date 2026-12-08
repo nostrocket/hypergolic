@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {backPage, classifyLinkDetail, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
+import {backPage, classifyLinkDetail, endedInviteLink, observeNearbyLink, receiverView, confirmCopy, pageTitle, encounterProblem, otherPhone, senderView, connectionLine, formatBytes, formatCountdown, hubPage, inviteOutcome, leaveBody, livePage,
   phoneName, phoneStatus, receivedEncounterTicket, roomSubtitle, type Directory, type Phone, type Room} from './nearby-model.ts';
 
 const key = 'ab12' + '0'.repeat(60);
@@ -80,6 +80,7 @@ test('pages for a removed neighborhood or phone fall back to the hub; search bac
 test('native detail text becomes a cause with a fix, and quiet states raise nothing', () => {
   assert.equal(classifyLinkDetail(''), null);
   assert.equal(classifyLinkDetail('Looking for a nearby phone.'), null);
+  assert.deepEqual(classifyLinkDetail('Bluetooth is off.'), {message: 'Bluetooth is off.', fix: 'bluetooth', label: 'Turn on'});
   assert.deepEqual(classifyLinkDetail('Bluetooth is unavailable. Check the iPhone’s Bluetooth settings.'), {message: 'Bluetooth is off.', fix: 'bluetooth', label: 'Turn on'});
   assert.equal(classifyLinkDetail('Bluetooth pairing expired.')?.fix, 'retry');
 });
@@ -96,19 +97,37 @@ test('each side turns a dead invitation into the fix that suits it', () => {
 
 const idle = {phase: 'idle', session: '', code: '', detail: ''} as const;
 test('the sender screen moves from waiting to scanned to delivered, then reads the other phone’s decision', () => {
-  const base = {invite: {expiresAt: 10_000}, status: null, link: idle, room: room({invited: [key]}), directory: {rooms: [], peers: [phone()]} as unknown as Directory,
+  const base = {session: 's', invite: {expiresAt: 10_000}, status: null, link: idle, room: room({invited: [key]}), directory: {rooms: [], peers: [phone()]} as unknown as Directory,
     now: 0, flowProblem: null};
   const waiting = senderView(base);
-  assert.deepEqual([waiting.linked, waiting.confirming, waiting.delivered, waiting.remaining, waiting.last], [false, false, false, 10_000, 'They join']);
-  const confirming = senderView({...base, link: {...idle, phase: 'confirm', code: '123456', peerKey: key}});
-  assert.deepEqual([confirming.linked, confirming.confirming, confirming.them], [true, true, 'Ana']);
+  assert.deepEqual([waiting.confirming, waiting.delivered, waiting.remaining, waiting.last], [false, false, 10_000, 'They join']);
+  const confirming = senderView({...base, link: {...idle, phase: 'confirm', session: 's', code: '123456', peerKey: key}});
+  assert.deepEqual([confirming.confirming, confirming.them], [true, 'Ana']);
   const delivered = senderView({...base, status: {phase: 'consumed', peerKey: key}});
   assert.equal(delivered.last, 'Delivered. They can join or decline');
   assert.equal(senderView({...base, status: {phase: 'consumed', peerKey: key}, room: room({carriers: [key]})}).last, 'Ana joined');
   assert.equal(senderView({...base, status: {phase: 'consumed', peerKey: key}, room: room()}).last, 'Ana declined');
   assert.equal(senderView({...base, now: 10_000}).problem?.fix, 'newcode');
   assert.equal(senderView({...base, now: 10_000, status: {phase: 'consumed', peerKey: key}}).problem, null);
-  assert.equal(senderView({...base, now: 10_000, link: {...idle, phase: 'connected'}}).problem, null);
+  assert.equal(senderView({...base, now: 10_000, link: {...link, session:'s'}}).problem?.fix, 'newcode');
+  assert.equal(senderView({...base, link: {...idle, phase:'connecting', session:'s'}}).confirming, false);
+  assert.equal(senderView({...base, link: {...idle, phase:'confirm', session:'other', code:'654321'}}).confirming, false);
+});
+
+test('a native stop belongs only to the invitation that opened that session', () => {
+  const waiting = {...idle, phase:'inviting', session:'first'} as const;
+  const stopped = observeNearbyLink(waiting, {...idle, detail:'Turn on Bluetooth to pair a phone.'});
+  assert.equal(endedInviteLink(stopped, 'first', 'sender')?.fix, 'bluetooth');
+  assert.equal(receiverView(stopped,'first','waiting').canJoin, true);
+  assert.equal(receiverView(stopped,'first','received').ended, null);
+  assert.equal(receiverView(stopped,'first','mismatch').canJoin, false);
+  assert.equal(endedInviteLink(stopped, 'replacement', 'receiver'), null);
+  assert.equal(endedInviteLink(observeNearbyLink(stopped,{...idle,detail:'A different failure'}), 'first', 'sender'), null);
+  assert.equal(endedInviteLink(idle, 'first', 'sender'), null);
+  const ended = observeNearbyLink(waiting, idle);
+  assert.equal(endedInviteLink(ended, 'first', 'sender')?.fix, 'newcode');
+  assert.equal(endedInviteLink(ended, 'first', 'receiver')?.fix, 'scan');
+  assert.equal(classifyLinkDetail('Allow Hypergolic to use Bluetooth in Settings.')?.fix, 'settings');
 });
 
 test('unknown phones are named by key and confirmation copy names the verb and the object', () => {

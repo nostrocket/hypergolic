@@ -7,8 +7,12 @@ import {nearbyInviteCarriers as carriers} from './nearby-invite-carriers';
 
 export type Screen =
   | {kind: 'idle' | 'choose' | 'intro' | 'opening'}
-  | {kind: 'sender'; channelKey: string; invite?: EncounterInvite; image?: string; tab: 'qr' | 'tap'; presenting: boolean}
-  | {kind: 'review'; invite: EncounterInvite; joining: boolean};
+  | {kind: 'sender'; channelKey: string; invite?: EncounterInvite; image?: string; tab: 'qr' | 'tap'; presenting: boolean; session?: string}
+  | {kind: 'review'; invite: EncounterInvite; joining: boolean; session?: string};
+export function receiverSheetVisible(screen: Screen): boolean {
+  return screen.kind === 'intro' || screen.kind === 'opening' || screen.kind === 'review';
+}
+type Connect = (role: 'sender' | 'receiver', signal: AbortSignal) => Promise<{session: string; expiresAt?: number} | undefined>;
 type SetScreen = Dispatch<SetStateAction<Screen>>;
 
 function wasCancelled(reason: unknown) {
@@ -28,14 +32,16 @@ function unreadable(reason: unknown) {
 /** One step at a time: starting a step, or closing the flow, makes every earlier reply stale. */
 function useSteps() {
   const [problem, setProblem] = useState<Failure | null>(null);
-  const sequence = useRef(0);
+  const pending = useRef<AbortController | null>(null);
   const retry = useRef<(() => void) | null>(null);
-  const invalidate = useCallback(() => { sequence.current++; retry.current = null; }, []);
+  const invalidate = useCallback(() => { pending.current?.abort(); retry.current = null; }, []);
   function begin(repeat: () => void) {
-    const token = ++sequence.current;
+    pending.current?.abort();
+    const attempt = new AbortController();
+    pending.current = attempt;
     retry.current = repeat;
     setProblem(null);
-    return () => token === sequence.current;
+    return attempt.signal;
   }
   function again() {
     const repeat = retry.current;
@@ -46,20 +52,23 @@ function useSteps() {
 }
 type Steps = ReturnType<typeof useSteps>;
 
-function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: Steps, screen: Screen, setScreen: SetScreen) {
+function useSender(owner: NeighborOwner, connect: Connect, steps: Steps, screen: Screen, setScreen: SetScreen) {
   async function issue(channelKey: string) {
     setScreen({kind: 'sender', channelKey, tab: 'qr', presenting: false});
-    const active = steps.begin(() => { void issue(channelKey); });
+    const attempt = steps.begin(() => { void issue(channelKey); });
     try {
       owner.assertActive();
-      const invite = await createEncounterInvite(owner, channelKey);
-      if (!active()) return;
+      cancelEncounterInvite(owner);
+      const connection = await connect('sender', attempt);
+      if (!connection || attempt.aborted) return;
+      owner.assertActive();
+      const invite = await createEncounterInvite(owner, channelKey, connection.expiresAt);
+      if (attempt.aborted) return;
       const image = await carriers.image(invite.uri);
-      if (!active()) return;
-      await connect();
-      if (active()) setScreen({kind: 'sender', channelKey, invite, image, tab: 'qr', presenting: false});
+      if (attempt.aborted) return;
+      setScreen({kind: 'sender', channelKey, invite, image, tab: 'qr', presenting: false, session: connection.session});
     } catch (reason) {
-      if (active()) steps.setProblem(asFailure(reason, failure('Couldn’t create the invite.', 'retry')));
+      if (!attempt.aborted) steps.setProblem(asFailure(reason, failure('Couldn’t create the invite.', 'retry')));
     }
   }
   async function present() {
@@ -67,14 +76,14 @@ function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: St
     const shown = {...screen, tab: 'tap' as const};
     const uri = screen.invite.uri;
     setScreen({...shown, presenting: true});
-    const active = steps.begin(() => { void present(); });
+    const attempt = steps.begin(() => { void present(); });
     try {
       owner.assertActive();
       await carriers.present(uri);
     } catch (reason) {
-      if (active() && !wasCancelled(reason)) steps.setProblem(failure('Couldn’t share by tapping.', 'qr'));
+      if (!attempt.aborted && !wasCancelled(reason)) steps.setProblem(failure('Couldn’t share by tapping.', 'qr'));
     } finally {
-      if (active()) setScreen({...shown, presenting: false});
+      if (!attempt.aborted) setScreen({...shown, presenting: false});
     }
   }
   function showQr() {
@@ -87,7 +96,7 @@ function useSender(owner: NeighborOwner, connect: () => Promise<void>, steps: St
   return {issue, present, showQr};
 }
 
-function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: Steps, setScreen: SetScreen) {
+function useReceiver(owner: NeighborOwner, connect: Connect, steps: Steps, setScreen: SetScreen) {
   /** A bad code and a failed reader are different problems; a cancelled reader is none. */
   function explainRead(reason: unknown, method: 'scan' | 'tap') {
     setScreen({kind: 'intro'});
@@ -97,29 +106,30 @@ function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: 
     else steps.setProblem(failure(method === 'scan' ? 'Couldn’t open the camera.' : 'Couldn’t read the tap.', 'retry'));
   }
   async function read(method: 'scan' | 'tap') {
-    const active = steps.begin(() => { void read(method); });
+    const attempt = steps.begin(() => { void read(method); });
     try {
       owner.assertActive();
       setScreen({kind: 'opening'});
       const uri = method === 'scan' ? await carriers.scan() : await carriers.tap();
-      if (!active()) return;
+      if (attempt.aborted) return;
       owner.assertActive();
       setScreen({kind: 'review', invite: parseEncounterInvite(uri), joining: false});
     } catch (reason) {
-      if (active()) explainRead(reason, method);
+      if (!attempt.aborted) explainRead(reason, method);
     }
   }
   async function join(invite: EncounterInvite) {
     setScreen({kind: 'review', invite, joining: true});
-    const active = steps.begin(() => { void join(invite); });
+    const attempt = steps.begin(() => { void join(invite); });
     try {
       owner.assertActive();
       await requestEncounterInvite(owner, invite.uri);
-      if (!active()) return;
+      if (attempt.aborted) return;
       owner.assertActive();
-      await connect();
+      const connection = await connect('receiver', attempt);
+      if (connection && !attempt.aborted) setScreen({kind: 'review', invite, joining: true, session: connection.session});
     } catch (reason) {
-      if (!active()) return;
+      if (attempt.aborted) return;
       setScreen({kind: 'review', invite, joining: false});
       steps.setProblem(reason instanceof Error && /from this phone/i.test(reason.message)
         ? failure('That is this phone’s own code. Scan the other phone.', 'scan')
@@ -133,7 +143,7 @@ function useReceiver(owner: NeighborOwner, connect: () => Promise<void>, steps: 
  * One invitation, from either side. Every failure stays in this flow with its cause and fix, and is cleared
  * when the person retries or the flow closes.
  */
-export function useEncounterInvite(owner: NeighborOwner, connect: () => Promise<void>) {
+export function useEncounterInvite(owner: NeighborOwner, connect: Connect) {
   const [screen, setScreen] = useState<Screen>({kind: 'idle'});
   const steps = useSteps();
   const sender = useSender(owner, connect, steps, screen, setScreen);

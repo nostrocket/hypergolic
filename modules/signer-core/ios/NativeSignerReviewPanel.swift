@@ -1,5 +1,31 @@
 import UIKit
 
+/// The shell can dismiss its own modal when Face ID makes the scene inactive.
+/// Keep this native review attached to the same scene until its operation settles.
+@MainActor final class NativeSignerReviewWindow {
+  private let window: UIWindow
+  private weak var previousKeyWindow: UIWindow?
+
+  init?(panel: UIViewController, presenter: UIViewController) {
+    guard let scene = presenter.viewIfLoaded?.window?.windowScene,
+      scene.activationState == .foregroundActive, let previous = scene.keyWindow else { return nil }
+    previousKeyWindow = previous
+    window = UIWindow(windowScene: scene)
+    window.windowLevel = .normal + 1
+    window.rootViewController = panel
+    window.accessibilityViewIsModal = true
+    window.makeKeyAndVisible()
+  }
+
+  func dismiss() {
+    let ownedKey = window.isKeyWindow
+    window.isHidden = true
+    window.rootViewController = nil
+    if ownedKey, let previousKeyWindow, !previousKeyWindow.isHidden,
+      previousKeyWindow.windowScene === window.windowScene { previousKeyWindow.makeKey() }
+  }
+}
+
 /// Native controls hold the private handle. Neither approval nor handles cross Expo.
 @MainActor final class NativeSignerReviewPanel: UIViewController {
   private let event: ExactSignerEvent

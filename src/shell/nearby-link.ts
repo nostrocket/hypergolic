@@ -1,4 +1,5 @@
 import {Linking, PermissionsAndroid, Platform} from 'react-native';
+import {encounterLifetime} from '../neighbor/encounter-invite';
 import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink} from '../neighbor/native';
 import type {IdentityTransition} from '../security/identity-transition';
@@ -10,6 +11,8 @@ async function allowBluetooth() {
   const results = await PermissionsAndroid.requestMultiple([BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT, BLUETOOTH_SCAN]);
   return Object.values(results).every(result => result === PermissionsAndroid.RESULTS.GRANTED);
 }
+
+let discovery: {session: string; expiresAt: number} | undefined;
 
 /** Opens (or reuses) the local Bluetooth link. Rejects with a NearbyError that carries its own fix. */
 export async function openConnection(transition: IdentityTransition, mode: LinkMode = 'bluetooth', signal?: AbortSignal) {
@@ -24,7 +27,7 @@ export async function openConnection(transition: IdentityTransition, mode: LinkM
   if (signal?.aborted) return;
   account.assertActive();
   if (existing.phase !== 'idle') {
-    if (existing.transport === mode || (mode === 'bluetooth' && existing.transport === 'fips' && existing.phase === 'connected')) return;
+    if (existing.transport === mode || (mode === 'bluetooth' && existing.transport === 'fips' && existing.phase === 'connected')) return existing;
     throw new NearbyError(failure('Another connection is open. Stop it, then try again.', 'retry'));
   }
   const allowed = await allowBluetooth();
@@ -32,8 +35,28 @@ export async function openConnection(transition: IdentityTransition, mode: LinkM
   if (!allowed) throw new NearbyError(failure('Nearby devices access is off.', 'settings'));
   account.assertActive();
   beginNeighborPair(transition);
+  const expiresAt = Date.now() + encounterLifetime;
   try { await neighborLink[mode](account.user); }
   catch { throw new NearbyError(classifyLinkDetail((await neighborLink.status().catch(() => null))?.detail ?? '') ?? failure('Couldn’t start Bluetooth.', 'bluetooth')); }
+  const started = await neighborLink.status();
+  if (signal?.aborted) return;
+  account.assertActive();
+  if (started.phase === 'idle' || !started.session) {
+    throw new NearbyError(classifyLinkDetail(started.detail) ?? failure('Bluetooth pairing stopped. Try again.', 'retry'));
+  }
+  if (mode === 'bluetooth') discovery = {session: started.session, expiresAt};
+  return started;
+}
+
+export async function openInviteConnection(transition: IdentityTransition, role: 'sender' | 'receiver', signal: AbortSignal) {
+  const state = await openConnection(transition, 'bluetooth', signal);
+  if (!state || signal.aborted) return;
+  if (role === 'receiver' || state.phase === 'connected') return {session: state.session};
+  if (discovery?.session !== state.session) {
+    throw new NearbyError(failure('A Bluetooth search is already open. Stop it in Nearby, then make a code.', 'retry'));
+  }
+  if (discovery.expiresAt <= Date.now()) throw new NearbyError(failure('Bluetooth pairing expired. Make a new code.', 'newcode'));
+  return {session: state.session, expiresAt: discovery.expiresAt};
 }
 
 /** Runs the system-level fixes. Retry and QR fixes belong to the flow that raised them. */

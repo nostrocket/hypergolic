@@ -29,7 +29,7 @@ function prepare(owner:NeighborOwner) {
     if (preparation !== generation) throw Error('Invitation cancelled');
   };
 }
-export async function createEncounterInvite(owner:NeighborOwner, channelKey:string) {
+export async function createEncounterInvite(owner:NeighborOwner, channelKey:string, deadline?:number) {
   const check = prepare(owner);
   const [catalog,issuer] = await Promise.all([getNeighborCatalog(), neighborLink.identityFingerprint(owner.user)]);
   check();
@@ -37,7 +37,7 @@ export async function createEncounterInvite(owner:NeighborOwner, channelKey:stri
   check();
   const room = directory.rooms.find(item => item.channelKey === channelKey);
   if (!room || !directory.proximityAvailable) throw Error('Neighborhood unavailable');
-  const invite = makeEncounterInvite(issuer, randomKey(), room.name, Date.now());
+  const invite = makeEncounterInvite(issuer, randomKey(), room.name, Date.now(), deadline);
   encounter.start(owner, invite, {role:'sender', channelKey});
   return invite;
 }
