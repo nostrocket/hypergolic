@@ -35,7 +35,7 @@ class Journey(base.Journey):
   self.capture(name);return values
  def expect(self,role,values,name):
   actual=self.rows(role,name);assert actual==values,(role,name,actual,values)
- def add(self,role,value,error=None):
+ def add(self,role,value,error=None,keep_keyboard=False):
   self.edit('relay-input-'+role,value)
   action='relay-add-'+role
   if error:
@@ -43,13 +43,17 @@ class Journey(base.Journey):
    assert self.find('relay-settings-error').get('text')==error
    self.capture('invalid-'+role+'-'+str(len(self.report.get('rejectedURLs',[]))))
    self.report.setdefault('rejectedURLs',[]).append({'role':role,'value':value,'error':error})
-   self.adb('shell','input','keyevent','4')
+   if not keep_keyboard:self.adb('shell','input','keyevent','4')
   else:
    assert self.find(action).get('enabled')=='true','Valid relay must enable Add'
    self.tap(action)
    deadline=time.monotonic()+12
    while time.monotonic()<deadline:
-    if self.find('relay-input-'+role).get('text','') in ['', 'wss://']:return
+    if self.find('relay-input-'+role).get('text','') in ['', 'wss://']:
+     saved=self.find('relay-saved-'+role)
+     assert value in saved.get('content-desc',''),'Saved row does not identify the confirmed address'
+     assert self.find('relay-input-'+role).get('focused')!='true','Saved editor kept keyboard focus'
+     return
     time.sleep(.2)
    raise AssertionError('Successful native add did not clear input')
  def edit(self,label,value):
@@ -61,7 +65,7 @@ class Journey(base.Journey):
   assert self.find(label).get('text')==value,'Typed URL differed from native readback'
   self.report.setdefault('nativeFieldInputs',[]).append({'field':label,'publicValue':value,'nativeReadbackVerified':True});self.persist()
  def remove(self,role,value):
-  self.tap('Remove '+value)
+  self.tap('Edit '+value);self.tap('Remove '+value)
  def restart(self,name):
   self.leave_relays();old=self.adb('shell','pidof',PACKAGE);self.adb('shell','am','force-stop',PACKAGE)
   absent=subprocess.run([str(ROOT/'.tools/android-sdk/platform-tools/adb'),'-s',self.args.serial,'shell','pidof',PACKAGE],capture_output=True,text=True);assert absent.returncode!=0 and not absent.stdout.strip(),'Process did not stop'
@@ -82,10 +86,16 @@ class Journey(base.Journey):
   self.launch();self.find('empty-open-napplet');self.enter_relays()
   self.expect('network',DEFAULTS['networkRelays'],'native-network-default-baseline');self.expect('lookup',DEFAULTS['lookupRelays'],'native-lookup-default-baseline');self.check('ordinary-exact-shipped-role-defaults')
   self.changed=True
+  self.tap('relay-role-network')
+  self.add('network','ws://pilot.example.org','Use wss:// followed by a public host, like wss://relay.example.org.',keep_keyboard=True)
+  self.add('network','wss://pilot.example.org')
+  self.expect('network',DEFAULTS['networkRelays']+['wss://pilot.example.org'],'native-corrected-network-address')
+  self.remove('network','wss://pilot.example.org')
+  self.check('corrected-typo-saves-to-the-selected-list-and-releases-keyboard-focus')
   for role in ['network','lookup']:
    self.tap('relay-role-'+role)
    for value in ['ws://relay.example.org','https://relay.example.org','wss://127.0.0.1','wss://localhost','wss://user@relay.example.org']:
-    self.add(role,value,'Enter a valid secure WebSocket URL using wss:// and a public DNS host.')
+    self.add(role,value,'Use wss:// followed by a public host, like wss://relay.example.org.')
     self.expect(role,DEFAULTS[role+'Relays'],'native-invalid-unchanged-'+role+'-'+str(len(self.report['rejectedURLs'])))
    self.add(role,DEFAULTS[role+'Relays'][0],'That relay is already in this list.');self.expect(role,DEFAULTS[role+'Relays'],'native-duplicate-unchanged-'+role)
   self.check('native-invalid-and-duplicate-adds-leave-both-role-lists-unchanged')

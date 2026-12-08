@@ -18,7 +18,7 @@ for (const [name, palette] of Object.entries({ dark: darkPalette, light: lightPa
     assert.equal(new Set(tones).size, 3);
     for (const tone of tones) assert.ok(contrast(tone, palette.surface) >= 3);
   });
-  test(`${name}: body, secondary and orange text meet normal-text contrast on opaque surfaces`, () => {
+  test(`${name}: body, secondary and accent text meet normal-text contrast on opaque surfaces`, () => {
     for (const ink of [palette.text, palette.muted, palette.accent]) {
       for (const surface of [palette.background, palette.surface, palette.raised]) {
         assert.ok(contrast(ink, surface) >= 4.5, `${ink} on ${surface}: ${contrast(ink, surface)}`);

@@ -22,7 +22,9 @@ export interface RoomLink {
 }
 
 export const connectionLinks: readonly RoomLink[] = [
-  {room: 'relays'}, {room: 'downloads'}, {room: 'uploads'},
+  {room: 'relays', detail: 'Add addresses for network reads, publishing and lookup'},
+  {room: 'downloads', detail: 'Set the servers used to find files'},
+  {room: 'uploads', detail: 'Choose where to upload files'},
 ];
 
 export function parentRoom(room: SettingsRoom): 'connections' | 'index' {
