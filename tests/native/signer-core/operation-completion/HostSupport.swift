@@ -28,7 +28,19 @@ func nativeSigningDeadlineValid(_ event:ExactSignerEvent)->Bool{true}
  static func finishDevicePrompt(_ operation: UUID, success: Bool) {}
 static var cancels=0;static func cancel(kind:String,token:String){cancels+=1}}
 struct NativeBunkerConnection {let peer="public-peer",relays=["wss://example.org"];var token=Data([1]);mutating func clear(){token.resetBytes(in:0..<token.count);token.removeAll()}}
+enum ConversationTrust {
+ static func has(_ value: String) -> Bool { false }
+ static func grant(_ value: String) -> Bool { false }
+}
+extension NativeSigningSourceCapture {
+ func conversationScope() -> String? { nil }
+}
+@MainActor final class NativeSignerReviewWindow {
+ private(set) var dismissed = false
+ func dismiss() { dismissed = true }
+}
 @MainActor class Panel {
+ var rememberConversation = false
  var presentingViewController:Bool?=true;var clears=0,dismissals=0;var viewIfLoaded:Panel?{self};var window:Int?{1}
  var delayDismiss=false;var dismissal:(()->Void)?
  func clear(){clears+=1}
@@ -70,6 +82,8 @@ struct NativeNip46Handoff {enum Binding{case preparation(vaultID:String,revision
  var remoteReply:CheckedContinuation<String?,any Error>?,remotePanel:NativeVaultRemotePanel?
  var onRemoteInstall:((Task<Void,Never>)->Void)?,onSignInstall:((Task<Void,Never>)->Void)?
  var remoteTask:Task<Void,Never>?{didSet{if let value=remoteTask,let hook=onRemoteInstall{onRemoteInstall=nil;hook(value)}}}
+ var signWindow: NativeSignerReviewWindow?
+ var offeredScope: String?, rememberedScope: String?
  var confirmingSignature: UUID?; var signIsExternal = false
  var signTask:Task<Void,Never>?{didSet{if let value=signTask,let hook=onSignInstall{onSignInstall=nil;hook(value)}}}
  var signReply:CheckedContinuation<String,any Error>?,signPanel:Panel?,signSource:NativeSigningSourceCapture?,signKind:String?,signToken:String?,signDispatchState:NativeNip46DispatchState?

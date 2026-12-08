@@ -9,6 +9,7 @@ import UIKit
   private var locked = true
   private var away: ContinuousClock.Instant?
   private var curtain: UIWindow?
+  private weak var previousKeyWindow: UIWindow?
   private var signingOperation: UUID?
   private let activation = NativeVaultLaunchGate()
   private var authentication: LAContext?
@@ -64,6 +65,7 @@ import UIKit
 
   private func show() {
     guard curtain == nil, let scene else { return }
+    previousKeyWindow = scene.keyWindow
     let window = UIWindow(windowScene: scene)
     let view = UIViewController()
     view.view.backgroundColor = .systemBackground
@@ -93,9 +95,12 @@ import UIKit
   }
   private func hide() {
     guard let window = curtain else { return }
+    let ownedKey = window.isKeyWindow
     window.isHidden = true
     curtain = nil
-    scene?.windows.first { !$0.isHidden && $0.windowLevel == .normal }?.makeKey()
+    if ownedKey, let previousKeyWindow, !previousKeyWindow.isHidden,
+      previousKeyWindow.windowScene === window.windowScene { previousKeyWindow.makeKey() }
+    previousKeyWindow = nil
   }
 
   func cancelSigning(_ operation: UUID) {

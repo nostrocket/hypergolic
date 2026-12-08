@@ -50,6 +50,26 @@ struct TestPermit {
 @MainActor final class UIWindowScene {
   enum State { case foregroundActive, foregroundInactive, background }
   var activationState = State.foregroundActive
+  weak var keyWindow: UIWindow?
+}
+
+@MainActor final class UIWindow {
+  struct Level { static let normal = Level(); static func + (level: Level, offset: Int) -> Level { level } }
+  var windowLevel = Level.normal
+  var accessibilityViewIsModal = false
+  let windowScene: UIWindowScene?
+  var rootViewController: UIViewController? {
+    didSet { oldValue?.window = nil; rootViewController?.window = self }
+  }
+  var isHidden = true
+  var isKeyWindow: Bool { windowScene?.keyWindow === self }
+  init(windowScene: UIWindowScene) { self.windowScene = windowScene }
+  func makeKey() { windowScene?.keyWindow = self }
+  func makeKeyAndVisible() { isHidden = false; makeKey() }
+}
+@MainActor final class UIViewController {
+  weak var window: UIWindow?
+  var viewIfLoaded: UIViewController? { self }
 }
 @MainActor final class LAContext {
   enum Policy { case deviceOwnerAuthentication }
@@ -67,7 +87,10 @@ struct TestPermit {
   var authentication: LAContext?, signingOperation: UUID?
   let activation = NativeVaultLaunchGate()
   func show() {}
-  func hide() {}
+  var curtain: UIWindow?
+  weak var previousKeyWindow: UIWindow?
+  // ACTUAL_HIDE
+  func endCurtain() { hide() }
   func enterBackground() { scene?.activationState = .background; background() }
   func becomeActive() { scene?.activationState = .foregroundActive; active() }
   func authenticate(operation: UUID? = nil) -> Task<Bool, Never> {

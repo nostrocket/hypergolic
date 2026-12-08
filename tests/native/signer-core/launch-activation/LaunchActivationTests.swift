@@ -101,6 +101,32 @@ import Foundation
       privacy.becomeActive()
       expect(await confirmation.value == false, "successful Face ID cannot authorize after " + loss)
     }
+    do {
+      let scene = UIWindowScene(), workspace = UIWindow(windowScene: scene)
+      let host = UIViewController(), review = UIViewController()
+      workspace.rootViewController = host; workspace.makeKeyAndVisible()
+      let owner = NativeSignerReviewWindow(panel: review, presenter: host)
+      let reviewWindow = review.window
+      workspace.rootViewController = nil // Shell modal dismissed when Face ID makes it inactive.
+      expect(reviewWindow != nil && review.window === reviewWindow && scene.keyWindow === reviewWindow,
+        "native review stays attached after its shell presenter disappears")
+      let privacy = PrivacyUnderTest()
+      privacy.curtain = UIWindow(windowScene: scene); privacy.curtain?.isHidden = false
+      privacy.endCurtain()
+      expect(scene.keyWindow === reviewWindow, "a non-key privacy curtain preserves the signer key window")
+      owner?.dismiss()
+      expect(review.window == nil && reviewWindow?.isHidden == true && scene.keyWindow === workspace,
+        "signer teardown removes its window and restores input to the workspace")
+
+      workspace.rootViewController = host
+      let next = NativeSignerReviewWindow(panel: review, presenter: host)
+      let curtain = UIWindow(windowScene: scene); curtain.makeKeyAndVisible()
+      next?.dismiss()
+      expect(scene.keyWindow === curtain, "signer teardown cannot displace the active privacy lock")
+      scene.activationState = .background
+      expect(NativeSignerReviewWindow(panel: review, presenter: host) == nil,
+        "a background presenter cannot open a signing window")
+    }
     let failed = checks.filter { ($0["passed"] as? Bool) != true }
     let report: [String: Any] = ["passed": failed.isEmpty, "assertions": checks.count, "failures": failed, "checks": checks,
       "scope": "Actual launch gate/mutation gate and extracted owning session admission methods; UIKit/Expo ownership/core storage dispatch are host doubles, not phone or protected-store proof"]

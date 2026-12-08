@@ -24,6 +24,7 @@ import HypergolicNappletHost
   private var signTask: Task<Void, Never>?
   private var signDispatchState: NativeNip46DispatchState?
   private var signPanel: NativeSignerReviewPanel?
+  private var signWindow: NativeSignerReviewWindow?
   private var rememberedScope: String?
   private var offeredScope: String?
   private var signIsExternal = false
@@ -464,7 +465,13 @@ import HypergolicNappletHost
           let restriction = labels.isEmpty ? "without tags" : "with these exact tags: " + labels
           panel.conversationDescription = "Trust this napplet version to send future kind \(event.kind) messages in \(room) \(restriction). Revoke in Settings."
         }
-        signPanel = panel; host.present(panel, animated: true)
+        signPanel = panel
+        if NativeDevicePrivacy.shared.requiresSigning(selected, external: remote) {
+          guard let window = NativeSignerReviewWindow(panel: panel, presenter: host) else {
+            cancelSigning(operation: operation); return
+          }
+          signWindow = window
+        } else { host.present(panel, animated: true) }
       }
       timer = Task { [weak self] in
         for _ in 0..<(remote ? 120 : 600) {
@@ -543,7 +550,13 @@ import HypergolicNappletHost
       if case .success = result, (!checker() || UIApplication.shared.applicationState != .active) { reply.resume(throwing: uncertain ? NativeVaultFailure.signerUncertain : .denied) }
       else { reply.resume(with: result) }
     }
-    if let panel, panel.presentingViewController != nil { panel.dismiss(animated: true, completion: deliver) } else { deliver() }
+    if let window = signWindow {
+      signWindow = nil
+      window.dismiss()
+      deliver()
+    } else if let panel, panel.presentingViewController != nil {
+      panel.dismiss(animated: true, completion: deliver)
+    } else { deliver() }
   }
   func cancelSigning(kind: String? = nil, token: String? = nil, operation: UUID? = nil) {
     if let operation, signOperation != operation { return }

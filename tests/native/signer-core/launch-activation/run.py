@@ -30,10 +30,13 @@ try:
         '  func cancelSigning(', '  func confirm(', '  @objc func lockNow()', '  @objc private func background()', '  @objc private func active()'])
     adapter = (here/'HostSupport.swift').read_text().replace('  // ACTUAL_SESSION_METHODS', methods)
     adapter = adapter.replace('  // ACTUAL_PRIVACY_METHODS', privacy_methods.replace('@objc ', ''))
+    panel = root/'modules/signer-core/ios/NativeSignerReviewPanel.swift'
+    adapter += '\n' + block(panel.read_text(), '@MainActor final class NativeSignerReviewWindow')
+    adapter = adapter.replace('  // ACTUAL_HIDE', block(privacy.read_text(), '  private func hide()'))
     (out/'SessionUnderTest.swift').write_text(adapter)
     (out/'NativeVaultFailure.swift').write_text(block(failures.read_text(), 'enum NativeVaultFailure:')+'\n')
     (out/'NativeVaultLaunchGate.swift').write_text('import Foundation\n'+block(gate.read_text(), '@MainActor final class NativeVaultLaunchGate')+'\n')
-    inputs = [session, gate, mutation, failures, privacy, here/'HostSupport.swift', here/'LaunchActivationTests.swift', Path(__file__)]
+    inputs = [session, gate, mutation, failures, privacy, panel, here/'HostSupport.swift', here/'LaunchActivationTests.swift', Path(__file__)]
     receipt['sourceHashes'] = {str(p): sha(p) for p in inputs}
     developer = Path('/Applications/Xcode.app/Contents/Developer')
     swift = developer/'Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc'
