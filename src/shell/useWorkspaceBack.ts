@@ -7,11 +7,11 @@ interface Props {
   workspace: Workspace; blocked: boolean; fullscreen: boolean; menuVisible: boolean;
   busy: Readonly<{ current: boolean }>; keyboard: Readonly<{ current: boolean }>;
   closeChecks: { isPending(): boolean };
-  dismissMenu(): void; openHome(): void; openOverview(): void; focusSession(id: string): void;
+  returnToCaller(): boolean; dismissMenu(): void; openHome(): void; openOverview(): void; focusSession(id: string): void;
 }
 
 /** Back dismisses the nearest shell surface before navigating the workspace. */
-export function useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, busy, keyboard, closeChecks, dismissMenu, openHome, openOverview, focusSession }: Props) {
+export function useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, busy, keyboard, closeChecks, returnToCaller, dismissMenu, openHome, openOverview, focusSession }: Props) {
   const { overview, focusedId } = workspace;
   const home = homeVisible(workspace);
   useEffect(() => {
@@ -19,6 +19,7 @@ export function useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, 
       if (menuVisible) { dismissMenu(); return true; }
       if (keyboard.current) { Keyboard.dismiss(); return true; }
       if (blocked || busy.current || closeChecks.isPending()) return true;
+      if (returnToCaller()) return true;
       if (fullscreen) { openOverview(); return true; }
       if (home) return false;
       if (!overview) { openHome(); return true; }
@@ -27,5 +28,5 @@ export function useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, 
 
     });
     return () => subscription.remove();
-  }, [home, openHome, blocked, busy, closeChecks, dismissMenu, focusSession, focusedId, fullscreen, keyboard, menuVisible, openOverview, overview]);
+  }, [returnToCaller, home, openHome, blocked, busy, closeChecks, dismissMenu, focusSession, focusedId, fullscreen, keyboard, menuVisible, openOverview, overview]);
 }

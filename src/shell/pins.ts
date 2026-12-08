@@ -1,3 +1,4 @@
+import { clearIntentTrail } from './intent-navigation.ts';
 import { DISCOVERY_BUNDLE } from '../runtime/discovery-bundle.ts';
 import type { NappletDescriptor, Workspace } from './workspace.ts';
 
@@ -19,4 +20,4 @@ export function pinNapplet(state: Workspace, item: NappletDescriptor): Workspace
 export function unpinNapplet(state: Workspace, item: NappletDescriptor): Workspace {
   return {...state, pins: pinnedNapplets(state).filter(pin => pinKey(pin) !== pinKey(item))};
 }
-export function showHome(state: Workspace): Workspace { return {...state, overview: true, home: true}; }
+export function showHome(state: Workspace): Workspace { return {...clearIntentTrail(state), overview: true, home: true}; }

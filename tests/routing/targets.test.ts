@@ -35,3 +35,19 @@ test('unfocused modern dispatch rejects a cold pin without preparing it and reus
   workspace = openNapplet(openNapplet(emptyWorkspace(), first), ready);
   assert.equal(await activate(), ready.id);
 });
+
+test('foreground activation binds the back destination to the reviewed native session', async t => {
+  const h = await setup(t, await modernHandler(), ['intent']);
+  const {handlers: [handler]} = await h.catalog.list({user: h.source.user, assertActive() {}});
+  const target: NappletDescriptor = {...handler!, id: 'target', source: 'published'};
+  const source: NappletDescriptor = {...target, appId:'sender', id:h.source.sessionId};
+  let workspace = openNapplet(openNapplet(openNapplet(emptyWorkspace(), {...source, id:'other-sender'}), target), source);
+  const controller = {getSnapshot: () => ({workspace, error:null}), change: (next: typeof workspace) => {workspace=next;}, flush:async () => {}};
+  const identity = {getSnapshot: () => ({phase:'ready',session:{epoch:h.source.epoch,vault:{selectedPubkey:h.source.user},workspace:controller}})} as unknown as Pick<IdentityTransition, 'getSnapshot'>;
+  const targets=createRoutingTargets(identity, () => null, h.reviews,h.native);
+  const request={archetype:'napptest',action:'open',convention:'napplet:napptest/open'};
+  await targets.activate(handler!,request,new AbortController().signal,()=>{},h.source,h.native.state().revision);
+  assert.deepEqual(workspace.intentTrail,[source.id,target.id]);
+  await assert.rejects(targets.activate(handler!,request,new AbortController().signal,()=>{},{...h.source,user:'ff'.repeat(32)},h.native.state().revision));
+  assert.deepEqual(workspace.intentTrail,[source.id,target.id]);
+});

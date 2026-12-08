@@ -1,3 +1,4 @@
+import { intentCaller, returnFromIntent } from './intent-navigation';
 import { useReducedMotion } from './useReducedMotion';
 import type { WorkspaceViews } from './workspace-views';
 import { useOverviewSwipe } from './useOverviewSwipe';
@@ -192,8 +193,15 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   }, [busyRef, blocked, change, closeChecks, dismissForNavigation, progress, runAnimation]);
   const {openHome, openPin, togglePin, unpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
     clearMenu, change, progress, focusSession, discover: () => openDiscovery()});
-  useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
-    closeChecks, dismissMenu, openOverview, openHome, focusSession });
+  const returnToCaller = useCallback(() => {
+    const state = current.current;
+    const next = returnFromIntent(state);
+    if (next === state || blocked || busyRef.current || closeChecks.isPending()) return false;
+    dismissForNavigation();
+    change(next);
+    AccessibilityInfo.announceForAccessibility(intentCaller(state)!.title);
+    return true;
+  }, [blocked, busyRef, change, closeChecks, dismissForNavigation]);
   const onHandleEnd = (side: HandleSide, result: 'overview' | 'switch' | 'cancel') => handleWorkspaceGestureEnd({
     side, result, blocked, fullscreen, busyRef, focusedIndex, current, position, openOverview, runAnimation, change,
     setHandleDragging,
@@ -236,6 +244,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const inputBlocked = useStageInputBlocked(blocked || closeCheck !== null || obscured);
   const stageBlocked = busy || inputBlocked;
   const {swipeId, swipeY, onDragEnd} = useOverviewSwipe(workspace, inputBlocked, scrollY, runAnimation, closeSession);
+  useWorkspaceBack({ workspace, blocked: inputBlocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
+    closeChecks, dismissMenu, openOverview, openHome, focusSession, returnToCaller });
   const fullscreenExit = useFullscreenExit({focusedId: workspace.focusedId, fullscreen, blocked: stageBlocked, dragging: handleDragging});
   const {resetZoom, registerZoomTarget, zoomResetAvailable} = useZoomReset({workspace, identity: identityKey, lifetime: runtime,
     active: AppState.currentState === 'active', blocked: navigationBlocked, dragging: handleDragging, settings,
@@ -245,7 +255,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <WorkspaceBackdrop home={homeVisible(workspace)} overview={workspace.overview} />
       <ReviewFocus sessionId={workspace.focusedId} overview={workspace.overview} busy={busy} dragging={handleDragging} blocked={blocked} settings={obscured} closing={closingId !== null} />
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
-        <WorkspaceHeader exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
+        <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} />
         {!obscured && reviewBanner}
         <PublishedUpdateContext value={checkPublishedUpdate}>

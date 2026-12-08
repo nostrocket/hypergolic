@@ -7,6 +7,7 @@ import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 /** Supplied by the trusted identity service. This component never resolves profile URLs. */
 export interface ShellIdentity { npub: string; avatar?: ImageProps['source']; avatarKey?: string }
 interface Props {
+  caller?: string; onReturn?(): void;
   title: string; identity?: ShellIdentity; compact?: boolean; wallpaper?: boolean; disabled?: boolean;
   onSettings(): void; onHome?(): void; onOverview?(): void; onMenu?(): void; menuAnchor?: Ref<ViewInstance>;
 }
@@ -19,10 +20,12 @@ function Avatar({ identity }: { identity: ShellIdentity }) {
     : <View style={styles.avatar} accessible={false}><Text style={styles.avatarText}>{identity.npub.slice(-2).toUpperCase()}</Text></View>;
 }
 
-export function Header({ title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor }: Props) {
+export function Header({ caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor }: Props) {
   const { styles } = useShellStyles(createStyles, wallpaper);
   return (
     <View testID="shell-header" style={[styles.header, compact && styles.compact]}>
+      {compact && caller && onReturn ? <Pressable testID="shell-intent-return" accessibilityRole="button" accessibilityLabel={`Back to ${caller}`} disabled={disabled}
+        onPress={onReturn} style={styles.caller}><Text numberOfLines={1} style={styles.callerLabel}>‹ Back to {caller}</Text></Pressable> : null}
       {onHome ? <Pressable testID="shell-home-button" accessibilityRole="button" accessibilityLabel="Home" disabled={disabled} onPress={onHome} style={styles.iconButton}><Image source={require('../../assets/brand/hypergolic-logo.png')} style={compact ? styles.compactLogo : styles.logo} contentFit="contain" accessible={false} /></Pressable> : onOverview ? <Pressable testID="shell-overview" accessibilityRole="button" accessibilityLabel="All napplets" disabled={disabled} onPress={onOverview} style={styles.iconButton}>
         <Image source={require('../../assets/brand/hypergolic-logo.png')} style={styles.compactLogo} contentFit="contain" accessible={false} />
       </Pressable> : <Image source={require('../../assets/brand/hypergolic-logo.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Hypergolic" />}
@@ -41,6 +44,8 @@ export function Header({ title, identity, compact = false, wallpaper = false, di
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   header: { minHeight: 68, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
   compact: { minHeight: 44, paddingHorizontal: 6, paddingVertical: 0, gap: 0, borderBottomWidth: 1, borderBottomColor: colors.subtle, backgroundColor: colors.background },
+  caller: { maxWidth: '44%', minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  callerLabel: {fontFamily: fonts.medium, fontSize: 14, color: colors.accent},
   compactLogo: { width: 24, height: 24 },
   iconButton: { width: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   focusedTitle: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },

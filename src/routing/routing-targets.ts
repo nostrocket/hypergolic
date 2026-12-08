@@ -1,3 +1,4 @@
+import { recordIntentFocus } from '../shell/intent-navigation.ts';
 import type { IdentityTransition } from '../security/identity-transition.ts';
 import type { RuntimeOwner } from '../runtime/runtime-owner.ts';
 import { focusNapplet, openNapplet } from '../shell/workspace.ts';
@@ -23,7 +24,10 @@ export function createRoutingTargets(identity: Pick<IdentityTransition, 'getSnap
       (!requiresReady || mounted?.publishedReadyGeneration(session)));
     if (requiresReady && !existing) return null;
     if (existing) {
-      if (request.behavior?.focus !== false) controller.change(focusNapplet(controller.getSnapshot().workspace, existing.id));
+      if (request.behavior?.focus !== false) {
+        const current = controller.getSnapshot().workspace;
+        controller.change(recordIntentFocus(current, focusNapplet(current, existing.id), origin.sessionId, existing.id));
+      }
       await controller.flush(); active();
       if (controller.getSnapshot().error !== null) throw new ShellStorageError('REVOKED');
       return existing.id;
@@ -39,7 +43,8 @@ export function createRoutingTargets(identity: Pick<IdentityTransition, 'getSnap
       active();
       const previous = controller.getSnapshot().workspace;
       const opened = openNapplet(previous, descriptor);
-      controller.change(request.behavior?.focus === false ? { ...opened, focusedId: previous.focusedId, overview: previous.overview } : opened);
+      controller.change(request.behavior?.focus === false ? { ...previous, sessions: opened.sessions }
+        : recordIntentFocus(previous, opened, origin.sessionId, descriptor.id));
       await controller.flush(); active();
       if (controller.getSnapshot().error !== null || !controller.getSnapshot().workspace.sessions.some(session => session.id === descriptor.id)) throw new ShellStorageError('REVOKED');
       return descriptor.id;

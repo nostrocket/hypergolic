@@ -3,14 +3,16 @@ import { PublishedLaunchReview } from './PublishedLaunchReview';
 import { reviewedAccessDetails } from './launch-access-copy';
 import type { ReviewSlot } from './review-slot';
 import { TrustedBand } from './TrustedBand';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { AppState, ScrollView, StyleSheet, Text, View, type ViewInstance, useWindowDimensions } from 'react-native';
 import { ShellModal as Modal } from './ShellModal';
 import { ShellPressable as Pressable } from './ShellPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CatalogHandler } from '../routing/routing-catalog';
 import type { RoutingReviewItem, RoutingReviewService, RoutingReviewRequest } from '../routing/routing-review';
-import { formatNpub } from '../security/public-identity';
+import { compactPublisher, formatNpub } from '../security/public-identity';
+import { verifiedPublicationIdentity } from '../napplets/verified-publication-identity';
+import { singlePublicKeyToOpen } from './intent-open-summary';
 import {publishedAppLabel,type RootIdentity,type SnapshotIdentity} from '../napplets/published-identity';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 const subscribe = () => () => {}, empty = () => null;
@@ -98,6 +100,56 @@ function ReviewDetails({request, selected, onSelect, remember, onRemember}: {req
   }
 }
 const reviewActions = { intent: 'Approve dispatch', channel: 'Open channel once', permissions: 'Allow capabilities', topic: 'Allow this topic'} as const;
+function openSummary(request: StandardReviewRequest, selected: CatalogHandler | null) {
+  if (request.kind !== 'intent' || !request.selected || !selected) return null;
+  const key = singlePublicKeyToOpen(request.request);
+  if (!key) return null;
+  const origin = request.origin;
+  return {
+    target: verifiedPublicationIdentity(selected.manifest).title,
+    source: origin.root?.title ?? origin.snapshot?.title ?? publishedAppLabel(origin.appId),
+    key: compactPublisher(key), publisher: compactPublisher(selected.publisher),
+    profile: request.request.archetype === 'profile' && request.request.convention === 'napplet:profile/open',
+  };
+}
+
+function RequestDisclosure({summary, children}: {summary: ReturnType<typeof openSummary>; children: ReactNode}) {
+  const {styles} = useShellStyles(createStyles);
+  const [expanded, setExpanded] = useState(false);
+  if (!summary) return <>{children}</>;
+  return <>
+    <Text style={styles.text}>{summary.profile
+      ? `Share this person’s public profile address with ${summary.target} to view their page.`
+      : `${summary.source} wants to share one public key with ${summary.target}.`}</Text>
+    <View style={styles.summaryCard}>
+      <Text style={styles.label}>{summary.profile ? 'Profile address' : 'Public key to share'}</Text>
+      <Text selectable style={styles.mono}>{summary.key}</Text>
+      <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
+    </View>
+    <Pressable testID="routing-request-details" accessibilityRole="button" accessibilityState={{expanded}}
+      onPress={() => setExpanded(value => !value)} style={styles.disclosure}>
+      <Text style={styles.linkText}>{expanded ? 'Hide request details' : 'View request details'}</Text>
+    </Pressable>
+    {expanded && children}
+  </>;
+}
+
+function RoutingActions({primary, simple, disabled, landscape, accept, cancel, cancelControl}: {
+  primary: string; simple: boolean; disabled: boolean; landscape: boolean; accept(): void; cancel(): void; cancelControl: Ref<ViewInstance>;
+}) {
+  const {styles} = useShellStyles(createStyles);
+  return <View style={[styles.actions, landscape && styles.actionsLandscape]}>
+    <Pressable accessibilityRole="button" testID="routing-approve" disabled={disabled} accessibilityState={{disabled}}
+      style={[styles.button, simple && styles.primaryButton, landscape && styles.actionLandscape]} onPress={accept}>
+      <Text style={simple ? styles.primaryText : styles.action}>{primary}</Text>
+    </Pressable>
+    <Pressable ref={cancelControl} accessibilityRole="button" testID="routing-cancel" onPress={cancel}
+      style={[styles.button, simple && styles.secondaryButton, landscape && styles.actionLandscape]}>
+      <Text style={simple ? styles.linkText : styles.action}>{simple ? 'Stay here' : 'Cancel'}</Text>
+    </Pressable>
+  </View>;
+}
+
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
   const { styles } = useShellStyles(createStyles);
   const request = item.request, insets = useSafeAreaInsets();
@@ -112,17 +164,20 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
   if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={cancel}
     onAccept={legacyReadOnly => service.decide(item.id, {allow: true, ...(legacyReadOnly ? {legacyReadOnly: true as const} : {})})} />;
   const disabled = !control.ready || request.kind === 'intent' && selected === null;
+  const summary = openSummary(request, selected);
   return <Modal visible onShow={() => {control.onShow(); cancelControl.current?.focus();}} transparent animationType="none" onRequestClose={cancel}>
-    <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
+    <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, summary && styles.roundedSheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text accessibilityRole="header" style={styles.title}>{reviewTitle(request)}</Text>
-        <Text style={styles.label}>Requesting napplet</Text>
-        <NappletIdentity {...request.origin}/>
-        <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
+        <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>
+        <RequestDisclosure summary={summary}>
+          <Text style={styles.label}>Requesting napplet</Text>
+          <NappletIdentity {...request.origin}/>
+          <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
+        </RequestDisclosure>
       </ScrollView>
-      <View style={[styles.actions, landscape && styles.actionsLandscape]}><Pressable accessibilityRole="button" testID="routing-approve" disabled={disabled} accessibilityState={{disabled}} style={[styles.button, landscape && styles.actionLandscape]} onPress={accept}><Text style={styles.action}>{reviewActions[request.kind]}</Text></Pressable>
-        <Pressable ref={cancelControl} accessibilityRole="button" testID="routing-cancel" style={[styles.button, landscape && styles.actionLandscape]} onPress={cancel}><Text style={styles.action}>Cancel</Text></Pressable></View>
+      <RoutingActions primary={summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}
+        disabled={disabled} landscape={landscape} accept={accept} cancel={cancel} cancelControl={cancelControl}/>
     </View></View>
   </Modal>;
 }
@@ -150,4 +205,12 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
   </PublishedLaunchReview>;
 }
 
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({backdrop: {flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end'}, sheet: {maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, paddingTop: 0}, content: {gap: 12, padding: 24}, group: {gap: 6}, title: { fontFamily: fonts.display,fontSize: 28, color: colors.text}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,fontSize: 12, color: colors.muted}, text: { fontFamily: fonts.body,fontSize: 16, lineHeight: 24, color: colors.text}, mono: { fontFamily: fonts.mono,fontSize: 13, lineHeight: 20, color: colors.text}, detail: { fontFamily: fonts.body,fontSize: 14, lineHeight: 21, color: colors.muted}, choice: {padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border}, chosen: {borderColor: colors.accent}, actions: {paddingHorizontal: 24, gap: 8}, actionsLandscape: {flexDirection: 'row'}, actionLandscape: {flex: 1}, button: {minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center'}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,fontSize: 14, color: colors.accent}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  roundedSheet: {borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden'},
+  summaryCard: {padding: 14, borderRadius: 12, gap: 7, backgroundColor: colors.raised},
+  disclosure: {alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center'},
+  primaryButton: {backgroundColor: colors.primary, borderColor: colors.primary, borderRadius: 12},
+  primaryText: {fontFamily: fonts.strong, fontSize: 16, color: colors.onPrimary},
+  secondaryButton: {borderWidth: 0, borderRadius: 12},
+  linkText: {fontFamily: fonts.medium, fontSize: 16, color: colors.accent},
+  backdrop: {flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end'}, sheet: {maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, paddingTop: 0}, content: {gap: 12, padding: 24}, group: {gap: 6}, title: { fontFamily: fonts.display,fontSize: 28, color: colors.text}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,fontSize: 12, color: colors.muted}, text: { fontFamily: fonts.body,fontSize: 16, lineHeight: 24, color: colors.text}, mono: { fontFamily: fonts.mono,fontSize: 13, lineHeight: 20, color: colors.text}, detail: { fontFamily: fonts.body,fontSize: 14, lineHeight: 21, color: colors.muted}, choice: {padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border}, chosen: {borderColor: colors.accent}, actions: {paddingHorizontal: 24, gap: 8}, actionsLandscape: {flexDirection: 'row'}, actionLandscape: {flex: 1}, button: {minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center'}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,fontSize: 14, color: colors.accent}});

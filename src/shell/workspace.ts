@@ -1,3 +1,4 @@
+import { clearIntentTrail } from './intent-navigation.ts';
 import { pinArtwork } from './pin-artwork.ts';
 import type { PublishedLaunchIcon } from '../napplets/verified-launch-metadata.ts';
 import { defaultPins, pinnedNapplets, pinKey } from './pins.ts';
@@ -26,6 +27,8 @@ export function samePublishedPin(left: NappletDescriptor, right: NappletDescript
 }
 
 export interface Workspace {
+  /** Ephemeral foreground intent path, oldest source first and current target last. */
+  readonly intentTrail?: readonly string[];
   readonly home?: boolean;
   readonly gameControls?: readonly string[];
   readonly pins?: readonly NappletDescriptor[];
@@ -54,7 +57,7 @@ export function setGameControls(state: Workspace, session: NappletDescriptor, en
 
 export function openNapplet(state: Workspace, descriptor: NappletDescriptor): Workspace {
   if (state.sessions.some(session => session.id === descriptor.id)) return focusNapplet(state, descriptor.id);
-  return { ...state, home: false, sessions: [...state.sessions, Object.freeze({ ...descriptor })], focusedId: descriptor.id, overview: false };
+  return { ...clearIntentTrail(state), home: false, sessions: [...state.sessions, Object.freeze({ ...descriptor })], focusedId: descriptor.id, overview: false };
 }
 /** An accepted published revision gets a new native session at its existing card position. */
 export function replacePublishedNapplet(state: Workspace, oldId: string, next: NappletDescriptor): Workspace {
@@ -65,12 +68,12 @@ export function replacePublishedNapplet(state: Workspace, oldId: string, next: N
       old.eventId === next.eventId || snapshotEventId(old.appId)) throw new Error('Invalid published update');
   const sessions = [...state.sessions];
   sessions[index] = Object.freeze({ ...next });
-  return { ...state, home: false, sessions, focusedId: next.id, overview: false,
+  return { ...clearIntentTrail(state), home: false, sessions, focusedId: next.id, overview: false,
     ...(state.pins ? {pins: state.pins.map(pin => pinKey(pin) === pinKey(old) ? {...next} : pin)} : {}) };
 }
 export function focusNapplet(state: Workspace, id: string): Workspace {
   if (!state.sessions.some(session => session.id === id)) return state;
-  return { ...state, focusedId: id, overview: false, home: false };
+  return { ...clearIntentTrail(state), focusedId: id, overview: false, home: false };
 }
 export function adjacentNapplet(state: Workspace, direction: -1 | 1): string | null {
   if (state.focusedId === null) return null;
@@ -83,9 +86,9 @@ export function closeNapplet(state: Workspace, id: string): Workspace {
   const sessions = state.sessions.filter(session => session.id !== id);
   // Keep an existing focus as the return destination, but never leave overview.
   const focusedId = state.focusedId === id ? null : state.focusedId;
-  return { ...state, sessions, focusedId, overview: true, home: sessions.length === 0 };
+  return { ...clearIntentTrail(state), sessions, focusedId, overview: true, home: sessions.length === 0 };
 }
-export function showOverview(state: Workspace): Workspace { return { ...state, overview: true, home: false }; }
+export function showOverview(state: Workspace): Workspace { return { ...clearIntentTrail(state), overview: true, home: false }; }
 
 export interface WorkspaceSnapshot {
   readonly schema: 1 | 2;
