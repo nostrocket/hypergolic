@@ -31,4 +31,3 @@ export function returnFromIntent(state: Workspace): Workspace {
   const remaining = state.intentTrail!.slice(0, -1);
   return remaining.length > 1 ? {...next, intentTrail: Object.freeze(remaining)} : next;
 }
-
