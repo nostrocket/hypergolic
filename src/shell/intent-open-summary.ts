@@ -6,3 +6,7 @@ export function singlePublicKeyToOpen(request: {action: string; payload?: unknow
   const key = 'pubkey' in value ? value.pubkey : null;
   return typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) ? key : null;
 }
+
+export function profileToOpen(request: Parameters<typeof singlePublicKeyToOpen>[0] & {archetype: string; convention: string}): string | null {
+  return request.archetype === 'profile' && request.convention === 'napplet:profile/open' ? singlePublicKeyToOpen(request) : null;
+}

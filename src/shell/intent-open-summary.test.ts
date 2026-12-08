@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {singlePublicKeyToOpen} from './intent-open-summary.ts';
+import {profileToOpen, singlePublicKeyToOpen} from './intent-open-summary.ts';
 
 test('describe only a complete single-key foreground open', () => {
   const pubkey = 'ab'.repeat(32);
@@ -10,4 +10,14 @@ test('describe only a complete single-key foreground open', () => {
   }
   assert.equal(singlePublicKeyToOpen({action: 'publish', payload: {pubkey}}), null);
   assert.equal(singlePublicKeyToOpen({action: 'open', payload: {pubkey}, behavior: {focus: false}}), null);
+});
+
+test('resolve a person only for the exact foreground profile convention and one public key', () => {
+  const pubkey = 'ab'.repeat(32);
+  const route = {archetype: 'profile', action: 'open', convention: 'napplet:profile/open', payload: {pubkey}};
+  assert.equal(profileToOpen(route), pubkey);
+  for (const changed of [{archetype: 'contacts'}, {action: 'show'}, {convention: 'napplet:contact/open'},
+    {payload: {pubkey, name: 'Supplied by sender'}}, {behavior: {focus: false}}]) {
+    assert.equal(profileToOpen({...route, ...changed}), null);
+  }
 });

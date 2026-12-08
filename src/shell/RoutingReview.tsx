@@ -12,7 +12,8 @@ import type { CatalogHandler } from '../routing/routing-catalog';
 import type { RoutingReviewItem, RoutingReviewService, RoutingReviewRequest } from '../routing/routing-review';
 import { compactPublisher, formatNpub } from '../security/public-identity';
 import { verifiedPublicationIdentity } from '../napplets/verified-publication-identity';
-import { singlePublicKeyToOpen } from './intent-open-summary';
+import { profileToOpen, singlePublicKeyToOpen } from './intent-open-summary';
+import { ProfileIntentHeading } from './ProfileIntentHeading';
 import {publishedAppLabel,type RootIdentity,type SnapshotIdentity} from '../napplets/published-identity';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 const subscribe = () => () => {}, empty = () => null;
@@ -109,7 +110,7 @@ function openSummary(request: StandardReviewRequest, selected: CatalogHandler | 
     target: verifiedPublicationIdentity(selected.manifest).title,
     source: origin.root?.title ?? origin.snapshot?.title ?? publishedAppLabel(origin.appId),
     key: compactPublisher(key), publisher: compactPublisher(selected.publisher),
-    profile: request.request.archetype === 'profile' && request.request.convention === 'napplet:profile/open',
+    profileKey: profileToOpen(request.request),
   };
 }
 
@@ -118,19 +119,24 @@ function RequestDisclosure({summary, children}: {summary: ReturnType<typeof open
   const [expanded, setExpanded] = useState(false);
   if (!summary) return <>{children}</>;
   return <>
-    <Text style={styles.text}>{summary.profile
-      ? `Share this person’s public profile address with ${summary.target} to view their page.`
-      : `${summary.source} wants to share one public key with ${summary.target}.`}</Text>
-    <View style={styles.summaryCard}>
-      <Text style={styles.label}>{summary.profile ? 'Profile address' : 'Public key to share'}</Text>
-      <Text selectable style={styles.mono}>{summary.key}</Text>
-      <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
-    </View>
+    {!summary.profileKey && <>
+      <Text style={styles.text}>{summary.source} wants to share one public key with {summary.target}.</Text>
+      <View style={styles.summaryCard}>
+        <Text style={styles.label}>Public key to share</Text>
+        <Text selectable style={styles.mono}>{summary.key}</Text>
+        <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
+      </View>
+    </>}
     <Pressable testID="routing-request-details" accessibilityRole="button" accessibilityState={{expanded}}
       onPress={() => setExpanded(value => !value)} style={styles.disclosure}>
       <Text style={styles.linkText}>{expanded ? 'Hide request details' : 'View request details'}</Text>
     </Pressable>
-    {expanded && children}
+    {expanded && <>
+      {summary.profileKey && <>
+        <Text style={styles.label}>Profile address shared</Text><Text selectable style={styles.mono}>{formatNpub(summary.profileKey)}</Text>
+      </>}
+      {children}
+    </>}
   </>;
 }
 
@@ -169,14 +175,20 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, summary && styles.roundedSheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>
+        {summary?.profileKey
+          ? <ProfileIntentHeading pubkey={summary.profileKey} target={summary.target} origin={request.origin}/>
+          : <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>}
         <RequestDisclosure summary={summary}>
           <Text style={styles.label}>Requesting napplet</Text>
           <NappletIdentity {...request.origin}/>
+          {summary?.profileKey && request.kind === 'intent' && <>
+            <Text style={styles.label}>Current requester access</Text><Text selectable style={styles.text}>{request.origin.domains.join(', ') || 'None'}</Text>
+            <Text style={styles.label}>Exact request</Text><Text selectable style={styles.mono}>{JSON.stringify(request.request, null, 2)}</Text>
+          </>}
           <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
         </RequestDisclosure>
       </ScrollView>
-      <RoutingActions primary={summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}
+      <RoutingActions primary={summary?.profileKey ? 'View profile' : summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}
         disabled={disabled} landscape={landscape} accept={accept} cancel={cancel} cancelControl={cancelControl}/>
     </View></View>
   </Modal>;
