@@ -39,23 +39,26 @@ reviewed NDK.
 
 ## Runtime attribution
 
-The trusted host includes Kehto ACL, firewall, runtime, services and shell,
-napplet core, noble curves/hashes and nostr-tools under the exact versions in its
-manifest. Installed noble and nostr-tools originals are preserved. Six Kehto/core
-package distributions have declaration-based MIT material without a recovered
-original copyright/license file. Do not invent an author or present generic
-license material as a verified upstream original.
+The runtime build lists the packages that contribute to the host and embeds their
+original notices in `host.js`. Noble and nostr-tools supply licenses in their
+packages. Six MIT packages omit a license file from their published tarballs.
+The build uses the following upstream originals for those exact versions:
 
-The recorded Kehto source revision is
-`f031d5d2264d047cd40e2524bf12b7f68c74caa6`. Its selected source-map contents were
-matched to upstream source; that does not reproduce patched compiled packages.
-For `@napplet/core@0.31.1`, all four files embedded in the published source map
-match the Git blobs in [napplet/web at 8b6a3ca6](https://github.com/napplet/web/tree/8b6a3ca6bf00d369b9299528c02cdf373a7618ed/packages/core).
-The release package omits a Git revision, so this comparison establishes source
-content, while the original license and copyright notices for the six packages
-still require distribution review. Build tools are
-included in the shipped inventory only when actual bundle/package evidence shows
-their code contributes.
+- `@kehto/acl@0.18.0`, `@kehto/firewall@0.5.0`, `@kehto/runtime@0.22.0`,
+  `@kehto/services@0.20.0` and `@kehto/shell@0.20.0` share the Kehto license.
+  Selected source-map contents match the [recorded Kehto revision](https://github.com/kehto/web/tree/f031d5d2264d047cd40e2524bf12b7f68c74caa6).
+  Its contributors subsequently approved MIT licensing for their contributions
+  to the repository. [Supplier approval](https://github.com/kehto/web/pull/439) · [Original license](https://github.com/kehto/web/blob/2fe6a3080e2cb8b772bd6eb18c550ea44a7fe01b/LICENSE).
+- `@napplet/core@0.31.1` uses the napplet license. All four files in its published
+  source map match the [recorded napplet revision](https://github.com/napplet/web/tree/8b6a3ca6bf00d369b9299528c02cdf373a7618ed/packages/core).
+  The project added the missing repository license to supply the grant for its
+  published MIT packages. [Supplier decision](https://github.com/napplet/web/pull/211) · [Original license](https://github.com/napplet/web/blob/1df6dc87e5eee7257af41efb6247d47ec019e3d8/LICENSE).
+
+Both license commits descend from the recorded source revisions. The runtime
+preserves the upstream license bytes in [its notice sources](../runtime/notices/).
+The source-map comparisons establish the stated source matches. They do not
+establish reproducibility of the compiled packages. The shipped inventory
+includes build tools only when their code contributes to the product.
 
 The Expo 58.0.24 update refreshed both main JavaScript inventories from
 production Metro exports: 58 package identities, 55 supplied original files and
@@ -73,8 +76,7 @@ The Android archive inventory was refreshed for five Expo AAR versions. The
 SQLite AAR contains newly built native bytes with the same recorded SQLite
 source ID; its vendored C/header files and notice ranges remain byte-identical.
 The native library and enclosing archive hashes bind the new selected artifact.
-These source/package checks do not establish a reproducible upstream build or
-close the runtime attribution gaps above.
+A reproducible upstream build requires separate evidence.
 
 ## Checks
 
