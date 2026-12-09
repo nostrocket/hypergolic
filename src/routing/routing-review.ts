@@ -19,6 +19,18 @@ type Pending = RoutingReviewItem & { active(): void; mayReview(): boolean; resol
 const denied: RoutingDecision = Object.freeze({ allow: false });
 /** Presentation only. Each answer is checked against its exact still-live native request. */
 export class RoutingReviewService {
+  private linkNotice: Readonly<{origin: NativeRegistration; message: string}> | null = null;
+  getLinkNotice = () => this.linkNotice;
+  setLinkNotice(origin: NativeRegistration, message: string | null): void {
+    const previous = this.linkNotice;
+    if (message === null && previous?.origin.generation !== origin.generation) return;
+    if (previous?.origin.generation === origin.generation && previous.message === message) return;
+    this.linkNotice = message === null ? null : {origin, message};
+    this.notifyListeners();
+  }
+  private notifyListeners() {
+    for (const listener of this.listeners) try { listener(); } catch { /* Presentation is advisory. */ }
+  }
   private pending: Pending[] = [];
   private counter = 0;
   private listeners = new Set<() => void>();
@@ -40,7 +52,7 @@ export class RoutingReviewService {
     }
     if (item?.id === this.snapshot?.id) return;
     this.snapshot = item ? Object.freeze({ id: item.id, request: item.request }) : null;
-    for (const listener of this.listeners) try { listener(); } catch { /* Presentation cannot grant or retain authority. */ }
+    this.notifyListeners();
   }
   refresh() {
     for (const entry of this.pending) {
@@ -80,7 +92,11 @@ export class RoutingReviewService {
     } catch { this.end(entry, denied); }
     this.publish();
   }
-  cancelAll() { for (const entry of this.pending) this.end(entry, denied); this.publish(); }
+  cancelAll() {
+    if (this.linkNotice) this.setLinkNotice(this.linkNotice.origin, null);
+    for (const entry of this.pending) this.end(entry, denied);
+    this.publish();
+  }
   cancelTopic(generation: string, topic: string) {
     for (const entry of this.pending) {
       const request = entry.request;
@@ -88,5 +104,11 @@ export class RoutingReviewService {
     }
     this.publish();
   }
-  close(generation: string) { for (const entry of this.pending) if ((entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation))) this.end(entry, denied); this.publish(); }
+  close(generation: string) {
+    if (this.linkNotice?.origin.generation === generation) this.setLinkNotice(this.linkNotice.origin, null);
+    for (const entry of this.pending) {
+      if (entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation)) this.end(entry, denied);
+    }
+    this.publish();
+  }
 }

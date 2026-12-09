@@ -93,7 +93,7 @@ function queryPeer(port: NativePublishedRelayPort, outstanding: Map<string, () =
   });
 }
 
-function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: string) => Promise<boolean>,
+function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: string, retry: boolean) => Promise<boolean>,
   live: () => boolean, hasCandidates: () => boolean): Promise<boolean> {
   let next = 0, inFlight = 0, firstPending = relays.length, matched = false;
   const failed = new Set<string>();
@@ -107,7 +107,7 @@ function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: stri
         const relay = first ? relays[next++] : retries.shift();
         if (relay === undefined) break;
         inFlight++;
-        void queryRelay(relay).then(complete => {
+        void queryRelay(relay, !first).then(complete => {
           inFlight--;
           if (first) firstPending--;
           if (complete) {matched = true; failed.delete(relay);}
@@ -156,7 +156,10 @@ export function createNativePublishedRelayLookup(
       return new Promise((resolve, reject) => {
         const outstanding = new Map<string, () => void>();
         const rounds = Math.ceil(relays.length / MAX_NATIVE_RELAY_OPERATIONS);
-        const peerTimeout = Math.min(2_000, Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
+        // A second cold DNS/TLS/REQ exchange may need longer than the initial search.
+        // Keep a fair share for other relay batches and the existing whole-lookup deadline.
+        const retryTimeout = Math.min(Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
+        const peerTimeout = Math.min(2_000, retryTimeout);
         const attempted = new Set<string>();
         const usedIds = new Set<string>();
         const events: unknown[] = [];
@@ -189,14 +192,14 @@ export function createNativePublishedRelayLookup(
         signal.addEventListener('abort', abort, { once: true });
         if (signal.aborted) { abort(); return; }
 
-        const queryRelay = async (relay: string): Promise<boolean> => {
+        const queryRelay = async (relay: string, retry = false): Promise<boolean> => {
           let id: string;
           try { id = port.newInstanceId(); } catch { return false; }
           if (closed || typeof id !== 'string' || !UUID.test(id) || usedIds.has(id)) return false;
           usedIds.add(id);
           attempted.add(relay);
           let frames: string[];
-          try { frames = await queryPeer(port, outstanding, id, relay, request, peerTimeout); }
+          try { frames = await queryPeer(port, outstanding, id, relay, request, retry ? retryTimeout : peerTimeout); }
           catch { return false; }
           if (closed) return false;
           let relayEvents: unknown[];

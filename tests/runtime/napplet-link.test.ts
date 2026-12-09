@@ -7,6 +7,7 @@ import test, { before } from 'node:test';
 import { naddrEncode } from 'nostr-tools/nip19';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { createNappletLinkBroker } from '../../src/links/napplet-link-broker.ts';
+import { publishedOpenFailureText } from '../../src/napplets/published-open-failure.ts';
 import { PublishedLoadError } from '../../src/napplets/loader.ts';
 import { PublishedTransferError } from '../../src/napplets/native-transfer.ts';
 import { descriptorForPublishedArtifact } from '../../src/napplets/published-host-input.ts';
@@ -208,6 +209,7 @@ test('exact mounted pins are reviewed and reused, different saved revisions keep
   await other.run('conflict');
   assert.equal(other.responses.get('conflict'), 'blocked-by-policy');
   assert.equal(other.reviews.getSnapshot(), null);
+  assert.match(other.reviews.getLinkNotice()?.message ?? '', /different revision/);
 });
 
 test('signed lookup outcomes stop before review and never substitute a target', async () => {
@@ -218,6 +220,9 @@ test('signed lookup outcomes stop before review and never substitute a target', 
     const env = setup();
     env.failLookup(new PublishedLoadError(code));
     await env.run('lookup');
+    const notice = env.reviews.getLinkNotice();
+    assert.equal(notice?.origin.generation, registration.generation);
+    assert.equal(notice?.message, publishedOpenFailureText(new PublishedLoadError(code)));
     assert.equal(env.responses.get('lookup'), 'blocked-by-policy');
     assert.equal(env.reviews.getSnapshot(), null);
     assert.equal(env.staged(), 0);
@@ -310,6 +315,7 @@ test('a native review that arrives during exact discovery lookup returns busy be
   resume();
   await pending;
   assert.equal(env.responses.get('lookup-then-busy'), 'blocked-by-policy');
+  assert.match(env.reviews.getLinkNotice()?.message ?? '', /waiting for review/);
   assert.equal(env.reviews.getSnapshot(), null);
   assert.equal(env.staged(), 0);
   assert.deepEqual(env.state().sessions.map(session => session.id), [source.id]);
@@ -325,6 +331,7 @@ test('an exact transfer failure after approval reports staging without opening a
   env.decide(review.id, true);
   await pending;
   assert.equal(env.responses.get('failed-stage'), 'blocked-by-policy');
+  assert.match(env.reviews.getLinkNotice()?.message ?? '', /verified the file but could not prepare/);
   assert.equal(env.staged(), 0);
   assert.deepEqual(env.state().sessions, [source]);
 });
@@ -448,6 +455,7 @@ test('a changed native focus revision takes precedence over a late lookup diagno
   resume();
   await pending;
   assert.equal(env.responses.get('stale-diagnostic'), 'blocked-by-policy');
+  assert.equal(env.reviews.getLinkNotice(), null);
   assert.equal(env.reviews.getSnapshot(), null);
 });
 
@@ -480,12 +488,14 @@ test('portable link denials conceal lookup outcomes, respect cancellation and bo
   const message = {type: 'link.open', id: 'link1', url: 'nostr:' + address};
   const invalid = {...message, url: 'nostr:naddr1broken'};
   await env.run('invalid', {message: invalid});
+  assert.match(env.reviews.getLinkNotice()?.message ?? '', /publication address/);
   assert.deepEqual(env.responses.get('invalid'), {type: 'link.open.result', id: 'link1', status: 'denied', error: 'invalid-url'});
   assert.equal(env.lookups.length, 0);
 
   const decline = env.run('decline', {message});
   env.decide((await env.review()).id, false);
   await decline;
+  assert.equal(env.reviews.getLinkNotice(), null);
   assert.deepEqual(env.responses.get('decline'), {type: 'link.open.result', id: 'link1', status: 'denied', error: 'user-denied'});
 
   const denied = {type: 'link.open.result', id: 'link1', status: 'denied', error: 'blocked-by-policy'};
@@ -496,6 +506,12 @@ test('portable link denials conceal lookup outcomes, respect cancellation and bo
   }
   await env.run('rate', {message});
   assert.deepEqual(env.responses.get('rate'), denied);
+  const rateNotice = env.reviews.getLinkNotice();
+  assert.match(rateNotice?.message ?? '', /Wait a minute/);
+  await env.run('rate-again', {message});
+  assert.equal(env.reviews.getLinkNotice(), rateNotice);
+  env.reviews.close(registration.generation);
+  assert.equal(env.reviews.getLinkNotice(), null);
   assert.equal(env.lookups.length, 3);
   assert.deepEqual(env.state().sessions, [source]);
 });

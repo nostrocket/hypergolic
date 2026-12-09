@@ -26,7 +26,7 @@ signed manifest and artifact bytes and presents its own review with the verified
 target, publisher, revision and requested access. Approval is required even for
 an already-running target. A conflicting saved revision uses the ordinary update
 flow. The caller gets a correlated NAP-LINK result. `opened` follows successful
-workspace navigation. Denials do not reveal whether the target is installed.
+workspace navigation. The shell shows the person opening a link why it failed, including relay or download failures, a conflicting saved revision, or the one-minute request limit. The requesting napplet receives the portable denial and cannot use it to find out whether the target is installed.
 Other Nostr references, HTTP, mailto and tel are unsupported.
 
 The conservative URI profile accepts absolute ASCII HTTPS URLs up to 4096 bytes,
