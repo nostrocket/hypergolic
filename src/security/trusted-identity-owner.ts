@@ -56,6 +56,8 @@ import { loadNativeCapabilityPort } from '../runtime/native-capability-port';
 import { loadNativePublishedArtifactSource } from '../napplets/native-published-source-port';
 import { loadNativePublishedTransferPort } from '../napplets/native-transfer-port';
 import * as SQLite from 'expo-sqlite';
+import {SQLiteStorage} from 'expo-sqlite/kv-store';
+import {createLocalKeyNames, type LocalKeyNames} from '../identity/local-key-names';
 import { createNativeIdentityActions, type IdentitySettingsActions } from './native-identity-actions';
 import type { NativeVaultModule } from './native-vault-contract';
 import { VaultError } from './identity-vault-model';
@@ -75,6 +77,7 @@ async function selectedSigner(vault: NativeIdentityVault, user: string, active?:
 }
 
 export interface TrustedIdentityOwner {
+  readonly keyNames?: LocalKeyNames;
   readonly profileAvatar?: ProfileAvatarStore;
   readonly launchReviewMedia?: LaunchReviewMedia;
   readonly notify?: NotifyBroker;
@@ -226,16 +229,23 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   const available = await native.isNativeVaultAvailableAsync();
   if (available === false && platform === 'ios') throw new IdentityDeviceRequired();
   if (available !== true) throw new VaultError('STORAGE_FAILURE');
+  const nameStorage = new SQLiteStorage('hypergolic-local-key-names-v1.db');
+  const keyNames = createLocalKeyNames(nameStorage);
   const vault = new NativeIdentityVault(native, {
     prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
-    reconcile: async snapshot => (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
-      snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity),
+    reconcile: async snapshot => {
+      await (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
+        snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity);
+      // A display preference must never prevent reopening a healthy vault. Reconcile again on the next open.
+      await keyNames.reconcile(snapshot).catch(() => undefined);
+    },
   });
   const actions = createNativeIdentityActions(vault);
   try {
     await vault.open(waitForVaultRetry);
-    return Object.freeze({ ...await openOwnerWorkspace(vault, platform), formatNpub, actions });
+    return Object.freeze({ ...await openOwnerWorkspace(vault, platform), formatNpub, actions, keyNames });
   } catch (error) {
+    await nameStorage.closeAsync().catch(() => undefined);
     try { actions.dispose(); } catch { /* Native owner remains consumed. */ }
     throw error;
   }

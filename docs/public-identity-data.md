@@ -106,7 +106,7 @@ Returning all awarded badges remains an explicit future gap.
 ## Trusted shell avatar
 
 The ordinary identity owner shares this verified profile resolver with the header
-through an app-only `readProfile` method. The guest wire and native registration,
+and Settings through an app-only `readProfile` method. The guest wire and native registration,
 list approval, cache signature checks and replacement ordering are unchanged;
 the shell does not manufacture a napplet registration to read its own profile.
 
@@ -133,6 +133,18 @@ tracks the failed source. The native operation UUID also keys the avatar compone
 so a replacement remounts for the same identity and late codec errors from its
 predecessor cannot hide it. This key never grants a guest native authority.
 No profile URL or app-only native transport is granted to a WebView.
+
+The shell takes the public display name and its username fallback from the same
+verified event. Text can appear before the picture loads, including when the
+picture is absent or cannot be decoded. Settings shows the name beside the
+avatar with a shortened npub below. The full public key remains selectable in
+Identity settings.
+
+An optional local key name can be set or cleared in Settings → Identity. Home
+prefers the local key name, then the public profile name. Settings prefers the
+public name. Each local name belongs to a saved key and its creation time in
+one device vault. The local name is excluded from Nostr events, and deletion
+of the saved identity clears its local name.
 
 ## Testing
 

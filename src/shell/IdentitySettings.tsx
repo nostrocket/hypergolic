@@ -1,3 +1,4 @@
+import {LocalKeyNameField} from './LocalKeyNameField';
 import {NearbyDeveloperTools} from './NearbyDeveloperTools';
 import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
@@ -220,6 +221,7 @@ function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onI
   const {styles} = useShellStyles(createStyles);
   return <>
     <SavedIdentities session={session} transition={transition} format={formatNpub} canDelete={Boolean(actions)} onDelete={onDelete} />
+    <LocalKeyNameField key={session.epoch} session={session}/>
     <View style={styles.identityActions}>
       <Action title="Read-only public profile" testID="settings-public-identity" onPress={onPublic} />
       <Action title="Import identity" testID="settings-import-identity" onPress={onImport} />
@@ -267,7 +269,7 @@ function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, 
     {room === 'index' ? settings.indexHeader : <SettingsRoomHeader title={roomTitles[room]} onBack={onBack} />}
     <ScrollView key={room} contentContainerStyle={room === 'index' ? styles.index : styles.body} keyboardShouldPersistTaps="handled">
       {failure}
-      {room === 'index' && <SettingsIndex npub={formatNpub(identity.session.vault.selectedPubkey)} identities={identity.session.vault.identities.length}
+      {room === 'index' && <SettingsIndex identity={settings.identity ?? {npub: formatNpub(identity.session.vault.selectedPubkey)}} identities={identity.session.vault.identities.length}
         published={Boolean(runtime)} lock={privacy.preferences?.workspace} open={open} />}
       {room === 'identity' && <IdentityRoom {...identity} />}
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}

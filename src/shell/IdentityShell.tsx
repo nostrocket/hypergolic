@@ -18,6 +18,8 @@ const noAvatarSubscription = () => () => undefined;
 export function IdentityShell({ owner }: { owner: TrustedIdentityOwner }) {
   const { transition, formatNpub } = owner;
   const state = useSyncExternalStore(transition.subscribe, transition.getSnapshot);
+  const keyLabel = useSyncExternalStore(owner.keyNames?.subscribe ?? noAvatarSubscription,
+    () => owner.keyNames?.selected(state.session.vault));
   const avatar = useSyncExternalStore(owner.profileAvatar?.subscribe ?? noAvatarSubscription, owner.profileAvatar?.getSnapshot ?? noAvatar);
   useEffect(() => {
     owner.profileAvatar?.setForeground(AppState.currentState === 'active');
@@ -29,11 +31,11 @@ export function IdentityShell({ owner }: { owner: TrustedIdentityOwner }) {
     return () => {subscription.remove(); owner.profileAvatar?.setForeground(false);};
   }, [transition, owner.profileAvatar]);
   useEffect(() => () => owner.runtime?.revokeAllPublished(), [owner.runtime, state.session.epoch]);
-  const selectedAvatar = state.phase === 'ready' && avatar?.user === state.session.vault.selectedPubkey && avatar.epoch === state.session.epoch ? avatar.avatar : undefined;
+  const person = state.phase === 'ready' && avatar?.user === state.session.vault.selectedPubkey && avatar.epoch === state.session.epoch ? avatar : undefined;
   if (state.phase === 'recovery') return <RecoveryScreen heading="Your identity needs attention"
     detail="The identity change could not be confirmed. Restart Hypergolic to reopen your saved identity and workspace." />;
   return <OwnerContext value={owner}><RuntimeContext value={owner.runtime ?? null}>
-    <WorkspaceEntry key={state.session.epoch} identity={{ npub: formatNpub(state.session.vault.selectedPubkey), avatar: selectedAvatar, avatarKey: selectedAvatar?.cacheKey }}
+    <WorkspaceEntry key={state.session.epoch} identity={{ npub: formatNpub(state.session.vault.selectedPubkey), keyLabel, displayName: person?.displayName, avatar: person?.avatar, avatarKey: person?.avatar?.cacheKey }}
       controller={state.session.workspace} approvals={owner.approvals} uploads={owner.uploads} cvm={owner.cvm} reviewSlot={owner.reviewSlot} epoch={state.session.epoch} blocked={state.phase === 'switching' || state.phase === 'deleting'} settingsComponent={IdentitySettings}
       footer={owner.notify && <Notifications service={owner.notify} blocked={state.phase !== 'ready'} />} />
     {owner.config && <Configuration service={owner.config} blocked={state.phase !== 'ready'} />}

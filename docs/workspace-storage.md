@@ -114,7 +114,11 @@ Shortcuts retain the selected signed revision. Opening focuses an existing sessi
 for that publication or reopens the saved descriptor through ordinary artifact
 verification and access review. An accepted update refreshes an existing shortcut
 in place. Unpinning changes neither open sessions, grants nor application data.
-The first version supports up to 64 shortcuts in pinning order.
+Home shows up to 64 shortcuts in pinning order directly on its wallpaper. Hold a
+shortcut to edit the grid. Each minus removes its shortcut. Undo restores the
+last removed shortcut to its position. Done closes editing, and All napplets
+opens the switcher. Screen readers offer an Unpin action on each shortcut.
+The minus remains visible with reduced motion enabled.
 
 Signed content-addressed artwork uses the existing bounded native image loader;
 missing or unavailable artwork uses a title monogram. Discover uses bundled brand
@@ -139,8 +143,7 @@ A focused napplet uses the landscape viewport. Swipe inward from either side to 
 
 ### Follow-up
 
-- Long-press actions to rearrange and unpin Home shortcuts. The first version uses
-  Edit on Home and Unpin from Home in the napplet menu.
+- Manual reordering of Home shortcuts.
 
 ### Reclaiming background views
 

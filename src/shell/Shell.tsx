@@ -53,6 +53,7 @@ import { type BundledVariant } from './fixtures';
 
 const noPending = new Set<string>();
 export interface SettingsActions {
+  identity?: ShellIdentity;
   closeSettings: () => void;
   indexHeader: ReactNode;
   backHandler: RefObject<(() => void) | null>;
@@ -192,7 +193,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     change(showOverview(current.current));
     runAnimation(progress, 1, () => overview.current?.focusCard(current.current.focusedId));
   }, [busyRef, blocked, change, closeChecks, dismissForNavigation, progress, runAnimation]);
-  const {openHome, openPin, togglePin, unpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
+  const {openHome, openPin, togglePin, unpin, undoUnpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
     clearMenu, change, progress, focusSession, discover: () => openDiscovery()});
   const returnToCaller = useCallback(() => {
     const state = current.current;
@@ -261,8 +262,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home workspace={workspace} disabled={stageBlocked} onOpen={openPin}
-          onUnpin={unpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
+        <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin}
+          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onDiagnostics={inspect} onOpen={openDiscovery}
           onDragEnd={onDragEnd}
           onHandleStart={() => { setHandleDragging(true); dismissForNavigation(); cancelAnimation(position); }}
@@ -364,7 +365,7 @@ function ShellSettings({ settings, blocked, identity, SettingsContent, published
     }}>
       <SafeAreaProvider><SafeAreaView style={styles.settingsScreen} onAccessibilityEscape={back}>
         <SettingsKeyboardViewport>
-        {settings && (SettingsContent ? <SettingsContent closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
+        {settings && (SettingsContent ? <SettingsContent identity={identity} closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
           openBundledTest={openBundledTest} openStateLab={openFixture} openPublished={openPublished}
           publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<ScrollView contentContainerStyle={styles.settingsBody}>
           <Text selectable testID="settings-full-npub" style={styles.settingsText}>{identity ? identity.npub : 'Identity is not configured in this build.'}</Text>

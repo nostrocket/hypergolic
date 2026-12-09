@@ -108,6 +108,12 @@ final class WorkspaceTests: XCTestCase {
     try tap("ui-fixture-workspace")
     let menu = app.buttons["shell-napplet-menu"]
     try until("Visible workspace navigation") { menu.exists && menu.isHittable }
+    let home = app.buttons["shell-home-button"]
+    XCTAssertEqual(home.label, "Home")
+    XCTAssertTrue(home.isHittable)
+    XCTAssertEqual(menu.label, "Options for " + currentTitle())
+    let titleFrame = app.staticTexts["focused-napplet-name"].frame
+    XCTAssertTrue(menu.frame.contains(CGPoint(x: titleFrame.midX, y: titleFrame.midY)))
     let guestReady = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Ready ·")).firstMatch
     try until("Actual napplet rendered") { guestReady.exists }
     let increment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Add one")).firstMatch
