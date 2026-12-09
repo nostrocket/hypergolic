@@ -24,7 +24,7 @@ function PinIcon({pin}: {pin: NappletDescriptor}) {
     return () => controller.abort();
   }, [pin.icon, media]);
   return <View style={styles.icon} accessible={false}>{pin.appId === 'napplet-discovery' && pin.source === 'bundled'
-    ? <Image source={require('../../assets/shell/discover.png')} style={styles.artwork} contentFit="cover" />
+    ? <Image cachePolicy="none" source={require('../../assets/shell/discover.png')} style={styles.artwork} contentFit="cover" />
     : uri && !failed ? <Image source={{uri}} style={styles.artwork} contentFit="cover" cachePolicy="none" autoplay={false} onError={() => setFailed(true)} />
       : <Text style={styles.monogram}>{Array.from(pin.title.trim()).slice(0, 2).join('').toUpperCase()}</Text>}</View>;
 }

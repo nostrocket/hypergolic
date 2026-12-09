@@ -12,7 +12,7 @@ const launchPhoto = {
 /** Keep the real launch site and the end of its ignition trail inside short headers. */
 export function LaunchHorizon() {
   const { styles, isDark } = useShellStyles(createStyles);
-  return <Image source={launchPhoto[isDark ? 'dark' : 'light']} style={styles.launchHorizon}
+  return <Image cachePolicy="none" source={launchPhoto[isDark ? 'dark' : 'light']} style={styles.launchHorizon}
     contentFit="cover" contentPosition="bottom" transition={0} accessible={false} />;
 }
 
@@ -25,7 +25,7 @@ export function ShellBackdrop({ mood = 'shelf' }: { mood?: Mood }) {
   const { styles, isDark } = useShellStyles(createStyles);
   return <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[styles.backdrop, mood === 'home' && { backgroundColor: isDark ? launchSky.night : launchSky.morning }]}>
-    {mood === 'home' && <Image source={launchPhoto[isDark ? 'dark' : 'light']} style={StyleSheet.absoluteFill} contentFit="fill" transition={0} accessible={false} />}
+    {mood === 'home' && <Image cachePolicy="none" source={launchPhoto[isDark ? 'dark' : 'light']} style={StyleSheet.absoluteFill} contentFit="fill" transition={0} accessible={false} />}
   </View>;
 }
 
