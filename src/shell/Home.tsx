@@ -46,22 +46,19 @@ function Shortcut({pin, editing, reverse, animate, large, disabled, onOpen, onEd
     animationIterationCount: 'infinite', animationTimingFunction: 'ease-in-out', animationDirection: reverse ? 'alternate-reverse' : 'alternate'}}>
     <PinIcon key={pin.version} pin={pin} />
   </Animated.View>;
-  const label = <Text style={styles.label}>{pin.title}</Text>;
+  // Keep the long-press responder mounted until the finger lifts in edit mode.
   return <View style={[styles.cell, large && styles.largeCell]}>
-    {editing ? <View style={styles.editShortcut}>
-      <View style={styles.editIconArea}>
-        {icon}
-        <ShellPressable accessibilityRole="button" accessibilityLabel={`Unpin ${pin.title}`} testID={`home-unpin-${pin.id}`}
-          disabled={disabled} onPress={onUnpin} style={styles.minusTarget}>
-          <View pointerEvents="none" style={styles.minus}><View style={styles.minusLine} /></View>
-        </ShellPressable>
-      </View>
-      <Text accessible={false} importantForAccessibility="no" style={styles.label}>{pin.title}</Text>
-    </View> : <ShellPressable accessibilityRole="button" accessibilityLabel={`Open ${pin.title}`}
+    <ShellPressable accessible={!editing} accessibilityElementsHidden={editing}
+      importantForAccessibility={editing ? 'no-hide-descendants' : 'auto'} accessibilityRole="button" accessibilityLabel={`Open ${pin.title}`}
       accessibilityHint="Touch and hold to edit Home." accessibilityActions={unpinActions}
       onAccessibilityAction={({nativeEvent}) => { if (!disabled && nativeEvent.actionName === 'unpin') onUnpin(); }}
-      testID={`home-pin-${pin.id}`} disabled={disabled} onPress={onOpen} onLongPress={onEdit} style={styles.shortcut}>
-      {icon}{label}
+      testID={editing ? undefined : `home-pin-${pin.id}`} disabled={disabled}
+      onPress={() => { if (!editing) onOpen(); }} onLongPress={onEdit} style={styles.shortcut}>
+      {icon}<Text style={styles.label}>{pin.title}</Text>
+    </ShellPressable>
+    {editing && <ShellPressable accessibilityRole="button" accessibilityLabel={`Unpin ${pin.title}`} testID={`home-unpin-${pin.id}`}
+      disabled={disabled} onPress={onUnpin} style={styles.minusTarget}>
+      <View pointerEvents="none" style={styles.minus}><View style={styles.minusLine} /></View>
     </ShellPressable>}
   </View>;
 }
@@ -138,12 +135,10 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   artwork: {width: '100%', height: '100%', borderRadius: 15},
   monogram: {fontFamily: fonts.strong, fontSize: 21, color: colors.text},
   label: {fontFamily: fonts.medium, fontSize: 15, color: colors.text, textAlign: 'center'},
-  editShortcut: {width: '100%', alignItems: 'center', paddingBottom: 6, gap: 7},
-  editIconArea: {width: 92, alignItems: 'center', paddingTop: 12},
   minus: {width: 20, height: 20, borderRadius: 10,
     borderWidth: 1, borderColor: '#38322D', backgroundColor: '#F7F2E9', alignItems: 'center', justifyContent: 'center'},
   minusLine: {width: 9, height: 2, borderRadius: 1, backgroundColor: '#302C28'},
-  minusTarget: {position: 'absolute', left: 0, top: 0, zIndex: 1, width: 48, height: 48, paddingTop: 7, paddingLeft: 11, borderRadius: 12},
+  minusTarget: {position: 'absolute', left: '50%', marginLeft: -46, top: 0, zIndex: 1, width: 48, height: 48, paddingTop: 7, paddingLeft: 11, borderRadius: 12},
   empty: {alignItems: 'center', alignSelf: 'center', padding: 14},
   detail: {fontFamily: fonts.body, color: colors.text, fontSize: 16, textAlign: 'center'},
   emptyAction: {justifyContent: 'center', paddingHorizontal: 12},
