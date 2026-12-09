@@ -167,7 +167,7 @@ function SavedIdentities({session, transition, format, canDelete, onDelete}: {
           <Text style={styles.activeLabel}>Active identity</Text>
           <Text selectable style={styles.npub}>{format(activeIdentity.pubkey)}</Text>
         </View>}
-      {session.vault.identities.filter(identity => identity.pubkey !== session.vault.selectedPubkey).map(identity => (
+      {session.vault.identities.map(identity => identity.pubkey === session.vault.selectedPubkey ? null : (
         <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
         disabled={identity.status !== 'active'}
         accessibilityState={{ disabled: identity.status !== 'active' }}

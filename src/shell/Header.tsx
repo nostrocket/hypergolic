@@ -60,12 +60,22 @@ function HeaderTitle({title, showWordmark, onMenu, menuAnchor, disabled}: {
   </View>;
 }
 
+function headerLayout(compact: boolean, wallpaper: boolean, returning: boolean, hasHome: boolean, fontScale: number) {
+  const large = fontScale > 1.25;
+  const separateReturn = returning && large;
+  const showWordmark = !compact && !wallpaper;
+  return {
+    separateReturn, showWordmark,
+    hideOverviewWordmark: showWordmark && hasHome && large,
+    showHomeLabel: !wallpaper && (!returning || separateReturn),
+  };
+}
+
 export function Header({ caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor }: Props) {
   const { styles } = useShellStyles(createStyles);
   const { fontScale } = useWindowDimensions();
   const canReturn = compact && caller && onReturn;
-  const separateReturn = Boolean(canReturn) && fontScale > 1.25;
-  const hideOverviewWordmark = !compact && !wallpaper && !!onHome && fontScale > 1.25;
+  const { separateReturn, showWordmark, hideOverviewWordmark, showHomeLabel } = headerLayout(compact, wallpaper, Boolean(canReturn), Boolean(onHome), fontScale);
   const returnButton = canReturn && <Pressable testID="shell-intent-return" accessibilityRole="button" accessibilityLabel={`Back to ${caller}`} disabled={disabled}
     onPress={onReturn} style={[styles.caller, !separateReturn && styles.inlineCaller]}><Text numberOfLines={separateReturn ? 2 : 1} style={styles.callerLabel}>‹ Back to {caller}</Text></Pressable>;
   return (
@@ -74,8 +84,8 @@ export function Header({ caller, onReturn, title, identity, compact = false, wal
       <View style={[styles.header, compact && styles.compactRow, hideOverviewWordmark && styles.spread]}>
         {!separateReturn && returnButton}
         <NavigationButton onPress={onHome ?? onOverview} home={Boolean(onHome)} compact={compact}
-          showLabel={!wallpaper && (!canReturn || separateReturn)} disabled={disabled} />
-        {!hideOverviewWordmark && <HeaderTitle title={title} showWordmark={!compact && !wallpaper} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />}
+          showLabel={showHomeLabel} disabled={disabled} />
+        {!hideOverviewWordmark && <HeaderTitle title={title} showWordmark={showWordmark} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />}
         <AccountSettingsButton identity={identity} compact={compact} disabled={disabled} onPress={onSettings} />
       </View>
     </View>
