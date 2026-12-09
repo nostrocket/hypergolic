@@ -117,19 +117,19 @@ function RecommendationDetails({item}: {item: ApprovalItem}) {
             </View>}</>;
 }
 
-function SecondaryActions({busy, reject, rejectItem, dismiss, stacked}: {
-  busy: boolean; reject: React.RefObject<ViewInstance | null>; rejectItem(): void; dismiss(): void; stacked: boolean;
+function SecondaryActions({busy, reject, rejectItem, dismiss}: {
+  busy: boolean; reject: React.RefObject<ViewInstance | null>; rejectItem(): void; dismiss(): void;
 }) {
   const {styles} = useShellStyles(createStyles);
-  return <View style={[styles.secondaryActions, stacked && styles.stacked]}>
+  return <View style={styles.secondaryActions}>
       <Pressable ref={reject} testID="approval-sheet-reject" accessibilityRole="button"
         accessibilityState={{disabled: busy}} disabled={busy} onPress={rejectItem}
-        style={({pressed}) => [styles.reject, !stacked && styles.secondaryAction, (pressed || busy) && styles.pressed]}>
+        style={({pressed}) => [styles.reject, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
         <Text style={styles.rejectText}>Decline</Text>
       </Pressable>
       <Pressable testID="approval-sheet-dismiss" accessibilityRole="button" accessibilityLabel="Dismiss signing request"
         accessibilityState={{disabled: busy}} disabled={busy} onPress={dismiss}
-        style={({pressed}) => [styles.dismiss, !stacked && styles.secondaryAction, (pressed || busy) && styles.pressed]}>
+        style={({pressed}) => [styles.dismiss, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
         <Text style={styles.dismissText}>Dismiss</Text>
       </Pressable>
   </View>;
@@ -182,15 +182,21 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
   const [details, setDetails] = useState(false);
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
-  const stacked = fontScale > 1.4;
-  const wideFooter = width > height && !stacked;
+  const wideFooter = width > height && fontScale <= 1.4;
+  const scrollActions = height < 480 && fontScale > 1.4;
   const publisherNpub = formatNpub(item.origin.publisher);
   const manifestEventId = snapshotEventId(item.origin.appId);
   const [confirmedNewList, setConfirmedNewList] = useState(false);
   const needsNewList = requiresNewFollowListConfirmation(item);
   const approveDisabled = busy || !control.ready || (needsNewList && !confirmedNewList);
   const dismiss = () => { if (!busy) onDismiss(item.id); };
-  const secondary = <SecondaryActions busy={busy} reject={reject} rejectItem={() => onReject(item.id)} dismiss={dismiss} stacked={stacked}/>;
+  const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
+    <SecondaryActions busy={busy} reject={reject} rejectItem={() => onReject(item.id)} dismiss={dismiss}/>
+    <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
+      accessibilityLabel="Continue to signer" disabled={approveDisabled}
+      style={wideFooter ? styles.actionLandscape : undefined}
+      onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
+  </View>;
   return <Modal visible transparent animationType="none" onRequestClose={dismiss} onShow={() => {
     control.onShow();
     reject.current?.focus();
@@ -200,7 +206,6 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
       <View testID="approval-sheet" accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <TrustedBand label="Signing request" />
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          {stacked && secondary}
           <View style={styles.heading}>
             <Text accessibilityRole="header" style={[styles.title, {fontSize: displayFontSize(30, fontScale)}]}>{requestedAction(item)}</Text>
             <Text style={styles.requester}>Requested by <Text style={styles.source}>{signingReviewText(nappletTitle)}</Text></Text>
@@ -223,14 +228,9 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
           </Pressable>
           {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+          {scrollActions && actions}
         </ScrollView>
-        <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
-          {!stacked && secondary}
-          <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
-            accessibilityLabel="Continue to signer" disabled={approveDisabled}
-            style={wideFooter ? styles.actionLandscape : undefined}
-            onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
-        </View>
+        {!scrollActions && actions}
       </View>
     </View>
   </Modal>;
@@ -265,9 +265,8 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   detailsText: { fontFamily: fonts.strong, color: colors.accent, fontSize: 14, },
   json: { fontFamily: fonts.mono, color: colors.muted, fontSize: 12, lineHeight: 18 },
   error: { fontFamily: fonts.body, color: colors.accessRequiredUnavailable, fontSize: 16, lineHeight: 24 },
-  secondaryActions: { flexGrow: 1, flexDirection: 'row', gap: 8 },
-  secondaryAction: { flex: 1 },
-  stacked: { flexDirection: 'column' },
+  secondaryActions: { flexGrow: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  secondaryAction: { flex: 1, minWidth: 96 },
   actions: { gap: 6, paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, borderColor: colors.border },
   actionsLandscape: { flexDirection: 'row', paddingVertical: 8 },
   actionLandscape: { flex: 1 },
