@@ -13,7 +13,7 @@ final class WorkspaceTests: XCTestCase {
   private var nonce = ""
   private let placeholder = "Something you will recognise…"
   private let expected: [String: Set<String>] = [
-    "ui-style": ["empty-shelf", "settings-index", "address-validation", "identity-import-review", "workspace-navigation", "close-protection", "trusted-review"],
+    "ui-style": ["empty-shelf", "settings-index", "address-validation", "key-name-fast-entry", "identity-import-review", "workspace-navigation", "close-protection", "trusted-review"],
     "identity-delete-unavailable": ["delete-exact-target", "unavailable-has-no-confirm", "cancel-keeps-workspace"],
     "state-close": ["state-close-warning", "state-reopen-shared", "state-reopen-instance"],
     "state-storage": ["state-identity", "state-storage-operations", "state-restart", "state-instance-scope", "state-owner-isolation", "state-identity-isolation"],
@@ -96,6 +96,21 @@ final class WorkspaceTests: XCTestCase {
     record("address-validation", keyboard.exists && aboveKeyboard && !verify.isEnabled, ["error": error.label])
     capture("settings-address-keyboard")
     try tap("settings-room-back")
+    try tap("settings-section-identity")
+    let name = app.textFields["identity-local-name"]
+    try until("Key name field ready") { name.isHittable }
+    name.tap()
+    name.typeText("Personal\n")
+    try until("Keyboard Done commits fast entry") {
+      !self.app.keyboards.firstMatch.exists && name.value as? String == "Personal"
+    }
+    name.tap()
+    name.typeText(" keys")
+    try tap("identity-local-name-save")
+    try tap("settings-room-back")
+    let savedName = app.staticTexts["settings-identity-name"]
+    try until("Button saves every typed character") { savedName.label == "Personal keys" }
+    record("key-name-fast-entry", true, ["keyboard": "Personal", "button": savedName.label])
     try tap("settings-section-identity")
     try tap("settings-import-identity")
     let review = app.buttons["identity-import-review"]
