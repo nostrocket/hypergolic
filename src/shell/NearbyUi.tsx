@@ -1,7 +1,8 @@
 import type {ReactNode} from 'react';
-import {ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {Failure} from './nearby-model';
+import {SettingsSwitch} from './SettingsRoom';
 import {SettingsKeyboardViewport} from './SettingsKeyboardViewport';
 import {ShellModal} from './ShellModal';
 import {ShellPressable} from './ShellPressable';
@@ -54,7 +55,7 @@ export function SwitchRow({title, detail, value, onChange, disabled, testID}: {
       <Text style={styles.rowTitle}>{title}</Text>
       {!!detail && <Text style={styles.detail}>{detail}</Text>}
     </View>
-    <Switch testID={testID} accessibilityLabel={title} value={value} disabled={disabled} onValueChange={onChange} />
+    <SettingsSwitch testID={testID} accessibilityLabel={title} accessibilityHint={detail} value={value} disabled={disabled} onValueChange={onChange} />
   </View>;
 }
 
@@ -92,7 +93,7 @@ export function Dialog({visible, title, body, confirm, busy, problem, onConfirm,
   const {styles} = useShellStyles(createStyles);
   return <ShellModal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
     <View style={styles.scrimCentered}>
-      <View style={styles.dialog} accessibilityViewIsModal>
+      <ScrollView style={styles.dialog} contentContainerStyle={styles.dialogContent} accessibilityViewIsModal>
         <Text accessibilityRole="header" style={styles.dialogTitle}>{title}</Text>
         <Text style={styles.dialogBody}>{body}</Text>
         <Notice problem={problem} fix={onFix} />
@@ -100,15 +101,15 @@ export function Dialog({visible, title, body, confirm, busy, problem, onConfirm,
           <Button testID="nearby-dialog-cancel" label="Cancel" kind="primary" disabled={busy} onPress={onCancel} />
           <Button testID="nearby-dialog-confirm" label={confirm} kind="danger" disabled={busy} onPress={onConfirm} />
         </View>
-      </View>
+      </ScrollView>
     </View>
   </ShellModal>;
 }
 
 // The destructive tone reuses the palette's existing red; no new token is introduced.
 const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
-  heading: {fontFamily: f.medium, fontSize: 12, letterSpacing: 0.7, color: c.muted, textTransform: 'uppercase', marginTop: 12},
-  button: {minHeight: 49, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 5},
+  heading: {fontFamily: f.strong, fontSize: 18, color: c.text, marginTop: 12},
+  button: {minHeight: 49, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10},
   primary: {backgroundColor: c.primary},
   outline: {borderWidth: 1, borderColor: c.border},
   danger: {backgroundColor: c.accessRequiredUnavailable},
@@ -118,7 +119,7 @@ const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
   dangerText: {color: c.onPrimary, fontSize: 15, fontFamily: f.strong},
   linkText: {color: c.accent, fontSize: 15, fontFamily: f.medium},
   warnText: {color: c.accessRequiredUnavailable, fontSize: 16, fontFamily: f.medium},
-  group: {borderRadius: 6, backgroundColor: c.surface, paddingHorizontal: 12},
+  group: {borderRadius: 16, backgroundColor: c.surface, paddingHorizontal: 16},
   row: {minHeight: 56, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 12},
   rowLabel: {flex: 1, gap: 2},
   rowTitle: {fontFamily: f.medium, color: c.text, fontSize: 17, lineHeight: 22},
@@ -127,15 +128,16 @@ const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
   dangerInk: {color: c.accessRequiredUnavailable},
   chevron: {fontFamily: f.body, fontSize: 24, lineHeight: 28, color: c.muted},
   switchRow: {minHeight: 56, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12},
-  notice: {gap: 0, paddingVertical: 4},
+  notice: {backgroundColor: c.surface, borderRadius: 12, padding: 14, gap: 4},
   noticeText: {fontFamily: f.body, color: c.accessRequiredUnavailable, fontSize: 15, lineHeight: 21},
   scrim: {flex: 1, justifyContent: 'flex-end', backgroundColor: c.shade},
   scrimTarget: {flex: 1},
-  sheet: {flexShrink: 1, maxHeight: '100%', backgroundColor: c.background, borderTopLeftRadius: 14, borderTopRightRadius: 14},
+  sheet: {flexShrink: 1, maxHeight: '100%', backgroundColor: c.background, borderTopLeftRadius: 24, borderTopRightRadius: 24},
   sheetScroll: {flexGrow: 0},
   sheetContent: {paddingHorizontal: 24, paddingTop: 20, paddingBottom: 12, gap: 12},
   scrimCentered: {flex: 1, justifyContent: 'center', padding: 24, backgroundColor: c.shade},
-  dialog: {backgroundColor: c.background, borderRadius: 12, padding: 20, gap: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border},
+  dialogContent: {padding: 20, gap: 12},
+  dialog: {flexGrow: 0, backgroundColor: c.background, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border},
   dialogTitle: {fontFamily: f.strong, color: c.text, fontSize: 20},
   dialogBody: {fontFamily: f.body, color: c.muted, fontSize: 16, lineHeight: 23},
   dialogActions: {gap: 8, marginTop: 4},

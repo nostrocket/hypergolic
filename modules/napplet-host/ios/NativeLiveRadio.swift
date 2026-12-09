@@ -15,10 +15,10 @@ import AVFoundation
   private let generation:String,profile:()->String?,scope:()->String?,permit:@Sendable()->String?,allowed:()->Bool
   private var session:Session?,panel:UIView?,heading:UILabel?,play:UIButton?
   private var metadata:UIStackView?,actions:UIStackView?,bodyHeight:NSLayoutConstraint?
-  private static let surface=UIColor(red:17/255,green:29/255,blue:41/255,alpha:1)
-  private static let ink=UIColor(red:238/255,green:243/255,blue:247/255,alpha:1)
-  private static let muted=UIColor(red:175/255,green:189/255,blue:203/255,alpha:1)
-  private static let accent=UIColor(red:245/255,green:160/255,blue:75/255,alpha:1)
+  private static let surface=(UIColor(named: "ShellSurface") ?? .secondarySystemBackground)
+  private static let ink=(UIColor(named: "ShellText") ?? .label)
+  private static let muted=(UIColor(named: "ShellMuted") ?? .secondaryLabel)
+  private static let accent=(UIColor(named: "ShellAccent") ?? .systemOrange)
   private var created=0,disposed=false
   private var interruption:NSObjectProtocol?
   private var textSizeObserver:NSObjectProtocol?
@@ -71,8 +71,8 @@ import AVFoundation
   private func action(_ title:String,primary:Bool)->UIButton{
     let button=UIButton(type:.system)
     var style=UIButton.Configuration.filled();style.title=title
-    style.baseBackgroundColor=primary ? Self.accent:UIColor(red:28/255,green:43/255,blue:59/255,alpha:1)
-    style.baseForegroundColor=primary ? UIColor(red:24/255,green:17/255,blue:11/255,alpha:1):Self.ink
+    style.baseBackgroundColor=primary ? Self.accent:(UIColor(named: "ShellRaised") ?? .tertiarySystemBackground)
+    style.baseForegroundColor=primary ? (UIColor(named: "ShellOnAccent") ?? .label):Self.ink
     style.contentInsets=NSDirectionalEdgeInsets(top:10,leading:12,bottom:10,trailing:12);style.titleLineBreakMode = .byWordWrapping
     style.titleTextAttributesTransformer=UIConfigurationTextAttributesTransformer{ incoming in
       var attributes=incoming;attributes.font=UIFont.preferredFont(forTextStyle:.subheadline);return attributes
@@ -83,7 +83,7 @@ import AVFoundation
   }
   private func show(_ row:Session){
     let card=UIView();card.backgroundColor=Self.surface;card.clipsToBounds=true
-    card.layer.borderWidth=1;card.layer.borderColor=UIColor(red:60/255,green:76/255,blue:93/255,alpha:1).cgColor
+    card.layer.cornerRadius = 16; card.layer.cornerCurve = .continuous
     func text(_ value:String,style:UIFont.TextStyle,color:UIColor)->UILabel{
       let label=UILabel();label.text=value;label.textColor=color;label.numberOfLines=0
       label.font=UIFont.preferredFont(forTextStyle:style);label.adjustsFontForContentSizeCategory=true;return label

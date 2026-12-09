@@ -56,7 +56,7 @@ internal class NeighborInviteCamera(
   private var closed=false
 
   fun show() {
-    val background=Color.rgb(20,16,14)
+    val background=activity.getColor(R.color.hg_shell_background)
     val column=LinearLayout(activity).apply {
       orientation=LinearLayout.VERTICAL
       setBackgroundColor(background)
@@ -69,14 +69,14 @@ internal class NeighborInviteCamera(
         insets
       }
     }
-    val title=TextView(activity).apply {text="Scan a neighborhood invitation";textSize=23f;setTextColor(Color.WHITE)}
+    val title=TextView(activity).apply {text="Scan a neighborhood invitation";textSize=23f;setTextColor(activity.getColor(R.color.hg_shell_text))}
     val hint=TextView(activity).apply {
       text="Point your camera at the QR code on the other phone."
       textSize=16f
-      setTextColor(Color.LTGRAY)
+      setTextColor(activity.getColor(R.color.hg_shell_muted))
       setPadding(0,dp(8),0,dp(16))
     }
-    val cancel=Button(activity).apply {text="Cancel";setOnClickListener { fail("ERR_CANCELED","Scan cancelled.") }}
+    val cancel=Button(activity).apply {text="Cancel";isAllCaps=false;setTextColor(activity.getColor(R.color.hg_shell_accent));setOnClickListener { fail("ERR_CANCELED","Scan cancelled.") }}
     column.addView(title)
     column.addView(hint)
     container.addView(preview,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))

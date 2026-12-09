@@ -1,5 +1,6 @@
+import { reviewStyles } from './review-styles';
 import {useEffect, useState, useSyncExternalStore} from 'react';
-import {AppState, ScrollView, StyleSheet, Text} from 'react-native';
+import {AppState, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {neighborReview} from '../neighbor/management-review';
 import type {WorkspaceController} from '../storage/workspace-controller';
@@ -45,22 +46,29 @@ function Choice({item, slot}: {item: Item; slot: ReviewSlot}) {
     <SafeAreaView style={styles.screen} onAccessibilityEscape={cancel}>
       <SettingsRoomHeader title={item.title} onBack={cancel} />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.app}>Requested by {item.app}</Text>
-        <Text style={styles.detail}>{item.description}</Text>
+        <View style={styles.summary}>
+          <Text style={styles.label}>Requested by {item.app}</Text>
+          <Text style={styles.text}>{item.description}</Text>
+        </View>
         {item.choices?.map(choice => <ShellPressable key={choice.id} accessibilityRole="checkbox"
-          accessibilityState={{checked: selected.has(choice.id)}} onPress={() => toggle(choice.id)} style={styles.peer}>
-          <Text style={styles.detail}>{choice.name}</Text><Text style={styles.detail}>{selected.has(choice.id) ? '✓' : ''}</Text>
+          accessibilityState={{checked: selected.has(choice.id)}} onPress={() => toggle(choice.id)} style={[styles.peer, selected.has(choice.id) && styles.selected]}>
+          <Text style={[styles.text, styles.name]}>{choice.name}</Text><Text style={styles.check}>{selected.has(choice.id) ? '✓' : ''}</Text>
         </ShellPressable>)}
         <SettingsPrimary label={item.action} testID="neighbor-review-approve"
           disabled={!control.ready || (!!item.choices && !selected.size)} onPress={accept} />
-        <SettingsPrimary label="Cancel" testID="neighbor-review-cancel" onPress={cancel} />
+        <ShellPressable accessibilityRole="button" testID="neighbor-review-cancel" onPress={cancel} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Cancel</Text>
+        </ShellPressable>
       </ScrollView>
     </SafeAreaView>
   </ShellModal>;
 }
-const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
-  screen: {flex: 1, backgroundColor: c.background}, content: {padding: 24, gap: 16},
-  app: {fontFamily: f.medium, color: c.muted, fontSize: 14},
-  detail: {fontFamily: f.body, color: c.text, fontSize: 16},
-  peer: {minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  ...reviewStyles(colors, fonts),
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { padding: 20, gap: 12 },
+  peer: { minHeight: 50, padding: 14, flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+  selected: { borderColor: colors.accent, backgroundColor: colors.raised },
+  name: { flex: 1 },
+  check: { color: colors.accent, fontFamily: fonts.strong, fontSize: 18 },
 });

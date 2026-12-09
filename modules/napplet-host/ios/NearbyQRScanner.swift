@@ -19,6 +19,7 @@ import UIKit
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "Scan invitation"
+    navigationController?.navigationBar.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     view.backgroundColor = .black
     navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
       self?.complete(.failure(.cancelled))

@@ -9,7 +9,7 @@ import { NappletHost, type HostEvent } from '../runtime/NappletHost';
 import {useDisplayPreferences} from './DisplaySettings';
 import { Handles } from './Handles';
 import { Overview, type OverviewHandle } from './Overview';
-import { cardTransform, clamp, overviewGeometry, resolveCardRect, type HandleSide, type CardMeasurement, type Rect, type Size } from './motion';
+import { cardTransform, clamp, OVERVIEW_RADIUS, overviewGeometry, resolveCardRect, type HandleSide, type CardMeasurement, type Rect, type Size } from './motion';
 import { usesGameControls, adjacentNapplet, type NappletDescriptor, type Workspace } from './workspace';
 import { useShellStyles, type ShellPalette, type ShellFonts, HANDLE_GUTTER } from './theme';
 import { runtimeStatus } from './runtime-status';
@@ -45,10 +45,12 @@ const LiveSession = memo(function LiveSession({ loaded, hidden, gameControls, gu
   const { width, height } = size;
   const movement = useAnimatedStyle(() => {
     const overview = progress.get();
-    return { transform: [
+    const liveScale = 1 + overview * (scale - 1);
+    // The viewport is scaled after clipping. Keep the visible thumbnail radius in screen points.
+    return { borderRadius: overview * OVERVIEW_RADIUS / liveScale, transform: [
       { translateX: (1 - overview) * (index - position.get()) * width + overview * x },
       { translateY: overview * (y - scrollY.get() + (swipeId.get() === sessionId ? swipeY.get() : 0)) },
-      { scale: 1 + overview * (scale - 1) },
+      { scale: liveScale },
     ] };
   });
   const onNativeEvent = useCallback(({ nativeEvent }: NativeSyntheticEvent<HostEvent>) => {
@@ -116,7 +118,7 @@ export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function Wo
       {workspace.sessions.map((session, index) => <LiveSession loaded={loadedViews.has(session.id)} gameControls={usesGameControls(workspace, session)} hidden={homeVisible(workspace)} key={session.id} gutter={fullscreen || widePortrait ? 0 : HANDLE_GUTTER} onZoomTarget={onZoomTarget} session={session} closeCheck={closeCheck?.sessionId === session.id ? JSON.stringify({id: closeCheck.id, generation: closeCheck.generation}) : ''} index={index} size={size} rect={resolveCardRect(geometry.cards[index], measured[session.id])}
         progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} {...workspaceSessionActivity({focused: workspace.focusedId === session.id, overview: workspace.overview, busy, interactive, blocked, checkingClose: closeCheck !== null, hostActivityBlocked})}
         raised={workspace.focusedId === session.id} onHostEvent={onHostEvent} />)}
-      {!homeVisible(workspace) && <Overview ref={ref} loaded={loadedViews} sessions={workspace.sessions} geometry={geometry} size={size} visible={workspace.overview && !homeVisible(workspace)} busy={disabled} focusedId={workspace.focusedId}
+      {!homeVisible(workspace) && <Overview key={geometry.columns} ref={ref} loaded={loadedViews} sessions={workspace.sessions} geometry={geometry} size={size} visible={workspace.overview && !homeVisible(workspace)} busy={disabled} focusedId={workspace.focusedId}
         progress={progress} scrollY={scrollY} swipeId={swipeId} swipeY={swipeY} pending={pending} onFocus={onFocus} onClose={onClose} onDiagnostics={onDiagnostics} onOpen={onOpen}
         onDragEnd={onDragEnd}
         onMeasure={(id, measurement) => setMeasured(previous => {

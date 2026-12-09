@@ -10,7 +10,7 @@ import { identityChangeCopy } from './identity-change-copy';
 import { NativeSignerCheck } from './NativeSignerCheck';
 import { SettingsSection } from './SettingsSection';
 import { SettingsIndex, ConnectionsIndex } from './SettingsIndex';
-import { SettingsRoomHeader } from './SettingsRoom';
+import { SettingsField, SettingsRoomHeader } from './SettingsRoom';
 import { parentRoom, roomTitles, type SettingsRoom } from './settings-directory';
 import {FixturePublisherLab} from './FixturePublisherLab';
 import {NotificationSettings} from './NotificationSettings';
@@ -19,7 +19,7 @@ import {IdentityListSettings} from './IdentityListSettings';
 import { UploadSettings } from './UploadSettings';
 import { ResourceSettings } from './ResourceSettings';
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, TextInput, View, type AppStateStatus } from 'react-native';
+import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
 import type { IdentityChange, IdentitySession, IdentityTransition } from '../security/identity-transition';
@@ -87,10 +87,11 @@ function PublicIdentity({ transition, onClose }: { transition: IdentityTransitio
   return <SettingsForm action={{label: "Review public profile", testID: "identity-public-review", onPress: review}}>
     <Text accessibilityRole="header" style={styles.title}>Read-only public profile</Text>
     <Text style={styles.detail}>Enter an npub or public key to read public data as that account. This adds no private key or signing method. Signing and publishing are unavailable.</Text>
-    <TextInput accessibilityLabel="Public key or npub" testID="identity-public-key" style={styles.input}
-      value={input} onChangeText={setInput} returnKeyType="go" onSubmitEditing={review} autoCapitalize="none" autoCorrect={false} maxLength={128}
+    <Text style={styles.fieldLabel}>Public key or npub</Text>
+    <SettingsField accessibilityLabel="Public key or npub" testID="identity-public-key"
+      value={input} onChangeText={text => { setInput(text); setError(''); }} returnKeyType="go" onSubmitEditing={review} autoCapitalize="none" autoCorrect={false} maxLength={128}
       placeholder="npub or public key" />
-    {error !== '' && <Text testID="identity-public-error" accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
+    {error !== '' && <Text testID="identity-public-error" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     <Action title="Cancel" testID="identity-public-cancel" onPress={onClose} />
   </SettingsForm>;
 }
@@ -160,14 +161,20 @@ function SavedIdentities({session, transition, format, canDelete, onDelete}: {
   return <>
       <Text accessibilityRole="header" style={styles.title}>Saved identities</Text>
       {selectionError && <Text accessibilityLiveRegion="polite" style={styles.detail}>{selectionError}</Text>}
-      {session.vault.identities.map(identity => <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
-        disabled={identity.pubkey === session.vault.selectedPubkey || identity.status !== 'active'}
-        accessibilityState={{ selected: identity.pubkey === session.vault.selectedPubkey, disabled: identity.pubkey === session.vault.selectedPubkey || identity.status !== 'active' }}
+      {session.vault.identities.map(identity => identity.pubkey === session.vault.selectedPubkey
+        ? <View key={identity.pubkey} accessible accessibilityRole="button" accessibilityState={{ selected: true, disabled: true }}
+          accessibilityLabel={`Active identity, ${format(identity.pubkey)}`} style={[styles.identity, styles.selectedIdentity]} testID={`identity-select-${identity.pubkey}`}>
+          <Text style={styles.activeLabel}>Active identity</Text>
+          <Text selectable style={styles.npub}>{format(identity.pubkey)}</Text>
+        </View>
+        : <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
+        disabled={identity.status !== 'active'}
+        accessibilityState={{ disabled: identity.status !== 'active' }}
         testID={`identity-select-${identity.pubkey}`} style={styles.identitySelect} onPress={() => select(identity.pubkey)}>
         <Text style={styles.npub}>{format(identity.pubkey)}</Text>
-        <Text style={styles.detail}>{identity.pubkey === session.vault.selectedPubkey ? 'Selected' : identity.status === 'deleting' ? 'Deletion pending' : 'Use this identity'}</Text>
+        <Text style={styles.detail}>{identity.status === 'deleting' ? 'Deletion pending' : 'Use this identity'}</Text>
       </Pressable>
-      {canDelete && identity.pubkey !== session.vault.selectedPubkey && (session.vault.pendingDeletion === null || session.vault.pendingDeletion === identity.pubkey) &&
+      {canDelete && (session.vault.pendingDeletion === null || session.vault.pendingDeletion === identity.pubkey) &&
         <Action title={identity.status === 'deleting' ? 'Finish deletion' : 'Delete identity'} testID={`identity-delete-${identity.pubkey}`}
           onPress={() => onDelete(identity.pubkey)} />}
       </View>)}
@@ -209,12 +216,15 @@ function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onI
   session: IdentitySession; onBackup(): void; onCloseBackup(): void; onDelete(pubkey: string): void; onPublic(): void; onImport(): void;
 }) {
   const {transition, formatNpub, actions} = useIdentityOwner();
+  const {styles} = useShellStyles(createStyles);
   return <>
+    <SavedIdentities session={session} transition={transition} format={formatNpub} canDelete={Boolean(actions)} onDelete={onDelete} />
+    <View style={styles.identityActions}>
+      <Action title="Read-only public profile" testID="settings-public-identity" onPress={onPublic} />
+      <Action title="Import identity" testID="settings-import-identity" onPress={onImport} />
+    </View>
     <SignerSettings transition={transition} session={session} actions={actions} format={formatNpub}
       onBackup={onBackup} onCloseBackup={onCloseBackup} />
-    <SavedIdentities session={session} transition={transition} format={formatNpub} canDelete={Boolean(actions)} onDelete={onDelete} />
-    <Action title="Read-only public profile" testID="settings-public-identity" onPress={onPublic} />
-    <Action title="Import identity" testID="settings-import-identity" onPress={onImport} />
   </>;
 }
 
@@ -222,10 +232,10 @@ function NappletAccessRoom({session, publishedSessions, checkPublishedUpdate}: P
   const {routing, notificationSettings, listAccess, runtime} = useIdentityOwner();
   const publishedCount = publishedSessions.length;
   return <>
-    {routing && <RoutingSettings key={`routing-${session.epoch}`} service={routing.settings} />}
     {notificationSettings && <NotificationSettings key={`notifications-${session.epoch}`} service={notificationSettings} />}
     <ConversationTrustSettings vault={session.vault} napplets={publishedSessions} />
     <IdentityListSettings service={listAccess ?? null} user={session.vault.selectedPubkey} />
+    {routing && <RoutingSettings key={`routing-${session.epoch}`} service={routing.settings} />}
     {runtime && publishedCount > 0 && <SettingsSection title="Published napplet updates"
       detail={`${publishedCount} ${publishedCount === 1 ? 'napplet' : 'napplets'} in this workspace`} id="published-updates">
       {publishedSessions.map(napplet => <UpdatePublishedNapplet key={napplet.id} session={napplet} check={checkPublishedUpdate} />)}
@@ -339,9 +349,13 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   title: { fontFamily: fonts.display, fontSize: 28, color: colors.text },
   detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 16, lineHeight: 24 },
   npub: { fontFamily: fonts.mono, color: colors.text, fontSize: 12, lineHeight: 20, },
-  input: { fontFamily: fonts.body, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: 0, minHeight: 56, padding: 16, fontSize: 16 },
-  identity: { padding: 16, gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 0 },
+  fieldLabel: { fontFamily: fonts.medium, color: colors.text, fontSize: 16 },
+  error: { fontFamily: fonts.medium, color: colors.accessRequiredUnavailable, fontSize: 15, lineHeight: 21 },
+  selectedIdentity: { borderColor: colors.accent },
+  activeLabel: { fontFamily: fonts.strong, color: colors.accent, fontSize: 15 },
+  identityActions: { gap: 8 },
+  identity: { padding: 16, gap: 10, borderWidth: 1, borderColor: colors.subtle, borderRadius: 16, backgroundColor: colors.surface },
   identitySelect: { minHeight: 56, gap: 10 },
-  action: { padding: 18, minHeight: 56, borderRadius: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
-  actionText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.text, fontSize: 14 },
+  action: { paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.subtle, justifyContent: 'center' },
+  actionText: { fontFamily: fonts.medium, color: colors.accent, fontSize: 16 },
 });

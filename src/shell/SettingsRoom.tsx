@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type TextInputProps } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions, type SwitchProps, type TextInputProps } from 'react-native';
 import { ShellPressable } from './ShellPressable';
 import { ShellTextInput } from './ShellTextInput';
 import { displayFontSize, useShellStyles, type ShellFonts, type ShellPalette } from './theme';
@@ -23,6 +23,12 @@ export function SettingsRoomHeader({ title, onBack, action }: { title: string; o
       <Text style={styles.actionText}>{action.label}</Text>
     </ShellPressable>}
   </View>;
+}
+
+export function SettingsSwitch(props: SwitchProps) {
+  const { colors } = useShellStyles(createStyles);
+  return <Switch {...props} hitSlop={8} trackColor={{ false: colors.border, true: colors.accent }}
+    ios_backgroundColor={colors.border} thumbColor={colors.surface} />;
 }
 
 export function SettingsComposer({ children }: { children: ReactNode }) {

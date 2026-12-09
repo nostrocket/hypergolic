@@ -27,7 +27,7 @@ import { PublishedUpdateContext } from './PublishedUpdateContext';
 import {snapshotEventId} from '../napplets/published-identity';
 import {useCloseChecks} from './useCloseChecks';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, Platform, useWindowDimensions, StyleSheet, Text, View, type ViewInstance } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Platform, ScrollView, useWindowDimensions, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 import { ShellModal as Modal } from './ShellModal';
 import { SettingsKeyboardViewport } from './SettingsKeyboardViewport';
 import { ShellPressable as Pressable } from './ShellPressable';
@@ -364,11 +364,11 @@ function ShellSettings({ settings, blocked, identity, SettingsContent, published
         <SettingsKeyboardViewport>
         {settings && (SettingsContent ? <SettingsContent closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
           openBundledTest={openBundledTest} openStateLab={openFixture} openPublished={openPublished}
-          publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<View style={styles.settingsBody}>
+          publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<ScrollView contentContainerStyle={styles.settingsBody}>
           <Text selectable testID="settings-full-npub" style={styles.settingsText}>{identity ? identity.npub : 'Identity is not configured in this build.'}</Text>
           {developerToolsEnabled && <><Text accessibilityRole="header" style={styles.settingsSection}>Bundled test napplets</Text>
           <Pressable testID="settings-open-ux-lab" accessibilityRole="button" onPress={openBundledTest} style={styles.openTest}><Text style={styles.openTestText}>Open UX Lab</Text><Text style={styles.addMark} accessible={false}>+</Text></Pressable></>}
-        </View></>)}
+        </ScrollView></>)}
         </SettingsKeyboardViewport>
       </SafeAreaView></SafeAreaProvider>
     </Modal>
@@ -380,13 +380,13 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   content: { flex: 1 },
   settingsScreen: { flex: 1, backgroundColor: colors.background },
   settingsHeader: { minHeight: 60, flexWrap: 'wrap', paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  settingsTitle: { fontFamily: fonts.display, fontSize: 28, color: colors.text },
+  settingsTitle: { fontFamily: fonts.strong, fontSize: 28, color: colors.text },
   done: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  doneText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, fontSize: 14, color: colors.accent },
+  doneText: { fontFamily: fonts.strong, fontSize: 16, color: colors.accent },
   settingsBody: { padding: 24, gap: 24 },
   settingsText: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 23 },
   settingsSection: { fontFamily: fonts.strong, color: colors.text, fontSize: 17, marginTop: 16 },
-  openTest: { padding: 18, minHeight: 60, borderRadius: 0, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  openTest: { padding: 18, minHeight: 60, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.subtle, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   openTestText: { fontFamily: fonts.body, color: colors.text, fontSize: 16 },
   addMark: { fontFamily: fonts.body, color: colors.accent, fontSize: 26 },
 });

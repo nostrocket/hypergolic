@@ -78,10 +78,17 @@ import UIKit
   private func makeCurtain(in scene: UIWindowScene) -> UIWindow {
     let window = UIWindow(windowScene: scene)
     let view = UIViewController()
-    view.view.backgroundColor = .systemBackground
+    view.view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
     view.view.isOpaque = true
     let button = UIButton(type: .system)
-    button.setTitle("Unlock Hypergolic", for: .normal)
+    var style = UIButton.Configuration.filled()
+    style.title = "Unlock Hypergolic"
+    style.baseBackgroundColor = UIColor(named: "ShellAccent") ?? .systemOrange
+    style.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    style.cornerStyle = .medium
+    style.contentInsets = .init(top: 12, leading: 20, bottom: 12, trailing: 20)
+    button.configuration = style
+    button.titleLabel?.numberOfLines = 0
     button.titleLabel?.font = .preferredFont(forTextStyle: .title2)
     button.titleLabel?.adjustsFontForContentSizeCategory = true
     button.addAction(UIAction { [weak self] _ in
@@ -96,7 +103,9 @@ import UIKit
     button.translatesAutoresizingMaskIntoConstraints = false
     view.view.addSubview(button)
     NSLayoutConstraint.activate([button.centerXAnchor.constraint(equalTo: view.view.centerXAnchor),
-      button.centerYAnchor.constraint(equalTo: view.view.centerYAnchor), button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
+      button.centerYAnchor.constraint(equalTo: view.view.centerYAnchor),
+      button.widthAnchor.constraint(lessThanOrEqualTo: view.view.safeAreaLayoutGuide.widthAnchor, constant: -32),
+      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
     window.rootViewController = view
     window.windowLevel = .alert + 2
     window.accessibilityViewIsModal = true

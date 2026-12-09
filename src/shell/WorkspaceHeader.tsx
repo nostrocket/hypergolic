@@ -9,7 +9,7 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   overlay: {position: 'absolute', zIndex: 5, top: 4},
   left: {left: 4}, right: {right: 4}, header: {alignSelf: 'flex-start'},
   exit: {paddingHorizontal: 12, justifyContent: 'center',
-    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 6},
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12},
   label: {fontFamily: fonts.strong, color: colors.text},
 });
 export function WorkspaceHeader({ caller, onReturn, fullscreen, exitPlacement, overview, home = false, focused, identity, disabled, menuAnchor, onSettings, onHome, onOverview, onMenu }: {

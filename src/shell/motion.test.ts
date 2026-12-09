@@ -58,6 +58,19 @@ test('two-column destinations preserve each full WebView aspect ratio at phone s
     }
   }
 });
+test('large type on a phone places each preview on its own centered row', () => {
+  const size = { width: 370, height: 700 };
+  const geometry = overviewGeometry(size, 5, 1.65);
+  assert.equal(geometry.columns, 1);
+  for (const [index, card] of geometry.cards.entries()) {
+    assert.equal(card.x * 2 + card.width, size.width);
+    assert(card.height + geometry.captionHeight < size.height);
+    if (index) assert(card.y >= geometry.cards[index - 1].y + card.height + geometry.captionHeight);
+  }
+  assert.equal(overviewGeometry(size, 5, 1).columns, 2);
+  assert.equal(overviewGeometry({ width: 820, height: 740 }, 5, 1.65).columns, 2);
+});
+
 test('center-origin transform lands exact native view corners on its measured card', () => {
   const size = { width: 369, height: 704 };
   for (const rect of overviewGeometry(size, 3).cards) {

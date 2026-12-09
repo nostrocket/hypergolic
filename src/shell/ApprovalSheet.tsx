@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {reviewTextPage, signingReviewText} from './review-text-page';
 import {useReviewControl} from './useReviewControl';
 import { ThumbAction } from './ThumbAction';
@@ -242,7 +243,7 @@ export function ApprovalSheet(props: ApprovalSheetProps) {
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end' },
-  sheet: { maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
+  sheet: reviewStyles(colors, fonts).sheet,
   scroll: { gap: 14, paddingHorizontal: 20, paddingVertical: 16 },
   heading: { gap: 5 },
   requester: { fontFamily: fonts.body, fontSize: 16, color: colors.muted },
@@ -255,7 +256,7 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   sectionTitle: { fontFamily: fonts.strong, color: colors.text, fontSize: 20 },
   field: { gap: 3, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: 2 },
-  label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono, color: colors.muted, fontSize: 12 },
+  label: { fontFamily: fonts.medium, color: colors.muted, fontSize: 15 },
   value: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
   mono: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   destination: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
@@ -263,14 +264,14 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   details: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },
   detailsText: { fontFamily: fonts.strong, color: colors.accent, fontSize: 14, },
   json: { fontFamily: fonts.mono, color: colors.muted, fontSize: 12, lineHeight: 18 },
-  error: { fontFamily: fonts.body, color: colors.accent, fontSize: 16, lineHeight: 24 },
+  error: { fontFamily: fonts.body, color: colors.accessRequiredUnavailable, fontSize: 16, lineHeight: 24 },
   secondaryActions: { flexGrow: 1, flexDirection: 'row', gap: 8 },
   secondaryAction: { flex: 1 },
   stacked: { flexDirection: 'column' },
   actions: { gap: 6, paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, borderColor: colors.border },
   actionsLandscape: { flexDirection: 'row', paddingVertical: 8 },
   actionLandscape: { flex: 1 },
-  reject: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 12 },
+  reject: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: 12 },
   rejectText: { fontFamily: fonts.strong, color: colors.text, fontSize: 14, },
   dismiss: { minHeight: 48, alignItems: 'center', justifyContent: 'center', padding: 12 },
   dismissText: { fontFamily: fonts.strong, color: colors.muted, fontSize: 14 },

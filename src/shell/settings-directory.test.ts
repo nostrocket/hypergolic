@@ -8,10 +8,10 @@ test('settings presents the supported rooms in order and reports confirmed works
   const links = settingsLinks(development);
   assert.deepEqual(links.map(link => link.room), ['open-napplet', 'identity', 'device-privacy', 'display', 'connections', 'nearby', 'access', 'developer', 'about']);
   assert.equal(links[1].detail, '1 saved identity · Signing and backup');
-  assert.equal(links[2].detail, 'Lock on · Unlocks on launch');
+  assert.equal(links[2].detail, 'Lock on · Signing confirmations');
   assert.equal(links[2].accent, true);
   assert.equal(links.at(-1)?.detail, 'Version 0.2.0');
-  for (const [lock, detail] of [[false, 'Lock off'], [undefined, 'Workspace lock and signing confirmation']] as const) {
+  for (const [lock, detail] of [[false, 'Lock off · Signing confirmations'], [undefined, 'Workspace lock and signing confirmation']] as const) {
     const privacy = settingsLinks({...development, lock}).find(link => link.room === 'device-privacy');
     assert.equal(privacy?.detail, detail);
     assert.equal(privacy?.accent, false);

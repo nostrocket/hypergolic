@@ -181,9 +181,9 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   detail: {fontFamily: fonts.body, fontSize: 14, lineHeight: 21, color: colors.muted},
   label: {fontFamily: fonts.strong, fontSize: 14, color: colors.muted},
   claim: {fontFamily: fonts.mono, fontSize: 12, lineHeight: 19, color: colors.text},
-  row: {borderWidth: 1, borderColor: colors.border, padding: 16, gap: 12},
+  row: {backgroundColor: colors.surface, borderRadius: 16, padding: 16, gap: 12},
   group: {gap: 4},
-  button: {minHeight: 52, padding: 14, justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border},
-  buttonLabel: {fontFamily: fonts.strong, color: colors.text, fontSize: 15},
+  button: {minHeight: 48, padding: 12, justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.subtle, borderRadius: 10},
+  buttonLabel: {fontFamily: fonts.medium, color: colors.accent, fontSize: 16},
   disabled: {opacity: 0.5},
 });

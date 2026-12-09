@@ -80,6 +80,7 @@ test('published workspace descriptors reject changed pins, identity fields and u
 test('the exact prior Support descriptor survives upgrade without reseeding or changing other sessions', async t => {
   const {database} = await setup(t);
   const current = bundledDescriptor('nap-support', 4, '58274370-ec8f-4058-a4cc-b63e7e75ca4b');
+  assert.deepEqual(resolveBundledSession({...current, version: '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b'}), resolveBundledSession(current));
   const previous = {...current, version: 'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653'};
   const original = openNapplet(initialTestWorkspace(), previous);
   const binding = database.bindWorkspace(registration());

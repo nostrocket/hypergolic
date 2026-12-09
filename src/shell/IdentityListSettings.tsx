@@ -27,4 +27,12 @@ function Available({service, user}: {service: IdentityListAccess; user: string})
     {(state.error || failure) && <Text accessibilityLiveRegion="polite" style={styles.text}>{state.error ?? failure}</Text>}
   </View>;
 }
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({section: {gap: 12}, row: {gap: 8, borderWidth: 1, borderColor: colors.border, padding: 12}, title: { fontFamily: fonts.display,color: colors.text, fontSize: 28, }, text: { fontFamily: fonts.body,color: colors.muted, fontSize: 15, lineHeight: 22}, mono: { fontFamily: fonts.mono,color: colors.text, fontSize: 12}, button: {minHeight: 48, justifyContent: 'center', alignItems: 'center'}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,color: colors.accent, fontSize: 14}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  section: {gap: 8, padding: 16, borderRadius: 16, backgroundColor: colors.surface},
+  row: {gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle, paddingTop: 12},
+  title: {fontFamily: fonts.strong, color: colors.text, fontSize: 18},
+  text: {fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 22},
+  mono: {fontFamily: fonts.mono, color: colors.text, fontSize: 13},
+  button: {minHeight: 48, justifyContent: 'center'},
+  action: {fontFamily: fonts.medium, color: colors.accent, fontSize: 16},
+});

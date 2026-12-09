@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
@@ -58,8 +59,8 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
     ids={reviewIds} />;
   return <View style={styles.screen}>
     <SettingsRoomHeader title="Open a napplet" onBack={onBack} />
-    <View style={styles.space} />
     <SettingsComposer>
+      <Text style={styles.label}>Napplet address</Text>
       <Text style={styles.detail}>Paste a root or named napplet address (naddr) or a snapshot link (nevent). We’ll verify the signed release and show you its publisher and requested access.</Text>
       <SettingsField testID="settings-napplet-address" accessibilityLabel="Napplet address" value={link}
         onChangeText={value => { setLink(value); setError(''); }} maxLength={8192} editable={!busy}
@@ -81,10 +82,8 @@ function isValidAddress(address: string) {
 const reviewIds = { review: 'settings-napplet-review', approve: 'settings-napplet-approve', cancel: 'settings-napplet-reject' };
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  screen: { flex: 1 },
-  space: { flex: 1 },
-  detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 20 },
-  error: { fontFamily: fonts.body, color: colors.accent, fontSize: 14, lineHeight: 19 },
-  secondary: { alignItems: 'center', justifyContent: 'center' },
-  secondaryText: { fontFamily: fonts.medium, color: colors.accent, fontSize: 15 },
+  ...reviewStyles(colors, fonts),
+  screen: { flex: 1, backgroundColor: colors.background },
+  detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 16, lineHeight: 23 },
+  error: { fontFamily: fonts.medium, color: colors.accessRequiredUnavailable, fontSize: 15, lineHeight: 22 },
 });

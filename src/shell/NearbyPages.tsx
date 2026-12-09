@@ -32,6 +32,7 @@ export function HubPage({directory, link, supported, nearbyEnabled, open, invite
         title={`Join ${ticket.name}?`} detail={`${ticket.peerName} invited you`} onPress={() => waiting(ticket.token)} />)}</Group>
     </>}
     <Heading>Neighborhoods</Heading>
+    {directory.rooms.length === 0 && <Text style={styles.helper}>No saved neighborhoods.</Text>}
     <Group>
       {directory.rooms.map(room => <Row key={room.channelKey} testID={`nearby-room-${room.channelKey.slice(0, 6)}`} title={room.name}
         detail={roomSubtitle(room)} onPress={() => open.room(room.channelKey)} />)}

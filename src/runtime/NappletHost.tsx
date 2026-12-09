@@ -177,7 +177,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}
       importantForAccessibility={isRestoring ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={isRestoring}
       style={styles.fill} active={props.active} publishedArtifact={binding.publishedArtifact} onHostEvent={receive} /> :
-      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Unable to open</Text><Text style={styles.detail}>The saved version could not be opened.</Text>
+      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text style={styles.detail}>Try opening the saved version again.</Text>
         <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(false); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
         <FailedPinUpdate session={pinned} active={props.active} inputBlocked={props.inputBlocked} />
       </ScrollView> :
@@ -192,11 +192,11 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  container: { flex: 1 }, fill: { flex: 1 }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 20 },
-  failure: { flexGrow: 1, justifyContent: 'center', gap: 16, padding: 20 },
+  container: { flex: 1, backgroundColor: colors.background }, fill: { flex: 1 }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 20 },
+  failure: { flexGrow: 1, justifyContent: 'center', gap: 16, padding: 24, alignSelf: 'center', width: '100%', maxWidth: 540 },
   restoring: { justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background, gap: 16 },
   detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, textAlign: 'center' },
-  heading: { fontFamily: fonts.display, color: colors.text, fontSize: 28, },
-  action: { minHeight: 48, borderRadius: 0, backgroundColor: colors.primary, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  actionText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.onPrimary, fontSize: 14 },
+  heading: { fontFamily: fonts.strong, color: colors.text, fontSize: 26, textAlign: 'center', },
+  action: { minHeight: 48, borderRadius: 12, paddingVertical: 12, backgroundColor: colors.primary, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  actionText: { fontFamily: fonts.strong, color: colors.onPrimary, fontSize: 16 },
 });

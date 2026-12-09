@@ -37,7 +37,7 @@ export function settingsLinks({identities, lock, published, developer, version}:
   const rows: RoomLink[] = [];
   if (published) rows.push({room: 'open-napplet', detail: 'Named address or snapshot link'});
   const privacy = lock === undefined ? 'Workspace lock and signing confirmation'
-    : lock ? 'Lock on · Unlocks on launch' : 'Lock off';
+    : lock ? 'Lock on · Signing confirmations' : 'Lock off · Signing confirmations';
   rows.push(
     {room: 'identity', detail: `${identities} saved ${identities === 1 ? 'identity' : 'identities'} · Signing and backup`},
     {room: 'device-privacy', detail: privacy, accent: lock === true},

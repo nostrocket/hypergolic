@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { accessIconUri } from './access-icon';
@@ -66,7 +67,7 @@ function RequestedAccess({ target, changesAccess }: { target: ReviewTarget; chan
     {optionalDomains.length > 0 && <View style={styles.technical}>
       <ShellPressable accessibilityRole="button" accessibilityLabel="Optional access" accessibilityState={{expanded: optionalExpanded}}
         testID="published-review-optional-toggle" onPress={() => setOptionalExpanded(value => !value)} style={styles.disclosure}>
-        <Text style={styles.sectionTitle}>Optional access · {optionalDomains.length}</Text>
+        <Text style={[styles.sectionTitle, styles.disclosureTitle]}>Optional access · {optionalDomains.length}</Text>
         <Text accessible={false} style={styles.disclosureText}>{optionalExpanded ? '−' : '+'}</Text>
       </ShellPressable>
       <Text style={styles.detail}>Opening also grants available optional access.</Text>
@@ -205,10 +206,10 @@ export function PublishedLaunchReview({ target, source, changesAccess, onAccept,
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: colors.shade },
-  sheet: { flex: 1, maxHeight: '100%', width: '100%', maxWidth: 680, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  sheet: { ...reviewStyles(colors, fonts).sheet, flex: 1, width: '100%', maxWidth: 680 },
   scroll: { flex: 1 },
   content: { padding: 22, gap: 24 },
-  heading: { fontFamily: fonts.display, fontSize: 30, color: colors.text },
+  heading: { fontFamily: fonts.strong, fontSize: 30, color: colors.text },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   identityColumn: { flexDirection: 'column-reverse', alignItems: 'stretch', gap: 12 },
   fullIdentityCopy: {gap: 3},
@@ -223,15 +224,16 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   body: { fontFamily: fonts.body, fontSize: 16, color: colors.text },
   detail: { fontFamily: fonts.body, fontSize: 16, lineHeight: 23, color: colors.muted },
   mono: { fontFamily: fonts.mono, fontSize: 12, color: colors.text },
-  capability: { flexDirection: 'row', alignItems: 'flex-start', gap: 18, paddingVertical: 18, borderBottomWidth: 1, borderColor: colors.border },
+  capability: { flexDirection: 'row', alignItems: 'flex-start', gap: 18, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle },
   capabilityCopy: {flex: 1, gap: 7},
   capabilityMark: {width: 32, height: 32, marginTop: 2},
   technical: { gap: 6, borderTopWidth: 1, borderColor: colors.border },
   disclosure: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, gap: 8 },
+  disclosureTitle: { flexShrink: 1 },
   disclosureText: { flexShrink: 1, fontFamily: fonts.strong, fontSize: 15, color: colors.accent },
   actions: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderColor: colors.border, gap: 8, paddingHorizontal: 20, paddingTop: 10 },
   scrollCancel: {flexGrow: 0, flexBasis: 'auto'},
-  button: { flexGrow: 1, flexBasis: '44%', minWidth: 112, minHeight: 48, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
+  button: { borderRadius: 12, flexGrow: 1, flexBasis: '44%', minWidth: 112, minHeight: 48, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   buttonText: { fontFamily: fonts.strong, fontSize: 16, textAlign: 'center', color: colors.text },
   primary: { flexGrow: 1, flexBasis: '44%', minWidth: 112 },
 });

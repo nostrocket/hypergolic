@@ -1,9 +1,8 @@
 import {FilePickerView} from '../files/FilePickerView';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
+import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ShellPressable } from './ShellPressable';
+import { RecoveryScreen } from './RecoveryScreen';
 import { getIdentityState, retryIdentityRead, startIdentity, subscribeIdentity } from '../security/identity-state';
 import { ShellBackdrop } from './ShellBackdrop';
 import { IdentityShell } from './IdentityShell';
@@ -49,36 +48,16 @@ function OpeningScreen() {
 }
 
 export function IdentityEntry() {
-  const { styles, isDark } = useShellStyles(createStyles);
   const state = useSyncExternalStore(subscribeIdentity, getIdentityState);
   useEffect(() => { startIdentity(); }, []);
   if (state.status === 'ready') return <><IdentityShell owner={state.owner} /><FilePickerView /></>;
   if (state.status === 'opening') return <OpeningScreen />;
   const message = unavailableMessages[state.status];
-  return <SafeAreaView style={styles.screen}>
-    <ShellBackdrop mood="failed" /><StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
-    <View style={styles.brand}>
-      <Image source={require('../../assets/brand/hypergolic-logo.png')} style={styles.logo} contentFit="contain" accessible={false} />
-      <Text style={styles.name}>Hypergolic</Text>
-    </View>
-    <ScrollView contentContainerStyle={styles.message} testID="identity-entry-status" accessibilityLiveRegion="polite">
-      <Text accessibilityRole="header" style={styles.heading}>{message.heading}</Text>
-      <Text style={styles.detail}>{message.detail}</Text>
-      {state.status === 'read-unavailable' && <ShellPressable accessibilityRole="button" onPress={retryIdentityRead}>
-        <Text style={styles.retry}>Try again</Text>
-      </ShellPressable>}
-    </ScrollView>
-  </SafeAreaView>;
+  return <RecoveryScreen {...message} testID="identity-entry-status"
+    {...(state.status === 'read-unavailable' && { onRetry: retryIdentityRead })} />;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   progress: { alignSelf: 'center', alignItems: 'center', flexDirection: 'row', gap: 10, marginTop: 48, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, backgroundColor: colors.surface },
   progressLabel: { fontFamily: fonts.body, color: colors.text, fontSize: 16 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 72, paddingHorizontal: 20 },
-  logo: { width: 32, height: 32 },
-  name: { fontFamily: fonts.medium, color: colors.text, fontSize: 15, letterSpacing: 3, textTransform: 'uppercase' },
-  message: { flexGrow: 1, justifyContent: 'flex-end', paddingTop: 120, paddingHorizontal: 24, paddingBottom: 64, gap: 18 },
-  heading: { fontFamily: fonts.display, color: colors.text, fontSize: 40, lineHeight: 44 },
-  retry: { fontFamily: fonts.medium, color: colors.accent, fontSize: 18, paddingVertical: 12 },
-  detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 16, lineHeight: 24 },
 });

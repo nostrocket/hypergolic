@@ -1,7 +1,6 @@
 package org.nostrocket.hypergolic.host
 
 import android.content.Context
-import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -110,11 +109,15 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun show(row: Session) {
-    val controls = LinearLayout(host.context).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
-    val heading = TextView(host.context).apply { text = offer(row); setTextColor(Color.WHITE); maxLines = 3 }
-    val actions = LinearLayout(host.context)
+    val controls = LinearLayout(host.context).apply { orientation = LinearLayout.VERTICAL; background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 16 * resources.displayMetrics.density; setColor(context.getColor(R.color.hg_shell_surface)) } }
+    val heading = TextView(host.context).apply { text = offer(row); setTextColor(context.getColor(R.color.hg_shell_text)); maxLines = 3 }
+    val actions = LinearLayout(host.context).apply { orientation = if (resources.configuration.fontScale > 1.25f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     val play = Button(host.context).apply { text = "Play video"; filterTouchesWhenObscured = true; setOnClickListener { trustedPlay(row) } }
     val stop = Button(host.context).apply { text = "Close video"; filterTouchesWhenObscured = true; setOnClickListener { if (session === row) retire("user") } }
+    play.isAllCaps = false
+    play.backgroundTintList = android.content.res.ColorStateList.valueOf(host.context.getColor(R.color.hg_shell_accent))
+    play.setTextColor(host.context.getColor(R.color.hg_shell_on_accent))
+    stop.isAllCaps = false
     actions.addView(play); actions.addView(stop)
     controls.addView(heading); controls.addView(actions)
     host.addView(controls, LinearLayout.LayoutParams(-1, -2))

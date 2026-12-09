@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
 import { reviewedAccessDetails } from './launch-access-copy';
@@ -65,7 +66,7 @@ function IntentReviewDetails({request, selected, onSelect, remember, onRemember}
       <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind !== 35129 && <PublicationDetails kind={handler.manifest.kind} eventId={handler.eventId}/>}
       <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text><Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
     </Pressable>)}
-    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.button}><Text style={styles.action}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
+    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.secondary}><Text style={styles.secondaryText}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
     <Text style={styles.detail}>A saved default still needs your approval for each dispatch. Change it in Settings.</Text>
   </>;
 }
@@ -121,7 +122,7 @@ function RequestDisclosure({summary, children}: {summary: ReturnType<typeof open
   return <>
     {!summary.profileKey && <>
       <Text style={styles.text}>{summary.source} wants to share one public key with {summary.target}.</Text>
-      <View style={styles.summaryCard}>
+      <View style={styles.summary}>
         <Text style={styles.label}>Public key to share</Text>
         <Text selectable style={styles.mono}>{summary.key}</Text>
         <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
@@ -146,12 +147,12 @@ function RoutingActions({primary, simple, disabled, landscape, accept, cancel, c
   const {styles} = useShellStyles(createStyles);
   return <View style={[styles.actions, landscape && styles.actionsLandscape]}>
     <Pressable accessibilityRole="button" testID="routing-approve" disabled={disabled} accessibilityState={{disabled}}
-      style={[styles.button, simple && styles.primaryButton, landscape && styles.actionLandscape]} onPress={accept}>
-      <Text style={simple ? styles.primaryText : styles.action}>{primary}</Text>
+      style={[styles.primary, landscape && styles.actionLandscape]} onPress={accept}>
+      <Text style={styles.primaryText}>{primary}</Text>
     </Pressable>
     <Pressable ref={cancelControl} accessibilityRole="button" testID="routing-cancel" onPress={cancel}
-      style={[styles.button, simple && styles.secondaryButton, landscape && styles.actionLandscape]}>
-      <Text style={simple ? styles.linkText : styles.action}>{simple ? 'Stay here' : 'Cancel'}</Text>
+      style={[styles.secondary, landscape && styles.actionLandscape]}>
+      <Text style={styles.secondaryText}>{simple ? 'Stay here' : 'Cancel'}</Text>
     </Pressable>
   </View>;
 }
@@ -159,8 +160,8 @@ function RoutingActions({primary, simple, disabled, landscape, accept, cancel, c
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
   const { styles } = useShellStyles(createStyles);
   const request = item.request, insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const landscape = width > height;
+  const { width, height, fontScale } = useWindowDimensions();
+  const landscape = width > height && fontScale <= 1.4;
   const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected : null);
   const [remember, setRemember] = useState(false);
   const cancelControl = useRef<ViewInstance>(null);
@@ -172,15 +173,17 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
   const disabled = !control.ready || request.kind === 'intent' && selected === null;
   const summary = openSummary(request, selected);
   return <Modal visible onShow={() => {control.onShow(); cancelControl.current?.focus();}} transparent animationType="none" onRequestClose={cancel}>
-    <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, summary && styles.roundedSheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
+    <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand />
       <ScrollView contentContainerStyle={styles.content}>
         {summary?.profileKey
           ? <ProfileIntentHeading pubkey={summary.profileKey} target={summary.target} origin={request.origin}/>
           : <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>}
         <RequestDisclosure summary={summary}>
-          <Text style={styles.label}>Requesting napplet</Text>
-          <NappletIdentity {...request.origin}/>
+          <View style={styles.summary}>
+            <Text style={styles.label}>Requesting napplet</Text>
+            <NappletIdentity {...request.origin}/>
+          </View>
           {summary?.profileKey && request.kind === 'intent' && <>
             <Text style={styles.label}>Current requester access</Text><Text selectable style={styles.text}>{request.origin.domains.join(', ') || 'None'}</Text>
             <Text style={styles.label}>Exact request</Text><Text selectable style={styles.mono}>{JSON.stringify(request.request, null, 2)}</Text>
@@ -209,8 +212,8 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
     {...(legacyReadOnly && { approveLabel: 'Open read-only' })}>
     {request.legacyReadOnlyAvailable && <View style={styles.group}>
       <Pressable testID="routing-legacy-read-only" accessibilityRole="checkbox" accessibilityState={{checked: legacyReadOnly}}
-        accessibilityLabel="Use legacy read-only mode" onPress={() => setLegacyReadOnly(value => !value)} style={styles.button}>
-        <Text style={styles.action}>{legacyReadOnly ? '✓ ' : '□ '}Use legacy read-only mode</Text>
+        accessibilityLabel="Use legacy read-only mode" onPress={() => setLegacyReadOnly(value => !value)} style={styles.secondary}>
+        <Text style={styles.secondaryText}>{legacyReadOnly ? '✓ ' : '□ '}Use legacy read-only mode</Text>
       </Pressable>
       <Text style={styles.detail}>Hypergolic supplies compatibility libraries and reads public content through your configured relays. Public HTTPS images use bounded native downloads. Results may be limited. Signing, publishing and uploads are unavailable in this mode.</Text>
     </View>}
@@ -218,11 +221,14 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  roundedSheet: {borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden'},
-  summaryCard: {padding: 14, borderRadius: 12, gap: 7, backgroundColor: colors.raised},
-  disclosure: {alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center'},
-  primaryButton: {backgroundColor: colors.primary, borderColor: colors.primary, borderRadius: 12},
-  primaryText: {fontFamily: fonts.strong, fontSize: 16, color: colors.onPrimary},
-  secondaryButton: {borderWidth: 0, borderRadius: 12},
-  linkText: {fontFamily: fonts.medium, fontSize: 16, color: colors.accent},
-  backdrop: {flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end'}, sheet: {maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, paddingTop: 0}, content: {gap: 12, padding: 24}, group: {gap: 6}, title: { fontFamily: fonts.display,fontSize: 28, color: colors.text}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,fontSize: 12, color: colors.muted}, text: { fontFamily: fonts.body,fontSize: 16, lineHeight: 24, color: colors.text}, mono: { fontFamily: fonts.mono,fontSize: 13, lineHeight: 20, color: colors.text}, detail: { fontFamily: fonts.body,fontSize: 14, lineHeight: 21, color: colors.muted}, choice: {padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border}, chosen: {borderColor: colors.accent}, actions: {paddingHorizontal: 24, gap: 8}, actionsLandscape: {flexDirection: 'row'}, actionLandscape: {flex: 1}, button: {minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center'}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,fontSize: 14, color: colors.accent}});
+  ...reviewStyles(colors, fonts),
+  content: { gap: 12, padding: 20 },
+  group: { gap: 6 },
+  disclosure: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  linkText: { fontFamily: fonts.medium, fontSize: 16, color: colors.accent },
+  detail: { fontFamily: fonts.body, fontSize: 15, lineHeight: 22, color: colors.muted },
+  choice: { padding: 16, gap: 6, borderWidth: 1, borderRadius: 14, borderColor: colors.border },
+  chosen: { borderColor: colors.accent, backgroundColor: colors.raised },
+  actionsLandscape: { flexDirection: 'row' },
+  actionLandscape: { flex: 1 },
+});

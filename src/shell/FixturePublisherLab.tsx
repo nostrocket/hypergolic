@@ -50,5 +50,5 @@ export function FixturePublisherLab({service,format}: {service: FixturePublisher
   </View>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({group:{gap:16},title:{ fontFamily: fonts.display,color:colors.text,fontSize: 28,},detail:{ fontFamily: fonts.body,color:colors.muted,fontSize:16,lineHeight:24},
-  mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:13,lineHeight:20},input:{color:colors.text,borderWidth:1,borderColor:colors.border,borderRadius:0,padding:16,minHeight:56},
-  action:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:0,padding:18,minHeight:56},actionText:{ textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,color:colors.text,fontSize: 14}});
+  mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:13,lineHeight:20},input:{color:colors.text,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:16,minHeight:56},
+  action:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:18,minHeight:56},actionText:{ fontFamily: fonts.strong,color:colors.text,fontSize: 14}});

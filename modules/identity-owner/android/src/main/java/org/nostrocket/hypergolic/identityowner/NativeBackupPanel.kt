@@ -23,13 +23,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** The only secret-bearing UI is a native Canvas; no text, accessibility or bridge value carries it. */
+private fun panelColor(context: Context, attribute: Int, fallback: Int): Int {
+  val value = TypedValue()
+  if (!context.theme.resolveAttribute(attribute, value, true)) return fallback
+  return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
+}
+
 internal class NativeBackupPanel {
   private val main = Handler(Looper.getMainLooper())
   private class Pending(val valid: () -> Boolean, val close: () -> Unit)
   private var pending: Pending? = null // Main thread only.
 
   private class SecretView(context: Context, private val secret: CharArray, private val valid: () -> Boolean) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.MONOSPACE }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = panelColor(context, android.R.attr.colorForeground, Color.WHITE); typeface = Typeface.MONOSPACE }
     init {
       importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
       importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -37,7 +43,7 @@ internal class NativeBackupPanel {
       isSaveEnabled = false
       isLongClickable = false
       filterTouchesWhenObscured = true
-      setBackgroundColor(Color.rgb(24, 22, 20))
+      setBackgroundColor(panelColor(context, android.R.attr.colorBackground, Color.BLACK))
     }
     fun clear() { secret.fill('\u0000'); invalidate() }
     override fun onDraw(canvas: Canvas) {
@@ -91,10 +97,10 @@ internal class NativeBackupPanel {
             val layout = LinearLayout(activity).apply {
               orientation = LinearLayout.VERTICAL
               setPadding((20 * scale).toInt(), (20 * scale).toInt(), (20 * scale).toInt(), (12 * scale).toInt())
-              setBackgroundColor(Color.rgb(24, 22, 20))
+              setBackgroundColor(panelColor(activity, android.R.attr.colorBackground, Color.BLACK))
               filterTouchesWhenObscured = true
             }
-            fun label(value: String, size: Float) = TextView(activity).apply { text = value; textSize = size; setTextColor(Color.WHITE) }
+            fun label(value: String, size: Float) = TextView(activity).apply { text = value; textSize = size; setTextColor(panelColor(activity, android.R.attr.colorForeground, Color.WHITE)) }
             layout.addView(label("Write down your private key", 22f))
             layout.addView(label("Anyone with this key controls your identity. Keep it private. This reveal closes after one minute.", 16f))
             layout.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (112 * scale).toInt()))

@@ -123,8 +123,8 @@ function ApprovalResults({snapshot,presentation,shown,showReceipt}:{snapshot:App
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   resumeArea: { alignItems: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
-  resume: { minHeight: 52, borderRadius: 0, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: colors.primary },
+  resume: { minHeight: 52, borderRadius: 12, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: colors.primary },
   resumeText: { fontFamily: fonts.strong, color: colors.onPrimary, fontSize: 16, },
   outcome: { position: 'absolute', left: 24, right: 24, bottom: 96, alignItems: 'center' },
-  outcomeText: { fontFamily: fonts.body, color: colors.text, backgroundColor: colors.raised, borderColor: colors.border, borderWidth: 1, borderRadius: 0, paddingHorizontal: 16, paddingVertical: 12, fontSize: 15 },
+  outcomeText: { fontFamily: fonts.body, color: colors.text, backgroundColor: colors.raised, borderColor: colors.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, fontSize: 15 },
 });

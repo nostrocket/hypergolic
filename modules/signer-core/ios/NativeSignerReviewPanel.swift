@@ -57,7 +57,8 @@ import UIKit
   required init?(coder: NSCoder) { nil }
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
+    view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     let title = UILabel()
     title.text = reviewTitle
     title.font = UIFont.preferredFont(forTextStyle: .title2)
@@ -89,8 +90,15 @@ import UIKit
       button.titleLabel?.adjustsFontForContentSizeCategory = true
       button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
     }
+    var primary = UIButton.Configuration.filled()
+    primary.title = approve.currentTitle
+    primary.baseBackgroundColor = view.tintColor
+    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    primary.titleLineBreakMode = .byWordWrapping
+    primary.cornerStyle = .medium
+    approve.configuration = primary
     let actions = UIStackView(arrangedSubviews: [reject, approve])
-    actions.distribution = .fillEqually; actions.spacing = 12
+    actions.axis = .vertical; actions.distribution = .fillEqually; actions.spacing = 12
     let header = UIStackView(arrangedSubviews: [title, account, identity])
     header.axis = .vertical; header.spacing = 16
     if let conversationDescription {

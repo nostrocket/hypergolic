@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.nostrocket.hypergolic.identityowner.SystemDeletionAuthentication
+import org.nostrocket.hypergolic.host.R as HostResources
 import java.lang.ref.WeakReference
 
 internal object NativeDevicePrivacy {
@@ -109,6 +111,9 @@ internal object NativeDevicePrivacy {
     if (curtain != null) return
     val content = android.widget.Button(activity)
     content.text = "Unlock Hypergolic"
+    content.isAllCaps = false
+    content.setTextColor(activity.getColor(HostResources.color.hg_shell_on_accent))
+    content.backgroundTintList = ColorStateList.valueOf(activity.getColor(HostResources.color.hg_shell_accent))
     content.setOnClickListener {
       scope.launch {
         if (confirm(activity, "Unlock Hypergolic", "Unlock your workspace.") { locked }) {
@@ -120,7 +125,7 @@ internal object NativeDevicePrivacy {
       }
     }
     val layout = android.widget.FrameLayout(activity)
-    layout.setBackgroundColor(android.graphics.Color.rgb(20, 24, 31))
+    layout.setBackgroundColor(activity.getColor(HostResources.color.hg_shell_background))
     layout.addView(content, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
     val panel = Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen)
     panel.setContentView(layout)

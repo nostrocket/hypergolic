@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import {useEffect,useSyncExternalStore,useRef} from 'react';
 import {AppState,ScrollView,StyleSheet,Text,View,type ViewInstance} from 'react-native';
@@ -27,32 +28,33 @@ export function CvmReview({service,slot,workspace}:{service:CvmService;slot?:Rev
   const review=shown.review,method=review.message.method??'Send response';
   const manifestEventId=snapshotEventId(review.scope.appId);
   return <ShellModal key={shown.id} visible transparent animationType="none" onShow={()=>{control.onShow();cancel.current?.focus();}} onRequestClose={()=>service.decide(shown.id,false)}>
-    <View style={[styles.backdrop,{paddingTop:insets.top,paddingLeft:insets.left,paddingRight:insets.right,paddingBottom:insets.bottom}]}>
-      <View accessibilityViewIsModal testID="cvm-review" style={styles.sheet}>
-        <TrustedBand/><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <View style={[styles.backdrop,{paddingTop:insets.top,paddingLeft:insets.left,paddingRight:insets.right}]}>
+      <View accessibilityViewIsModal testID="cvm-review" style={[styles.sheet, {paddingBottom: Math.max(insets.bottom, 16)}]}>
+        <TrustedBand label="Provider request"/><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text accessibilityRole="header" style={styles.title}>Send a provider request</Text>
           <Text style={styles.text}>{title} can keep this request running while you use another napplet. It stops when Hypergolic goes into the background, your account changes, or you close this napplet.</Text>
           <Text style={styles.text}>Time limit: {Math.ceil(review.options.timeoutMs / 1000)} seconds, including time spent on this review. Payments through Hypergolic are unavailable. Provider tools may have external effects.</Text>
-          <Text style={styles.label}>Requesting napplet</Text><Text selectable style={styles.text}>{title}</Text>
+          <View style={styles.summary}>
+            <Text style={styles.label}>Requesting napplet</Text><Text selectable style={styles.text}>{title}</Text>
+            <Text style={styles.label}>Operation</Text><Text style={styles.text}>{method}</Text>
+          </View>
           {manifestEventId && <><Text style={styles.label}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{manifestEventId}</Text></>}
           <Text style={styles.label}>Publisher and exact version</Text><Text selectable style={styles.mono}>{review.scope.publisher}{'\n'}{review.scope.version}</Text>
           <Text style={styles.label}>Provider</Text><Text testID="cvm-review-provider" selectable style={styles.mono}>{review.server.pubkey}</Text>
-          <Text style={styles.label}>Operation</Text><Text style={styles.text}>{method}</Text>
           <Text style={styles.label}>Exact request</Text><Text testID="cvm-review-request" selectable style={styles.mono}>{JSON.stringify(review.message,null,2)}</Text>
           <Text style={styles.label}>Relay</Text><Text selectable style={styles.mono}>{review.server.relays?.join('\n')}</Text>
         </ScrollView>
-        <View style={styles.actions}>
-          <ShellPressable ref={cancel} testID="cvm-review-cancel" accessibilityRole="button" onPress={()=>service.decide(shown.id,false)} style={styles.cancel}><Text style={styles.text}>Cancel</Text></ShellPressable>
-          <ShellPressable disabled={!control.ready} testID="cvm-review-send" accessibilityRole="button" onPress={()=>service.decide(shown.id,true)} style={styles.send}><Text style={styles.sendText}>{review.message.method?'Send request':'Send response'}</Text></ShellPressable>
+        <View style={[styles.actions, styles.actionRow]}>
+          <ShellPressable ref={cancel} testID="cvm-review-cancel" accessibilityRole="button" onPress={()=>service.decide(shown.id,false)} style={[styles.secondary, styles.half]}><Text style={styles.secondaryText}>Cancel</Text></ShellPressable>
+          <ShellPressable disabled={!control.ready} testID="cvm-review-send" accessibilityRole="button" onPress={()=>service.decide(shown.id,true)} style={[styles.primary, styles.half]}><Text style={styles.primaryText}>{review.message.method?'Send request':'Send response'}</Text></ShellPressable>
         </View>
       </View>
     </View>
   </ShellModal>;
 }
-const style=(colors:ShellPalette,fonts:ShellFonts)=>StyleSheet.create({
-  backdrop:{flex:1,backgroundColor:colors.background,justifyContent:'center'},sheet:{maxHeight:'100%',backgroundColor:colors.surface},
-  content:{padding:24,gap:12},title:{fontFamily:fonts.display,fontSize:25,color:colors.text},text:{fontFamily:fonts.body,fontSize:16,lineHeight:23,color:colors.text},
-  label:{fontFamily:fonts.strong,fontSize:14,color:colors.muted,marginTop:8},mono:{fontFamily:fonts.mono,fontSize:13,lineHeight:20,color:colors.text},
-  actions:{flexDirection:'row',padding:16,gap:12},cancel:{minHeight:52,flex:1,alignItems:'center',justifyContent:'center',borderColor:colors.border,borderWidth:1},
-  send:{minHeight:52,flex:1,alignItems:'center',justifyContent:'center',backgroundColor:colors.primary},sendText:{fontFamily:fonts.strong,color:colors.onPrimary,fontSize:16},
+const style = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  ...reviewStyles(colors, fonts),
+  content: { padding: 20, gap: 12 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap' },
+  half: { flexGrow: 1, flexBasis: 135 },
 });

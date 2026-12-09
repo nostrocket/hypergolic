@@ -66,6 +66,7 @@ enum LinkTransport {
     pending[token] = Pending(generation: generation, id: id, url: target, reply: reply)
     guard !presenter.isBeingDismissed, !presenter.isBeingPresented else {finish(token, "denied", "blocked-by-policy"); return}
     let dialog = UIAlertController(title: "Open external link?", message: "\(requester)\n\nDestination: \(target.host ?? "")\n\(url!)\n\nYour device may open a browser or an associated app.", preferredStyle: .alert)
+    dialog.view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel) {_ in finish(token, "denied", "user-denied")})
     dialog.addAction(UIAlertAction(title: "Open once", style: .default) {_ in dispatch(token)})
     pending[token]?.dialog = dialog; presenter.present(dialog, animated: true)

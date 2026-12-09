@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {observeUpdateAvailability} from '../neighbor/update-runtime';
 import { LEGACY_MANIFEST_NOTICE, reviewedAccessDetails } from './launch-access-copy';
 import { publishedOpenFailureText } from './published-settings-actions';
@@ -125,6 +126,7 @@ function UpdateVersionReview({sessionId, request, decide}: {
   const updateSupport = publishedCapabilityCompatibility(request.domains, request.optionalDomains);
   return <View style={styles.card} testID={`published-update-review-${sessionId}`}>
     <Text accessibilityRole="header" style={styles.title}>Use this verified update?</Text>
+    <Text style={styles.warning}>The current napplet will close. Unsaved changes and pending signing requests will be lost; saved napplet data stays available.</Text>
     {request.neighborhood && <Text style={styles.detail}>Received through {request.neighborhood}</Text>}
     {request.legacyManifest && <Text style={styles.detail}>{LEGACY_MANIFEST_NOTICE}</Text>}
     <Text style={styles.detail}>Publisher</Text><Text selectable style={styles.claim}>{request.publisher}</Text>
@@ -137,8 +139,7 @@ function UpdateVersionReview({sessionId, request, decide}: {
     {request.optionalDomains.length > 0 && <Text style={styles.detail}>Optional access · {request.optionalDomains.join(', ')}</Text>}
     {updateSupport.unsupportedDomains.length > 0 && <Text style={styles.warning}>Required capabilities unavailable · {updateSupport.unsupportedDomains.join(', ')}. The napplet can open with limited features.</Text>}
     {updateSupport.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Optional capabilities unavailable · {updateSupport.unsupportedOptionalDomains.join(', ')}</Text>}
-    <Text style={styles.warning}>The current napplet will close. Unsaved changes and pending signing requests will be lost; saved napplet data stays available.</Text>
-    <Pressable accessibilityRole="button" testID={`published-update-accept-${sessionId}`} onPress={() => decide(true)} style={styles.action}><Text style={styles.actionText}>Close and use update</Text></Pressable>
+    <Pressable accessibilityRole="button" testID={`published-update-accept-${sessionId}`} onPress={() => decide(true)} style={styles.primary}><Text style={styles.primaryText}>Close and use update</Text></Pressable>
     <Pressable accessibilityRole="button" testID={`published-update-cancel-${sessionId}`} onPress={() => decide(false)} style={styles.secondary}><Text style={styles.secondaryText}>Keep current version</Text></Pressable>
   </View>;
 }
@@ -158,19 +159,16 @@ function UpdateAccessReview({sessionId, request, decide}: {
     {reviewedAccessDetails(request.domains, request.optionalDomains).map(detail => <Text key={detail} style={styles.detail}>{detail}</Text>)}
     {request.unsupportedDomains.length > 0 && <Text style={styles.warning}>Required capabilities unavailable · {request.unsupportedDomains.join(', ')}</Text>}
     {request.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Optional capabilities unavailable · {request.unsupportedOptionalDomains.join(', ')}</Text>}
-    <Pressable accessibilityRole="button" testID={`published-update-access-accept-${sessionId}`} onPress={() => decide(true)} style={styles.action}><Text style={styles.actionText}>Allow and update</Text></Pressable>
+    <Pressable accessibilityRole="button" testID={`published-update-access-accept-${sessionId}`} onPress={() => decide(true)} style={styles.primary}><Text style={styles.primaryText}>Allow and update</Text></Pressable>
     <Pressable accessibilityRole="button" testID={`published-update-access-cancel-${sessionId}`} onPress={() => decide(false)} style={styles.secondary}><Text style={styles.secondaryText}>Keep current version</Text></Pressable>
   </View>;
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  card: { gap: 12, padding: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 0, backgroundColor: colors.surface },
-  title: { fontFamily: fonts.strong, color: colors.text, fontSize: 18, },
+  ...reviewStyles(colors, fonts),
+  card: { gap: 12, padding: 18, borderWidth: 1, borderColor: colors.subtle, borderRadius: 16, backgroundColor: colors.surface },
+  title: { fontFamily: fonts.strong, color: colors.text, fontSize: 20 },
   detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 22 },
   claim: { fontFamily: fonts.mono, color: colors.text, fontSize: 12 },
-  warning: { fontFamily: fonts.body, color: colors.text, fontSize: 15, lineHeight: 22 },
-  action: { padding: 18, minHeight: 56, borderRadius: 0, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  actionText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.onPrimary, fontSize: 14, },
-  secondary: { padding: 18, minHeight: 56, borderRadius: 0, borderColor: colors.border, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  secondaryText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.text, fontSize: 14 },
+  warning: { fontFamily: fonts.medium, color: colors.accessOptionalUnavailable, fontSize: 16, lineHeight: 23 },
 });

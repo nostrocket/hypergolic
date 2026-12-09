@@ -69,11 +69,11 @@ export function SearchPage({directory, link, problem, retry}: {
 }
 
 const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
-  card: {borderRadius: 8, backgroundColor: c.surface, padding: 16, gap: 6},
+  card: {borderRadius: 16, backgroundColor: c.surface, padding: 16, gap: 6},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 10},
   dot: {width: 10, height: 10, borderRadius: 5, backgroundColor: c.border},
   dotOn: {backgroundColor: c.accessSupported},
-  title: {fontFamily: f.strong, color: c.text, fontSize: 20},
+  title: {flexShrink: 1, fontFamily: f.strong, color: c.text, fontSize: 20},
   line: {fontFamily: f.body, color: c.muted, fontSize: 15, lineHeight: 21},
   footer: {fontFamily: f.body, color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 4},
 });
