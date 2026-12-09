@@ -158,16 +158,17 @@ function SavedIdentities({session, transition, format, canDelete, onDelete}: {
       setSelectionError('The account could not be selected. Finish any pending signing request and try again.');
     }
   };
+  const activeIdentity = session.vault.identities.find(identity => identity.pubkey === session.vault.selectedPubkey);
   return <>
       <Text accessibilityRole="header" style={styles.title}>Saved identities</Text>
       {selectionError && <Text accessibilityLiveRegion="polite" style={styles.detail}>{selectionError}</Text>}
-      {session.vault.identities.map(identity => identity.pubkey === session.vault.selectedPubkey
-        ? <View key={identity.pubkey} accessible accessibilityRole="button" accessibilityState={{ selected: true, disabled: true }}
-          accessibilityLabel={`Active identity, ${format(identity.pubkey)}`} style={[styles.identity, styles.selectedIdentity]} testID={`identity-select-${identity.pubkey}`}>
+      {activeIdentity && <View accessible accessibilityRole="button" accessibilityState={{ selected: true, disabled: true }}
+          accessibilityLabel={`Active identity, ${format(activeIdentity.pubkey)}`} style={[styles.identity, styles.selectedIdentity]} testID={`identity-select-${activeIdentity.pubkey}`}>
           <Text style={styles.activeLabel}>Active identity</Text>
-          <Text selectable style={styles.npub}>{format(identity.pubkey)}</Text>
-        </View>
-        : <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
+          <Text selectable style={styles.npub}>{format(activeIdentity.pubkey)}</Text>
+        </View>}
+      {session.vault.identities.filter(identity => identity.pubkey !== session.vault.selectedPubkey).map(identity => (
+        <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
         disabled={identity.status !== 'active'}
         accessibilityState={{ disabled: identity.status !== 'active' }}
         testID={`identity-select-${identity.pubkey}`} style={styles.identitySelect} onPress={() => select(identity.pubkey)}>
@@ -177,7 +178,7 @@ function SavedIdentities({session, transition, format, canDelete, onDelete}: {
       {canDelete && (session.vault.pendingDeletion === null || session.vault.pendingDeletion === identity.pubkey) &&
         <Action title={identity.status === 'deleting' ? 'Finish deletion' : 'Delete identity'} testID={`identity-delete-${identity.pubkey}`}
           onPress={() => onDelete(identity.pubkey)} />}
-      </View>)}
+      </View>))}
   </>;
 }
 function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<SettingsActions, 'openBundledTest' | 'openStateLab'> & { onSignedLab(): void }) {

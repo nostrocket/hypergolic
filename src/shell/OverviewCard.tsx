@@ -4,13 +4,12 @@ import { ShellPressable as Pressable } from './ShellPressable';
 import { Gesture, GestureDetector, type GestureTouchEvent, type LegacyGestureStateManager as GestureStateManager } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { clamp, OVERVIEW_RADIUS, shouldCloseCard, wantsCardClose, type Drag, type Rect, type CardMeasurement } from './motion';
+import { clamp, OVERVIEW_RADIUS, overviewCardHitFrame, shouldCloseCard, wantsCardClose, type Drag, type Rect, type CardMeasurement } from './motion';
 import type { NappletDescriptor } from './workspace';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { cardDragFromTouch, releasedCardTouch, isCardTapRelease, type CardTouchOrigin, type CardTouchPoint } from './cardTouch';
 
 interface Props {
-  singleColumn: boolean;
   loaded: boolean;
   session: NappletDescriptor;
   rect: Rect;
@@ -29,7 +28,7 @@ interface Props {
   setRef: (id: string, view: ViewInstance | null) => void;
 }
 
-export function OverviewCard({ session, singleColumn, loaded, rect, captionHeight, busy, selected, pending, swipeId, swipeY, scrollGesture, onFocus, onDiagnostics, onClose, onDragEnd, onMeasure, setRef }: Props) {
+export function OverviewCard({ session, loaded, rect, captionHeight, busy, selected, pending, swipeId, swipeY, scrollGesture, onFocus, onDiagnostics, onClose, onDragEnd, onMeasure, setRef }: Props) {
   const { styles } = useShellStyles(createStyles);
   const { id, title } = session;
   const tapOrigin = useSharedValue<CardTouchPoint | null>(null);
@@ -115,7 +114,7 @@ export function OverviewCard({ session, singleColumn, loaded, rect, captionHeigh
   const movement = useAnimatedStyle(() => ({ transform: [{ translateY: swipeId.get() === id ? swipeY.get() : 0 }] }));
   return <GestureDetector gesture={pan}>
     <Animated.View
-      style={[styles.card, singleColumn ? styles.fullRow : { width: rect.width }, { height: rect.height + captionHeight }, movement]}>
+      style={[styles.card, overviewCardHitFrame(rect, captionHeight), movement]}>
       <GestureDetector gesture={tap}><View accessible focusable accessibilityState={{ disabled: busy, selected }} onLayout={({ nativeEvent }) => onMeasure(id, { expected: rect, actual: { ...rect, width: nativeEvent.layout.width, height: nativeEvent.layout.height } })} ref={view => setRef(id, view)} testID={`overview-card-${id}`} accessibilityRole="button" accessibilityLabel={`Open ${title}`}
         accessibilityValue={pending ? { text: 'Approval waiting' } : undefined}
         accessibilityHint={loaded ? "This napplet is loaded. Swipe quickly upward to close it." : "Loads this napplet. Swipe quickly upward to close it."}
@@ -143,14 +142,14 @@ export function OverviewCard({ session, singleColumn, loaded, rect, captionHeigh
   </GestureDetector>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  card: { marginBottom: 20 }, fullRow: { width: '100%' },
+  card: { marginBottom: 20, alignSelf: 'center' },
   previewTarget: { alignSelf: 'center', alignItems: 'flex-start', borderRadius: OVERVIEW_RADIUS, borderWidth: 1, borderColor: colors.border },
   selected: { borderWidth: 2.5, borderColor: colors.accent },
   pending: { margin: 8, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.surface, fontFamily: fonts.medium, color: colors.accent, fontSize: 13 },
-  caption: { paddingHorizontal: 3, paddingTop: 6, justifyContent: 'space-between' },
+  caption: { paddingHorizontal: 3, paddingTop: 6, rowGap: 2 },
   cardTitle: { fontFamily: fonts.strong, fontSize: 17, lineHeight: 21, color: colors.text },
-  tools: { flexDirection: 'row', alignItems: 'center' }, state: { flex: 1 },
+  tools: { flexDirection: 'row', alignItems: 'flex-start' }, state: { flex: 1 },
   current: { fontFamily: fonts.medium, fontSize: 13, color: colors.accent },
-  close: { justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
+  close: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
   closeMark: { fontFamily: fonts.body, fontSize: 23, color: colors.muted },
 });

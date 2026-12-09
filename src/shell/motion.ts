@@ -40,6 +40,11 @@ export function shouldCloseCard(drag: Drag): boolean {
 
 export const OVERVIEW_RADIUS = 16;
 export interface OverviewGeometry { columns: 1 | 2; cards: readonly Rect[]; contentHeight: number; captionHeight: number }
+/** A flick can close the preview and its caption. The surrounding list gutters stay scrollable. */
+export function overviewCardHitFrame(rect: Rect, captionHeight: number): Size {
+  return { width: rect.width, height: rect.height + captionHeight };
+}
+
 export function overviewGeometry(size: Size, count: number, fontScale = 1): OverviewGeometry {
   const padding = 12;
   const gap = 16;

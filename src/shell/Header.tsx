@@ -65,16 +65,17 @@ export function Header({ caller, onReturn, title, identity, compact = false, wal
   const { fontScale } = useWindowDimensions();
   const canReturn = compact && caller && onReturn;
   const separateReturn = Boolean(canReturn) && fontScale > 1.25;
+  const hideOverviewWordmark = !compact && !wallpaper && !!onHome && fontScale > 1.25;
   const returnButton = canReturn && <Pressable testID="shell-intent-return" accessibilityRole="button" accessibilityLabel={`Back to ${caller}`} disabled={disabled}
     onPress={onReturn} style={[styles.caller, !separateReturn && styles.inlineCaller]}><Text numberOfLines={separateReturn ? 2 : 1} style={styles.callerLabel}>‹ Back to {caller}</Text></Pressable>;
   return (
     <View testID="shell-header" style={compact ? styles.compact : undefined}>
       {separateReturn && returnButton}
-      <View style={[styles.header, compact && styles.compactRow]}>
+      <View style={[styles.header, compact && styles.compactRow, hideOverviewWordmark && styles.spread]}>
         {!separateReturn && returnButton}
         <NavigationButton onPress={onHome ?? onOverview} home={Boolean(onHome)} compact={compact}
           showLabel={!wallpaper && (!canReturn || separateReturn)} disabled={disabled} />
-        <HeaderTitle title={title} showWordmark={!compact && !wallpaper} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />
+        {!hideOverviewWordmark && <HeaderTitle title={title} showWordmark={!compact && !wallpaper} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />}
         <AccountSettingsButton identity={identity} compact={compact} disabled={disabled} onPress={onSettings} />
       </View>
     </View>
@@ -83,6 +84,7 @@ export function Header({ caller, onReturn, title, identity, compact = false, wal
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   header: { minHeight: 64, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  spread: { justifyContent: 'space-between' },
   compact: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.background },
   compactRow: { minHeight: 44, paddingHorizontal: 6, paddingVertical: 0, gap: 4 },
   caller: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }, inlineCaller: { maxWidth: '43%' },

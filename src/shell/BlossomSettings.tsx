@@ -54,13 +54,13 @@ export function BlossomSettings<T>({ title, help, unavailable, invalid, field, s
       <Text style={[styles.detail, styles.intro]}>{help}</Text>
       {!store && <Text style={[styles.detail, styles.intro]}>{unavailable}</Text>}
       {store && <SettingsComposer>
-      <Text style={styles.label}>{field.label}</Text>
-      <SettingsField accessibilityLabel={field.label} testID={field.id} value={input} autoCapitalize="none" autoCorrect={false}
-        autoComplete="off" editable={!busy} onChangeText={text => { setInput(text); setStatus(''); }}
-        multiline={!!field.multiline} style={field.multiline && styles.multiline}
-        {...(field.multiline ? { textAlignVertical: 'top' } : { keyboardType: 'url', returnKeyType: 'done', submitBehavior: 'submit', onSubmitEditing: apply })} />
-      {feedback !== '' && <Text accessibilityLiveRegion="polite" testID={statusID} style={[styles.detail, error && styles.error]}>{feedback}</Text>}
-      <SettingsPrimary label={save.label} testID={save.id} disabled={busy || !value || input === savedInput} onPress={apply} />
+        <Text style={styles.label}>{field.label}</Text>
+        <SettingsField accessibilityLabel={field.label} testID={field.id} value={input} autoCapitalize="none" autoCorrect={false}
+          autoComplete="off" editable={!busy} onChangeText={text => { setInput(text); setStatus(''); }}
+          multiline={!!field.multiline} style={field.multiline && styles.multiline}
+          {...(field.multiline ? { textAlignVertical: 'top' } : { keyboardType: 'url', returnKeyType: 'done', submitBehavior: 'submit', onSubmitEditing: apply })} />
+        {feedback !== '' && <Text accessibilityLiveRegion="polite" testID={statusID} style={[styles.detail, error && styles.error]}>{feedback}</Text>}
+        <SettingsPrimary label={save.label} testID={save.id} disabled={busy || !value || input === savedInput} onPress={apply} />
       </SettingsComposer>}
     </ScrollView>
   </>;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { absolutePointerDrag, pointerDrag, resolveCardRect } from './motion.ts';
-import { cardTransform, handlePosition, handleRelease, overviewGeometry, shouldCloseCard, wantsCardClose } from './motion.ts';
+import { cardTransform, handlePosition, handleRelease, overviewCardHitFrame, overviewGeometry, shouldCloseCard, wantsCardClose } from './motion.ts';
 
 test('tapping either end still opens overview, independent of neighbor availability', () => {
   for (const side of ['left', 'right'] as const) {
@@ -115,4 +115,18 @@ test('manual activation translation reset cannot discard the original close trav
   assert.equal(drag.dx, 5);
   assert.equal(drag.dy, -80);
   assert.equal(shouldCloseCard(drag), true);
+});
+
+test('Overview keeps the scroll gutters outside every card close gesture at normal and large text', () => {
+  const size = { width: 394, height: 740 };
+  for (const fontScale of [1, 1.45]) {
+    const { cards, columns, captionHeight } = overviewGeometry(size, 4, fontScale);
+    const gutter = columns === 1 ? size.width * 0.08 : size.width / 2;
+    for (const card of cards) {
+      const frame = overviewCardHitFrame(card, captionHeight);
+      assert.equal(frame.width, card.width);
+      assert.equal(frame.height, card.height + captionHeight);
+      assert(gutter < card.x || gutter > card.x + frame.width);
+    }
+  }
 });

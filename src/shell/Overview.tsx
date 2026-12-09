@@ -66,7 +66,7 @@ export const Overview = forwardRef<OverviewHandle, Props>(function Overview({ lo
   const cardHeight = geometry.cards[0]?.height ?? 0;
   const stride = cardHeight + geometry.captionHeight + 20;
   const renderCard = useCallback(({ item, index }: { item: NappletDescriptor; index: number }) => (
-    <OverviewCard singleColumn={geometry.columns === 1} session={item} loaded={loaded.has(item.id)} rect={geometry.cards[index]} captionHeight={geometry.captionHeight}
+    <OverviewCard session={item} loaded={loaded.has(item.id)} rect={geometry.cards[index]} captionHeight={geometry.captionHeight}
       busy={inactive} selected={focusedId === item.id} pending={pending.has(item.id)} swipeId={swipeId} swipeY={swipeY} scrollGesture={scrollGesture}
       setRef={setCardRef} onFocus={onFocus} onClose={onClose} onDiagnostics={onDiagnostics} onDragEnd={onDragEnd} onMeasure={onMeasure} />
   ), [loaded, inactive, focusedId, geometry, onDiagnostics, onClose, onDragEnd, onFocus, onMeasure, pending, scrollGesture, setCardRef, swipeId, swipeY]);
