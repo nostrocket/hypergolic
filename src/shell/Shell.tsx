@@ -13,6 +13,7 @@ import { WorkspaceFullscreenContext, useWorkspaceFullscreen } from './WorkspaceF
 import { useWorkspaceDiscovery } from './useWorkspaceDiscovery';
 import { DiscoveryAccessReview } from './DiscoveryAccessReview';
 import { useFullscreenExit } from './useFullscreenExit';
+import { LinkOpenNotice } from './LinkOpenNotice';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
 import { WorkspaceMenu } from './WorkspaceMenu';
@@ -258,6 +259,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} />
         {!obscured && reviewBanner}
+        <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
         <WorkspaceStage views={views} home={<Home workspace={workspace} disabled={stageBlocked} onOpen={openPin}
           onUnpin={unpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}

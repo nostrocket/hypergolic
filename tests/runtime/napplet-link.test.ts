@@ -7,6 +7,7 @@ import test, { before } from 'node:test';
 import { naddrEncode } from 'nostr-tools/nip19';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { createNappletLinkBroker } from '../../src/links/napplet-link-broker.ts';
+import { publishedOpenFailureText } from '../../src/napplets/published-open-failure.ts';
 import { PublishedLoadError } from '../../src/napplets/loader.ts';
 import { PublishedTransferError } from '../../src/napplets/native-transfer.ts';
 import { descriptorForPublishedArtifact } from '../../src/napplets/published-host-input.ts';
@@ -17,7 +18,7 @@ import { RoutingReviewService } from '../../src/routing/routing-review.ts';
 import { ReviewSlot } from '../../src/shell/review-slot.ts';
 import type { TransitionSnapshot } from '../../src/security/identity-transition.ts';
 import { bundledDescriptor, resolveBundledSession } from '../../src/shell/fixtures.ts';
-import { emptyWorkspace, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
+import { emptyWorkspace, focusNapplet, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
 import { openWorkspaceController, type WorkspaceController } from '../../src/storage/workspace-controller.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 
@@ -64,8 +65,9 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   let revision = 2;
   let focusRevision = 7;
   let available = true;
-  let mounted = false;
-  let focused = false;
+  const publications = new Map([[request.url, {artifact, target}]]);
+  const mounted = new Set<string>();
+  let focused: string | null = null;
   const lookups: { address: string; networkReadGranted?: boolean }[] = [];
   let staged = 0;
   let hasRoom = true;
@@ -90,7 +92,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   const native: RoutingNativePort = {
     state: () => ({ user, epoch: 1, revision, available, ownerAvailable: true, foreground: available }),
     mayDeliver: (generation, candidate, domain) => available && generation === registration.generation && candidate === revision && (domain === 'link' && caller.domains.includes('link')),
-    mayReview: generation => generation === targetGeneration && mounted && focused && available,
+    mayReview: generation => generation === focused && available,
     reviewRevision: generation => generation === registration.generation ? focusRevision : null,
     send: () => false, newChannelId: () => '33333333-3333-4333-8333-333333333333', subscribe: lifecycle.subscribe,
   };
@@ -112,17 +114,18 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
         if (paused) await paused;
         if (lookupError) throw lookupError;
         active();
-        return artifact;
+        return publications.get(link)?.artifact ?? artifact;
       },
       async prepareNappletLink(candidate, _signal, active, review, existing) {
-        assert.equal(candidate, artifact);
+        const publication = [...publications.values()].find(value => value.artifact === candidate);
+        assert.ok(publication);
         if (!await review(true)) throw new Error('Consent declined');
         active();
         if (stageError) throw stageError;
         staged++;
-        return existing ?? target;
+        return existing ?? publication.target;
       },
-      publishedReadyGeneration: session => session.id === target.id && mounted ? targetGeneration : null,
+      publishedReadyGeneration: session => mounted.has(session.id) ? targetGeneration + session.id : null,
       discardPublished: id => { discarded.push(id); },
     }),
   });
@@ -142,13 +145,25 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     run, review, decide, reviews, responses, discarded, controller, transition,
     state: () => controller.getSnapshot().workspace, staged: () => staged, lookups,
     capacity, chooseOverview: () => openOverview?.(), fillViews: () => { hasRoom = false; }, refuseAdmission: () => { admit = false; },
-    ready: () => { mounted = true; residents.add(target.id); lifecycle.emit(); },
-    focusTarget: () => { focused = true; lifecycle.emit(); },
+    async addPublication(identifier: string) {
+      const url = 'nostr:' + naddrEncode({kind: 35129, pubkey: publisher, identifier});
+      const body = new TextEncoder().encode(`<!doctype html><html><head></head><body>${identifier}</body></html>`);
+      const bodyHash = createHash('sha256').update(body).digest('hex');
+      const event = finalizeEvent({kind: 35129, created_at: 1_700_000_001, content: identifier,
+        tags: [['d', identifier], ['title', identifier], ['x', bodyHash]]}, secret);
+      const verified = await verifyArtifact(await verifyManifest(resolveNappletLink(url), JSON.parse(JSON.stringify(event))), body);
+      const descriptor = descriptorForPublishedArtifact(verified, crypto.randomUUID());
+      publications.set(url, {artifact: verified, target: descriptor});
+      return {url, descriptor};
+    },
+    returnToSource: () => { focused = null; controller.change(focusNapplet(controller.getSnapshot().workspace, source.id)); },
+    ready: (id = target.id) => { mounted.add(id); residents.add(id); lifecycle.emit(); },
+    focusTarget: (id = target.id) => { focused = targetGeneration + id; lifecycle.emit(); },
     overview: () => controller.change(showOverview(controller.getSnapshot().workspace)),
     unfocus: (notify = true) => { focusRevision++; if (notify) lifecycle.emit(); },
     background: () => { available = false; revision++; lifecycle.emit(); },
     holdLookup: (promise: Promise<void>) => { paused = promise; },
-    failLookup: (error: PublishedLoadError) => { lookupError = error; },
+    failLookup: (error: PublishedLoadError | null) => { lookupError = error; },
     failStage: () => { stageError = new PublishedTransferError(); },
   };
 }
@@ -208,6 +223,7 @@ test('exact mounted pins are reviewed and reused, different saved revisions keep
   await other.run('conflict');
   assert.equal(other.responses.get('conflict'), 'blocked-by-policy');
   assert.equal(other.reviews.getSnapshot(), null);
+  assert.match(other.reviews.linkFeedback.getSnapshot()?.message ?? '', /different revision/);
 });
 
 test('signed lookup outcomes stop before review and never substitute a target', async () => {
@@ -218,6 +234,9 @@ test('signed lookup outcomes stop before review and never substitute a target', 
     const env = setup();
     env.failLookup(new PublishedLoadError(code));
     await env.run('lookup');
+    const notice = env.reviews.linkFeedback.getSnapshot();
+    assert.equal(notice?.origin.generation, registration.generation);
+    assert.equal(notice?.message, publishedOpenFailureText(new PublishedLoadError(code)));
     assert.equal(env.responses.get('lookup'), 'blocked-by-policy');
     assert.equal(env.reviews.getSnapshot(), null);
     assert.equal(env.staged(), 0);
@@ -310,6 +329,7 @@ test('a native review that arrives during exact discovery lookup returns busy be
   resume();
   await pending;
   assert.equal(env.responses.get('lookup-then-busy'), 'blocked-by-policy');
+  assert.match(env.reviews.linkFeedback.getSnapshot()?.message ?? '', /waiting for review/);
   assert.equal(env.reviews.getSnapshot(), null);
   assert.equal(env.staged(), 0);
   assert.deepEqual(env.state().sessions.map(session => session.id), [source.id]);
@@ -325,6 +345,7 @@ test('an exact transfer failure after approval reports staging without opening a
   env.decide(review.id, true);
   await pending;
   assert.equal(env.responses.get('failed-stage'), 'blocked-by-policy');
+  assert.match(env.reviews.linkFeedback.getSnapshot()?.message ?? '', /verified the file but could not prepare/);
   assert.equal(env.staged(), 0);
   assert.deepEqual(env.state().sessions, [source]);
 });
@@ -448,6 +469,7 @@ test('a changed native focus revision takes precedence over a late lookup diagno
   resume();
   await pending;
   assert.equal(env.responses.get('stale-diagnostic'), 'blocked-by-policy');
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
   assert.equal(env.reviews.getSnapshot(), null);
 });
 
@@ -474,28 +496,157 @@ for (const domains of [['link'], ['link', 'relay']]) test('published catalog nam
   assert.equal(env.responses.get('private-pin'), null);
 });
 
-test('portable link denials conceal lookup outcomes, respect cancellation and bound repeated prompts', async () => {
-  const caller = {...registration, domains: ['link']};
-  const env = setup(undefined, undefined, undefined, caller);
-  const message = {type: 'link.open', id: 'link1', url: 'nostr:' + address};
-  const invalid = {...message, url: 'nostr:naddr1broken'};
-  await env.run('invalid', {message: invalid});
-  assert.deepEqual(env.responses.get('invalid'), {type: 'link.open.result', id: 'link1', status: 'denied', error: 'invalid-url'});
+test('technical failures before review do not use a prompt allowance or disclose lookup outcomes', async () => {
+  const env = setup();
+  await env.run('invalid', {message: {...request, url: 'nostr:naddr1broken'}});
+  assert.equal(env.responses.get('invalid'), 'invalid-url');
   assert.equal(env.lookups.length, 0);
-
-  const decline = env.run('decline', {message});
-  env.decide((await env.review()).id, false);
-  await decline;
-  assert.deepEqual(env.responses.get('decline'), {type: 'link.open.result', id: 'link1', status: 'denied', error: 'user-denied'});
-
-  const denied = {type: 'link.open.result', id: 'link1', status: 'denied', error: 'blocked-by-policy'};
-  for (const reason of ['PUBLISHED_NOT_FOUND', 'PUBLISHED_REVISION_CONFLICT'] as const) {
-    env.failLookup(new PublishedLoadError(reason));
-    await env.run(reason, {message});
-    assert.deepEqual(env.responses.get(reason), denied);
+  for (let i = 0; i < 4; i++) {
+    env.failLookup(new PublishedLoadError('PUBLISHED_LOOKUP_UNAVAILABLE'));
+    await env.run('failed-' + i);
+    assert.equal(env.responses.get('failed-' + i), 'blocked-by-policy');
+    assert.equal(env.reviews.getSnapshot(), null);
+    assert.equal(env.reviews.linkFeedback.getSnapshot()?.review, undefined);
   }
-  await env.run('rate', {message});
-  assert.deepEqual(env.responses.get('rate'), denied);
-  assert.equal(env.lookups.length, 3);
-  assert.deepEqual(env.state().sessions, [source]);
+  env.failLookup(null);
+  const next = env.run('next');
+  env.decide((await env.review()).id, false);
+  await next;
+  assert.equal(env.lookups.length, 5);
+});
+
+test('Discover opens four different signed publications within one minute, with a fresh review for each', {timeout: 10_000}, async () => {
+  const env = setup();
+  const names = ['report-globe', 'relay-isp', 'monitor', 'relay-hosting'];
+  const start = performance.now();
+  for (const name of names) {
+    const {url, descriptor} = await env.addPublication(name);
+    const opening = env.run(name, {message: {...request, id: name, url}});
+    const {id, request: review} = await env.review();
+    assert.ok(review.kind === 'published-open');
+    assert.equal(review.target.appId, name);
+    assert.equal(review.target.eventId, descriptor.eventId);
+    env.decide(id, true);
+    await until(() => env.state().focusedId === descriptor.id);
+    env.ready(descriptor.id);
+    env.focusTarget(descriptor.id);
+    await opening;
+    assert.deepEqual(env.responses.get(name), {type: 'link.open.result', id: name, status: 'opened'});
+    env.returnToSource();
+  }
+  assert.ok(performance.now() - start < 60_000);
+  assert.equal(env.lookups.length, 4);
+  assert.equal(env.staged(), 4);
+  assert.deepEqual(env.state().sessions.slice(1).map(session => session.appId).sort(), [...names].sort());
+});
+
+async function declineFirst(env: ReturnType<typeof setup>) {
+  const first = env.run('first');
+  env.decide((await env.review()).id, false);
+  await first;
+  assert.equal(env.responses.get('first'), 'user-denied');
+}
+
+test('a declined caller can offer one quiet destination and only the shell action starts its usual review', async () => {
+  const env = setup();
+  await declineFirst(env);
+  const {url, descriptor} = await env.addPublication('second-target');
+  const next = env.run('quiet', {message: {...request, url, options: {label: 'Untrusted label'}}});
+  const offer = env.reviews.linkFeedback.getSnapshot();
+  assert.ok(offer?.review);
+  assert.match(offer.message, /second-target/);
+  for (let i = 0; i < 8; i++) {
+    const other = 'nostr:' + naddrEncode({kind: 35129, pubkey: publisher, identifier: 'different-' + i});
+    await env.run('repeat-' + i, {message: {...request, url: other}});
+    assert.equal(env.responses.get('repeat-' + i), 'blocked-by-policy');
+    assert.equal(env.reviews.linkFeedback.getSnapshot(), offer);
+    assert.equal(env.reviews.getSnapshot(), null);
+  }
+  assert.equal(env.lookups.length, 1);
+  offer.review();
+  offer.review();
+  const review = await env.review();
+  assert.ok(review.request.kind === 'published-open');
+  assert.equal(review.request.target.eventId, descriptor.eventId);
+  assert.equal(env.staged(), 0);
+  env.decide(review.id, true);
+  await until(() => env.state().focusedId === descriptor.id);
+  env.ready(descriptor.id);
+  env.focusTarget(descriptor.id);
+  await next;
+  assert.equal(env.responses.get('quiet'), 'opened');
+  env.returnToSource();
+  const last = env.run('last');
+  const later = env.reviews.linkFeedback.getSnapshot();
+  assert.ok(later?.review);
+  offer.review();
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), later);
+  later.dismiss();
+  await last;
+  assert.equal(env.responses.get('last'), 'blocked-by-policy');
+  assert.equal(env.lookups.length, 2);
+});
+
+test('quiet review actions lose authority on blur, background, close or identity revocation', async () => {
+  for (const revoke of [
+    (env: ReturnType<typeof setup>) => env.unfocus(),
+    (env: ReturnType<typeof setup>) => env.background(),
+    (env: ReturnType<typeof setup>) => env.reviews.close(registration.generation),
+    (env: ReturnType<typeof setup>) => env.reviews.cancelAll(),
+  ]) {
+    const env = setup();
+    await declineFirst(env);
+    const next = env.run('quiet');
+    const offer = env.reviews.linkFeedback.getSnapshot();
+    assert.ok(offer?.review);
+    revoke(env);
+    offer.review();
+    await next;
+    assert.equal(env.reviews.getSnapshot(), null);
+    assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
+    assert.equal(env.lookups.length, 1);
+  }
+});
+
+test('a caller pause covers replacement renderers but is scoped to its publisher, app and account session', async () => {
+  const env = setup();
+  await declineFirst(env);
+  const feedback = env.reviews.linkFeedback;
+  assert.ok(feedback.isPaused({...registration, generation: 'replacement'}));
+  for (const other of [{publisher: user}, {appId: 'other'}, {user: publisher}, {epoch: 2}]) {
+    assert.equal(feedback.isPaused({...registration, ...other}), false);
+  }
+});
+
+test('two taps during lookup keep the original review and return results to the correct requests', async () => {
+  const env = setup();
+  let resume!: () => void;
+  env.holdLookup(new Promise(resolve => { resume = resolve; }));
+  const first = env.run('first');
+  await until(() => env.lookups.length === 1);
+  await env.run('duplicate', {message: {...request, id: 'duplicate-guest-id'}});
+  assert.deepEqual(env.responses.get('duplicate'), {type: 'link.open.result', id: 'duplicate-guest-id', status: 'denied', error: 'blocked-by-policy'});
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(env.lookups.length, 1);
+  resume();
+  env.decide((await env.review()).id, false);
+  await first;
+  assert.equal(env.responses.get('first'), 'user-denied');
+  assert.equal(env.reviews.getSnapshot(), null);
+});
+
+test('an unanswered quiet action expires silently and cannot open a late review', async t => {
+  const env = setup();
+  await declineFirst(env);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const quiet = env.run('quiet');
+  const offer = env.reviews.linkFeedback.getSnapshot();
+  assert.ok(offer?.review);
+  t.mock.timers.tick(120_000);
+  await quiet;
+  offer.review();
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(env.responses.get('quiet'), 'blocked-by-policy');
+  assert.equal(env.reviews.getSnapshot(), null);
+  assert.equal(env.lookups.length, 1);
 });

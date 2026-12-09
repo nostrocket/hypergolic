@@ -1,3 +1,4 @@
+import { LinkOpenFeedback } from '../links/link-open-feedback.ts';
 import { ReviewBusyError, type ReviewSlot } from '../shell/review-slot.ts';
 import type { NappletDescriptor } from '../shell/workspace.ts';
 import type { VerifiedLaunchMetadata } from '../napplets/verified-launch-metadata.ts';
@@ -19,6 +20,10 @@ type Pending = RoutingReviewItem & { active(): void; mayReview(): boolean; resol
 const denied: RoutingDecision = Object.freeze({ allow: false });
 /** Presentation only. Each answer is checked against its exact still-live native request. */
 export class RoutingReviewService {
+  readonly linkFeedback = new LinkOpenFeedback();
+  private notifyListeners() {
+    for (const listener of this.listeners) try { listener(); } catch { /* Presentation is advisory. */ }
+  }
   private pending: Pending[] = [];
   private counter = 0;
   private listeners = new Set<() => void>();
@@ -40,7 +45,7 @@ export class RoutingReviewService {
     }
     if (item?.id === this.snapshot?.id) return;
     this.snapshot = item ? Object.freeze({ id: item.id, request: item.request }) : null;
-    for (const listener of this.listeners) try { listener(); } catch { /* Presentation cannot grant or retain authority. */ }
+    this.notifyListeners();
   }
   refresh() {
     for (const entry of this.pending) {
@@ -74,13 +79,18 @@ export class RoutingReviewService {
         this.end(entry, Object.freeze({ allow: true, selected, remember: decision.remember === true }));
       } else {
         if (decision.legacyReadOnly && (entry.request.kind !== 'published-open' || entry.request.legacyReadOnlyAvailable !== true)) throw new Error('Legacy mode unavailable');
+        if (entry.request.kind === 'published-open' && decision.allow === false) this.linkFeedback.pause(entry.request.origin);
         this.end(entry, Object.freeze({allow: decision.allow === true,
           ...(decision.allow && decision.legacyReadOnly === true ? {legacyReadOnly: true as const} : {})}));
       }
     } catch { this.end(entry, denied); }
     this.publish();
   }
-  cancelAll() { for (const entry of this.pending) this.end(entry, denied); this.publish(); }
+  cancelAll() {
+    this.linkFeedback.close();
+    for (const entry of this.pending) this.end(entry, denied);
+    this.publish();
+  }
   cancelTopic(generation: string, topic: string) {
     for (const entry of this.pending) {
       const request = entry.request;
@@ -88,5 +98,11 @@ export class RoutingReviewService {
     }
     this.publish();
   }
-  close(generation: string) { for (const entry of this.pending) if ((entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation))) this.end(entry, denied); this.publish(); }
+  close(generation: string) {
+    this.linkFeedback.close(generation);
+    for (const entry of this.pending) {
+      if (entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation)) this.end(entry, denied);
+    }
+    this.publish();
+  }
 }

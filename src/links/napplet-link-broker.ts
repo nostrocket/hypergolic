@@ -1,4 +1,8 @@
 import { parseLinkRequest, linkDenied, NAPPLET_LINK_LEASE_MS } from './link-contract.ts';
+import { PublishedLoadError } from '../napplets/loader.ts';
+import { publishedOpenFailureText } from '../napplets/published-open-failure.ts';
+import { PublishedTransferError } from '../napplets/native-transfer.ts';
+import { ReviewBusyError } from '../shell/review-slot.ts';
 import { verifiedLaunchMetadata } from '../napplets/verified-launch-metadata.ts';
 import { resolveNappletLink, type NappletCoordinate } from '../napplets/resolve-link.ts';
 import type { IdentityTransition } from '../security/identity-transition.ts';
@@ -61,7 +65,8 @@ type Launch = Readonly<{
   source: NappletDescriptor; workspace: Workspace; captured: Captured; coordinate: NappletCoordinate;
   runtime: NonNullable<ReturnType<Ports['runtime']>>; live: () => void;
 }>;
-type LaunchOutcome = 'opened' | 'rejected' | 'failed';
+type LaunchOutcome = 'opened' | 'rejected' | 'failed' | 'mount-timeout';
+const busyMessage = 'Another request is waiting for review. Finish it, then try opening this napplet again.';
 type Attempt = {
   target: NappletDescriptor | null;
   staged: NappletDescriptor | null;
@@ -82,6 +87,12 @@ function requestScope(ports: Ports, captured: Captured, token: string, owner: Ca
     owner.assertActive();
   };
   return { workspace, live };
+}
+
+function sourceCanSeeNotice(ports: Ports, captured: Captured, source: NappletDescriptor, workspace: Workspace) {
+  const current = workspace.getSnapshot();
+  return current.error === null && !current.workspace.overview && current.workspace.focusedId === source.id &&
+    ports.native.reviewRevision(captured.origin.generation, captured.revision) === captured.focusRevision;
 }
 
 function restoreWorkspace(ports: Ports, launch: Launch, attempt: Attempt) {
@@ -132,7 +143,7 @@ async function waitForMount(ports: Ports, launch: Launch, target: NappletDescrip
     if (generation && ports.native.mayReview(generation, launch.captured.revision)) return 'opened';
     await pause(signal);
   }
-  return 'failed';
+  return 'mount-timeout';
 }
 
 async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active: () => void,
@@ -167,7 +178,7 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     const installed = matches();
     // Different saved revisions continue through the ordinary explicit update flow.
     const coordinate = {publisher, appId, eventId, version};
-    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) return 'failed';
+    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
     const loaded = installed.find(session => runtime.publishedReadyGeneration(session) !== null);
     const existing = loaded ?? installed[0];
     const candidates = existing ? [existing] : [];
@@ -191,9 +202,10 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     }
     active();
     const current = workspace.getSnapshot().workspace;
-    if (conflictsWithPublishedRevision(current, coordinate) ||
-        (existing ? !current.sessions.some(session => session.id === existing.id && sameTarget(session, existing))
-          : matches().length > 0)) return 'failed';
+    if (conflictsWithPublishedRevision(current, coordinate)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
+    if (existing ? !current.sessions.some(session => session.id === existing.id && sameTarget(session, existing)) : matches().length > 0) {
+      throw new PublishedLoadError();
+    }
     if (!exact(next) || next.source !== 'published' || next.publisher !== publisher || next.appId !== appId) throw new Error('Prepared launch mismatch');
     requireRoom(candidates);
     if (!workspace.admitView(next.id)) {
@@ -227,18 +239,35 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
   };
   const abort = () => { controller.abort(); ports.reviews.refresh(); };
   const check = () => { try { active(); } catch { abort(); } };
-  const deadline = setTimeout(abort, NAPPLET_LINK_LEASE_MS - 5_000);
+  let waitingForReview = false;
+  let expired = false;
+  const deadline = setTimeout(() => { expired = true; abort(); }, NAPPLET_LINK_LEASE_MS - 5_000);
   const release: (() => void)[] = [];
   let status: LaunchOutcome = 'failed';
+  let message: string | null = null;
   try {
     release.push(ports.identity.subscribe(check), workspace.subscribe(check));
     release.push(ports.native.subscribe(check));
     active();
+    if (ports.reviews.linkFeedback.isPaused(origin)) {
+      waitingForReview = true;
+      const requested = await ports.reviews.linkFeedback.waitForReview(origin, launch.coordinate, signal);
+      active();
+      waitingForReview = false;
+      if (!requested) return 'failed';
+    }
     ports.reviews.assertAvailable();
     status = await openExact(ports, launch, attempt, active, signal);
-    if (status === 'opened') active();
+    active();
+    if (status === 'opened') ports.reviews.linkFeedback.show(origin, null);
+    if (status === 'mount-timeout') message = 'The napplet did not finish starting. Try opening it again.';
     return status;
-  } catch {
+  } catch (error) {
+    if (expired && !waitingForReview) message = 'Opening this napplet timed out. Try again.';
+    else if (!attempt.declined && !signal.aborted && !(error instanceof ShellStorageError && error.code === 'REVOKED')) {
+      message = error instanceof ReviewBusyError ? busyMessage : error instanceof PublishedTransferError
+        ? 'Hypergolic verified the file but could not prepare it to run. Try opening it again.' : publishedOpenFailureText(error);
+    }
     status = attempt.declined ? 'rejected' : 'failed';
     return status;
   } finally {
@@ -246,23 +275,32 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     release.forEach(unsubscribe => unsubscribe());
     controller.abort();
     if (status !== 'opened') restoreWorkspace(ports, launch, attempt);
+    const restored = workspace.getSnapshot();
+    if (message !== null && !restored.error && !restored.workspace.overview && restored.workspace.focusedId === source.id &&
+        (attempt.target !== null || sourceCanSeeNotice(ports, captured, source, workspace))) {
+      live();
+      ports.reviews.linkFeedback.show(origin, message);
+    }
   }
 }
 
 /** One reviewed exact launch per process. The captured source remains the only reply recipient. */
 export function createNappletLinkBroker(ports: Ports) {
-  let pending = false;
-  let linkRequests: {generation: string; time: number}[] = [];
+  let pending: Launch | null = null;
   const launch = async (request: Launch): Promise<LaunchOutcome> => {
-    if (pending) return 'failed';
-    const now = performance.now();
-    linkRequests = linkRequests.filter(entry => now - entry.time < 60_000);
-    const generation = request.captured.origin.generation;
-    if (linkRequests.length >= 12 || linkRequests.filter(entry => entry.generation === generation).length >= 3) return 'failed';
-    linkRequests.push({generation, time: now});
-    pending = true;
-    try { return await runLaunch(ports, request); }
-    finally { pending = false; }
+    const {origin} = request.captured;
+    if (!sourceCanSeeNotice(ports, request.captured, request.source, request.workspace)) return 'failed';
+    if (pending) {
+      const sameRequest = pending.captured.origin.generation === origin.generation &&
+        pending.coordinate.pubkey === request.coordinate.pubkey && pending.coordinate.identifier === request.coordinate.identifier;
+      if (!sameRequest) ports.reviews.linkFeedback.show(origin, 'Another napplet is opening. Wait for it to finish, then try again.');
+      return 'failed';
+    }
+    pending = request;
+    try {
+      ports.reviews.linkFeedback.show(origin, null);
+      return await runLaunch(ports, request);
+    } finally { pending = null; }
   };
   return Object.freeze({ async dispatch(token: string, owner: CapabilityOwner, source: NappletDescriptor): Promise<void> {
     let claimed = false;
@@ -279,6 +317,9 @@ export function createNappletLinkBroker(ports: Ports) {
       let coordinate: NappletCoordinate | null = null;
       try { coordinate = resolveNappletLink(captured.link.url); }
       catch { /* Invalid coordinates never reach the verifier. */ }
+      if (!coordinate && sourceCanSeeNotice(ports, captured, source, scope.workspace)) {
+        ports.reviews.linkFeedback.show(captured.origin, 'This address does not identify a supported named napplet. Check the publication address.');
+      }
       const status = coordinate ? await launch({ captured, coordinate, runtime, source, ...scope }) : 'unavailable';
       // Account or renderer revocation suppresses delivery, including after launch.
       scope.live();

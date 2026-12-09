@@ -488,3 +488,18 @@ test('the normal native lookup reconciles responding peers and cancels a silent 
   assert.deepEqual(await result, [signed]);
   assert.deepEqual(fixture.cancelled, [fixture.calls[1]!.id]);
 });
+
+test('a catalog retry accepts a verified response that takes longer than two seconds on both connections', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const signed = event('a'.repeat(64));
+  const fixture = harness((url, _wire, sub) => url === relayA ? [eose(sub)] :
+    new Promise(resolve => setTimeout(() => resolve([eventFrame(sub, signed), eose(sub)]), 2_100)));
+  const result = createNativePublishedRelayLookup(fixture.port).query(coordinate, [relayA, relayB], null, new AbortController().signal, true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB, relayB]);
+  t.mock.timers.tick(2_100);
+  assert.deepEqual(await result, [signed]);
+  assert.deepEqual(fixture.cancelled, [fixture.calls[1]!.id]);
+});
