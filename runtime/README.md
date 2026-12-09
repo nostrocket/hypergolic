@@ -135,10 +135,10 @@ Selected SHELL/THEME, NIP-5A/5D and capability revisions are recorded in the
 contracts. Updating packages does not silently select new draft semantics.
 
 The build enumerates actual contributing packages in `assets-manifest.json`,
-writes `THIRD_PARTY_NOTICES.txt` and appends notices to `host.js`. Preserve original
-licenses and clearly identified declaration-only material. Missing upstream
-original attribution and source-provenance gaps remain documented under
-[runtime attribution](../docs/native-dependency-notices.md#runtime-attribution).
+writes `THIRD_PARTY_NOTICES.txt` and appends notices to `host.js`. The six Kehto and napplet
+tarballs that omit their licenses use version-specific upstream originals. The
+[runtime attribution record](../docs/native-dependency-notices.md#runtime-attribution)
+identifies both supplier grants and the source revisions they cover.
 
 Browser tests cover real Kehto dispatch, adapters, genuine SDK messages, sandbox
 and CSP behavior, source/replay/schema rejection, private byte carriers and late

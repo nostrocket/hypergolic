@@ -103,25 +103,26 @@ for (const id of moduleIds.filter(id => id.includes('/node_modules/'))) {
     } catch { directory = dirname(directory); }
   }
 }
-const mit = `Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`;
+// These package tarballs omit LICENSE. The reviewed upstream originals and scope
+// for these exact versions are documented in docs/native-dependency-notices.md.
+const supplierNotices = new Map([
+  ['@kehto/acl@0.18.0', 'kehto-MIT.txt'],
+  ['@kehto/firewall@0.5.0', 'kehto-MIT.txt'],
+  ['@kehto/runtime@0.22.0', 'kehto-MIT.txt'],
+  ['@kehto/services@0.20.0', 'kehto-MIT.txt'],
+  ['@kehto/shell@0.20.0', 'kehto-MIT.txt'],
+  ['@napplet/core@0.31.1', 'napplet-MIT.txt'],
+]);
 const bundledPackages = [...packages.values()].sort((a, b) => a.name.localeCompare(b.name));
-const packageNotices = bundledPackages.map(pkg => `${pkg.name}@${pkg.version} — ${pkg.license}\n\n${pkg.licenseText ?? (pkg.license === 'MIT' ? 'The published package declares MIT and includes no separate copyright notice.\n\n' + mit : 'The published package includes no license file.')}`).join('\n\n-----\n\n');
+const sections = [];
+for (const pkg of bundledPackages) {
+  const id = `${pkg.name}@${pkg.version}`;
+  const supplierNotice = supplierNotices.get(id);
+  const licenseText = pkg.licenseText ?? (supplierNotice && await readFile(new URL(`notices/${supplierNotice}`, root), 'utf8'));
+  assert(licenseText, `Missing original license for ${id}. Review its upstream notice before packaging.`);
+  sections.push(`${id} — ${pkg.license}\n\n${licenseText}`);
+}
+const packageNotices = sections.join('\n\n-----\n\n');
 const notices = packageNotices + '\n\n-----\n\n' + await readFile(new URL('vendor/legacy-recipe/LICENSES.txt', root), 'utf8');
 await writeFile(new URL('THIRD_PARTY_NOTICES.txt', root), notices.trimEnd() + '\n');
 const hostPath = new URL('dist/host.js', root);
