@@ -239,6 +239,7 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
   };
   const abort = () => { controller.abort(); ports.reviews.refresh(); };
   const check = () => { try { active(); } catch { abort(); } };
+  let waitingForReview = false;
   let expired = false;
   const deadline = setTimeout(() => { expired = true; abort(); }, NAPPLET_LINK_LEASE_MS - 5_000);
   const release: (() => void)[] = [];
@@ -248,14 +249,21 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     release.push(ports.identity.subscribe(check), workspace.subscribe(check));
     release.push(ports.native.subscribe(check));
     active();
+    if (ports.reviews.linkFeedback.isPaused(origin)) {
+      waitingForReview = true;
+      const requested = await ports.reviews.linkFeedback.waitForReview(origin, launch.coordinate, signal);
+      active();
+      waitingForReview = false;
+      if (!requested) return 'failed';
+    }
     ports.reviews.assertAvailable();
     status = await openExact(ports, launch, attempt, active, signal);
     active();
-    if (status === 'opened') ports.reviews.setLinkNotice(origin, null);
+    if (status === 'opened') ports.reviews.linkFeedback.show(origin, null);
     if (status === 'mount-timeout') message = 'The napplet did not finish starting. Try opening it again.';
     return status;
   } catch (error) {
-    if (expired) message = 'Opening this napplet timed out. Try again.';
+    if (expired && !waitingForReview) message = 'Opening this napplet timed out. Try again.';
     else if (!attempt.declined && !signal.aborted && !(error instanceof ShellStorageError && error.code === 'REVOKED')) {
       message = error instanceof ReviewBusyError ? busyMessage : error instanceof PublishedTransferError
         ? 'Hypergolic verified the file but could not prepare it to run. Try opening it again.' : publishedOpenFailureText(error);
@@ -271,34 +279,28 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     if (message !== null && !restored.error && !restored.workspace.overview && restored.workspace.focusedId === source.id &&
         (attempt.target !== null || sourceCanSeeNotice(ports, captured, source, workspace))) {
       live();
-      ports.reviews.setLinkNotice(origin, message);
+      ports.reviews.linkFeedback.show(origin, message);
     }
   }
 }
 
 /** One reviewed exact launch per process. The captured source remains the only reply recipient. */
 export function createNappletLinkBroker(ports: Ports) {
-  let pending = false;
-  let linkRequests: {generation: string; time: number}[] = [];
+  let pending: Launch | null = null;
   const launch = async (request: Launch): Promise<LaunchOutcome> => {
     const {origin} = request.captured;
     if (!sourceCanSeeNotice(ports, request.captured, request.source, request.workspace)) return 'failed';
     if (pending) {
-      ports.reviews.setLinkNotice(origin, 'Another napplet is opening. Wait for it to finish, then try again.');
+      const sameRequest = pending.captured.origin.generation === origin.generation &&
+        pending.coordinate.pubkey === request.coordinate.pubkey && pending.coordinate.identifier === request.coordinate.identifier;
+      if (!sameRequest) ports.reviews.linkFeedback.show(origin, 'Another napplet is opening. Wait for it to finish, then try again.');
       return 'failed';
     }
-    const now = performance.now();
-    linkRequests = linkRequests.filter(entry => now - entry.time < 60_000);
-    const generation = request.captured.origin.generation;
-    if (linkRequests.length >= 12 || linkRequests.filter(entry => entry.generation === generation).length >= 3) {
-      ports.reviews.setLinkNotice(origin, 'Too many napplet open requests. Wait a minute, then try again.');
-      return 'failed';
-    }
-    ports.reviews.setLinkNotice(origin, null);
-    linkRequests.push({generation, time: now});
-    pending = true;
-    try { return await runLaunch(ports, request); }
-    finally { pending = false; }
+    pending = request;
+    try {
+      ports.reviews.linkFeedback.show(origin, null);
+      return await runLaunch(ports, request);
+    } finally { pending = null; }
   };
   return Object.freeze({ async dispatch(token: string, owner: CapabilityOwner, source: NappletDescriptor): Promise<void> {
     let claimed = false;
@@ -316,7 +318,7 @@ export function createNappletLinkBroker(ports: Ports) {
       try { coordinate = resolveNappletLink(captured.link.url); }
       catch { /* Invalid coordinates never reach the verifier. */ }
       if (!coordinate && sourceCanSeeNotice(ports, captured, source, scope.workspace)) {
-        ports.reviews.setLinkNotice(captured.origin, 'This address does not identify a supported named napplet. Check the publication address.');
+        ports.reviews.linkFeedback.show(captured.origin, 'This address does not identify a supported named napplet. Check the publication address.');
       }
       const status = coordinate ? await launch({ captured, coordinate, runtime, source, ...scope }) : 'unavailable';
       // Account or renderer revocation suppresses delivery, including after launch.

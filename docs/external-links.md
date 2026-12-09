@@ -26,7 +26,7 @@ signed manifest and artifact bytes and presents its own review with the verified
 target, publisher, revision and requested access. Approval is required even for
 an already-running target. A conflicting saved revision uses the ordinary update
 flow. The caller gets a correlated NAP-LINK result. `opened` follows successful
-workspace navigation. The shell shows the person opening a link why it failed, including relay or download failures, a conflicting saved revision, or the one-minute request limit. The requesting napplet receives the portable denial and cannot use it to find out whether the target is installed.
+workspace navigation. The shell shows the person opening a link why it failed, including relay or download failures, a conflicting saved revision, or a busy review. The requesting napplet receives the portable denial and cannot use it to find out whether the target is installed.
 Other Nostr references, HTTP, mailto and tel are unsupported.
 
 The conservative URI profile accepts absolute ASCII HTTPS URLs up to 4096 bytes,
@@ -40,7 +40,9 @@ local-network fetching. No DNS or fetch preflight occurs.
 The wire envelope is bounded to 16 KiB, IDs to 1–128 bytes and an optional label to
 256 bytes without controls. For HTTPS, one review/dispatch is permitted globally, with three
 admitted reviews per generation and twelve globally per minute, at most 64
-registered generations and a 25-second review expiry. Napplet handoffs have one shared pending launch, a two-minute native lease and the same per-minute source and global request limits. There is no automatic retry.
+registered generations and a 25-second review expiry. Named napplet links share one pending launch and have a two-minute native lease. A double tap can start only one lookup and one review. Approving several opens in a row carries no per-minute quota. Relay and download failures consume no prompt allowance.
+
+When the person cancels a named-link review, that caller’s later opens use a quiet **Review request** action for the rest of the account session, including after its renderer is replaced. Other callers can still present their normal reviews. The action belongs to one destination. Selecting it starts verification and the normal approval sheet. Further requests cannot replace the pending destination or bring up another sheet. Dismissing, leaving the card or letting the request expire drops the action. A later approval opens only that target and the caller stays quiet.
 
 ## Ownership and revocation
 

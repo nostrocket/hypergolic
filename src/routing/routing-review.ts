@@ -1,3 +1,4 @@
+import { LinkOpenFeedback } from '../links/link-open-feedback.ts';
 import { ReviewBusyError, type ReviewSlot } from '../shell/review-slot.ts';
 import type { NappletDescriptor } from '../shell/workspace.ts';
 import type { VerifiedLaunchMetadata } from '../napplets/verified-launch-metadata.ts';
@@ -19,15 +20,7 @@ type Pending = RoutingReviewItem & { active(): void; mayReview(): boolean; resol
 const denied: RoutingDecision = Object.freeze({ allow: false });
 /** Presentation only. Each answer is checked against its exact still-live native request. */
 export class RoutingReviewService {
-  private linkNotice: Readonly<{origin: NativeRegistration; message: string}> | null = null;
-  getLinkNotice = () => this.linkNotice;
-  setLinkNotice(origin: NativeRegistration, message: string | null): void {
-    const previous = this.linkNotice;
-    if (message === null && previous?.origin.generation !== origin.generation) return;
-    if (previous?.origin.generation === origin.generation && previous.message === message) return;
-    this.linkNotice = message === null ? null : {origin, message};
-    this.notifyListeners();
-  }
+  readonly linkFeedback = new LinkOpenFeedback();
   private notifyListeners() {
     for (const listener of this.listeners) try { listener(); } catch { /* Presentation is advisory. */ }
   }
@@ -86,6 +79,7 @@ export class RoutingReviewService {
         this.end(entry, Object.freeze({ allow: true, selected, remember: decision.remember === true }));
       } else {
         if (decision.legacyReadOnly && (entry.request.kind !== 'published-open' || entry.request.legacyReadOnlyAvailable !== true)) throw new Error('Legacy mode unavailable');
+        if (entry.request.kind === 'published-open' && decision.allow === false) this.linkFeedback.pause(entry.request.origin);
         this.end(entry, Object.freeze({allow: decision.allow === true,
           ...(decision.allow && decision.legacyReadOnly === true ? {legacyReadOnly: true as const} : {})}));
       }
@@ -93,7 +87,7 @@ export class RoutingReviewService {
     this.publish();
   }
   cancelAll() {
-    if (this.linkNotice) this.setLinkNotice(this.linkNotice.origin, null);
+    this.linkFeedback.close();
     for (const entry of this.pending) this.end(entry, denied);
     this.publish();
   }
@@ -105,7 +99,7 @@ export class RoutingReviewService {
     this.publish();
   }
   close(generation: string) {
-    if (this.linkNotice?.origin.generation === generation) this.setLinkNotice(this.linkNotice.origin, null);
+    this.linkFeedback.close(generation);
     for (const entry of this.pending) {
       if (entry.request.origin.generation === generation || (entry.request.kind === 'channel' && entry.request.peer.generation === generation)) this.end(entry, denied);
     }
