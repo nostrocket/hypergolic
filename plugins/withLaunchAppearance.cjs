@@ -69,6 +69,15 @@ module.exports = config => withDangerousMod(androidLaunch(config), ['ios', async
     const name = 'Shell' + key[0].toUpperCase() + key.slice(1);
     await writeResource(catalog, name + '.colorset/Contents.json', JSON.stringify({ info, colors }));
   }
+  const lockArt = path.join(result.modRequest.projectRoot, 'assets/shell/lock');
+  const lockSet = 'WorkspaceLockHorizon.imageset';
+  const lockImages = [
+    { idiom: 'universal', filename: 'coast.jpg' },
+    { idiom: 'universal', filename: 'orbit.jpg', appearances: [{ appearance: 'luminosity', value: 'dark' }] },
+  ];
+  await writeResource(catalog, lockSet + '/Contents.json', JSON.stringify({ info, images: lockImages }));
+  await copyFile(path.join(lockArt, 'drawable-nodpi/hg_lock_horizon.jpg'), path.join(catalog, lockSet, 'coast.jpg'));
+  await copyFile(path.join(lockArt, 'drawable-night-nodpi/hg_lock_horizon.jpg'), path.join(catalog, lockSet, 'orbit.jpg'));
   const images = [{ idiom: 'universal', filename: 'mark.png' }];
   await writeResource(catalog, 'LaunchMark.imageset/Contents.json', JSON.stringify({ info, images }));
   await copyFile(path.join(result.modRequest.projectRoot, 'assets/brand/hypergolic-logo.png'), path.join(catalog, 'LaunchMark.imageset/mark.png'));

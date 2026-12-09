@@ -8,6 +8,7 @@ expoModule { canBePublished false }
 android {
   namespace 'org.nostrocket.hypergolic.signercore'
   ndkVersion rootProject.ext.ndkVersion
+  sourceSets.main.res.srcDir(new File(projectDir, '../../../assets/shell/lock'))
   defaultConfig {
     versionCode 1; versionName '0.0.0'
     consumerProguardFiles 'consumer-rules.pro'
