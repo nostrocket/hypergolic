@@ -122,15 +122,15 @@ function SecondaryActions({busy, reject, rejectItem, dismiss}: {
 }) {
   const {styles} = useShellStyles(createStyles);
   return <View style={styles.secondaryActions}>
-      <Pressable ref={reject} testID="approval-sheet-reject" accessibilityRole="button"
+      <Pressable ref={reject} testID="approval-sheet-reject" accessibilityRole="button" accessibilityHint="Reject this signing request."
         accessibilityState={{disabled: busy}} disabled={busy} onPress={rejectItem}
         style={({pressed}) => [styles.reject, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
         <Text style={styles.rejectText}>Decline</Text>
       </Pressable>
-      <Pressable testID="approval-sheet-dismiss" accessibilityRole="button" accessibilityLabel="Dismiss signing request"
+      <Pressable testID="approval-sheet-dismiss" accessibilityRole="button" accessibilityLabel="Decline and pause reviews" accessibilityHint="Reject this request and pause the remaining reviews until you resume them."
         accessibilityState={{disabled: busy}} disabled={busy} onPress={dismiss}
         style={({pressed}) => [styles.dismiss, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
-        <Text style={styles.dismissText}>Dismiss</Text>
+        <Text style={styles.dismissText}>Decline and pause reviews</Text>
       </Pressable>
   </View>;
 }
