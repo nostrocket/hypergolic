@@ -9,9 +9,13 @@
   --rule: #736d65;
   --divider: #423c37;
   --available: #91b69d;
-  font: 100%/1.5 system-ui, -apple-system, sans-serif;
+  font-size: 100%;
   color: var(--text);
   background: var(--page);
+}
+/* iOS exposes the user's Dynamic Type size through the system body text style. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  :root { font: -apple-system-body; }
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -28,7 +32,7 @@
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }
 main { max-width: 46rem; margin: 0 auto; padding: 1.5rem clamp(.875rem, 4vw, 2rem) 2.5rem; }
 header { margin-bottom: 1.25rem; }
 .eyebrow, .caption, .legend, #host, footer { color: var(--muted); font-size: .875rem; }

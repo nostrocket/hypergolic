@@ -7,12 +7,14 @@ const variants: readonly BundledVariant[] = ['napplet-discovery', 'keyboard-lab'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
 const previousSupportVersions = [
+  'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
   '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b',
   '2d98a33d2de274693e69191347614149f768844281a2bd0c184ba506e03cf341',
   'a03b45352c3123bca712ecdd4f4ee659694b9299a10aa7d1478e0f14dcd8e66c',
   'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
 ];
 const previousDiscoveryVersions = [
+  '10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743',
   '27b942464ddf6fbb2479922acc06e33bc0926edfff36dd8f2d55336380836fda',
   'd090578d980c6b5eae07bc6ff1d17484eafdf478266caeddbd24c3958d163e2b',
   '013ae4e8a8ca58bf29f684f3acdde671cb95985cc28f8122c5f8bb776dcae5e8',

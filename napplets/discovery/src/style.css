@@ -10,9 +10,13 @@
   --accent: #aa4708;
   --subtle: #f3e4d5;
   --action-ink: #ffffff;
-  font: 100%/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Barlow, sans-serif;
+  font-size: 100%;
   background: var(--canvas);
   color: var(--ink);
+}
+/* iOS exposes the user's Dynamic Type size through the system body text style. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  :root { font: -apple-system-body; }
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -48,6 +52,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Barlow, sans-serif; line-height: 1.45; }
 body, p, h1, h2, h3, figure { margin: 0; }
 main { max-width: 44rem; margin: auto; --gutter: clamp(.75rem, 4.6vw, 1.125rem); }
 #listing { padding: 1.125rem var(--gutter) 1.6rem; }

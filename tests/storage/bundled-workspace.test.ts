@@ -77,11 +77,14 @@ test('published workspace descriptors reject changed pins, identity fields and u
   ]) assert.throws(() => assertWorkspaceAvailability({ ...emptyWorkspace(), sessions: [{ ...published, ...patch }] }), /Unavailable saved napplet/);
 });
 
-test('the exact prior Support descriptor survives upgrade without reseeding or changing other sessions', async t => {
+for (const version of [
+  'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
+  'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
+]) test(`NAP Support at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
   const {database} = await setup(t);
   const current = bundledDescriptor('nap-support', 4, '58274370-ec8f-4058-a4cc-b63e7e75ca4b');
   assert.deepEqual(resolveBundledSession({...current, version: '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b'}), resolveBundledSession(current));
-  const previous = {...current, version: 'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653'};
+  const previous = {...current, version};
   const original = openNapplet(initialTestWorkspace(), previous);
   const binding = database.bindWorkspace(registration());
   await binding.port.save(snapshotWorkspace(original), null);
@@ -99,6 +102,7 @@ test('the exact prior Support descriptor survives upgrade without reseeding or c
 });
 
 for (const version of [
+  '10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743',
   'd090578d980c6b5eae07bc6ff1d17484eafdf478266caeddbd24c3958d163e2b',
   '013ae4e8a8ca58bf29f684f3acdde671cb95985cc28f8122c5f8bb776dcae5e8',
   '1b9f4d2e499b93fd40ee93e726514461913ba1f7518e06d19b5b6dba2a7f3ff7',
