@@ -1248,8 +1248,8 @@
   ],
   "mainJavaScriptProfile": {
     "platform": "android",
-    "reviewedMetroBundleSha256": "0a94d0fec4c9735c54de8f7960b4a47db768363f8dc3e08037a2d2d20394ed41",
-    "sourceMapSha256": "81e8436953939e4529e108cb61580f1e2e00d435ebdce6b11ffc2a7a821bd7e6",
+    "reviewedMetroBundleSha256": "7570545dd08e82377ca1c698a63529171e4da7a627e48765e62014eb58586be5",
+    "sourceMapSha256": "2ea87515bb72ed67afec21447ec0ce1592668c58dd5abbd4b3f3dc4bdbf34d7e",
     "packageIdentityCount": 59,
     "suppliedOriginalFileCount": 56,
     "sharedOriginalPackageCount": 4,
