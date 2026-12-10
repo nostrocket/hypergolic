@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {createOutboxSubscriptions} from '../../src/outbox/subscriptions.ts';
 import {parseOutboxSubscribe,parseOutboxClose,type OutboxSubscriptionMessage} from '../../src/outbox/subscription-contract.ts';
+import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 import {QUERY_LIMITS} from '../../src/network/relay-query-contract.ts';
 import type {NativeRelayStreamPort} from '../../src/network/relay-subscriptions.ts';
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
@@ -43,6 +44,27 @@ test('planned fanout retains every validated relay, globally caps backfill and k
     assert.ok(h.messages.every(m=>!m.type.startsWith('outbox.eose')));
   }finally{h.manager.revokeAll();}
 });
+test('five Outbox filters share a single REQ and deliver a live event matching only the fifth', async () => {
+  const h = harness();
+  const filters = [2, 3, 5, 6, 1].map(kind => ({kinds: [kind], limit: 1}));
+  try {
+    assert.throws(() => h.session.subscribe({...input('six'), filters: [...filters, {kinds: [7]}]}, h.send, 'native-token'));
+    assert.throws(() => parseRelaySubscribe({type: 'relay.subscribe', id: 'raw', subId: 'raw', filters}));
+    assert.equal(h.plans.length, 0);
+    h.session.subscribe({...input(), filters}, h.send, 'native-token');
+    await flush();
+    assert.equal(h.calls.length, 1);
+    const [call] = h.calls;
+    assert.deepEqual(JSON.parse(call!.wire), ['REQ', call!.sub, ...filters]);
+    h.eose(0);
+    h.event(0, 'fifth filter');
+    assert.deepEqual(h.messages.map(message => message.type), ['relay.eose', 'outbox.event']);
+    const last = h.messages.at(-1);
+    assert.ok(last?.type === 'outbox.event');
+    assert.equal(last.result.event.content, 'fifth filter');
+  } finally { h.manager.revokeAll(); }
+});
+
 test('larger subscription limits keep native backfill bounded and preserve live delivery',async()=> {
   const h=harness();
   try {

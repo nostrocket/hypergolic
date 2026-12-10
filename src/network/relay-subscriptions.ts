@@ -163,7 +163,7 @@ function sessionCommands(scope:CommandScope) {
       function subscribe(input:unknown,send:Emit,authorityToken?:string,plan?:Readonly<{relays:readonly string[];limit:number;timeoutMs:number}>) {
         active();
         if ((plan ? 'outbox' : 'relay') !== process.domain) throw new RelaySubscriptionError('relay plan denied');
-        let request=parseRelaySubscribe(input);
+        let request=parseRelaySubscribe(input, process.domain);
         if(scope.legacy&&(plan!==undefined||!authorityToken||!scope.legacy.isTokenActive(authorityToken)||request.relay===undefined||!scope.legacy.relays.includes(request.relay)))throw new RelaySubscriptionError('legacy native read authority denied');
         const mixed = plan !== undefined || Array.from(subscriptions.values()).some(subscription => subscription.planned);
         const sessionLimit = mixed ? SUBSCRIPTION_LIMITS.session : SUBSCRIPTION_LIMITS.rawSession;

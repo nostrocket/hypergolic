@@ -435,7 +435,7 @@ test('wide one-shot count and native REQ byte bounds reject before resolving rou
   }
   const filters = profileFilters.slice(0,5);
   assert.throws(()=>parseRelayQuery({type:'relay.query',id:request.id,filters}));
-  assert.throws(()=>parseOutboxSubscribe({type:'outbox.subscribe',id:request.id,subId:'live',filters}));
+  assert.equal(parseOutboxSubscribe({type:'outbox.subscribe',id:request.id,subId:'live',filters}).filters.length,5);
   assert.equal(h.calls.length,0);
 });
 
