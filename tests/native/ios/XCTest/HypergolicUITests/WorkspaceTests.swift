@@ -1398,6 +1398,14 @@ final class WorkspaceTests: XCTestCase {
     try openOverview(expected: [1, 2, 3])
     let scroller = try one(app.scrollViews, "overview scroll surface")
     let card = try overviewCard(1)
+    card.press(forDuration: 0.8)
+    let menu = app.otherElements["overview-card-menu"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["overview-action-open"].isHittable)
+    XCTAssertFalse(app.buttons["overview-action-diagnostics"].exists)
+    XCTAssertTrue(app.buttons["overview-action-close"].isHittable)
+    app.buttons["shell-menu-done"].tap()
+    try overviewReady([1, 2, 3])
     let initial = card.frame
     guard initial.intersection(scroller.frame).height >= initial.height - 2 else { throw Failure.invalid("Card must be fully visible for bounded cancellation inputs") }
     let start = CGPoint(x: initial.midX, y: initial.minY + initial.height * 0.6)
@@ -1498,9 +1506,9 @@ final class WorkspaceTests: XCTestCase {
     try nativeTap(one(app.buttons.matching(identifier: "settings-done"), "Settings Done"), name: "settings-done")
     try overviewReady([])
     try nativeTap(one(app.buttons.matching(identifier: "home-overview"), "Open overview"), name: "empty-overview")
-    let discover = app.buttons.matching(identifier: "empty-open-napplet").firstMatch
-    record("empty-settings-and-open", discover.waitForExistence(timeout: 5) && discover.isHittable, ["remainingCards": overviewIDs()])
-    capture("empty-overview-discover")
+    let home = app.buttons.matching(identifier: "empty-open-napplet").firstMatch
+    record("empty-settings-and-open", home.waitForExistence(timeout: 5) && home.isHittable, ["remainingCards": overviewIDs()])
+    capture("empty-overview-home")
     complete = true
   }
 
@@ -1521,7 +1529,7 @@ final class WorkspaceTests: XCTestCase {
     let wanted = numbers.map { "ux-lab-\($0)" }.sorted()
     try until("Expected overview cards") {
       self.overviewIDs() == wanted && self.visibleLeaves().isEmpty && !self.closePromptVisible()
-        && self.app.buttons.matching(identifier: numbers.isEmpty ? "home-overview" : "overview-open").firstMatch.exists
+        && (numbers.isEmpty ? self.app.buttons["home-overview"].exists : self.app.staticTexts.matching(identifier: "focused-napplet-name").matching(NSPredicate(format: "label == %@", "All napplets")).firstMatch.exists)
     }
   }
   private func openOverview(expected: [Int]) throws {

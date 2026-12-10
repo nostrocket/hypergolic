@@ -89,15 +89,16 @@ interface StageProps {
   pending: ReadonlySet<string>;
   onHostEvent?: (event: HostEvent) => void;
   onFocus: (id: string) => void;
+  onActions: (id: string) => void;
   onDiagnostics: (id: string) => void;
   onClose: (id: string) => void;
-  onOpen: () => void;
+  onHome: () => void;
   onDragEnd: (id: string, cardBottom: number | null) => void;
   onHandleStart: () => void;
   onHandleEnd: (side: HandleSide, result: 'overview' | 'switch' | 'cancel') => void;
 }
 
-export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function WorkspaceStage({ views, home, fullscreen, onZoomTarget, workspace, closeCheck, progress, position, scrollY, swipeY, swipeId, busy, blocked, hostActivityBlocked = blocked, interactive, pending, onHostEvent, onFocus, onDiagnostics, onClose, onOpen, onDragEnd, onHandleStart, onHandleEnd }, ref) {
+export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function WorkspaceStage({ views, home, fullscreen, onZoomTarget, workspace, closeCheck, progress, position, scrollY, swipeY, swipeId, busy, blocked, hostActivityBlocked = blocked, interactive, pending, onHostEvent, onFocus, onActions, onDiagnostics, onClose, onHome, onDragEnd, onHandleStart, onHandleEnd }, ref) {
   const { styles } = useShellStyles(createStyles);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [measured, setMeasured] = useState<Record<string, CardMeasurement>>({});
@@ -119,7 +120,7 @@ export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function Wo
         progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} {...workspaceSessionActivity({focused: workspace.focusedId === session.id, overview: workspace.overview, busy, interactive, blocked, checkingClose: closeCheck !== null, hostActivityBlocked})}
         raised={workspace.focusedId === session.id} onHostEvent={onHostEvent} />)}
       {!homeVisible(workspace) && <Overview key={geometry.columns} ref={ref} loaded={loadedViews} sessions={workspace.sessions} geometry={geometry} size={size} visible={workspace.overview && !homeVisible(workspace)} busy={disabled} focusedId={workspace.focusedId}
-        progress={progress} scrollY={scrollY} swipeId={swipeId} swipeY={swipeY} pending={pending} onFocus={onFocus} onClose={onClose} onDiagnostics={onDiagnostics} onOpen={onOpen}
+        progress={progress} scrollY={scrollY} swipeId={swipeId} swipeY={swipeY} pending={pending} onFocus={onFocus} onClose={onClose} onActions={onActions} onDiagnostics={onDiagnostics} onHome={onHome}
         onDragEnd={onDragEnd}
         onMeasure={(id, measurement) => setMeasured(previous => {
           const prior = previous[id];

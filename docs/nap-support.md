@@ -31,7 +31,7 @@ approve signing, upload, external links or sensitive identity reads.
 
 ## Developer diagnostics
 
-Open **Diagnostics** on a published card and choose **Start local recording**.
+In **All napplets**, touch and hold a published napplet, choose **Diagnostics**, then **Start local recording**. This also works before reopening the napplet. While it is open, its title menu offers the same panel.
 Use the napplet, then reopen the panel for a snapshot. The host keeps the latest
 64 entries in memory for this card and account. **Stop recording and clear**,
 closing the card, changing accounts or restarting the shell clears its trace.

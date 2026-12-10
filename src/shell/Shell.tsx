@@ -16,7 +16,7 @@ import { useFullscreenExit } from './useFullscreenExit';
 import { LinkOpenNotice } from './LinkOpenNotice';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
-import { WorkspaceMenu } from './WorkspaceMenu';
+import { OverviewCardMenu, WorkspaceMenu } from './WorkspaceMenu';
 import { useWorkspaceMenu } from './useWorkspaceMenu';
 import { useWorkspaceConfig } from './useWorkspaceConfig';
 import { OwnerContext } from './IdentityOwnerContext';
@@ -152,8 +152,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   });
   const focusedIndex = Math.max(0, workspace.sessions.findIndex(session => session.id === workspace.focusedId));
   const focused = workspace.sessions.find(session => session.id === workspace.focusedId);
-  const { session: menuSession, visible: menuVisible, anchor: menuAnchor, dismiss: dismissMenu, open: openMenu, clear: clearMenu } =
-    useWorkspaceMenu(focused, workspace.overview, { blocked, fullscreen, busy: busyRef, dragging: handleDragging, closeChecks });
+  const { session: menuSession, cardSession, openCard, visible: menuVisible, anchor: menuAnchor, dismiss: dismissMenu, open: openMenu, clear: clearMenu } =
+    useWorkspaceMenu(workspace, overview, { blocked, fullscreen, busy: busyRef, dragging: handleDragging, closeChecks });
   const navigationBlocked = blocked || busy || closeCheck !== null;
   const progress = useSharedValue(workspace.overview ? 1 : 0);
   const position = useSharedValue(focusedIndex);
@@ -264,7 +264,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <PublishedUpdateContext value={checkPublishedUpdate}>
         <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
-          pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onDiagnostics={inspect} onOpen={openDiscovery}
+          pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
           onHandleStart={() => { setHandleDragging(true); dismissForNavigation(); cancelAnimation(position); }}
           onHandleEnd={onHandleEnd} />
@@ -273,8 +273,11 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <WorkspaceFullscreenContext value={fullscreen}>{footer}</WorkspaceFullscreenContext>
       <DiscoveryAccessReview review={discovery.review} decide={discovery.decide} />
       {panel}
-      {menuSession && <WorkspaceMenu {...(menuSession.source === 'published' && {publisher: menuSession.publisher})} gameControls={usesGameControls(workspace, menuSession)}
-        onGameControls={enabled => change(setGameControls(current.current, menuSession, enabled))} pinned={isPinned(workspace, menuSession)} onPin={() => togglePin(menuSession)} title={menuSession.title} disabled={navigationBlocked} onNappletSettings={openNappletSettings}
+      {cardSession && <OverviewCardMenu session={cardSession} onDismiss={dismissMenu}
+        onOpen={() => { clearMenu(); focusSession(cardSession.id); }} onDiagnostics={() => inspect(cardSession.id)}
+        onClose={() => { clearMenu(); requestClose(cardSession.id); }} />}
+      {menuSession && <WorkspaceMenu session={menuSession} gameControls={usesGameControls(workspace, menuSession)}
+        onGameControls={enabled => change(setGameControls(current.current, menuSession, enabled))} pinned={isPinned(workspace, menuSession)} onPin={() => togglePin(menuSession)} disabled={navigationBlocked} onNappletSettings={openNappletSettings}
         onDiagnostics={() => inspect(menuSession.id)} onResetZoom={() => resetZoom(menuSession)} zoomResetDisabled={!zoomResetAvailable}
         onDismiss={dismissMenu} onOverview={() => { clearMenu(); openOverview(); }}
         onSettings={() => { clearMenu(); openSettings(); }} onClose={() => { clearMenu(); requestClose(menuSession.id); }} />}

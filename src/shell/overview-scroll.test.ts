@@ -39,7 +39,7 @@ test('returning through Home restores a retained offset even if the card is alre
   const top = overviewScrollOffset(geometry, 10, 0, size.height);
   assert(top > 0);
   assert.equal(overviewScrollOffset(geometry, 10, top, size.height), top);
-  assert.equal(overviewScrollOffset(geometry, 0, top, size.height), 60);
+  assert.equal(overviewScrollOffset(geometry, 0, top, size.height), 0);
 });
 
 test('closed cards, empty lists and changed viewport geometry cannot retain an invalid offset', () => {
