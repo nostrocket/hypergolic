@@ -8,17 +8,23 @@ export type GuestBindingTransport = {send(value: object): void; listen(callback:
 /** One guest-created channel per verified frame generation. */
 export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge: ShellBridge,
   domains: readonly string[], account: () => string | undefined, consumeIntent: (receipt: unknown) => void,
-  routes: {neighbor?: ((value:unknown)=>boolean) | undefined; gamepad?: ((value: unknown) => boolean) | undefined; files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
+  routes: {snapshots?: (value:unknown)=>boolean; neighbor?: ((value:unknown)=>boolean) | undefined; gamepad?: ((value: unknown) => boolean) | undefined; files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
     cvm: ((value: unknown) => void) | null; mesh: ((value: unknown) => boolean) | undefined}, ready: () => void, fail: () => void) {
   let port: MessagePort | undefined;
   let stopObserving: (() => void) | undefined;
   let closed = false;
+  let deliveryBarrier: {id:string;done:()=>void} | undefined;
   let operations = 0;
   let started = performance.now();
   const current = () => !closed && frame.isConnected && frame.contentWindow === source;
   const send = (message: unknown) => { if (current()) port?.postMessage(message); };
   return {
     send,
+    afterDelivery(done:()=>void) {
+      if (!current() || !port || deliveryBarrier) return;
+      deliveryBarrier = {id:crypto.randomUUID(),done};
+      send({type:'hypergolic.port.ping',id:deliveryBarrier.id});
+    },
     receive(event: MessageEvent) {
       if (!current() || !event.isTrusted || event.source !== source) return;
       if (port || event.origin !== 'null' || event.data?.type !== 'napplet.hello' || Object.keys(event.data).length !== 1 || event.ports.length !== 1) {
@@ -40,7 +46,14 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
         const now = performance.now();
         if (now - started > 1000) { started = now; operations = 0; }
         const value = message.data;
-        if (value?.type === 'hypergolic.port.pong') return;
+        if (value?.type === 'hypergolic.port.pong') {
+          if (deliveryBarrier && value.id === deliveryBarrier.id) {
+            const {done} = deliveryBarrier;
+            deliveryBarrier = undefined;
+            done();
+          }
+          return;
+        }
         if (value?.type === 'hypergolic.intent.consumed') {
           if (Object.keys(value).length === 2) consumeIntent(value.receipt);
           return;
@@ -60,7 +73,7 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
           routes.keys?.receive(value);
           return;
         }
-        if (routes.neighbor?.(value) || routes.gamepad?.(value) || routes.mesh?.(value) || routes.media(value)) return;
+        if (routes.snapshots?.(value) || routes.neighbor?.(value) || routes.gamepad?.(value) || routes.mesh?.(value) || routes.media(value)) return;
         if (typeof value?.type === 'string' && value.type.startsWith('cvm.')) {
           routes.cvm?.(value);
           return;
@@ -75,6 +88,7 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
     },
     close() {
       closed = true;
+      deliveryBarrier = undefined;
       if (port) {
         stopObserving?.();
         port.onmessage = null;

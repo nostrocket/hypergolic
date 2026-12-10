@@ -112,7 +112,8 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     let controller = UIViewController()
     controller.modalPresentationStyle = .pageSheet
     controller.isModalInPresentation = true
-    controller.view.backgroundColor = .systemBackground
+    controller.view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
+    controller.view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
 
     let title = UILabel(), warning = UILabel(), secretContainer = UIView(), secret = UILabel()
     title.text = "Identity backup"
@@ -132,7 +133,8 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     secret.lineBreakMode = .byCharWrapping
     secret.isAccessibilityElement = false
     secretContainer.accessibilityElementsHidden = true
-    secretContainer.backgroundColor = .secondarySystemBackground
+    secretContainer.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
+    secretContainer.layer.cornerRadius = 12
     secretContainer.layer.cornerRadius = 12
     secretContainer.addSubview(secret)
     secret.translatesAutoresizingMaskIntoConstraints = false

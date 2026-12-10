@@ -11,6 +11,7 @@ import {queryMatches,type QueryFilter} from '../../../src/network/relay-query-co
 import {openShellDatabase} from '../../../src/storage/database';
 import {openIdentityCache} from '../../../src/identity/identity-cache';
 import {createIdentityDataService} from '../../../src/identity/identity-service';
+import {fixtureShellUser} from './fixture-user';
 import {openIdentityListAccess,type IdentityListAccess} from '../../../src/identity/identity-permissions';
 import {loadIdentityListNativePolicy} from '../../../src/identity/identity-permissions-native';
 import {IdentityListReview} from '../../../src/shell/IdentityListReview';
@@ -51,10 +52,11 @@ function Lab(){
   }},()=>scenario==='offline'?[]:['wss://relay.example.org']);
   stop.current=()=>{live=false;broker?.revoke();permission?.dismissPending();};
   void(async()=>{
+   const shellUser=fixtureShellUser();await shellUser.synchronize(user,index);
    database=await openShellDatabase(SQLite,platform);cache=await openIdentityCache(SQLite,platform);
    permission=await openIdentityListAccess(SQLite,platform,loadIdentityListNativePolicy(),()=>live?user:'');
    if(!live){await permission.close();await cache.close();await database.close();return;}
-   const identity=createIdentityDataService(cache,{query(filters,signal,active){calls++;return controlled.query(filters,signal,active);}},()=>Date.now()+(scenario==='primary'||scenario==='other-app'||scenario==='other-user'?0:300001),permission);
+   const identity=createIdentityDataService(cache,{query(filters,signal,active){calls++;return controlled.query(filters,signal,active);}},()=>Date.now()+(scenario==='primary'||scenario==='other-app'||scenario==='other-user'?0:300001),permission,shellUser.publicKey);
    receiver.current=event=>{
     if(event.type!=='capability'){if(event.type==='ready')setStatus('Native public lists connected');return;}
     if(event.sessionId!==configuration.sessionId||event.lane!==undefined)return;

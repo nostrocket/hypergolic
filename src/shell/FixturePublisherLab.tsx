@@ -4,7 +4,7 @@ import {ActivityIndicator, AppState, StyleSheet, Text, View} from 'react-native'
 import { ShellPressable as Pressable } from './ShellPressable';
 import { ShellTextInput as TextInput } from './ShellTextInput';
 import type {FixturePublisher} from '../fixture-release/publisher';
-import {BUNDLED_FIXTURES} from '../runtime/bundled-catalog';
+import {BUNDLED_FIXTURES, isArchivedFixture} from '../runtime/bundled-catalog';
 import destinations from '../config/fixture-release.json';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 
@@ -31,7 +31,7 @@ export function FixturePublisherLab({service,format}: {service: FixturePublisher
       <Text style={styles.detail}>Manifest relays, one per line</Text>
       <TextInput testID="fixture-release-relays" accessibilityLabel="Fixture manifest relays" value={relays} onChangeText={setRelays}
         autoCapitalize="none" autoCorrect={false} maxLength={16*1024} multiline style={styles.input}/>
-      {Object.keys(BUNDLED_FIXTURES).flatMap(fixture => ['nap-support','approval-lab-v1','approval-lab-v2', 'approval-lab-v3','feed-lab-v1'].includes(fixture) ? [] : [<View key={fixture}>
+      {Object.keys(BUNDLED_FIXTURES).flatMap(fixture => fixture === 'nap-support' || isArchivedFixture(fixture) ? [] : [<View key={fixture}>
         {action(`Review ${fixture}`,`fixture-release-prepare-${fixture}`,()=>{void service.prepare(fixture,server,relays.split(/\s+/).filter(Boolean));})}
       </View>])}
     </>}
@@ -50,5 +50,5 @@ export function FixturePublisherLab({service,format}: {service: FixturePublisher
   </View>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({group:{gap:16},title:{ fontFamily: fonts.display,color:colors.text,fontSize: 28,},detail:{ fontFamily: fonts.body,color:colors.muted,fontSize:16,lineHeight:24},
-  mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:13,lineHeight:20},input:{color:colors.text,borderWidth:1,borderColor:colors.border,borderRadius:0,padding:16,minHeight:56},
-  action:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:0,padding:18,minHeight:56},actionText:{ textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,color:colors.text,fontSize: 14}});
+  mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:13,lineHeight:20},input:{color:colors.text,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:16,minHeight:56},
+  action:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:18,minHeight:56},actionText:{ fontFamily: fonts.strong,color:colors.text,fontSize: 14}});

@@ -53,11 +53,22 @@ enum PublishedBodyProof {
     try check(registry.registerSession(session), "register")
     let claims = ["sessionId":session, "user":owner, "publisher":publisher, "identifier":"journal",
       "eventId":event, "aggregateHash":aggregate, "htmlHash":hash]
-    func wire(_ value: [String:String]) throws -> String {
+    func wire(_ value: [String:Any]) throws -> String {
       String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
     }
     var wrong = claims; wrong["user"] = publisher
     try check((try? store.stage(token, json: wire(wrong))) == nil, "staging is scoped to reviewing account")
+    let root = PublishedArtifactRegistry.Root(publisher: publisher, eventId: event, title: "Root app")!
+    var rootBody: [String:Any] = claims
+    rootBody["identifier"] = root.appKey
+    rootBody["root"] = root.wire
+    let stagedRoot = try store.stage(token, json: wire(rootBody))
+    let verifiedRoot = PublishedArtifactRegistry.Claims(sessionId: session, publisher: publisher, identifier: root.appKey,
+      eventId: event, aggregateHash: aggregate, htmlHash: hash, root: root)
+    try check(stagedRoot != nil && registry.claim(stagedRoot!, claims: verifiedRoot,
+      viewGeneration: UUID().uuidString.lowercased())?.claims.root == root, "file-backed root retains verified scope")
+    rootBody["title"] = "Snapshot"
+    try check((try? store.stage(token, json: wire(rootBody))) == nil, "mixed snapshot and root body rejected")
     let handle = try store.stage(token, json: wire(claims))
     try check(handle != nil, "registered native stage")
     store.release(token)

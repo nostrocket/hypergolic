@@ -5,6 +5,7 @@ import {injectNeighborFacade, installNeighborFacade} from './neighbor-guest';
 import {checkGamepadIsolation} from './gamepad-isolation';
 import {createGamepadSession} from './gamepad-session';
 import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
+import {catalogBinding, systemBinding, installSnapshotFacade, snapshotMethods, injectSnapshotFacade, snapshotReceiver} from './snapshot-guest';
 import {installFileFacade, injectFileFacade, fileReceiver} from './file-guest';
 import { bindFrameListeners, createGuestFrame, createLoadHandler } from './guest-frame';
 import { NAPPLET_LINK_LEASE_MS } from '../../src/links/link-contract';
@@ -125,7 +126,7 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
   // Mesh uses the private native lane, outside the SDK's fixed domain catalogue.
   const nativeMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
   const environment = {...resolved, capabilities: {...resolved.capabilities,
-    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad', 'neighbor'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
+    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad', 'neighbor', 'catalog', 'system'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
     services: [...resolved.services, CLOSE_CHECK_SERVICE]};
   const frame = createGuestFrame(artifact.title);
   const source = frame.contentWindow;
@@ -172,9 +173,12 @@ function guestStartup() {
 }
 
 function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, send: (message: unknown) => void,
-  account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>) {
+  account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>, afterDelivery:(ack:()=>void)=>void) {
   return createNativeClient(hostWindow.HypergolicHost!, sessionId, {
-    ...(artifact.domains.includes('identity') && {onIdentity:account.update}),
+    ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(key:string,ack:()=>void)=>{
+      account.update(key,true);
+      afterDelivery(ack);
+    }}),
     requestTimeoutsMs:approvalTimeouts(artifact),
     ...(artifact.published && artifact.mesh && {mesh:artifact.mesh}),
     onRouting:routing.deliver,
@@ -209,7 +213,7 @@ function mount(artifact: RuntimeMetadata) {
     else source.postMessage(message, '*');
   };
   const account = createSessionAccount(message => native.request(message), live, pubkey => sendGuest({type:'identity.changed', pubkey}));
-  const native = nativeGuestServices(artifact, live, sendGuest, account, routing);
+  const native = nativeGuestServices(artifact, live, sendGuest, account, routing, ack=>guestPort?.afterDelivery(ack));
   const shellTheme = createShellTheme(theme => bridge.publishTheme(theme));
   const hooks = createRuntimeShellAdapter(sessionId, native, () => {
     const entry = bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId);
@@ -242,14 +246,15 @@ function mount(artifact: RuntimeMetadata) {
     routing.ready();
   };
   const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest,native.cvm,live) : null;
+  const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live);
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+    {enforcePrivateChannel, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
     domains: artifact.domains, routing, keys, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
-    cvm, files, neighbor:neighbor.receive, gamepad:gamepad?.receive,
+    cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     dispatch: runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
   });
@@ -308,6 +313,8 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
       [installPortLiveness],
       [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
       ...(artifact.domains.includes('neighbor') ? [[installNeighborFacade, secureUuidV4] as const] : []),
+      ...(artifact.domains.includes('catalog') ? [[catalogBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),
+      ...(artifact.domains.includes('system') ? [[systemBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
@@ -317,7 +324,9 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
     requestTimeoutsMs: approvalTimeouts(artifact),
   });
   const withNeighbor = !privatePort && artifact.domains.includes('neighbor') ? injectNeighborFacade(injected) : injected;
-  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(withNeighbor) : withNeighbor;
+  const withCatalog = !privatePort && artifact.domains.includes('catalog') ? injectSnapshotFacade(withNeighbor, 'catalog') : withNeighbor;
+  const withSystem = !privatePort && artifact.domains.includes('system') ? injectSnapshotFacade(withCatalog, 'system') : withCatalog;
+  const withFiles = !privatePort && artifact.domains.includes('fs') ? injectFileFacade(withSystem) : withSystem;
   const withGamepad = privatePort ? withFiles : injectGamepad(withFiles, artifact.domains.includes('gamepad'));
   const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withGamepad) : withGamepad;
   const withCvm = !privatePort && artifact.published && artifact.domains.includes('cvm') ? injectCvmFacade(withMedia) : withMedia;
@@ -334,8 +343,8 @@ async function start(): Promise<void> {
     if (source === 'published') {
       if (Array.from(parameters).length !== 2 || parameters.get('fixture') !== null) { fail('artifact-integrity'); return; }
       const {html, metadata, identityHash} = await readPublishedArtifact(hostWindow.HypergolicHost!, sessionId);
-      const {appId, version: aggregateHash, domains, appData, mesh, legacyReadOnly, snapshot} = metadata;
-      if (!stopped) await renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}),
+      const {appId, version: aggregateHash, domains, appData, mesh, legacyReadOnly, snapshot, root} = metadata;
+      if (!stopped) await renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: root?.title ?? snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}),
         journalCheckpoint: domains.includes('storage') && supportsWorkspaceJournalCheckpoint(metadata), published: true}, html);
       return;
     }

@@ -9,6 +9,7 @@ export function loadNativePublishedTransferPort(): NativePublishedTransferPort {
     bodies: port,
     registerPublishedSession: port.registerPublishedSession.bind(port),
     beginPublishedArtifact: port.beginPublishedArtifact.bind(port),
+    ...(port.beginPublishedRoot ? {beginPublishedRoot:port.beginPublishedRoot.bind(port)} : {}),
     ...(port.beginPublishedSnapshot ? {beginPublishedSnapshot: port.beginPublishedSnapshot.bind(port)} : {}),
     appendPublishedArtifact: port.appendPublishedArtifact.bind(port),
     finishPublishedArtifact: port.finishPublishedArtifact.bind(port),

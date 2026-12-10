@@ -35,6 +35,7 @@ import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
 import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
 import { createIdentityDataService } from '../identity/identity-service';
+import {createShellUserIdentity,type NativeShellUserPort} from '../identity/shell-user';
 import { requireNativeModule } from 'expo';
 import { digest, CryptoDigestAlgorithm } from 'expo-crypto';
 import { UploadService } from '../uploads/upload-service';
@@ -55,6 +56,8 @@ import { loadNativeCapabilityPort } from '../runtime/native-capability-port';
 import { loadNativePublishedArtifactSource } from '../napplets/native-published-source-port';
 import { loadNativePublishedTransferPort } from '../napplets/native-transfer-port';
 import * as SQLite from 'expo-sqlite';
+import {SQLiteStorage} from 'expo-sqlite/kv-store';
+import {createLocalKeyNames, type LocalKeyNames} from '../identity/local-key-names';
 import { createNativeIdentityActions, type IdentitySettingsActions } from './native-identity-actions';
 import type { NativeVaultModule } from './native-vault-contract';
 import { VaultError } from './identity-vault-model';
@@ -74,6 +77,7 @@ async function selectedSigner(vault: NativeIdentityVault, user: string, active?:
 }
 
 export interface TrustedIdentityOwner {
+  readonly keyNames?: LocalKeyNames;
   readonly profileAvatar?: ProfileAvatarStore;
   readonly launchReviewMedia?: LaunchReviewMedia;
   readonly notify?: NotifyBroker;
@@ -133,18 +137,14 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     outboxCache = await openOutboxRelayListCache(SQLite, platform);
     const outbox = loadNativeOutboxReadService(outboxCache, () => relaySettings?.getSettings() ?? {networkRelays: [], lookupRelays: []},(user, active) => selectedSigner(vault, user, active));
     const queries = loadNativeRelayQuery(() => relaySettings?.getSettings().networkRelays ?? []);
-    const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability });
+    const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
+    const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability,
+      synchronizeShellUser:shellUser.synchronize });
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
-    const approvals = new ApprovalService(loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local'), createApprovalOwner(transition, (origin,domain) => {
-      if (!runtime) throw new Error('APPROVAL_DENIED');
-      runtime.assertPublishedApproval(origin,domain);
-    }), {
-      handoffState: source => vault.signingHandoffState(source),
-      sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
-    },outbox.publication,outbox.common,outbox.appData);
+    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -162,7 +162,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined);
+    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey);
     const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
     const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
     const publishedSource = loadNativePublishedArtifactSource();
@@ -181,17 +181,26 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
-    try { await notifyPermissions?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await routingCatalog?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await listAccess?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await outboxCache?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await identityCache?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await uploadSettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await resourceSettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await relaySettings?.close(); } catch { /* Preserve the workspace failure. */ }
-    try { await database.close(); } catch { /* Preserve the workspace failure. */ }
+    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
+      uploadSettings, resourceSettings, relaySettings, database];
+    // Each store owns its SQLite connection. A close failure must preserve the original startup error.
+    await Promise.allSettled(stores.map(async store => store?.close()));
     throw new WorkspaceStartupError();
   }
+}
+
+function createWorkspaceApprovals(vault: NativeIdentityVault, transition: IdentityTransition, runtime: () => RuntimeOwner | null,
+  outbox: ReturnType<typeof loadNativeOutboxReadService>) {
+  const port = loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local');
+  const owner = createApprovalOwner(transition, (origin, domain) => {
+    const current = runtime();
+    if (!current) throw new Error('APPROVAL_DENIED');
+    current.assertPublishedApproval(origin, domain);
+  });
+  return new ApprovalService(port, owner, {
+    handoffState: source => vault.signingHandoffState(source),
+    sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
+  }, outbox.publication, outbox.common, outbox.appData);
 }
 
 function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTransition,runtime:()=>RuntimeOwner|null){
@@ -220,16 +229,23 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   const available = await native.isNativeVaultAvailableAsync();
   if (available === false && platform === 'ios') throw new IdentityDeviceRequired();
   if (available !== true) throw new VaultError('STORAGE_FAILURE');
+  const nameStorage = new SQLiteStorage('hypergolic-local-key-names-v1.db');
+  const keyNames = createLocalKeyNames(nameStorage);
   const vault = new NativeIdentityVault(native, {
     prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
-    reconcile: async snapshot => (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
-      snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity),
+    reconcile: async snapshot => {
+      await (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
+        snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity);
+      // A display preference must never prevent reopening a healthy vault. Reconcile again on the next open.
+      await keyNames.reconcile(snapshot).catch(() => undefined);
+    },
   });
   const actions = createNativeIdentityActions(vault);
   try {
     await vault.open(waitForVaultRetry);
-    return Object.freeze({ ...await openOwnerWorkspace(vault, platform), formatNpub, actions });
+    return Object.freeze({ ...await openOwnerWorkspace(vault, platform), formatNpub, actions, keyNames });
   } catch (error) {
+    await nameStorage.closeAsync().catch(() => undefined);
     try { actions.dispose(); } catch { /* Native owner remains consumed. */ }
     throw error;
   }

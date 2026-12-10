@@ -1,6 +1,6 @@
 # Intent and inter-napplet communication
 
-Verified named and snapshot NIP-5D handlers use [NAP-INTENT at 43cb3a4](https://github.com/napplet/naps/blob/43cb3a4e855570ec4b90b9cc05f0c721e5ad0aab/naps/NAP-INTENT.md) over the [private connection](published-open.md#guest-transport) established at launch. Legacy handlers retain their [a040914 Intent](https://github.com/napplet/naps/blob/a040914b4bbd3a5cd8a14b0f316a723c968ebfb2/naps/NAP-INTENT.md) delivery over an INC topic. The modern browser API is checked against the [SDK at efd5aa1](https://github.com/napplet/web/blob/efd5aa103359f1b150dfbb8870fa23e90fbc5540/packages/nap/src/intent/shim.ts).
+Verified named, root and snapshot NIP-5D handlers use [NAP-INTENT at 43cb3a4](https://github.com/napplet/naps/blob/43cb3a4e855570ec4b90b9cc05f0c721e5ad0aab/naps/NAP-INTENT.md) over the [private connection](published-open.md#guest-transport) established at launch. Legacy handlers retain their [a040914 Intent](https://github.com/napplet/naps/blob/a040914b4bbd3a5cd8a14b0f316a723c968ebfb2/naps/NAP-INTENT.md) delivery over an INC topic. The modern browser API is checked against the [SDK at efd5aa1](https://github.com/napplet/web/blob/efd5aa103359f1b150dfbb8870fa23e90fbc5540/packages/nap/src/intent/shim.ts).
 
 ## Handler selection and review
 
@@ -10,7 +10,7 @@ The catalog copies existing named registrations and defaults into its v2
 database in one transaction. Earlier releases retain their v1 named catalog.
 Changes made in v2 are separate from v1, including after a downgrade.
 
-A kind 5129 snapshot has an opaque routing ID based on its exact signed event.
+A publisher’s kind 15129 root has an opaque routing ID based on the publisher. A kind 5129 snapshot has an opaque routing ID based on its exact signed event.
 Keep this ID byte-for-byte in Intent and INC, including its leading space.
 Snapshots advertise their own signed conventions and need their own approved
 Intent grant for modern delivery. An INC grant alone supplies only the existing
@@ -44,7 +44,7 @@ for that category. An unavailable first choice is never replaced by a later one.
 The review shows the selected account, signed preference event, current default,
 proposed publisher and exact manifest, plus later references and action-specific
 `i` entries labelled as not applied. Empty or action-only records leave the local
-default unchanged. Root kind 15129 references remain unsupported. Signed content
+default unchanged. A `15129:<publisher>:` preference selects the locally installed and verified root advertising that role. Signed content
 and relay hints are not authority and are not used to resolve new destinations.
 This is an explicit first-choice import, not automatic following, ordered fallback
 routing or action-specific defaults.
@@ -61,6 +61,8 @@ write. Normal dispatch review and recipient permission checks still apply.
 ## Topics and channels
 
 Every running view gets its own opaque peer ID. Read the sender ID from a topic event to open a channel back to that view. Restarting or replacing a view gives it a new ID. A catalog name or publisher address cannot open a channel. [NAP-INC endpoint identity](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md#L74-L87)
+
+The runtime matches opaque topics such as `napplet:ping` byte-for-byte. A convention such as `napplet:note/open?text=hello` routes to `napplet:note/open` with a text payload. Reusing a callback creates a separate handle each time. Each live handle receives the event, and closing the last handle unsubscribes the view and withdraws any pending review for that topic. [NAP-INC topic conventions](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md#topic-conventions)
 
 Each loaded view separately approves each exact topic. Emission targets only approved same-identity subscribers, with no sender echo. Foreground switching retains delivery. Background pauses topics and preserves the existing loaded session's approval, with no payload backlog. Close, update and identity transitions revoke the old generation and its topic authority.
 

@@ -28,6 +28,7 @@ export function quotaReply(value: unknown, domains: readonly string[], error: 'q
   if (typeof type !== 'string' || type.length > 64 || !domains.includes(type.split('.')[0]!) ||
       typeof id !== 'string' || !id.length || id.length > 128 || new TextEncoder().encode(id).length > 128) return null;
 
+  if (type === 'catalog.get' || ['system.naps','system.services','system.relays','system.eventCache','system.media','system.nappletStorage','system.scopes','system.scope'].includes(type)) return {type:type + '.result', id, error};
   if (type.startsWith('neighbor.')) return {type: type + '.result', id, error: error === 'quota-exceeded' ? 'denied' : 'invalid'};
   if (type === 'count.query') return {type:'count.query.result',id,ok:false,error:error === 'quota-exceeded' ? 'too-expensive' : 'invalid-filter'};
   if (type.startsWith('fs.')) return {type:type + '.result',id,error};

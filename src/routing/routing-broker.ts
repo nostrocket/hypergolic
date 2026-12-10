@@ -8,7 +8,7 @@ import type { CatalogHandler, CatalogSnapshot, RoutingCatalog } from './routing-
 import type { RoutingNativePort } from './routing-port.ts';
 import { RoutingChannels } from './routing-channels.ts';
 import { RoutingReviewService } from './routing-review.ts';
-import {routingAppLabel,snapshotEventId} from '../napplets/published-identity.ts';
+import {routingAppLabel,rootPublisher,snapshotEventId} from '../napplets/published-identity.ts';
 export type RoutingTargetPort = Readonly<{ activate(handler: CatalogHandler, request: IntentRequest, signal: AbortSignal, assertActive: () => void, origin: NativeRegistration, revision: number): Promise<string | null> }>;
 type Endpoint = { peerId: string; registration: NativeRegistration; assertActive(): void; seen: RequestHistory; topics: Set<string> };
 const revoked = (): never => { throw new ShellStorageError('REVOKED'); };
@@ -23,7 +23,7 @@ function compatible(handler: CatalogHandler, request: IntentRequest): boolean {
   return role.conventions.includes(request.convention);
 }
 const publishedIntentId = (publisher: string, appId: string): string =>
-  snapshotEventId(appId) ? routingAppLabel(appId) : namedIntentId(publisher,appId);
+  snapshotEventId(appId) || rootPublisher(appId) ? routingAppLabel(appId) : namedIntentId(publisher,appId);
 const handlerIntentId = (handler: CatalogHandler): string => handler.manifest.format === 'nip-5d'
   ? publishedIntentId(handler.publisher,handler.appId) : handler.appId;
 type Candidate = Readonly<{dTag?: string; id?: string; title: string; actions: readonly string[]; conventions: readonly string[]; contracts?: readonly IntentContract[]; isDefault: boolean}>;
@@ -32,7 +32,7 @@ function availability(catalog: CatalogSnapshot, archetype: string) {
   const candidates: Candidate[] = [];
   for (const handler of catalog.handlers) {
     const role = handler.roles.find(value => value.archetype === archetype);
-    if (role) candidates.push(Object.freeze({...(handler.manifest.kind===5129?{}:{dTag:handler.appId}), title: handler.title, actions: actions(handler, archetype), conventions: role.conventions,
+    if (role) candidates.push(Object.freeze({...(handler.manifest.kind===35129?{dTag:handler.appId}:{}), title: handler.title, actions: actions(handler, archetype), conventions: role.conventions,
       ...(role.contracts ? {id: handlerIntentId(handler), contracts: role.contracts} : {}),
       isDefault: preferred?.publisher === handler.publisher && preferred.appId === handler.appId}));
   }
@@ -165,7 +165,7 @@ export class RoutingBroker {
       if (sessionId === null) return failure('handler requires focus');
       const target = await this.waitFor(() => [...this.endpoints.values()].find(value => value.registration.sessionId === sessionId &&
         value.registration.publisher === handler.publisher && value.registration.appId === handler.appId &&
-        value.registration.version === handler.version && (handler.manifest.kind !== 5129 || value.registration.snapshot?.eventId === handler.eventId)) ?? null, active, signal);
+        value.registration.version === handler.version && (handler.manifest.kind !== 15129 || value.registration.root?.eventId === handler.eventId) && (handler.manifest.kind !== 5129 || value.registration.snapshot?.eventId === handler.eventId)) ?? null, active, signal);
       const delivered = await this.deliver(endpoint, target, revision, request, convention, role.contracts !== undefined, active, signal);
       const handlerId = role.contracts ? handlerIntentId(handler) : handler.appId;
       return delivered ? Object.freeze({ ...base, convention, ok: true, handled: true, handler: handlerId, windowId: sessionId }) : failure(role.contracts ? 'handler delivery unavailable' : 'invoke failed');
@@ -209,7 +209,11 @@ export class RoutingBroker {
       }
       return { type: 'inc.subscribe.result', id: message.id };
     }
-    if (message.type === 'inc.unsubscribe') { endpoint.topics.delete(message.topic!); return null; }
+    if (message.type === 'inc.unsubscribe') {
+      this.reviews.cancelTopic(endpoint.registration.generation, message.topic!);
+      endpoint.topics.delete(message.topic!);
+      return null;
+    }
     if (message.id !== undefined) return { type: message.type + '.result', id: message.id, ...(message.type === 'inc.channel.list' ? { channels: [] } : {}), error: 'operation unavailable' };
     return null;
   }

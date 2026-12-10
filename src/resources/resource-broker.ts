@@ -13,14 +13,19 @@ export function createResourceBroker(host: ResourceHost, owner: CapabilityOwner)
     revoke(): void { transfers.revoke(); service.revoke(); },
     async dispatch(value: unknown, authority: ResourceAuthority): Promise<string | null> {
       authority.assertActive();
-      if (!owner.registration.domains.includes('resource')) return null;
-      let complete: ((ok: boolean) => void) | undefined;
+      const type = value && typeof value === 'object' && 'type' in value ? value.type : null;
+      const trace = owner.diagnostics;
+      if (!owner.registration.domains.includes('resource')) {
+        trace?.requestFailed(type, true);
+        return null;
+      }
+      const complete = type === 'resource.bytes' || type === 'resource.bytesMany' ? trace?.resource() : undefined;
       try {
-        const type = value && typeof value === 'object' && 'type' in value ? value.type : null;
         if (type === 'resource.__chunk') {
           try {return JSON.stringify(await transfers.readAuthorized(value));}
           catch (error) {
             if (error instanceof ResourceError && error.code==='revoked' && value && typeof value==='object' && 'id' in value) {
+              trace?.requestFailed('resource.bytes', false, 'revoked');
               return JSON.stringify({type:'resource.__chunk.result',id:value.id,error:'revoked'});
             }
             throw error;
@@ -28,7 +33,6 @@ export function createResourceBroker(host: ResourceHost, owner: CapabilityOwner)
         }
         const request = parseResourceRequest(value);
         if (request.type === 'resource.cancel') transfers.cancel(request.id);
-        if (request.type === 'resource.bytes' || request.type === 'resource.bytesMany') complete = owner.diagnostics?.resource();
         const result = await service.execute(request, authority);
         authority.assertActive();
         if (result === null) { complete?.(false); return null; }
@@ -38,17 +42,22 @@ export function createResourceBroker(host: ResourceHost, owner: CapabilityOwner)
           return JSON.stringify({ type: result.type, id: request.id, transfer });
         }
         if (request.type === 'resource.bytesMany') {
-          const items = (result.items as ReadonlyArray<{ url: string; ok: boolean; value?: ResourceBytes; error?: string }>).map(item =>
-            item.ok ? { url: item.url, ok: true, transfer: transfers.stage(request.id, item.value!) } : item);
-          complete?.(items.every(item => item.ok));
+          const outcomes = result.items as ReadonlyArray<{ url: string; ok: boolean; value?: ResourceBytes; error?: string }>;
+          const items = outcomes.map(item => item.ok ? { url: item.url, ok: true, transfer: transfers.stage(request.id, item.value!) } : item);
+          if (complete) {
+            const failed = outcomes.filter(item => !item.ok);
+            complete(failed.length === 0, ...failed.map(item => item.error));
+          }
           return JSON.stringify({ type: result.type, id: request.id, items });
         }
         return JSON.stringify(result);
       } catch (error) {
-        complete?.(false);
+        const reason = error instanceof ResourceError ? error.code : 'network-error';
+        if (complete) complete(false, reason);
+        else if (type !== 'resource.cancel') trace?.requestFailed(type === 'resource.__chunk' ? 'resource.bytes' : type, true, reason);
         if (value && typeof value === 'object' && 'id' in value && typeof value.id === 'string') transfers.cancel(value.id);
         authority.assertActive();
-        const failure = resourceFailure(value, error instanceof ResourceError ? error.code : 'network-error');
+        const failure = resourceFailure(value, reason);
         return failure === null ? null : JSON.stringify(failure);
       }
     },

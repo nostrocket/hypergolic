@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { IdentityTransition, IdentityChangeError } from '../../src/security/identity-transition.ts';
 import { bindRoutingOwner } from '../../src/routing/routing-owner.ts';
+import { createShellUserIdentity } from '../../src/identity/shell-user.ts';
 import { VaultError } from '../../src/security/identity-vault.ts';
 import { Integrated, pubkey } from '../security/harness.ts';
 import { initialTestWorkspace, bundledUXDescriptor, assertBundledWorkspace } from '../../src/shell/fixtures.ts';
@@ -22,6 +23,51 @@ async function start(t: TestContext) {
   imports.set(transition, native.vault);
   return { ...storage, protectedStore, native, ports, transition };
 }
+test('connected signer snapshots are account and epoch bound, including public-only and explicit disconnect', async t => {
+  const {native,ports} = await start(t);
+  const record=native.vault.getSnapshot(), user=record.selectedPubkey;
+  const selections:(string|null)[]=[null,'local',null];
+  const nativeCalls:unknown[]=[];
+  const owner=createShellUserIdentity({async getSigningMethods(key) {
+    assert.equal(key,user);
+    return {pubkey:user,vaultId:record.vaultId,revision:record.revision,selectedMethod:selections.shift() as 'local'|null,methods:[]};
+  }},{async synchronizeShellUser(...args){nativeCalls.push(args);}});
+  const transition=await IdentityTransition.open({...ports,synchronizeShellUser:owner.synchronize});
+  assert.equal(transition.sessionAuthority().user,user);
+  assert.equal(owner.publicKey(user,0),'');
+  await owner.synchronize(record,1); assert.equal(owner.publicKey(user,1),user);
+  await owner.synchronize(record,2); assert.equal(owner.publicKey(user,2),'');
+  assert.throws(()=>owner.publicKey(user,1));assert.throws(()=>owner.publicKey(pubkey(2),2));
+  assert.deepEqual(nativeCalls,[[user,0,false],[user,1,true],[user,2,false]]);
+});
+
+test('same-account signer reconnect delivers its public identity while all old account authority stays revoked', async t => {
+  const {ports}=await start(t);
+  let record=ports.vault.getSnapshot(), active=false;
+  const user=record.selectedPubkey;
+  ports.vault.getSnapshot=()=>record;
+  ports.vault.selectSigningMethod=async()=>{ active=true; record={...record,revision:record.revision+1};return record; };
+  ports.vault.getSigningMethods=async key=>({vaultId:record.vaultId,revision:record.revision,pubkey:key,
+    selectedMethod:active?'local':null,methods:active?[{kind:'local'}]:[]});
+  const ack=deferred(), retired=deferred();
+  let old: ReturnType<IdentityTransition['sessionAuthority']> | undefined;
+  const projection=createShellUserIdentity(ports.vault,{async synchronizeShellUser(key,epoch,connected){
+    if (epoch===0) return;
+    assert.equal(key,user);assert.equal(connected,true);assert.throws(()=>old!.assertActive());
+    retired.resolve(); await ack.promise;
+  }});
+  const transition=await IdentityTransition.open({...ports,synchronizeShellUser:projection.synchronize});
+  old=transition.sessionAuthority();old.assertActive();assert.equal(projection.publicKey(user,0),'');
+  const switching=transition.confirm(transition.prepareSigningMethod('local'));
+  await retired.promise;assert.equal(transition.getSnapshot().phase,'switching');
+  assert.throws(()=>old!.assertActive());
+  ack.resolve();await switching;
+  assert.throws(()=>old!.assertActive());
+  assert.throws(()=>projection.publicKey(user,0));
+  assert.equal(projection.publicKey(user,1),user);
+  transition.sessionAuthority().assertActive();
+});
+
 async function request(owner: IdentityTransition, target = 2) {
   imports.get(owner)!.setImportTarget(target);
   const pending = await owner.prepareImport(); assert(pending); return pending;

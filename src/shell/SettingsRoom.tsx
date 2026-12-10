@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type TextInputProps } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions, type SwitchProps, type TextInputProps } from 'react-native';
 import { ShellPressable } from './ShellPressable';
 import { ShellTextInput } from './ShellTextInput';
 import { displayFontSize, useShellStyles, type ShellFonts, type ShellPalette } from './theme';
@@ -23,6 +23,12 @@ export function SettingsRoomHeader({ title, onBack, action }: { title: string; o
       <Text style={styles.actionText}>{action.label}</Text>
     </ShellPressable>}
   </View>;
+}
+
+export function SettingsSwitch(props: SwitchProps) {
+  const { colors } = useShellStyles(createStyles);
+  return <Switch {...props} hitSlop={8} trackColor={{ false: colors.border, true: colors.accent }}
+    ios_backgroundColor={colors.border} thumbColor={colors.surface} />;
 }
 
 export function SettingsComposer({ children }: { children: ReactNode }) {
@@ -54,11 +60,11 @@ const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
   headerAction: { justifyContent: 'center', maxWidth: '48%', marginLeft: 8 },
   actionText: { color: c.accent, fontFamily: f.medium, fontSize: 14, textAlign: 'right' },
   composer: { flexGrow: 0, flexShrink: 1, backgroundColor: c.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.subtle },
-  controls: { gap: 8, paddingHorizontal: 24, paddingTop: 9, paddingBottom: 12 },
-  field: { minHeight: 49, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1, borderRadius: 5, borderColor: c.border,
+  controls: { gap: 8, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 12 },
+  field: { minHeight: 49, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1, borderRadius: 10, borderColor: c.border,
     color: c.text, backgroundColor: c.background, fontSize: 15, fontFamily: f.mono },
-  primary: { minHeight: 49, alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 5, backgroundColor: c.primary },
-  primaryText: { color: c.onPrimary, fontSize: 14, fontFamily: f.strong, letterSpacing: 1.1, textTransform: 'uppercase', textAlign: 'center' },
+  primary: { minHeight: 49, alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: c.primary },
+  primaryText: { color: c.onPrimary, fontSize: 16, fontFamily: f.strong, textAlign: 'center' },
   disabled: { backgroundColor: c.subtle },
   disabledText: { color: c.muted },
 });

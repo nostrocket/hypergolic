@@ -8,6 +8,8 @@ export interface NativePublishedTransferPort {
   registerPublishedSession(sessionId: string): boolean;
   beginPublishedArtifact(sessionId: string, publisher: string, identifier: string, eventId: string,
     aggregateHash: string, htmlHash: string, byteLength: number): string | null;
+  beginPublishedRoot?(sessionId: string, publisher: string, eventId: string, title: string,
+    aggregateHash: string, htmlHash: string, byteLength: number): string | null;
   beginPublishedSnapshot?(sessionId: string, publisher: string, eventId: string, title: string,
     aggregateHash: string, htmlHash: string, byteLength: number): string | null;
   appendPublishedArtifact(uploadId: string, sequence: number, base64Chunk: string): boolean;
@@ -84,7 +86,7 @@ export async function stageVerifiedArtifact(artifactInput: unknown, sessionId: s
     if (!user) throw new PublishedTransferError();
     const claims = {user, sessionId, publisher: artifact.manifest.pubkey, identifier: publication.appId, eventId: artifact.manifest.eventId,
       aggregateHash: artifact.aggregateHash, htmlHash: artifact.htmlHash,
-      ...(publication.kind === 5129 ? {title: publication.title} : {})};
+      ...(publication.kind === 15129 ? {root:publication.root} : publication.kind === 5129 ? {title:publication.title} : {})};
     const handle = await port.bodies?.stagePublishedBody(native.token, JSON.stringify(claims));
     if (!handle) throw new PublishedTransferError();
     try { active(signal, assertActive); } catch (error) { revokeSession(); throw error; }
@@ -96,11 +98,14 @@ export async function stageVerifiedArtifact(artifactInput: unknown, sessionId: s
   let handle: string | null = null;
   try {
     active(signal, assertActive);
-    uploadId = publication.kind === 5129
-      ? port.beginPublishedSnapshot?.(sessionId,artifact.manifest.pubkey,artifact.manifest.eventId,publication.title,
-        artifact.aggregateHash,artifact.htmlHash,bytes.length) ?? null
-      : port.beginPublishedArtifact(sessionId,artifact.manifest.pubkey,publication.appId,
+    if (publication.kind === 35129) {
+      uploadId = port.beginPublishedArtifact(sessionId,artifact.manifest.pubkey,publication.appId,
         artifact.manifest.eventId,artifact.aggregateHash,artifact.htmlHash,bytes.length);
+    } else {
+      const begin = publication.kind === 15129 ? port.beginPublishedRoot : port.beginPublishedSnapshot;
+      uploadId = begin?.call(port,sessionId,artifact.manifest.pubkey,artifact.manifest.eventId,publication.title,
+        artifact.aggregateHash,artifact.htmlHash,bytes.length) ?? null;
+    }
     if (!uploadId) throw new PublishedTransferError();
     for (let offset = 0, sequence = 0; offset < bytes.length; offset += TRANSFER_CHUNK_BYTES, sequence++) {
       active(signal, assertActive);

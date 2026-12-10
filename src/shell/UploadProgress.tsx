@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {publishedAppLabel} from '../napplets/published-identity';
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { FlatList, StyleSheet, Text, View, type ListRenderItemInfo } from 'react-native';
@@ -28,8 +29,8 @@ const RecoveryRow = memo(function RecoveryRow({row, checking, attempted, onCheck
           <Text style={styles.detail}>{row.size.toLocaleString()} bytes · {row.mimeType}</Text>
           <Text testID="upload-recovery-state" accessibilityLiveRegion="polite" style={styles.detail}>{recoveryText(row, attempted)}</Text>
           {row.state === 'unknown' && <Pressable testID="upload-recovery-check" accessibilityRole="button" accessibilityState={accessibilityState}
-            disabled={checking} onPress={check} style={styles.cancel}>
-            <Text style={styles.cancelText}>{checking ? 'Checking saved server…' : 'Check saved server'}</Text>
+            disabled={checking} onPress={check} style={styles.primary}>
+            <Text style={styles.primaryText}>{checking ? 'Checking saved server…' : 'Check saved server'}</Text>
           </Pressable>}
           </View>;
 });
@@ -50,15 +51,15 @@ function Recovery({service, blocked}: {service: UploadRecoveryService; blocked: 
     <RecoveryRow row={item} checking={checking.has(item.uploadId)} attempted={Object.hasOwn(snapshot.feedback, item.uploadId)} onCheck={check} />,
   [check, checking, snapshot.feedback]);
   return <>
-    {!blocked && records.length > 0 && <Pressable testID="upload-recovery-open" accessibilityRole="button" onPress={() => setOpen(true)} style={styles.cancel}>
-      <Text style={styles.cancelText}>{unknown ? `${unknown} upload${unknown === 1 ? ' needs' : 's need'} checking` : 'View checked uploads'}</Text>
+    {!blocked && records.length > 0 && <Pressable testID="upload-recovery-open" accessibilityRole="button" onPress={() => setOpen(true)} style={styles.primary}>
+      <Text style={styles.primaryText}>{unknown ? `${unknown} upload${unknown === 1 ? ' needs' : 's need'} checking` : 'View checked uploads'}</Text>
     </Pressable>}
     <Modal visible={open && !blocked && snapshot.available && records.length > 0} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
       <View style={[styles.backdrop, {paddingLeft: Math.max(20, insets.left), paddingRight: Math.max(20, insets.right)}]}><View accessibilityViewIsModal style={styles.sheet}>
-        <Text accessibilityRole="header" style={styles.heading}>Check interrupted uploads</Text>
+        <Text accessibilityRole="header" style={styles.title}>Check interrupted uploads</Text>
         <Text style={styles.detail}>Checks read the saved server and hash. They do not retry an upload, sign in to another provider, or delete a remote file.</Text>
         <FlatList data={records} keyExtractor={recoveryKey} contentContainerStyle={styles.records} renderItem={renderRow} />
-        <Pressable testID="upload-recovery-close" accessibilityRole="button" onPress={() => setOpen(false)} style={styles.cancel}><Text style={styles.cancelText}>Close upload checks</Text></Pressable>
+        <Pressable testID="upload-recovery-close" accessibilityRole="button" onPress={() => setOpen(false)} style={styles.secondary}><Text style={styles.secondaryText}>Close upload checks</Text></Pressable>
       </View></View>
     </Modal>
   </>;
@@ -81,19 +82,23 @@ export function UploadProgress({service, snapshot, workspace, blocked, reviewing
   const outcome = snapshot.outcomes.at(-1);
   return <View pointerEvents="box-none" style={styles.progress}>
     {snapshot.active.map(item => <View key={item.id} testID="upload-progress" style={styles.card}>
-      <Text accessibilityLiveRegion="polite" style={styles.text}>Upload from {workspace?.sessions.find(session => session.id === item.origin.sessionId)?.title ?? 'Napplet'}: {item.phase === 'authorizing' ? 'Waiting for authorization.' : `${item.bytesSent.toLocaleString()} / ${item.bytesTotal.toLocaleString()} bytes sent.${item.bytesSent === item.bytesTotal ? ' Waiting for confirmation.' : ''}`}</Text>
-      <Pressable testID="upload-cancel" accessibilityRole="button" accessibilityLabel="Cancel upload" onPress={() => service?.cancel(item.id)} style={styles.cancel}><Text style={styles.cancelText}>Cancel upload</Text></Pressable>
+      <Text accessibilityLiveRegion="polite" style={styles.notice}>Upload from {workspace?.sessions.find(session => session.id === item.origin.sessionId)?.title ?? 'Napplet'}: {item.phase === 'authorizing' ? 'Waiting for authorization.' : `${item.bytesSent.toLocaleString()} / ${item.bytesTotal.toLocaleString()} bytes sent.${item.bytesSent === item.bytesTotal ? ' Waiting for confirmation.' : ''}`}</Text>
+      <Pressable testID="upload-cancel" accessibilityRole="button" accessibilityLabel="Cancel upload" onPress={() => service?.cancel(item.id)} style={styles.secondary}><Text style={styles.secondaryText}>Cancel upload</Text></Pressable>
     </View>)}
     {outcome && !blocked && !reviewing && <Pressable testID="upload-outcome" accessibilityRole="button" accessibilityLabel={outcomeText(outcome)} accessibilityHint="Dismiss upload result" onPress={() => service?.dismissOutcome(outcome.id)}>
-      <Text accessibilityLiveRegion="polite" style={styles.text}>{outcomeText(outcome)}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.notice}>{outcomeText(outcome)}</Text>
     </Pressable>}
     {service?.recovery && <Recovery service={service.recovery} blocked={blocked || reviewing} />}
   </View>;
 }
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({progress: {paddingHorizontal: 16, gap: 8}, card: {gap: 6},
-  text: { fontFamily: fonts.body,color: colors.text, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.border, borderRadius: 0, padding: 12, fontSize: 15},
-  cancel: {minHeight: 44, backgroundColor: colors.primary, borderRadius: 0, justifyContent: 'center', alignItems: 'center', padding: 12},
-  cancelText: { fontFamily: fonts.strong,color: colors.onPrimary, fontSize: 16, }, backdrop: {flex: 1, backgroundColor: '#000a', justifyContent: 'center', padding: 20},
-  sheet: {maxHeight: '85%', backgroundColor: colors.raised, borderRadius: 0, padding: 20, gap: 16}, heading: { fontFamily: fonts.display,color: colors.text, fontSize: 28, },
-  detail: { fontFamily: fonts.body,color: colors.text, fontSize: 15, lineHeight: 21}, mono: { fontFamily: fonts.mono,color: colors.text, fontSize: 12},
-  records: {gap: 16}, record: {gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 0, padding: 12}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  ...reviewStyles(colors, fonts),
+  progress: { paddingHorizontal: 16, gap: 8 },
+  card: { gap: 6 },
+  notice: { fontFamily: fonts.body, color: colors.text, backgroundColor: colors.raised, borderRadius: 14, padding: 14, fontSize: 16 },
+  backdrop: { flex: 1, backgroundColor: colors.shade, justifyContent: 'center', padding: 16 },
+  sheet: { maxHeight: '92%', backgroundColor: colors.surface, borderRadius: 24, padding: 20, gap: 14 },
+  detail: { fontFamily: fonts.body, color: colors.text, fontSize: 16, lineHeight: 23 },
+  records: { gap: 14 },
+  record: { gap: 8, backgroundColor: colors.raised, borderRadius: 16, padding: 14 },
+});

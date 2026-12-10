@@ -19,6 +19,8 @@ function reference(value: string, tag: string): boolean {
 }
 function targetFor(ref: string, snapshot: CatalogSnapshot): CatalogHandler | null {
   if (hex.test(ref)) return snapshot.handlers.find(handler => handler.manifest.kind === 5129 && handler.eventId === ref) ?? null;
+  const root = /^15129:([0-9a-f]{64}):$/.exec(ref);
+  if (root) return snapshot.handlers.find(handler => handler.manifest.kind === 15129 && handler.publisher === root[1]) ?? null;
   const named = /^35129:([0-9a-f]{64}):([\s\S]+)$/.exec(ref);
   return named ? snapshot.handlers.find(handler => handler.manifest.kind === 35129 && handler.publisher === named[1] && handler.appId === named[2]) ?? null : null;
 }

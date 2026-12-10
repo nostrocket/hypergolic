@@ -86,10 +86,12 @@ struct TestPermit {
   var away: ContinuousClock.Instant?
   var authentication: LAContext?, signingOperation: UUID?
   let activation = NativeVaultLaunchGate()
-  final class Button { var isHidden = false }
-  var unlockButton: Button?
+  final class Controls { var isHidden = false }
+  var lockControls: Controls?
+  var opening: CheckedContinuation<Bool, Never>?
+  func tapUnlock() async { await unlock() }
   func makeCurtain(in scene: UIWindowScene) -> UIWindow {
-    unlockButton = Button()
+    lockControls = Controls()
     return UIWindow(windowScene: scene)
   }
   func becomeInactive() { scene?.activationState = .foregroundInactive; inactive() }

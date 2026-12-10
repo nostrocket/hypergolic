@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, type ViewInstance } from 'react-native';
-import type { NappletDescriptor } from './workspace';
+import type { OverviewHandle } from './Overview';
+import { homeVisible } from './pins';
+import type { NappletDescriptor, Workspace } from './workspace';
 
 interface Availability {
   blocked: boolean; fullscreen: boolean; dragging: boolean;
@@ -8,25 +10,36 @@ interface Availability {
   closeChecks: { isPending(): boolean };
 }
 
-/** Menu state belongs to the focused session and never survives a focus change. */
-export function useWorkspaceMenu(focused: NappletDescriptor | undefined, overview: boolean, availability: Availability) {
-  const [id, setId] = useState<string | null>(null);
+type Selection = { source: 'card' | 'title'; session: NappletDescriptor };
+
+export function useWorkspaceMenu(workspace: Workspace, overview: RefObject<OverviewHandle | null>, availability: Availability) {
+  const [selection, setSelection] = useState<Selection | null>(null);
   const anchor = useRef<ViewInstance>(null);
-  const canShow = !overview && !availability.fullscreen;
-  const session = canShow && focused?.id === id ? focused : undefined;
-  const visible = session !== undefined;
-  if (id !== null && !visible) setId(null);
+  const isCard = selection?.source === 'card';
+  const inOverview = workspace.overview && !homeVisible(workspace);
+  const surfaceMatches = isCard ? inOverview : !workspace.overview && selection?.session.id === workspace.focusedId;
+  const session = selection && surfaceMatches && !availability.fullscreen && !availability.blocked
+    && workspace.sessions.includes(selection.session) ? selection.session : undefined;
+  if (selection && !session) setSelection(null);
+
   const dismiss = useCallback(() => {
-    setId(null);
+    setSelection(null);
     requestAnimationFrame(() => {
+      if (isCard && session) { overview.current?.focusCard(session.id); return; }
       anchor.current?.focus();
       if (anchor.current) AccessibilityInfo.sendAccessibilityEvent(anchor.current, 'focus');
     });
-  }, []);
-  const open = () => {
-    if (availability.blocked || availability.busy.current || availability.dragging || availability.closeChecks.isPending() || !focused || !canShow) return;
+  }, [isCard, overview, session]);
+
+  function show(id: string | null, source: Selection['source']) {
+    if (availability.blocked || availability.fullscreen || availability.busy.current || availability.dragging || availability.closeChecks.isPending()) return;
+    const target = workspace.sessions.find(item => item.id === id);
+    if (!target) return;
     Keyboard.dismiss();
-    setId(focused.id);
+    setSelection({source, session: target});
+  }
+  return { session: isCard ? undefined : session, cardSession: isCard ? session : undefined, visible: session !== undefined, anchor, dismiss, clear: () => setSelection(null),
+    open: () => { if (!workspace.overview) show(workspace.focusedId, 'title'); },
+    openCard: (id: string) => { if (inOverview) show(id, 'card'); },
   };
-  return { session, visible, anchor, dismiss, open, clear: () => setId(null) };
 }

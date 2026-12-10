@@ -1,5 +1,6 @@
 import {documentOperation,importDocument} from '../files/documents.ts';
-import { configure, schema, SHELL_DATABASE } from './schema.ts';
+import { APP_OWNER_PREDICATE as OWNER, configure, schema, SHELL_DATABASE } from './schema.ts';
+import {bindAccessGrants} from './access-grants.ts';
 import { decodeSnapshot, encodeSnapshot, identifier, publicKey, revision, text, utf8Bytes, version } from './codec.ts';
 import { fail, LIMITS, sanitize, ShellStorageError, type AccessGrant, type Binding, type RequestOptions, type Scope, type SQLiteConnection, type SQLiteModule, type StringStorage, type TrustedApp, type TrustedRegistration, type TrustedUser } from './ports.ts';
 import { replacePublishedNapplet, restoreWorkspace, samePublishedPin, snapshotWorkspace, type NappletDescriptor, type WorkspaceSnapshot } from '../shell/workspace.ts';
@@ -36,6 +37,7 @@ export interface AppStorageControl {
 }
 /** Trusted-shell factory. Never expose this object, binding/revoke controls or SQL to a napplet. */
 export interface ShellDatabase {
+  sharedStorageUsage?(owner: TrustedRegistration): Promise<number>;
   importDocument?(owner: TrustedApp, name: string, bytes: Uint8Array): Promise<Record<string,unknown>>;
   document?(owner: TrustedApp, input: Record<string, unknown>): Promise<Record<string, unknown>>;
   bindWorkspace(owner: TrustedUser): Binding<WorkspaceStorage>;
@@ -45,7 +47,6 @@ export interface ShellDatabase {
 }
 import { createConnection, type StorageConnection, type Access, type Params } from './connection.ts';
 type Check = () => void;
-const OWNER = 'user = ? AND publisher = ? AND app = ?';
 const VERSION = `${OWNER} AND version = ?`;
 const NAMESPACE = `${VERSION} AND scope = ? AND instance = ?`;
 const STRINGS = `SELECT key, value FROM saved_strings WHERE ${NAMESPACE} ORDER BY key COLLATE BINARY`;
@@ -112,49 +113,6 @@ async function receipt(io: Access, owner: Params, id: string): Promise<UpdateRec
     if (row.target_event_id !== null) publicKey(row.target_event_id);
   } catch { return fail('CORRUPT_STORAGE'); }
   return Object.freeze({ receiptId: row.receipt, fromVersion: row.previous_version, targetVersion: row.version, rowCount: row.row_count, byteCount: row.byte_count, workspaceRevision: row.workspace_revision, targetEventId: row.target_event_id });
-}
-function canonicalDomains(value: unknown): readonly string[] {
-  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1 || value.length > 64) return fail('INVALID_INPUT');
-  const result: string[] = [];
-  for (let index = 0; index < value.length; index++) {
-    const field = Object.getOwnPropertyDescriptor(value, String(index));
-    if (!field || !Object.hasOwn(field, 'value')) return fail('INVALID_INPUT');
-    const domain = text(field.value, 64);
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(domain)) return fail('INVALID_INPUT');
-    result.push(domain);
-  }
-  result.sort();
-  if (new Set(result).size !== result.length) return fail('INVALID_INPUT');
-  return Object.freeze(result);
-}
-function decodeAccessGrant(row: { revision: number; domains: string; support_review: string }): AccessGrant {
-  try {
-    const rowRevision = revision(row.revision), parsed: unknown = JSON.parse(row.domains), domains = canonicalDomains(parsed);
-    if (JSON.stringify(domains) !== row.domains) fail('CORRUPT_STORAGE');
-    const supportReview = text(row.support_review, 16384, true);
-    return Object.freeze({ revision: rowRevision, domains, ...(supportReview ? {supportReview} : {}) });
-  } catch { return fail('CORRUPT_STORAGE'); }
-}
-async function readAccessGrant(io: Access, owner: Params): Promise<AccessGrant | null> {
-  const rows = await io.all<{ revision: number; domains: string; support_review: string }>(`SELECT revision, domains, support_review FROM access_grants WHERE ${OWNER}`, ...owner);
-  if (rows.length === 0) return null;
-  if (rows.length !== 1) return fail('CORRUPT_STORAGE');
-  return decodeAccessGrant(rows[0]!);
-}
-async function replaceAccessGrant(io: Access, owner: Params, domains: readonly string[], expected: number | null, supportReview: string): Promise<AccessGrant> {
-  const current = await readAccessGrant(io, owner);
-  if ((current?.revision ?? null) !== expected) return fail('CONFLICT');
-  const nextRevision = revision(expected === null ? 0 : expected + 1), payload = JSON.stringify(domains);
-  const changed = expected === null
-    ? await io.run('INSERT INTO access_grants (user, publisher, app, revision, domains, support_review) VALUES (?, ?, ?, ?, ?, ?)', ...owner, nextRevision, payload, supportReview)
-    : await io.run(`UPDATE access_grants SET revision = ?, domains = ?, support_review = ? WHERE ${OWNER} AND revision = ?`, nextRevision, payload, supportReview, ...owner, expected);
-  if (changed !== 1) fail('STORAGE_FAILURE');
-  return Object.freeze({ revision: nextRevision, domains, ...(supportReview ? {supportReview} : {}) });
-}
-async function revokeAccessGrant(io: Access, owner: Params, expected: number): Promise<void> {
-  const current = await readAccessGrant(io, owner);
-  if (current === null || current.revision !== expected) return fail('CONFLICT');
-  if (await io.run(`DELETE FROM access_grants WHERE ${OWNER} AND revision = ?`, ...owner, expected) !== 1) fail('STORAGE_FAILURE');
 }
 function bindWorkspace(connection: StorageConnection, owner: TrustedUser): Binding<WorkspaceStorage> {
   const { lease, access, transaction } = connection;
@@ -359,24 +317,13 @@ function bindApp(connection: StorageConnection, context: TrustedApp): Binding<Ap
   const { lease, transaction, access } = connection;
   const owner = appParams(context);
   const binding = lease(liveFunction(context.assertActive));
-  function grantRead(options?: RequestOptions) { return binding.submit(options, check => readAccessGrant(access(check), owner)); }
-  function grantReplace(domains: readonly string[], expected: number | null, options?: RequestOptions, supportReview = '') {
-    // Snapshot the trusted UI's reviewed capability set before queuing any SQLite work.
-    const canonical = canonicalDomains(domains), selectedExpected = expected === null ? null : revision(expected), reviewed = text(supportReview, 16384, true);
-    return binding.submit(options, check => transaction(check, io => replaceAccessGrant(io, owner, canonical, selectedExpected, reviewed)));
-  }
-  function grantRevoke(expected: number, options?: RequestOptions) {
-    return binding.submit(options, check => transaction(check, io => revokeAccessGrant(io, owner, revision(expected))));
-  }
   return Object.freeze({ revoke: binding.revoke, port: Object.freeze({
     selectedVersion: (options?: RequestOptions) => binding.submit(options, check => selection(access(check), owner)),
     receipt: (id: string, options?: RequestOptions) => {
       const selectedId = identifier(id);
       return binding.submit(options, check => receipt(access(check), owner, selectedId));
     },
-    readAccessGrant: grantRead,
-    replaceAccessGrant: grantReplace,
-    revokeAccessGrant: grantRevoke,
+    ...bindAccessGrants(connection, binding, owner),
     selectInitialVersion: (value: string, options?: RequestOptions) => {
       const aggregate = version(value);
       return binding.submit(options, check => transaction(check, async io => {
@@ -427,6 +374,17 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
       appParams(owner);
       const binding = connection.lease(owner.assertActive);
       return binding.submit(undefined, check => connection.transaction(check, io => documentOperation(io,owner,input))).finally(binding.revoke);
+    },
+    sharedStorageUsage(owner: TrustedRegistration) {
+      const params = [...appParams(owner), version(owner.version), 'shared', ''];
+      const binding = connection.lease(liveFunction(owner.assertActive));
+      return binding.submit(undefined, async check => {
+        const rows = await connection.access(check).all<{count: number; bytes: number}>(STATS, ...params);
+        const row = rows[0];
+        if (rows.length !== 1 || !row || !safeCount(row.count) || row.count > LIMITS.keys ||
+            !safeCount(row.bytes) || row.bytes > LIMITS.namespaceBytes) return fail('CORRUPT_STORAGE');
+        return row.bytes;
+      }).finally(binding.revoke);
     },
     bindStorage: (owner: TrustedRegistration) => bindStorage(connection, owner, validated),
     bindApp: (owner: TrustedApp) => bindApp(connection, owner),

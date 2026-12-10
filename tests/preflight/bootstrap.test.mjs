@@ -14,6 +14,10 @@ async function settled(module) {
  module.startIdentity();
  await completed;
 }
+function recoveryText(module) {
+ const screen = module.IdentityEntry();
+ return textOf(screen.type(screen.props));
+}
 function textOf(element) {
  if(element===null||element===undefined||typeof element==='boolean') return '';
  if(typeof element==='string') return element;
@@ -30,7 +34,7 @@ test('actual state/entry renders device-required and repeated starts never retry
  const module=await fresh();
  await settled(module);
  assert.deepEqual(module.getIdentityState(),{status:'device-required'});
- const text=textOf(module.IdentityEntry());
+ const text=recoveryText(module);
  assert.match(text,/Use a physical iPhone/);
  assert.match(text,/Simulator cannot provide the file protection required/);
  assert.doesNotMatch(text,/needs attention|Restart Hypergolic|npub1/);
@@ -44,14 +48,14 @@ for(const value of [null,undefined,0,1,'false','true']) test(`malformed availabi
  const module=await fresh(); module.fixture.available=value;
  await settled(module);
  assert.deepEqual(module.getIdentityState(),{status:'recovery-required'});
- assert.match(textOf(module.IdentityEntry()),/Your identity needs attention/);
+ assert.match(recoveryText(module),/Your identity needs attention/);
  noIdentityEffects(module.fixture.calls);
 });
 for(const failure of [{code:'ERR_IDENTITY_STORE_UNAVAILABLE'},new Error('private native detail')]) test('native availability rejection is a storage failure, never inferred device-required',async()=>{
  const module=await fresh();module.fixture.availabilityFailure=failure;
  await settled(module);
  assert.deepEqual(module.getIdentityState(),{status:'recovery-required'});
- assert.doesNotMatch(textOf(module.IdentityEntry()),/private native detail|physical iPhone/);
+ assert.doesNotMatch(recoveryText(module),/private native detail|physical iPhone/);
  noIdentityEffects(module.fixture.calls);
 });
 test('missing module is recovery-required and never opens metadata',async()=>{
@@ -65,7 +69,7 @@ test('consumed process owner remains restart-required before any module or stora
  await settled(module);
  assert.deepEqual(module.getIdentityState(),{status:'restart-required'});
  assert.deepEqual(module.fixture.calls,['claim']);
- assert.match(textOf(module.IdentityEntry()),/Restart Hypergolic/);
+ assert.match(recoveryText(module),/Restart Hypergolic/);
 });
 test('literal supported result reaches native persistence once without JavaScript secret storage',async()=>{
  const module=await fresh();module.fixture.available=true;

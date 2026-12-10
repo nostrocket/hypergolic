@@ -72,7 +72,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     synchronized(publishedViews) { publishedViews.add(this) }
     if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, true)
     webView.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    webView.setBackgroundColor(0xff120e0a.toInt())
+    // The opaque shell surface supplies the active palette until the guest paints.
+    webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
@@ -188,13 +189,17 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               .put("htmlHash", claims.htmlHash).put("domains", JSONArray(configuration?.grantedDomains ?: listOf("theme")))
               .put("done", chunk.done)
             claims.manifestFormat?.let { result.put("manifestFormat", it) }
-            claims.snapshot?.let { result.put("snapshot", it.toWire()) }
+            claims.identity?.let { result.put(it.wireField, it.toWire()) }
             configuration?.legacyReadOnly?.let { result.put("legacyReadOnly", JSONObject(it.metadata)) }
             configuration?.appData?.let { result.put("appData", JSONObject(it)) }
             reply.postMessage(result.toString() + "\n" + chunk.text)
             return@addWebMessageListener
           }
           if (data.optString("sessionId") != generation) return@addWebMessageListener
+          if (data.optString("type") == "identity.retired" && data.length() == 2) {
+            ShellUserIdentity.acknowledge(generation)
+            return@addWebMessageListener
+          }
           if (data.optString("type") == "gamepad.observe") {
             if (data.length() == 3 && data.opt("active") is Boolean) observeGamepad(data.getBoolean("active"))
             return@addWebMessageListener
@@ -272,8 +277,12 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               ready = true
               RoutingTransport.ready(generation)
               configuration?.takeIf { "identity" in it.grantedDomains }?.let { config ->
+                val pubkey = ShellUserIdentity.register(generation,config.user,config.epoch) { key ->
+                  if (live && !disposed && view === webView && view.url == expectedUrl)
+                    reply.postMessage(JSONObject().put("type","identity.retire").put("sessionId",generation).put("pubkey",key).toString())
+                }
                 reply.postMessage(JSONObject().put("type", "identity.snapshot").put("sessionId", generation)
-                  .put("pubkey", config.user).toString())
+                  .put("pubkey", pubkey).toString())
               }
               emit("ready")
             }
@@ -533,7 +542,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private data class PublishedClaims(
     val sessionId: String, val publisher: String, val appId: String, val eventId: String,
     val version: String, val htmlHash: String, val handle: String, val manifestFormat: String?,
-    val snapshot: PublishedArtifactRegistry.Snapshot?, val configuration: CapabilityConfiguration?
+    val identity: PublishedArtifactRegistry.PublicationIdentity?, val configuration: CapabilityConfiguration?
   )
 
   fun startPublishedArtifact(raw: String) {
@@ -550,7 +559,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     val claimed = PublishedArtifactTransfer.INSTANCE.claimForHost(
       claims.handle, claims.sessionId, claims.publisher, claims.appId, claims.eventId,
-      claims.version, claims.htmlHash, claims.snapshot, generation)
+      claims.version, claims.htmlHash, claims.identity, generation)
       ?: run { fail("artifact-claim-failed"); return }
     val bytes = claimed.takeHtmlBytes() ?: run { fail("artifact-claim-failed"); return }
     publishedReader = PublishedArtifactReadOwner(bytes)
@@ -568,7 +577,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     RoutingTransport.focus(generation, active)
     LinkTransport.focus(generation, active)
     }
-    published = claims.copy(snapshot = claimed.snapshot)
+    published = claims.copy(identity = claimed.identity)
     publishedSource = raw
     live = true
     expectedUrl = "$ORIGIN/assets/runtime/index.html?sessionId=$generation&source=published"
@@ -582,19 +591,19 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       val data = JSONObject(raw)
       val required = setOf("sessionId", "publisher", "appId", "eventId", "version", "htmlHash", "handle")
       val names = data.keys().asSequence().toSet()
-      if (!names.containsAll(required) || (names - required - setOf("configuration", "snapshot", "manifestFormat")).isNotEmpty()) return null
+      if (!names.containsAll(required) || (names - required - setOf("configuration", "snapshot", "root", "manifestFormat")).isNotEmpty()) return null
       val values = listOf("sessionId", "publisher", "appId", "eventId", "version", "htmlHash", "handle")
         .map { data.get(it) as? String ?: return null }
       val session = values[0]
-      val snapshot = if (data.has("snapshot")) {
-        parseSnapshotMetadata(data.getJSONObject("snapshot")) ?: return null
-      } else null
+      val snapshot = publicationIdentity(data)
+      if (snapshot?.rootPublisher != null && data.opt("manifestFormat") != "nip-5d") return null
       if (!session.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
           !PublishedArtifactRegistry.validClaims(values[1], values[2], values[3], values[4], values[5], snapshot) ||
           !values[6].matches(Regex("[0-9a-f]{64}"))) return null
       val config = if (names.contains("configuration")) {
         val rawConfig = data.get("configuration") as? String ?: return null
-        val parsed = CapabilityConfiguration(rawConfig, generation, allowPublished = true, expectedSnapshot = snapshot?.toWire())
+        val parsed = CapabilityConfiguration(rawConfig, generation, allowPublished = true, expectedSnapshot = snapshot?.takeIf { it.rootPublisher == null }?.toWire(),
+          expectedRoot = snapshot?.takeIf { it.rootPublisher != null }?.toWire())
         if ("neighbor" in parsed.grantedDomains && !NeighborBlePairingWindow.supportsShell(context.packageName)) return null
         if (!PublishedCapabilityBinding.matches(parsed.fixture, parsed.sessionId,
             parsed.publisher, parsed.appId, parsed.version, session, values[1], values[2], values[4])) return null
@@ -806,6 +815,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     configuration?.allowsUpload == true && UploadTransport.leases.isRegistered(generation)
 
   private fun fail(code: String) {
+    ShellUserIdentity.remove(generation)
     if (disposed) return
     live = false
     publishedReader?.clear()
@@ -819,6 +829,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     destroySession()
   }
   fun destroySession() {
+    ShellUserIdentity.remove(generation)
     if (disposed) return
     disposed = true
     AndroidGamepads.remove(this)

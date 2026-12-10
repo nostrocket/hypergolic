@@ -22,7 +22,7 @@ function SavedMethod({ method, selected, transition, format, refresh }: {
 }) {
   const { styles } = useShellStyles(createStyles);
   const title = signingMethodTitle(method.kind);
-  return <View style={styles.method}>
+  return <View style={[styles.method, selected && styles.selected]}>
     <Text style={styles.heading}>{title}{selected ? ' · Selected' : ''}</Text>
     {method.kind === 'nip46' && <>
       <Text style={styles.detail}>Signer identity</Text>
@@ -102,11 +102,12 @@ export function SignerSettings(props: SettingsProps) {
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  group: { gap: 16 }, method: { gap: 10, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 16 },
-  title: { fontFamily: fonts.display, fontSize: 24, color: colors.text },
+  group: { gap: 12 }, method: { gap: 8, padding: 16, borderRadius: 16, backgroundColor: colors.surface },
+  selected: { borderWidth: 1, borderColor: colors.accent },
+  title: { fontFamily: fonts.strong, fontSize: 20, color: colors.text },
   heading: { fontFamily: fonts.medium, fontSize: 18, color: colors.text },
   detail: { fontFamily: fonts.body, fontSize: 16, lineHeight: 24, color: colors.muted },
   key: { fontFamily: fonts.mono, fontSize: 13, lineHeight: 20, color: colors.text },
-  action: { minHeight: 48, justifyContent: 'center', paddingVertical: 10 },
+  action: { minHeight: 48, justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.surface },
   actionText: { fontFamily: fonts.strong, fontSize: 16, color: colors.accent }, subdued: { color: colors.muted },
 });

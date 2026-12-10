@@ -77,10 +77,14 @@ test('published workspace descriptors reject changed pins, identity fields and u
   ]) assert.throws(() => assertWorkspaceAvailability({ ...emptyWorkspace(), sessions: [{ ...published, ...patch }] }), /Unavailable saved napplet/);
 });
 
-test('the exact prior Support descriptor survives upgrade without reseeding or changing other sessions', async t => {
+for (const version of [
+  'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
+  'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
+]) test(`NAP Support at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
   const {database} = await setup(t);
   const current = bundledDescriptor('nap-support', 4, '58274370-ec8f-4058-a4cc-b63e7e75ca4b');
-  const previous = {...current, version: 'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653'};
+  assert.deepEqual(resolveBundledSession({...current, version: '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b'}), resolveBundledSession(current));
+  const previous = {...current, version};
   const original = openNapplet(initialTestWorkspace(), previous);
   const binding = database.bindWorkspace(registration());
   await binding.port.save(snapshotWorkspace(original), null);
@@ -98,6 +102,7 @@ test('the exact prior Support descriptor survives upgrade without reseeding or c
 });
 
 for (const version of [
+  '10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743',
   'd090578d980c6b5eae07bc6ff1d17484eafdf478266caeddbd24c3958d163e2b',
   '013ae4e8a8ca58bf29f684f3acdde671cb95985cc28f8122c5f8bb776dcae5e8',
   '1b9f4d2e499b93fd40ee93e726514461913ba1f7518e06d19b5b6dba2a7f3ff7',
@@ -113,6 +118,7 @@ for (const version of [
   '6eb956ead5bc710d70c3511715bf1dab281314d4979ff4bd99d9d1785176655c',
   'ec8f1cb8dddca04865f59105f86e6b9741e4e2d6c1f3cab586bcaf48645fae0a',
   '54f25dd032cb8916b526f0a55888fdfd0fc9e685d622a112cd760424dc32c6ce',
+  '22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2',
 ]) test(`the bundled Discover card at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
   const {database} = await setup(t);
   const instance = '58274370-ec8f-4058-a4cc-b63e7e75ca4b';

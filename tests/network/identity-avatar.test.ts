@@ -88,7 +88,7 @@ for (const boundary of ['identity', 'epoch', 'unavailable', 'background', 'dispo
   const held = deferred(); let oldSignal: AbortSignal | undefined;
   const store = createProfileAvatarStore({async readProfile(owner, requestSignal) {
     if (owner === other) return null;
-    oldSignal = requestSignal; await held.promise; return {picture};
+    oldSignal = requestSignal; await held.promise; return {displayName: 'Old profile', picture};
   }}, async () => {throw Error('stale profile must not reach image I/O');});
   store.setIdentity(user, 0, true); store.setForeground(true); await tick(); assert.ok(oldSignal);
   if (boundary === 'identity') store.setIdentity(other, 1, true);
@@ -97,7 +97,7 @@ for (const boundary of ['identity', 'epoch', 'unavailable', 'background', 'dispo
   if (boundary === 'background') store.setForeground(false);
   if (boundary === 'dispose') store.dispose();
   assert.equal(oldSignal.aborted, true); held.resolve(); await tick();
-  assert.equal(store.getSnapshot()?.avatar, undefined); store.dispose();
+  assert.equal(store.getSnapshot()?.avatar, undefined); assert.equal(store.getSnapshot()?.displayName, undefined); store.dispose();
 });
 
 test('late native image from the old identity cannot replace the selected fallback', async () => {
@@ -154,4 +154,25 @@ test('identical image bytes receive distinct native operation keys on reread', a
   const port = native(async () => png); port.newInstanceId = () => sequence++ === 0 ? uuid : uuid.slice(0, -1) + '2';
   const read = createProfileAvatarReader(port), first = await read(picture, signal(), active), next = await read(picture, signal(), active);
   assert.equal(first.uri, next.uri); assert.notEqual(first.cacheKey, next.cacheKey);
+});
+
+test('a checked profile name appears before its picture and survives image failure', async () => {
+  const held = deferred();
+  const store = createProfileAvatarStore({async readProfile() { return {displayName: '  Mira\u202e Vale ', name: 'mira', picture}; }},
+    async () => { await held.promise; throw Error('Bad image'); });
+  store.setIdentity(user, 0, true); store.setForeground(true); await tick();
+  assert.deepEqual(store.getSnapshot(), {user, epoch: 0, displayName: 'Mira Vale'});
+  held.resolve(); await tick();
+  assert.equal(store.getSnapshot()?.displayName, 'Mira Vale');
+  store.setForeground(false);
+  assert.equal(store.getSnapshot()?.displayName, undefined);
+  store.dispose();
+});
+
+test('profile name without a picture uses the signed username when display_name is blank', async () => {
+  const store = createProfileAvatarStore({async readProfile() { return {displayName: ' ', name: 'mira'}; }},
+    async () => { throw Error('Unexpected image request'); });
+  store.setIdentity(user, 0, true); store.setForeground(true); await tick();
+  assert.deepEqual(store.getSnapshot(), {user, epoch: 0, displayName: 'mira'});
+  store.dispose();
 });

@@ -12,6 +12,6 @@ export function SettingsForm({children, action}: {children: ReactNode; action?: 
 }
 
 const createStyles = (colors: ShellPalette) => StyleSheet.create({
-  body: { padding: 20, gap: 16 },
-  dock: { paddingHorizontal: 20, paddingVertical: 10, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  body: { paddingHorizontal: 24, paddingVertical: 18, gap: 12 },
+  dock: { paddingHorizontal: 20, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle, backgroundColor: colors.background },
 });

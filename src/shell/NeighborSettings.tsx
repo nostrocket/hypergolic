@@ -141,13 +141,13 @@ function PageBody({ctx, page, search}: {ctx: Ctx; page: Page; search: ReturnType
   const shown = confirmation.confirm || sheets.creating || sheets.waiting || flow.screen.kind !== 'idle' ? null : dir.state.problem;
   const confirm = confirmation.ask;
   if (page.name === 'hub') {
-    return <HubPage directory={directory} link={link} supported={unsupported[neighborLink.proximity() as keyof typeof unsupported] ?? null}
+    return <><Notice problem={shown} fix={fix} /><HubPage directory={directory} link={link} supported={unsupported[neighborLink.proximity() as keyof typeof unsupported] ?? null}
       nearbyEnabled={directory.nearbyEnabled}
       open={{room: channelKey => go({name: 'neighborhood', channelKey}), phone: peerKey => go({name: 'phone', peerKey}),
         connect: () => go({name: 'connect'}), updates: () => go({name: 'updates'})}}
       invite={() => flow.start()} join={flow.intro} create={() => sheets.create(true)}
       waiting={sheets.wait} turnOn={() => void dir.act((catalog, owner) => catalog.setNearbyEnabled(owner, true))}
-      turnOff={() => confirm({kind: 'off'})} />;
+      turnOff={() => confirm({kind: 'off'})} /></>;
   }
   if (page.name === 'neighborhood') {
     const room = directory.rooms.find(row => row.channelKey === page.channelKey);
@@ -218,6 +218,7 @@ function NewNeighborhoodForm({busy, problem, fix, onClose, create}: {
   const [byName, setByName] = useState(false);
   return <>
     <Text accessibilityRole="header" style={styles.sheetTitle}>New neighborhood</Text>
+    <Text style={styles.label}>Neighborhood name</Text>
     <TextInput testID="neighbor-create-name" accessibilityLabel="Neighborhood name" placeholder="Neighborhood name" value={name} onChangeText={setName}
       maxLength={128} style={styles.field} placeholderTextColor={colors.muted} />
     <SwitchRow title="Join by name" detail={byName ? 'Connect with phones that carry the same neighborhood name.' : 'Share this neighborhood by invitation.'}
@@ -233,5 +234,6 @@ const createStyles = (c: ShellPalette, f: ShellFonts) => StyleSheet.create({
   body: {paddingHorizontal: 24, paddingTop: 12, paddingBottom: 40, gap: 12},
   helper: {fontFamily: f.body, color: c.muted, fontSize: 14, lineHeight: 20},
   sheetTitle: {fontFamily: f.strong, color: c.text, fontSize: 22},
-  field: {minHeight: 49, paddingHorizontal: 12, borderWidth: 1, borderRadius: 5, borderColor: c.border, color: c.text, fontSize: 16, fontFamily: f.body},
+  label: {fontFamily: f.medium, color: c.text, fontSize: 16},
+  field: {minHeight: 49, paddingHorizontal: 12, borderWidth: 1, borderRadius: 10, borderColor: c.border, color: c.text, fontSize: 16, fontFamily: f.body},
 });

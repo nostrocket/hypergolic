@@ -133,8 +133,8 @@ import Foundation
       let signer = UIWindow(windowScene: scene); signer.makeKeyAndVisible()
       privacy.becomeInactive()
       let cover = privacy.curtain
-      expect(cover?.isHidden == false && privacy.unlockButton?.isHidden == true && scene.keyWindow === signer,
-        "inactive unlocked workspace masks content without offering unlock or taking the key window")
+      expect(cover?.isHidden == false && privacy.lockControls?.isHidden == true && scene.keyWindow === signer,
+        "inactive unlocked workspace masks content and hides lock controls without taking the key window")
       switch trigger {
       case "resume":
         privacy.becomeActive()
@@ -145,11 +145,35 @@ import Foundation
         privacy.enterBackground(); privacy.away = .now - .seconds(61); privacy.becomeActive()
       }
       if trigger != "resume" {
-        expect(privacy.locked && privacy.curtain === cover && privacy.unlockButton?.isHidden == false && scene.keyWindow === cover,
+        expect(privacy.locked && privacy.curtain === cover && privacy.lockControls?.isHidden == false && scene.keyWindow === cover,
           trigger + " upgrades the existing cover to the interactive key lock screen")
         privacy.endCurtain()
         expect(scene.keyWindow === signer, trigger + " preserves the previous key window for dismissal")
       }
+    }
+    do {
+      let privacy = PrivacyUnderTest(), scene = UIWindowScene()
+      privacy.scene = scene; privacy.enabled = true
+      let workspace = UIWindow(windowScene: scene); workspace.makeKeyAndVisible()
+      privacy.lockNow()
+      let cover = privacy.curtain
+      UIApplication.shared.isProtectedDataAvailable = true
+      var prompts = 0
+      LAContext.onEvaluate = { prompts += 1; return false }
+      await privacy.tapUnlock()
+      expect(privacy.locked && privacy.curtain === cover && scene.keyWindow === cover,
+        "cancelled unlock keeps the same interactive curtain")
+
+      LAContext.onEvaluate = { prompts += 1; privacy.becomeInactive(); return true }
+      let attempt = Task { await privacy.tapUnlock() }
+      await pause()
+      await privacy.tapUnlock()
+      expect(privacy.locked && privacy.curtain === cover && prompts == 2,
+        "duplicate unlock while the accepted prompt closes cannot start another prompt")
+      privacy.becomeActive()
+      await attempt.value
+      expect(!privacy.locked && privacy.curtain == nil && scene.keyWindow === workspace,
+        "accepted unlock restores the original workspace after scene activation")
     }
     let failed = checks.filter { ($0["passed"] as? Bool) != true }
     let report: [String: Any] = ["passed": failed.isEmpty, "assertions": checks.count, "failures": failed, "checks": checks,

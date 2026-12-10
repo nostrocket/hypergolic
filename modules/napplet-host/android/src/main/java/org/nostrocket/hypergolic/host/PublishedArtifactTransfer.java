@@ -17,13 +17,13 @@ public final class PublishedArtifactTransfer {
 
   private static final class Upload {
     final String sessionId, publisher, identifier, eventId, aggregateHash, htmlHash;
-    final PublishedArtifactRegistry.Snapshot snapshot;
+    final PublishedArtifactRegistry.PublicationIdentity identity;
     final long expiresAt;
     final byte[] bytes;
     int length, nextSequence;
 
     Upload(String sessionId, String publisher, String identifier, String eventId,
-        String aggregateHash, String htmlHash, PublishedArtifactRegistry.Snapshot snapshot,
+        String aggregateHash, String htmlHash, PublishedArtifactRegistry.PublicationIdentity identity,
         long expiresAt, int byteLength) {
       this.sessionId = sessionId;
       this.publisher = publisher;
@@ -31,7 +31,7 @@ public final class PublishedArtifactTransfer {
       this.eventId = eventId;
       this.aggregateHash = aggregateHash;
       this.htmlHash = htmlHash;
-      this.snapshot = snapshot;
+      this.identity = identity;
       this.expiresAt = expiresAt;
       this.bytes = new byte[byteLength];
     }
@@ -72,17 +72,23 @@ public final class PublishedArtifactTransfer {
 
   public synchronized String beginPublishedSnapshot(String sessionId, String publisher, String eventId,
       String verifiedTitle, String aggregateHash, String htmlHash, int byteLength) {
-    PublishedArtifactRegistry.Snapshot snapshot = PublishedArtifactRegistry.Snapshot.create(eventId, verifiedTitle);
-    if (snapshot == null) return null;
-    return begin(sessionId, publisher, snapshot.appKey(), eventId, aggregateHash, htmlHash, byteLength, snapshot);
+    PublishedArtifactRegistry.PublicationIdentity identity = PublishedArtifactRegistry.Snapshot.create(eventId, verifiedTitle);
+    if (identity == null) return null;
+    return begin(sessionId, publisher, identity.appKey(), eventId, aggregateHash, htmlHash, byteLength, identity);
+  }
+
+  public synchronized String beginPublishedRoot(String sessionId, String publisher, String eventId,
+      String verifiedTitle, String aggregateHash, String htmlHash, int byteLength) {
+    PublishedArtifactRegistry.Root root = PublishedArtifactRegistry.Root.create(publisher, eventId, verifiedTitle);
+    return root == null ? null : begin(sessionId, publisher, root.appKey(), eventId, aggregateHash, htmlHash, byteLength, root);
   }
 
   private String begin(String sessionId, String publisher, String identifier, String eventId,
-      String aggregateHash, String htmlHash, int byteLength, PublishedArtifactRegistry.Snapshot snapshot) {
+      String aggregateHash, String htmlHash, int byteLength, PublishedArtifactRegistry.PublicationIdentity identity) {
     long time = now();
     if (time < 0 || byteLength < 1 || byteLength > PublishedArtifactRegistry.MAX_HTML_BYTES ||
         time > Long.MAX_VALUE - MAX_UPLOAD_LIFETIME_MS || !registry.hasSession(sessionId) ||
-        !PublishedArtifactRegistry.validClaims(publisher, identifier, eventId, aggregateHash, htmlHash, snapshot)) return null;
+        !PublishedArtifactRegistry.validClaims(publisher, identifier, eventId, aggregateHash, htmlHash, identity)) return null;
     prune(time);
     if (uploads.size() >= MAX_ACTIVE_UPLOADS) return null;
     int reserved = byteLength;
@@ -94,7 +100,7 @@ public final class PublishedArtifactTransfer {
     String uploadId = newUploadId();
     if (uploadId == null) return null;
     uploads.put(uploadId, new Upload(sessionId, publisher, identifier, eventId,
-        aggregateHash, htmlHash, snapshot, time + MAX_UPLOAD_LIFETIME_MS, byteLength));
+        aggregateHash, htmlHash, identity, time + MAX_UPLOAD_LIFETIME_MS, byteLength));
     return uploadId;
   }
 
@@ -124,7 +130,7 @@ public final class PublishedArtifactTransfer {
     try {
       if (upload.length != upload.bytes.length || !registry.hasSession(upload.sessionId)) return null;
       return registry.stage(upload.bytes, upload.sessionId, upload.publisher, upload.identifier,
-          upload.eventId, upload.aggregateHash, upload.htmlHash, upload.snapshot);
+          upload.eventId, upload.aggregateHash, upload.htmlHash, upload.identity);
     } finally { upload.clear(); }
   }
 
@@ -160,17 +166,15 @@ public final class PublishedArtifactTransfer {
 
   synchronized PublishedArtifactRegistry.ClaimedArtifact claimForHost(String handle, String sessionId,
       String publisher, String identifier, String eventId, String aggregateHash, String htmlHash,
-      PublishedArtifactRegistry.Snapshot snapshot, String viewGeneration) {
+      PublishedArtifactRegistry.PublicationIdentity identity, String viewGeneration) {
     return registry.claim(handle, sessionId, publisher, identifier, eventId, aggregateHash, htmlHash,
-        snapshot, viewGeneration);
+        identity, viewGeneration);
   }
 
   synchronized String stageOwned(byte[] body, String sessionId, String publisher, String identifier,
-      String eventId, String aggregateHash, String htmlHash, String title) {
-    PublishedArtifactRegistry.Snapshot snapshot = title == null ? null : PublishedArtifactRegistry.Snapshot.create(eventId, title);
-    if (title != null && snapshot == null) return null;
+      String eventId, String aggregateHash, String htmlHash, PublishedArtifactRegistry.PublicationIdentity identity) {
     if (now() < 0) return null;
-    return registry.stage(body, sessionId, publisher, identifier, eventId, aggregateHash, htmlHash, snapshot);
+    return registry.stage(body, sessionId, publisher, identifier, eventId, aggregateHash, htmlHash, identity);
   }
 
   private boolean reject(String uploadId) {

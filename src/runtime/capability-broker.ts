@@ -1,7 +1,9 @@
+import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
+import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
@@ -31,6 +33,7 @@ export interface NativeCapabilityPort {
 }
 export interface CapabilityOwner {
   readonly title?: string;
+  readonly readCatalog?: ReadCatalog;
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
   readonly registration: NativeRegistration;
   /** Must also check the selected identity epoch/revision and workspace session membership. */
@@ -94,7 +97,8 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
   }
 }
 async function readIdentity(request: IdentityRequest, service: IdentityDataPort | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
-  if (!service || request.type === 'identity.getPublicKey') return identityResult(request, registration.user);
+  if (request.type === 'identity.getPublicKey') return identityResult(request,service?.publicKey?.(registration.user,registration.epoch) ?? '');
+  if (!service) return identityResult(request,registration.user);
   const deferred = DEFERRED_IDENTITY_OPERATIONS.includes(request.type);
   if (!deferred && pending.size >= 2) return identityFailure(request, 'identity data busy');
   const read = (signal: AbortSignal) => service.read(request, registration, signal, active);
@@ -106,12 +110,12 @@ function countFailure(payload:unknown, error:string): CapabilityReply | null {
       !('id' in payload) || typeof payload.id !== 'string' || !payload.id || utf8Bytes(payload.id)>128) return null;
   return {type:'count.query.result',id:payload.id,ok:false,error};
 }
-function invalidRequestReply(payload: unknown, {domains, user}: NativeRegistration): CapabilityReply | null {
+function invalidRequestReply(payload: unknown, {domains}: NativeRegistration, shellUser:string): CapabilityReply | null {
   const common = domains.includes('common') ? commonFailure(payload) : null;
   const relay = domains.includes('relay') ? queryFailure(payload, 'invalid relay query') : null;
   const storage = domains.includes('storage') ? storageFailure(payload, 'invalid storage request') : null;
   const outbox = domains.includes('outbox') ? outboxReadFailure(payload, 'invalid filter') : null;
-  return common ?? relay ?? storage ?? outbox ?? (domains.includes('identity') ? refusedIdentityReply(payload, user, 'invalid identity request') : null);
+  return common ?? relay ?? storage ?? outbox ?? (domains.includes('identity') ? refusedIdentityReply(payload, shellUser, 'invalid identity request') : null);
 }
 
 function finishCapability(native: NativeCapabilityPort, token: string, response: string | null, active: () => void): void {
@@ -122,11 +126,15 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
 }
 
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void, title: string | undefined, browse?: () => Promise<DeviceFile>) {
+  type: string, seen: RequestHistory, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
   const id = request.id;
-  if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) return null;
+  if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) {
+    trace?.requestFailed(type, true);
+    return null;
+  }
   const fields = seen.claim(id,type) ? {error:'conflict'} :
     await dispatchFile(database, registration, request, active,browse,title).catch(() => ({error:'io-error'}));
+  if ('error' in fields) trace?.requestFailed(type, false, fields.error);
   return JSON.stringify({type:type + '.result',id,...fields});
 }
 
@@ -146,12 +154,20 @@ function createNeighborCapability(registration:NativeRegistration, owner:Capabil
   return {
     revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
     async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
-      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
-      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
+      const trace = owner.diagnostics;
+      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) {
+        trace?.requestFailed(type, true);
+        return null;
+      }
+      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) {
+        trace?.requestFailed(type, false, 'denied');
+        return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
+      }
       module ??= import('../neighbor/broker.ts');
       const service = await module;
       active();
       const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
+      if ('error' in fields) trace?.requestFailed(type, false, fields.error);
       return JSON.stringify({...fields,type:type + '.result',id:row.id});
     },
   };
@@ -176,6 +192,47 @@ async function readCommonReply(request:CommonRequest, registration:NativeRegistr
     return request.type === 'common.getProfile' || request.type === 'common.follows'
       ? await pending.schedule(active,work) : await work(new AbortController().signal);
   } catch { active(); return commonFailure(request,'relay-timeout')!; }
+}
+
+interface ReadServices {
+  database: ShellDatabase;
+  queries?: RelayQueryService | undefined;
+  identityData?: IdentityDataPort | undefined;
+  outbox?: OutboxReadService | undefined;
+}
+
+async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
+  {database, queries, identityData, outbox}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
+  const keyForReply = () => type === 'identity.getPublicKey' && registration.domains.includes('identity')
+    ? identityData?.publicKey?.(registration.user,registration.epoch) ?? '' : '';
+  let request: CapabilityRequest;
+  try { request = parseCapabilityRequest(payload); }
+  catch (error) {
+    const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration,keyForReply());
+    const reply = failure ? JSON.stringify(failure) : null;
+    trace?.requestFailed(type, !failure);
+    return reply;
+  }
+  const domain = request.type.split('.')[0]!;
+  if (!registration.domains.includes(domain)) { trace?.requestFailed(type, true); return null; }
+  if (seen.claim(request.id, request.type)) {
+    const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, keyForReply(), 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
+    const reply = failure ? JSON.stringify(failure) : null;
+    return reply;
+  }
+  let result: CapabilityReply;
+  if (domain === 'common') {
+    result = await readCommonReply(request as CommonRequest,registration,pending,active,{queries,identity:identityData,outbox,token});
+  } else if (request.type === 'count.query') {
+    result = await readCountReply(request, queries?.count, pending, token, active);
+  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token);
+  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active);
+  else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
+  else result = await operateStorage(database, registration, request, active);
+  active();
+  if ('error' in result || ('ok' in result && result.ok === false)) trace?.requestFailed(type);
+  return JSON.stringify(result);
 }
 
 /** One broker per registered native view. It is never passed into the WebView. */
@@ -203,14 +260,27 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const captured = decodeNativeRequest(raw);
         if (JSON.stringify(captured.registration) !== expected) return;
         assertActive(token);
+        const trace = owner.diagnostics;
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+        if (typeof type === 'string' && type.startsWith('system.')) {
+          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token));
+          if (result && 'error' in result) trace?.requestFailed(type);
+          response = result ? JSON.stringify(result) : null;
+          return;
+        }
         if (typeof type === 'string' && type.startsWith('neighbor.')) {
           response = await neighbor.dispatch(payload as Record<string,unknown>,type,()=>assertActive(token));
           return;
         }
+        if (type === 'catalog.get') {
+          response = await catalogReply(payload as Record<string,unknown>, registration.domains.includes('catalog'), registration.user,
+            seen, pending, () => assertActive(token), owner.readCatalog,
+            trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
+          return;
+        }
         if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title,
+          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title, trace,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }
@@ -227,31 +297,8 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
           response = await prepareList(payload as Record<string,unknown>, seen, pending, recommendations, () => assertActive(token));
           return;
         }
-        let request: CapabilityRequest;
-        try { request = parseCapabilityRequest(payload); }
-        catch (error) {
-          const failure = (registration.domains.includes('count') && countFailure(payload,error instanceof CountRequestError ? error.code : 'invalid-filter')) || invalidRequestReply(payload, registration);
-          if (failure) response = JSON.stringify(failure);
-          return;
-        }
-        const domain = request.type.split('.')[0]!;
-        if (!registration.domains.includes(domain)) return;
-        if (seen.claim(request.id, request.type)) {
-          const failure = countFailure(request,'policy-denied') ?? refusedIdentityReply(request, registration.user, 'request already used or session limit reached') ?? commonFailure(request) ?? outboxReadFailure(request, 'policy denied') ?? queryFailure(request, 'request already used or session limit reached') ?? storageFailure(request, 'request already used or session limit reached');
-          if (failure) response = JSON.stringify(failure);
-          return;
-        }
-        let result: CapabilityReply;
-        if (domain === 'common') {
-          result = await readCommonReply(request as CommonRequest,registration,pending,()=>assertActive(token),{queries,identity:identityData,outbox,token});
-        } else if (request.type === 'count.query') {
-          result = await readCountReply(request, queries?.count, pending, token, () => assertActive(token));
-        } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, () => assertActive(token), token);
-        else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, () => assertActive(token));
-        else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, () => assertActive(token));
-        else result = await operateStorage(database, registration, request, () => assertActive(token));
-        assertActive(token);
-        response = JSON.stringify(result);
+        response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
+          token, () => assertActive(token), trace);
       } catch { response = null; }
       finally {
         if (claimed) finishCapability(native, token, response, () => assertActive(token));

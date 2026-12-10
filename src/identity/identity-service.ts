@@ -2,7 +2,7 @@ import {acceptedBadges, BADGE_BUNDLE_FILTERS, fetchAcceptedBadges} from './ident
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import { RelayQueryDataError, RelayQueryError } from '../network/relay-query-contract.ts';
 import { identityResult, type CapabilityReply, type NativeRegistration } from '../runtime/capability-protocol.ts';
-import {identityProjection} from './identity-projection.ts';
+import {identityProjection, type IdentityProjection} from './identity-projection.ts';
 import { publicKey } from '../storage/codec.ts';
 import { ShellStorageError } from '../storage/ports.ts';
 import type { IdentityCache } from './identity-cache.ts';
@@ -12,20 +12,38 @@ export interface IdentityPermissionPort {
   authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void): Promise<() => void>;
 }
 export interface IdentityDataPort {
+  readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
   read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply>;
 }
 /** App-only profile read; no synthetic guest registration or guest-selected owner. */
 export interface TrustedIdentityDataPort extends IdentityDataPort {
   readProfile(user: string, signal: AbortSignal, assertActive: () => void): Promise<ProfileData | null>;
 }
+async function readCachedProjection(cache: IdentityCache, user: string, projection: IdentityProjection, live: () => void, signal: AbortSignal) {
+  try {
+    const stored = await cache.read(user, projection.key, live, signal);
+    live();
+    if (!stored) return null;
+    const events = verifiedIdentityEvents(stored.events, projection.filters);
+    projection.project(events);
+    return {events, fetchedAt: stored.fetchedAt};
+  } catch (error) {
+    live();
+    if (error instanceof IdentityDataError || error instanceof ShellStorageError && error.code === 'CORRUPT_STORAGE') return null;
+    throw error;
+  }
+}
+
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
-export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort): TrustedIdentityDataPort {
+export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
+  connectedKey?: (user:string,epoch:number)=>string): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();
-    if (request.type === 'identity.getPublicKey') return identityResult(request, user);
+    if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
+    if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
     let projection: ReturnType<typeof identityProjection>;
     try { projection = request.type === 'identity.getBadges' ? {key: 'badges', field: 'badges', sensitive: false, filters: BADGE_BUNDLE_FILTERS, project: events => acceptedBadges(events, user)} : identityProjection(request, user); } catch (error) { return identityFailure(request, error instanceof IdentityDataError ? error.message : 'identity data unavailable'); }
     const key = user + ':' + projection.key;
@@ -49,21 +67,10 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       }
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();
-      let cached: ReturnType<typeof verifiedIdentityEvents> | null = null;
-      let age = Infinity;
-      try {
-        const stored = await cache.read(user, projection.key, live, controller.signal);
-        live();
-        if (stored) {
-          const events = verifiedIdentityEvents(stored.events, projection.filters);
-          projection.project(events);
-          cached = events;
-          age = timestamp - stored.fetchedAt;
-        }
-      } catch (error) {
-        live();
-        if (!(error instanceof IdentityDataError || error instanceof ShellStorageError && error.code === 'CORRUPT_STORAGE')) throw error;
-      }
+      const stored = await readCachedProjection(cache, user, projection, live, controller.signal);
+      live();
+      const cached = stored?.events ?? null;
+      const age = stored ? timestamp - stored.fetchedAt : Infinity;
       let selected = cached;
       if (cached === null || age < 0 || age >= IDENTITY_LIMITS.freshMs) {
         let fetched: readonly import('nostr-tools/pure').NostrEvent[] | undefined;
@@ -96,7 +103,7 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       activeKeys.delete(key); clearTimeout(timer); signal.removeEventListener('abort', stop); controller.abort(); pending--; if (registration) guestPending--;
     }
   }
-  return Object.freeze({
+  return Object.freeze({ publicKey:connectedKey,
     read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void) {
       return resolve(request, publicKey(registration.user), registration, signal, assertActive);
     },

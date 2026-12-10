@@ -23,6 +23,15 @@ export async function modernHandler(
   return verifyArtifact(await verifyManifest({kind: 35129, pubkey, identifier, relayHints: []}, JSON.parse(JSON.stringify(event))), html);
 }
 
+export async function rootHandler(seed = 9, timestamp = 1_800_000_000) {
+  const secret = new Uint8Array(32); secret[31] = seed;
+  const html = new TextEncoder().encode('<!doctype html><html><head></head><body>modern handler</body></html>');
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256',html)).toString('hex');
+  const event = finalizeEvent({kind:15129,created_at:timestamp,content:'Root handler',
+    tags:[['x',hash],['title','Publisher root'],['z','napptest'],['i','napplet:napptest/open','msg'],['R','intent']]},secret);
+  return verifyArtifact(await verifyManifest({kind:15129,pubkey:event.pubkey,identifier:'',relayHints:[]},event),html);
+}
+
 export async function snapshotHandler(domains = ['intent'], timestamp = 1_800_000_000) {
   const secret = new Uint8Array(32); secret[31] = 9;
   const html = new TextEncoder().encode('<!doctype html><html><head></head><body>modern handler</body></html>');

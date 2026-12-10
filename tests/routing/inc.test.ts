@@ -21,6 +21,39 @@ test('topics are exact, approved, sender-attested, independent and never echo to
  await h.dispatch(h.target,{type:'inc.unsubscribe',topic:'napplet:note/open'}).promise;
  await h.dispatch(h.source,{type:'inc.emit',topic:'napplet:note/open',payload:'unsubscribed'}).promise;assert.equal(h.sent.length,1);
 });
+test('INC routes opaque napplet topics by exact equality after approval', async t => {
+  const host = await setup(t);
+  await host.register(host.target);
+  for (const topic of ['napplet:ping', 'napplet:ping?key=%2B']) {
+    await host.subscribeTarget(topic);
+    const send = (name: string) => host.dispatch(host.source, {type:'inc.emit', topic:name, payload:42}).promise;
+    await send(topic + '/other');
+    await send(topic);
+    assert.deepEqual(host.sent.map(entry => entry.message), [{type:'inc.event', topic, sender:host.peerId(host.source), payload:42}]);
+    await host.dispatch(host.target, {type:'inc.unsubscribe', topic}).promise;
+    await send(topic);
+    assert.equal(host.sent.length, 1);
+    host.sent.length = 0;
+  }
+});
+test('closing an INC topic during approval withdraws only its pending review', async t => {
+  const host = await setup(t);
+  await host.register(host.target);
+  host.setFocus(host.target.generation);
+  const topic = 'napplet:ping';
+  const pending = host.dispatch(host.target, {type:'inc.subscribe', topic, id:'pending'});
+  const review = await reviewReady(host.reviews);
+  await host.dispatch(host.target, {type:'inc.unsubscribe', topic}).promise;
+  assert.equal(host.reviews.getSnapshot(), null);
+  host.reviews.decide(review.id, {allow:true});
+  await pending.promise;
+  assert.equal(pending.reply().error, 'user denied');
+  await host.dispatch(host.source, {type:'inc.emit', topic, payload:'withdrawn'}).promise;
+  assert.equal(host.sent.length, 0);
+  await host.subscribeTarget(topic);
+  await host.dispatch(host.source, {type:'inc.emit', topic, payload:'fresh'}).promise;
+  assert.equal(host.sent[0]?.message.payload, 'fresh');
+});
 test('query transposition preserves text and plus before cross-view routing', async t => {
  const h=await setup(t);await h.register(h.target);await h.subscribeTarget();
  await h.dispatch(h.source,{type:'inc.emit',topic:'napplet:note/open?literal=a+b&flag=false&number=3'}).promise;

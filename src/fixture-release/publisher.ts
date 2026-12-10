@@ -1,7 +1,7 @@
 import { SigningForeground, signingHandoffState, type SigningHandoffReader } from '../security/signing-handoff.ts';
 import type { NativeSigningSource } from '../security/native-vault-contract.ts';
 import {naddrEncode} from 'nostr-tools/nip19';
-import {BUNDLED_FIXTURES} from '../runtime/bundled-catalog.ts';
+import {BUNDLED_FIXTURES, isArchivedFixture} from '../runtime/bundled-catalog.ts';
 import {captureEventSnapshot, type EventSnapshot} from '../security/event-snapshot.ts';
 import {validateSignedEvent, type VerifiedSignedEvent} from '../security/signed-event.ts';
 import type {EffectAuthority} from '../security/approval-service.ts';
@@ -51,7 +51,7 @@ function exact(value: Record<string,unknown>, keys: readonly string[]): void {
 }
 function fixtureCatalog(fixture: string) {
   const id = fixture === 'routing-lab-peer' ? 'routing-lab' : fixture;
-  if(!Object.hasOwn(BUNDLED_FIXTURES,id) || id === 'nap-support' || id === 'approval-lab-v1' || id === 'approval-lab-v2' || id === 'approval-lab-v3' || id === 'feed-lab-v1')return deny();
+  if(!Object.hasOwn(BUNDLED_FIXTURES,id) || id === 'nap-support' || isArchivedFixture(id))return deny();
   return BUNDLED_FIXTURES[id as keyof typeof BUNDLED_FIXTURES];
 }
 /** Trusted shell tool: prepared bytes come only from the native sealed catalog, never a guest or picker. */

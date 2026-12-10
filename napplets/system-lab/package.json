@@ -1,0 +1,10 @@
+{
+  "name": "@hypergolic/system-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {"node": "24.20.0"},
+  "napplet": {"dTag": "system-lab", "title": "System Lab", "requires": ["storage", "system"]},
+  "scripts": {"build": "node build.mjs"}
+}

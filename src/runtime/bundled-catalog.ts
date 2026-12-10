@@ -3,16 +3,27 @@ import { DISCOVERY_BUNDLE } from './discovery-bundle.ts';
 /** Reviewed packaged artifacts. These records confer no remote publisher trust. */
 export const BUNDLED_FIXTURES = Object.freeze({
   'napplet-discovery': DISCOVERY_BUNDLE,
+  'keyboard-lab': Object.freeze({title:'Keyboard Lab', appId:'keyboard-lab', sha256:'1f60325853bcb64d881cc158ba8e29cf10b2b67253da5e2966f2a843bbe96754',
+    aggregateHash:'1f104ba0b48c92802283185f437f416403a0a95dbd20d3620ba5c2cdee33fcc6', domains:Object.freeze(['keys'])}),
+  'catalog-lab': Object.freeze({title:'Catalog Lab', appId:'catalog-lab', sha256:'b86aeaf5e8d9ccacb19451ee63b0349d8132bdba2db9ee79d1dab3e1ae0dc6d2',
+    aggregateHash:'e23ab791795c637f14bea3a22d862fbe807a002f7cea3713180230b5ee7252eb', domains:Object.freeze(['catalog', 'intent'])}),
+  'system-lab': Object.freeze({title: 'System Lab', appId: 'system-lab',
+    sha256: '0928b77ade0bf1599f759b2659edb61d9acb01e34300ead12775866e3f02801f',
+    aggregateHash: '7a1324a607c1ede7247aa5ee15f8b11b57876451d85f87065a1945556226534d',
+    domains: Object.freeze(['storage', 'system'])}),
   'close-lab': Object.freeze({title: 'Close Lab', appId: 'close-lab', sha256: 'b57c0dd6a86e9254c268cb72b26c5a8cd43db07906953cac2b959fb4ecb13a91', aggregateHash: '4bbc33b8f202b1ae603bf8aa0f5a37acb68470519a58bd0cfeb071b626dc280a', domains: Object.freeze(['theme'])}),
   'nap-support': Object.freeze({title: 'NAP Support', appId: 'nap-support',
-    sha256: 'c33ea12cec04e7b301862027a29d81d5761b3af7ab9d3ebe837460950fb8e2db', aggregateHash: '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b', domains: Object.freeze(['link', 'theme'])}),
-  'routing-lab-peer': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
-  'routing-lab': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
+    sha256: '7ee3fe18ebf324266ef34f20618bfe942449c10bbb5632daf276f42928a71811', aggregateHash: '4b01e4061b440c2e4d068e53ef40c3db05f941dff5426e1743ade05e8860a42c', domains: Object.freeze(['link', 'theme'])}),
+  'routing-lab-peer': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: '45e7580fb9469e9618a530be884dc2a585b09be3aa7b955082d565b36990d8a1', aggregateHash: '910af60f0b1a2ab065b262bf48a5cca9327286cfb44062fe1dd9fa17e8ef004e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
+  'routing-lab': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: '45e7580fb9469e9618a530be884dc2a585b09be3aa7b955082d565b36990d8a1', aggregateHash: '910af60f0b1a2ab065b262bf48a5cca9327286cfb44062fe1dd9fa17e8ef004e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'upload-queue-lab': Object.freeze({title: 'Upload Queue Lab', appId: 'upload-queue-lab',
     sha256: 'c1d196a6a4913290a9dcf40adfa216922e21dc86a11d94c8902ec536a0e3dbd9', aggregateHash: '945fad95c24b8e5ce032d64110a30d9245e55b0a904742320677713697e05d3a', domains: Object.freeze(['upload', 'theme'])}),
   'upload-lab': Object.freeze({title: 'Upload Lab', appId: 'upload-lab',
     sha256: '8eb207a77287a493759a5e2b3579973ee0fd678c4b92dffed7fd5fac8cbf5409', aggregateHash: '4f19ef33a95e40624e7ba0d1b2d807479f7e2c577490c0bad87948770e538758', domains: Object.freeze(['upload', 'theme'])}),
   'resource-lab': Object.freeze({ title: 'Resource Lab', appId: 'resource-lab',
+    sha256: 'f52389820266ef314574f965e45ca4663df4d420d2c7c431d43bbd8786f176ff', aggregateHash: 'ab9e0caf29d6dffd1ace6aa5b306200ec94fb0d39e7f790cf8307033cd8b1b46',
+    domains: Object.freeze(['resource', 'link', 'theme']) }),
+  'resource-lab-v1': Object.freeze({ title: 'Resource Lab', appId: 'resource-lab',
     sha256: '6ff9d52c117d030b28a66b3c2a6bc28674aef83a4148412cca3048cb49d8db1e', aggregateHash: '27a16dadfdd3768ac305bc05aa4d693fa3fdde429470e83057e3d675105a576f',
     domains: Object.freeze(['resource', 'link', 'theme']) }),
   'feed-lab': Object.freeze({ title: 'Feed Lab', appId: 'feed-lab',
@@ -23,14 +34,18 @@ export const BUNDLED_FIXTURES = Object.freeze({
     aggregateHash: '3e96b737ec8fd25b170ff64a7f0f1c4a95f8badb943ee190cc79d629459988a6',
     domains: Object.freeze(['theme']) }),
   'state-lab': Object.freeze({ title: 'State Lab', appId: 'state-lab',
-    sha256: 'c69de73de97f476303334676cf74f254050dd8e89a6bb08b21d870fbf0fcb104',
-    aggregateHash: 'd6e287515470a2a74e50328a31a33f64e1e85adf4f8d5d2d99cce28bdbf7c456',
+    sha256: 'bd19791103cefe778d0d9b46eb09fbfbc971f6755ac92a4b488b69871a55d221',
+    aggregateHash: 'd037cf46b4c9b1e346b9b4e7557e0bdc474eda36e18f03f387ea5edc38606ae9',
     domains: Object.freeze(['identity', 'storage', 'theme']) }),
   'state-lab-peer': Object.freeze({ title: 'State Lab Peer', appId: 'state-lab-peer',
-    sha256: 'c2155e9d14b555382393422472de801c814878c41dfa7fa812c0e14b4f750dfc',
-    aggregateHash: 'a2005ccdd7d0018fae17802bcfc6bb5fab48b9050933e5e7683a0e4f06030355',
+    sha256: '4c8ce424dad7cfbd6d04ad4be8376f850228d4a6de057b3e5202c8374ebac6ac',
+    aggregateHash: 'dc31f1a3649012366f34ca7ac1fce0dc12dd1f1f1c18e0b38dee5285e373b871',
     domains: Object.freeze(['identity', 'storage', 'theme']) }),
+  'state-lab-v1': Object.freeze({title: 'State Lab', appId: 'state-lab', sha256: 'c69de73de97f476303334676cf74f254050dd8e89a6bb08b21d870fbf0fcb104', aggregateHash: 'd6e287515470a2a74e50328a31a33f64e1e85adf4f8d5d2d99cce28bdbf7c456', domains: Object.freeze(['identity','storage','theme'])}),
+  'state-lab-peer-v1': Object.freeze({title: 'State Lab Peer', appId: 'state-lab-peer', sha256: 'c2155e9d14b555382393422472de801c814878c41dfa7fa812c0e14b4f750dfc', aggregateHash: 'a2005ccdd7d0018fae17802bcfc6bb5fab48b9050933e5e7683a0e4f06030355', domains: Object.freeze(['identity','storage','theme'])}),
   // Exact previous artifacts for saved views; excluded from new openings and publication.
+  'routing-lab-v1': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
+  'routing-lab-peer-v1': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'feed-lab-v1': Object.freeze({ title: 'Feed Lab', appId: 'feed-lab',
     sha256: '2cb048da03eb3f9d9759a04961960ca2bc469386e8edddc58df4f54cdc8b92d0', aggregateHash: 'eec5f146e50415c9c07db0298682a75d4e4c94e7e3ef7e18a3f37a87e1825642',
     domains: Object.freeze(['identity', 'outbox', 'relay', 'theme']) }),
@@ -52,3 +67,9 @@ export const BUNDLED_FIXTURES = Object.freeze({
     domains: Object.freeze(['identity', 'relay', 'theme']), publishTimeoutMs: 660_000 }),
 });
 export type BundledFixture = keyof typeof BUNDLED_FIXTURES;
+export const ARCHIVED_FIXTURES = Object.freeze([
+  'state-lab-v1', 'state-lab-peer-v1', 'resource-lab-v1', 'approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3', 'feed-lab-v1', 'routing-lab-v1', 'routing-lab-peer-v1',
+] as const satisfies readonly BundledFixture[]);
+export function isArchivedFixture(id: string): boolean {
+  return ARCHIVED_FIXTURES.some(archive => archive === id);
+}

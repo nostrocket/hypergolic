@@ -1,5 +1,5 @@
 import { decode } from 'nostr-tools/nip19';
-import {isPublishedEventId} from './published-identity.ts';
+import {isPublishedEventId, matchesPublishedAppKey, rootPublisher, snapshotEventId} from './published-identity.ts';
 
 export type NappletCoordinate = Readonly<{
   kind: 35129;
@@ -9,7 +9,8 @@ export type NappletCoordinate = Readonly<{
   relayHints: readonly string[];
 }>;
 export type NappletSnapshot = Readonly<{kind:5129;eventId:string;pubkey?:string}>;
-export type NappletReference = NappletCoordinate | NappletSnapshot;
+export type NappletRoot = Readonly<{kind:15129;pubkey:string;identifier:'';relayHints:readonly string[]}>;
+export type NappletReference = NappletCoordinate | NappletSnapshot | NappletRoot;
 
 export class NappletLinkError extends Error {
   readonly code = 'INVALID_NAPPLET_LINK';
@@ -38,7 +39,7 @@ export function isNappletIdentifier(value: unknown): value is string {
 }
 
 /** Accepts lowercase NIP-19 coordinates regardless of valid TLV field ordering. */
-export function resolveNappletLink(input: unknown): NappletCoordinate {
+function resolveAddress(input: unknown): NappletCoordinate | NappletRoot {
   if (typeof input !== 'string' || input.length > MAX_LINK_CHARS) return fail();
   const encoded = input.startsWith('nostr:') ? input.slice(6) : input;
   if (!encoded.startsWith('naddr1') || encoded !== encoded.toLowerCase()) return fail();
@@ -46,17 +47,33 @@ export function resolveNappletLink(input: unknown): NappletCoordinate {
     const decoded = decode(encoded);
     if (decoded.type !== 'naddr') return fail();
     const { kind, pubkey, identifier, relays = [] } = decoded.data;
-    if (kind !== 35129 || !HEX64.test(pubkey) || !isNappletIdentifier(identifier) ||
+    if (!HEX64.test(pubkey) ||
         !Array.isArray(relays) || !relays.every(relay => typeof relay === 'string' && validPublicWssRelay(relay))) return fail();
+    if (kind === 15129 && identifier === '') return Object.freeze({kind, pubkey, identifier:'', relayHints:Object.freeze([...relays])});
+    if (kind !== 35129 || !isNappletIdentifier(identifier)) return fail();
     return Object.freeze({ kind: 35129, pubkey, identifier, relayHints: Object.freeze([...relays]) });
   } catch { return fail(); }
+}
+
+export function referenceForPublishedPin(pubkey: string, appId: string, eventId: string): NappletReference {
+  if (!isPublishedEventId(pubkey) || !isPublishedEventId(eventId) || !matchesPublishedAppKey(appId,eventId,pubkey)) return fail();
+  if (snapshotEventId(appId)) return {kind:5129,pubkey,eventId};
+  if (rootPublisher(appId)) return {kind:15129,pubkey,identifier:'',relayHints:[]};
+  if (!isNappletIdentifier(appId)) return fail();
+  return {kind:35129,pubkey,identifier:appId,relayHints:[]};
+}
+
+/** Existing discovery and recommendation surfaces accept named coordinates only. */
+export function resolveNappletLink(input: unknown): NappletCoordinate {
+  const coordinate = resolveAddress(input);
+  return coordinate.kind === 35129 ? coordinate : fail();
 }
 
 /** Snapshot links select one immutable event. Their hints do not select peers. */
 export function resolvePublishedReference(input: unknown): NappletReference {
   if (typeof input !== 'string' || input.length > MAX_LINK_CHARS) return fail();
   const encoded = input.startsWith('nostr:') ? input.slice(6) : input;
-  if (!encoded.startsWith('nevent1')) return resolveNappletLink(input);
+  if (!encoded.startsWith('nevent1')) return resolveAddress(input);
   if (encoded !== encoded.toLowerCase()) return fail();
   try {
     const decoded = decode(encoded);

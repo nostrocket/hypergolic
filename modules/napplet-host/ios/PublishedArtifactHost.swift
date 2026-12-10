@@ -11,7 +11,7 @@ struct PublishedArtifactHostInput {
     guard raw.utf8.count <= 12 * 1024, let data = raw.data(using: .utf8),
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       Set(["sessionId", "publisher", "appId", "eventId", "version", "htmlHash", "handle"]).isSubset(of: Set(value.keys)),
-      Set(value.keys).subtracting(["sessionId", "publisher", "appId", "eventId", "version", "htmlHash", "handle", "configuration", "snapshot", "manifestFormat"]).isEmpty,
+      Set(value.keys).subtracting(["sessionId", "publisher", "appId", "eventId", "version", "htmlHash", "handle", "configuration", "snapshot", "root", "manifestFormat"]).isEmpty,
       value["manifestFormat"] == nil || value["manifestFormat"] as? String == "nip-5d",
       let sessionId = value["sessionId"] as? String,
       let publisher = value["publisher"] as? String,
@@ -25,8 +25,11 @@ struct PublishedArtifactHostInput {
       (value["configuration"] as? String)?.utf8.count ?? 0 <= 8192 else { return nil }
     let snapshot = value["snapshot"].flatMap(PublishedArtifactRegistry.Snapshot.init)
     guard value["snapshot"] == nil || (snapshot != nil && value["configuration"] != nil) else { return nil }
+    let root = value["root"].flatMap(PublishedArtifactRegistry.Root.init)
+    guard value["root"] == nil || (root != nil && value["configuration"] != nil &&
+      value["snapshot"] == nil && value["manifestFormat"] as? String == "nip-5d") else { return nil }
     let claims = PublishedArtifactRegistry.Claims(sessionId: sessionId, publisher: publisher, identifier: appId,
-      eventId: eventId, aggregateHash: version, htmlHash: htmlHash, snapshot: snapshot)
+      eventId: eventId, aggregateHash: version, htmlHash: htmlHash, snapshot: snapshot, root: root)
     guard PublishedArtifactRegistry.valid(claims) else { return nil }
     manifestFormat = value["manifestFormat"] as? String
     self.claims = claims
@@ -79,6 +82,7 @@ final class PublishedArtifactReadOwner {
     ]
     if let manifestFormat { response["manifestFormat"] = manifestFormat }
     if let snapshot = claims.snapshot { response["snapshot"] = snapshot.wire }
+    if let root = claims.root { response["root"] = root.wire }
     if let legacyReadOnly, let data = legacyReadOnly.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data) { response["legacyReadOnly"] = value }
     if let appData, let data = appData.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with:data) { response["appData"] = value }
     guard let encoded = try? JSONSerialization.data(withJSONObject: response, options: .withoutEscapingSlashes) else { clear(); return nil }

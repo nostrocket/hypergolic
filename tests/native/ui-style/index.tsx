@@ -1,6 +1,8 @@
 import { publicFixtureSigningMethods } from '../public-signing-methods';
 import { registerRootComponent } from 'expo';
 import * as SQLite from 'expo-sqlite';
+import {SQLiteStorage} from 'expo-sqlite/kv-store';
+import {createLocalKeyNames} from '../../../src/identity/local-key-names';
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -44,7 +46,9 @@ async function openFixture(): Promise<TrustedIdentityOwner> {
   };
   const transition = await IdentityTransition.open({ vault, database, seed: emptyWorkspace, assertAvailable: assertWorkspaceAvailability });
   const runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort());
-  return { transition, runtime, formatNpub, relaySettings: await openNativeRelaySettings(SQLite, platform), resourceSettings: null };
+  const keyNames = createLocalKeyNames(new SQLiteStorage('ui-style-key-names.db'));
+  await keyNames.save(identity, '', () => {});
+  return { transition, runtime, formatNpub, keyNames, relaySettings: await openNativeRelaySettings(SQLite, platform), resourceSettings: null };
 }
 // One process owner, matching the normal shell lifetime. The fixture has its own application ID.
 const owner = openFixture();

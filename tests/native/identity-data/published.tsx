@@ -20,6 +20,7 @@ import {emptyWorkspace} from '../../../src/shell/workspace';
 import {IdentityShell} from '../../../src/shell/IdentityShell';
 import {openIdentityCache} from '../../../src/identity/identity-cache';
 import {createIdentityDataService} from '../../../src/identity/identity-service';
+import {fixtureShellUser} from './fixture-user';
 import {openIdentityListAccess} from '../../../src/identity/identity-permissions';
 import {loadIdentityListNativePolicy} from '../../../src/identity/identity-permissions-native';
 import {createNativeRelayQuery} from '../../../src/network/native-relay-query';
@@ -44,7 +45,9 @@ async function openFixture(notify:(value:Observation)=>void):Promise<{owner:Trus
   const next=makeSnapshot(pubkey,snapshot.revision+1);await qa.runAsync('UPDATE qa SET selected=?,revision=? WHERE id=1',pubkey,next.revision);snapshot=next;return next;},
   async prepareImport(){return null;},cancelImport(){},async commitImport():Promise<VaultSnapshot>{throw new VaultError('AUTHORIZATION_DENIED');}};
  const database=await openShellDatabase(SQLite,platform),cache=await openIdentityCache(SQLite,platform);
- const transition=await IdentityTransition.open({vault,database,seed:emptyWorkspace,assertAvailable:assertWorkspaceAvailability});
+ const shellUser=fixtureShellUser();
+ const transition=await IdentityTransition.open({vault,database,seed:emptyWorkspace,assertAvailable:assertWorkspaceAvailability,
+  synchronizeShellUser:(snapshot,epoch)=>shellUser.synchronize(snapshot.selectedPubkey,epoch)});
  const listAccess=await openIdentityListAccess(SQLite,platform,loadIdentityListNativePolicy(),()=>{const state=transition.getSnapshot();return state.phase==='ready'?state.session.vault.selectedPubkey:'';});
  const native=loadNativeCapabilityPort(),tokens=new Map<string,{type:string;user:string}>();
  const observed={...native,take(token:string){const raw=native.take(token);if(raw){const value=JSON.parse(raw);tokens.set(token,{type:JSON.parse(value.request).type,user:value.registration.user});}return raw;},
@@ -57,7 +60,7 @@ async function openFixture(notify:(value:Observation)=>void):Promise<{owner:Trus
  const runtime=createRuntimeOwner(database,transition,observed,undefined,{sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
   source:{async query(coordinate){artifacts++;report();const value=coordinate.kind===35129&&SIGNED_IDENTITY_ARTIFACTS.find(value=>value.event.pubkey===coordinate.pubkey&&value.appId===coordinate.identifier);if(!value)throw Error('Unknown local signed artifact');return [value.event];},
    async readHtml(hash){const value=SIGNED_IDENTITY_ARTIFACTS.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}},query,undefined,undefined,undefined,
-  createIdentityDataService(cache,query,()=>Date.now()+(advanced?300001:0),listAccess));
+  createIdentityDataService(cache,query,()=>Date.now()+(advanced?300001:0),listAccess,shellUser.publicKey));
  report();return {owner:Object.freeze({transition,formatNpub,runtime,listAccess,relaySettings:null,resourceSettings:null}),
   async toggle(){const next=!offline;await qa.runAsync('UPDATE qa SET offline=?,advanced=1 WHERE id=1',next?1:0);offline=next;advanced=true;report();}};
 }

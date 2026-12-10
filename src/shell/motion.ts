@@ -38,22 +38,31 @@ export function shouldCloseCard(drag: Drag): boolean {
   return (drag.touches ?? 1) <= 1 && -drag.dy > Math.abs(drag.dx) * 1.3 && (drag.dy <= -72 || (drag.dy <= -32 && drag.vy < -0.8));
 }
 
-export interface OverviewGeometry { cards: readonly Rect[]; contentHeight: number; captionHeight: number }
+export const OVERVIEW_RADIUS = 16;
+export const OVERVIEW_TOP_INSET = 12;
+export interface OverviewGeometry { columns: 1 | 2; cards: readonly Rect[]; contentHeight: number; captionHeight: number }
+/** A flick can close the preview and its caption. The surrounding list gutters stay scrollable. */
+export function overviewCardHitFrame(rect: Rect, captionHeight: number): Size {
+  return { width: rect.width, height: rect.height + captionHeight };
+}
+
 export function overviewGeometry(size: Size, count: number, fontScale = 1): OverviewGeometry {
   const padding = 12;
   const gap = 16;
-  const width = Math.max(1, (size.width - padding * 2 - gap) / 2);
+  const columns = fontScale > 1.25 && size.width / fontScale < 340 ? 1 : 2;
+  const available = Math.max(1, size.width - padding * 2);
+  // Leave space for the caption and its actions when larger labels need a full row.
+  const width = columns === 1 ? Math.min(available, Math.max(1, size.width * 0.65)) : Math.max(1, (available - gap) / 2);
   const height = size.width > 0 ? size.height * width / size.width : 1;
-  const captionHeight = Math.max(48, Math.ceil(36 * fontScale));
-  const header = Math.max(72, Math.ceil(56 * fontScale));
+  const captionHeight = Math.ceil(42 * fontScale) + Math.max(48, Math.ceil(30 * fontScale)) + 8;
   const stride = height + captionHeight + 20;
   const cards = Array.from({ length: count }, (_, index) => ({
-    x: padding + index % 2 * (width + gap),
-    y: header + Math.floor(index / 2) * stride,
+    x: columns === 1 ? (size.width - width) / 2 : padding + index % columns * (width + gap),
+    y: OVERVIEW_TOP_INSET + Math.floor(index / columns) * stride,
     width,
     height,
   }));
-  return { cards, contentHeight: Math.max(size.height, header + Math.ceil(count / 2) * stride + 24), captionHeight };
+  return { columns, cards, contentHeight: Math.max(size.height, OVERVIEW_TOP_INSET + Math.ceil(count / columns) * stride + 24), captionHeight };
 }
 
 /** Animated transforms use the default center origin, preserving the WebView aspect ratio. */

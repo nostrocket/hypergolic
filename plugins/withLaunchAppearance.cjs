@@ -2,6 +2,7 @@ const { withDangerousMod, withAndroidStyles, AndroidConfig, IOSConfig } = requir
 const { copyFile, mkdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const sky = require('../assets/shell/launch-sky.json');
+const { darkPalette, lightPalette } = require('../src/shell/palette.ts');
 
 async function writeResource(root, relative, contents) {
   const file = path.join(root, relative);
@@ -15,6 +16,15 @@ function androidLaunch(config) {
     result.modResults = AndroidConfig.Styles.assignStylesValue(result.modResults, {
       add: true, parent: AndroidConfig.Styles.getAppThemeGroup(), name: 'android:windowBackground', value: '@color/launch_sky',
     });
+    for (const [name, value] of Object.entries({
+      colorAccent: '@color/hg_shell_accent', 'android:colorAccent': '@color/hg_shell_accent',
+      'android:colorBackground': '@color/hg_shell_background', 'android:colorForeground': '@color/hg_shell_text',
+      'android:alertDialogTheme': '@style/HypergolicPanelDialog',
+    })) {
+      result.modResults = AndroidConfig.Styles.assignStylesValue(result.modResults, {
+        add: true, parent: AndroidConfig.Styles.getAppThemeGroup(), name, value,
+      });
+    }
     const theme = result.modResults.resources.style.find(style => style.$.name === 'Theme.App.SplashScreen');
     if (!theme) throw new Error('Android launch theme is missing.');
     theme.item = [
@@ -51,6 +61,23 @@ module.exports = config => withDangerousMod(androidLaunch(config), ['ios', async
     { idiom: 'universal', appearances: [{ appearance: 'luminosity', value: 'dark' }], color: appleColor(sky.night) },
   ];
   await writeResource(catalog, 'LaunchSky.colorset/Contents.json', JSON.stringify({ info, colors }));
+  for (const key of ['background', 'surface', 'raised', 'text', 'muted', 'accent', 'onAccent', 'border']) {
+    const colors = [
+      { idiom: 'universal', color: appleColor(lightPalette[key]) },
+      { idiom: 'universal', appearances: [{ appearance: 'luminosity', value: 'dark' }], color: appleColor(darkPalette[key]) },
+    ];
+    const name = 'Shell' + key[0].toUpperCase() + key.slice(1);
+    await writeResource(catalog, name + '.colorset/Contents.json', JSON.stringify({ info, colors }));
+  }
+  const lockArt = path.join(result.modRequest.projectRoot, 'assets/shell/lock');
+  const lockSet = 'WorkspaceLockHorizon.imageset';
+  const lockImages = [
+    { idiom: 'universal', filename: 'coast.jpg' },
+    { idiom: 'universal', filename: 'orbit.jpg', appearances: [{ appearance: 'luminosity', value: 'dark' }] },
+  ];
+  await writeResource(catalog, lockSet + '/Contents.json', JSON.stringify({ info, images: lockImages }));
+  await copyFile(path.join(lockArt, 'drawable-nodpi/hg_lock_horizon.jpg'), path.join(catalog, lockSet, 'coast.jpg'));
+  await copyFile(path.join(lockArt, 'drawable-night-nodpi/hg_lock_horizon.jpg'), path.join(catalog, lockSet, 'orbit.jpg'));
   const images = [{ idiom: 'universal', filename: 'mark.png' }];
   await writeResource(catalog, 'LaunchMark.imageset/Contents.json', JSON.stringify({ info, images }));
   await copyFile(path.join(result.modRequest.projectRoot, 'assets/brand/hypergolic-logo.png'), path.join(catalog, 'LaunchMark.imageset/mark.png'));

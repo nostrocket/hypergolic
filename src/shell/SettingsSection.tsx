@@ -15,12 +15,12 @@ export function SettingsSection({ title, detail, id, children }: { title: string
   </View>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  section: { paddingHorizontal: 14 },
+  section: { paddingHorizontal: 16, borderRadius: 16, backgroundColor: colors.surface },
   trigger: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 11 },
   label: { flex: 1, gap: 2 },
-  title: { color: colors.text, fontFamily: fonts.strong, fontSize: 20 },
+  title: { color: colors.text, fontFamily: fonts.strong, fontSize: 18 },
   detail: { color: colors.muted, fontFamily: fonts.body, fontSize: 14, lineHeight: 20 },
   indicator: { color: colors.accent, fontFamily: fonts.body, fontSize: 28 },
   pressed: { opacity: 0.65 },
-  content: { gap: 22, paddingBottom: 24 },
+  content: { gap: 12, paddingBottom: 16 },
 });

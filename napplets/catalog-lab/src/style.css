@@ -1,0 +1,5 @@
+html{color-scheme:dark;font:16px/1.45 system-ui;background:#151817;color:#eff2ed}main{max-width:52rem;margin:auto;padding:1rem}
+h1,h2{line-height:1.2}section{border-top:1px solid #57605a;margin-top:1.25rem}label{display:block;margin:.8rem 0}
+button,select,textarea{font:inherit;padding:.6rem;border:1px solid #75847a;border-radius:.35rem;background:#222a26;color:inherit}
+button{min-height:44px;margin:.25rem .35rem .25rem 0}button:disabled{opacity:.48}textarea,select{display:block;margin-top:.25rem;max-width:100%}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto}

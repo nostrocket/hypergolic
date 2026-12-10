@@ -14,7 +14,7 @@ The selected installed SDK uses these canonical result fields:
 
 | Read | Source | Result |
 | --- | --- | --- |
-| Public key | Native selected identity | `pubkey` string; unavailable is empty, without `error` |
+| Public key | Selected signer in the native vault | Lowercase hex `pubkey` while a signer is selected. Public-only accounts and disconnected signers return `""` without `error` |
 | Profile | Latest signed kind 0 by selected user | `profile` object or null; `display_name` maps to `displayName` |
 | Relay preferences | Latest signed kind 10002 | `relays` map with read/write directions |
 | Follows | Latest signed kind 3, public p tags | `pubkeys` array |
@@ -25,6 +25,12 @@ The selected installed SDK uses these canonical result fields:
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
 | Blocks | No selected source mapping | Empty `pubkeys` plus explicit unsupported error |
 | Zaps | Deferred to Phase 4 | Empty `zaps` plus explicit deferred error |
+
+The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
+
+The selected account remains the workspace and storage owner. Choosing a public-only account or disconnecting its selected signer clears the NAP-IDENTITY key. State Lab keeps workspace Storage available. Disconnecting an unused signing method preserves the current signer key. A transient failure reading the native snapshot retains the last attested key for that live generation.
+
+After disconnect or an account switch, retiring Identity views receive an empty-key change when they previously had a signer. Connecting a signer to the same public-only account delivers that account’s key to its already-loaded Identity views. A different account’s key is available only in the new account’s generation. A private-port guest can acknowledge that it processed preceding messages. Retirement waits up to half a second for these views, including a stalled renderer or an older window-message guest.
 
 Unknown list categories return empty entries plus an explicit unsupported error.
 Other failed reads carry their canonical empty/null field and `error`, preserving
@@ -100,7 +106,7 @@ Returning all awarded badges remains an explicit future gap.
 ## Trusted shell avatar
 
 The ordinary identity owner shares this verified profile resolver with the header
-through an app-only `readProfile` method. The guest wire and native registration,
+and Settings through an app-only `readProfile` method. The guest wire and native registration,
 list approval, cache signature checks and replacement ordering are unchanged;
 the shell does not manufacture a napplet registration to read its own profile.
 
@@ -127,6 +133,18 @@ tracks the failed source. The native operation UUID also keys the avatar compone
 so a replacement remounts for the same identity and late codec errors from its
 predecessor cannot hide it. This key never grants a guest native authority.
 No profile URL or app-only native transport is granted to a WebView.
+
+The shell takes the public display name and its username fallback from the same
+verified event. Text can appear before the picture loads, including when the
+picture is absent or cannot be decoded. Settings shows the name beside the
+avatar with a shortened npub below. The full public key remains selectable in
+Identity settings.
+
+An optional local key name can be set or cleared in Settings → Identity. Home
+prefers the local key name, then the public profile name. Settings prefers the
+public name. Each local name belongs to a saved key and its creation time in
+one device vault. The local name is excluded from Nostr events, and deletion
+of the saved identity clears its local name.
 
 ## Testing
 

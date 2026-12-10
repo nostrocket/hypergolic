@@ -57,6 +57,43 @@ class NappletHostModule : Module() {
     AsyncFunction("closeNeighbor") { neighbor.close() }
   }
 
+  private fun ModuleDefinitionBuilder.registerPublishedArtifactFunctions() {
+    Function("registerPublishedSession") { sessionId: String ->
+      PublishedArtifactTransfer.INSTANCE.registerPublishedSession(sessionId)
+    }
+    Function("beginPublishedArtifact") { sessionId: String, publisher: String, identifier: String,
+      eventId: String, aggregateHash: String, htmlHash: String, byteLength: Int ->
+      PublishedArtifactTransfer.INSTANCE.beginPublishedArtifact(
+        sessionId, publisher, identifier, eventId, aggregateHash, htmlHash, byteLength)
+    }
+    Function("beginPublishedSnapshot") { sessionId: String, publisher: String, eventId: String,
+      verifiedTitle: String, aggregateHash: String, htmlHash: String, byteLength: Int ->
+      PublishedArtifactTransfer.INSTANCE.beginPublishedSnapshot(
+        sessionId, publisher, eventId, verifiedTitle, aggregateHash, htmlHash, byteLength)
+    }
+    Function("beginPublishedRoot") { sessionId: String, publisher: String, eventId: String,
+      verifiedTitle: String, aggregateHash: String, htmlHash: String, byteLength: Int ->
+      PublishedArtifactTransfer.INSTANCE.beginPublishedRoot(
+        sessionId, publisher, eventId, verifiedTitle, aggregateHash, htmlHash, byteLength)
+    }
+    Function("appendPublishedArtifact") { uploadId: String, sequence: Int, base64Chunk: String ->
+      PublishedArtifactTransfer.INSTANCE.appendPublishedArtifact(uploadId, sequence, base64Chunk)
+    }
+    Function("finishPublishedArtifact") { uploadId: String ->
+      PublishedArtifactTransfer.INSTANCE.finishPublishedArtifact(uploadId)
+    }
+    Function("cancelPublishedArtifact") { uploadId: String ->
+      PublishedArtifactTransfer.INSTANCE.cancelPublishedArtifact(uploadId)
+    }
+    Function("revokePublishedSession") { sessionId: String ->
+      PublishedArtifactTransfer.INSTANCE.revokePublishedSession(sessionId)
+    }
+    Function("revokeAllPublishedArtifacts") {
+      PublishedBodyStore.clear()
+      PublishedArtifactTransfer.INSTANCE.revokeAllPublishedArtifacts()
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
     Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
@@ -328,35 +365,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.cancel(operationId)
     }
     Function("revokeAllPublishedRelay") { PublishedRelayWssRequestOwner.INSTANCE.revokeAll() }
-    Function("registerPublishedSession") { sessionId: String ->
-      PublishedArtifactTransfer.INSTANCE.registerPublishedSession(sessionId)
-    }
-    Function("beginPublishedArtifact") { sessionId: String, publisher: String, identifier: String,
-      eventId: String, aggregateHash: String, htmlHash: String, byteLength: Int ->
-      PublishedArtifactTransfer.INSTANCE.beginPublishedArtifact(
-        sessionId, publisher, identifier, eventId, aggregateHash, htmlHash, byteLength)
-    }
-    Function("beginPublishedSnapshot") { sessionId: String, publisher: String, eventId: String,
-      verifiedTitle: String, aggregateHash: String, htmlHash: String, byteLength: Int ->
-      PublishedArtifactTransfer.INSTANCE.beginPublishedSnapshot(
-        sessionId, publisher, eventId, verifiedTitle, aggregateHash, htmlHash, byteLength)
-    }
-    Function("appendPublishedArtifact") { uploadId: String, sequence: Int, base64Chunk: String ->
-      PublishedArtifactTransfer.INSTANCE.appendPublishedArtifact(uploadId, sequence, base64Chunk)
-    }
-    Function("finishPublishedArtifact") { uploadId: String ->
-      PublishedArtifactTransfer.INSTANCE.finishPublishedArtifact(uploadId)
-    }
-    Function("cancelPublishedArtifact") { uploadId: String ->
-      PublishedArtifactTransfer.INSTANCE.cancelPublishedArtifact(uploadId)
-    }
-    Function("revokePublishedSession") { sessionId: String ->
-      PublishedArtifactTransfer.INSTANCE.revokePublishedSession(sessionId)
-    }
-    Function("revokeAllPublishedArtifacts") {
-      PublishedBodyStore.clear()
-      PublishedArtifactTransfer.INSTANCE.revokeAllPublishedArtifacts()
-    }
+    registerPublishedArtifactFunctions()
     Function("takeApproval") { token: String -> ApprovalTransport.leases.take(token) }
     Function("prepareApprovalSigning") { token: String, snapshot: String -> NativeSigningSourceFacade.prepareApproval(token,snapshot) }
     Function("prepareCommonApproval") { token:String,plan:String -> ApprovalTransport.prepareCommon(token,plan) }
@@ -398,6 +407,9 @@ class NappletHostModule : Module() {
     Function("subscriptionCapacity") { token: String -> RelaySubscriptionTransport.hasCapacity(token) }
     Function("sendSubscription") { token: String, response: String -> RelaySubscriptionTransport.send(token, response) }
     Function("closeSubscription") { token: String -> RelaySubscriptionTransport.close(token) }
+    AsyncFunction("synchronizeShellUser") Coroutine { user: String, epoch: Long, connected: Boolean ->
+      withContext(Dispatchers.Main.immediate) { ShellUserIdentity.synchronize(user,epoch,connected) }
+    }
     Function("synchronizeRoutingOwner") { user: String, epoch: Long, available: Boolean ->
       require(RoutingTransport.synchronizeOwner(user, epoch, available)) { "Routing owner unavailable" }
       CvmTransport.synchronizeOwner(user, epoch, available)

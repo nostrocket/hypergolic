@@ -53,17 +53,17 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
     artifact.manifest.optionalDomains, admission.supportProfile).domains;
   if (domains.length !== expected.length || domains.some((domain, index) => domain !== expected[index])) return fail();
   const appData=appDataContextForArtifact(artifact,domains,networkRelays);
-  if (descriptor.legacyReadOnly && (descriptor.legacyReadOnlyUser !== authority.user || verified.kind === 5129)) return fail();
+  if (descriptor.legacyReadOnly && (descriptor.legacyReadOnlyUser !== authority.user || verified.kind !== 35129)) return fail();
   const legacyReadOnly = descriptor.legacyReadOnly === true ? captureLegacyReadOnly({
     profile: LEGACY_READ_ONLY_PROFILE, consent: true, eventId: verified.eventId, htmlHash: verified.htmlHash, relays: networkRelays,
   }, verified, domains) : undefined;
-  const snapshot = verified.kind===5129 ? {snapshot:verified.snapshot} : {};
+  const identity = verified.kind === 15129 ? {root:verified.root} : verified.kind === 5129 ? {snapshot:verified.snapshot} : {};
   const configuration = JSON.stringify({ sessionId: descriptor.id, epoch: authority.epoch,
     user: authority.user, publisher: verified.publisher, appId: verified.appId,
-    version: verified.version, instanceId: descriptor.id, fixture: 'published', domains,...snapshot,...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(['current','before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(admission.supportProfile)&&domains.includes('media')?{mediaProfile:'finite-live-mp3-v1'}:{}),...(['current','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live'].includes(admission.supportProfile)&&domains.includes('cvm')?{cvmProfile:'free-foreground-v1'}:{}),...(['current','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm'].includes(admission.supportProfile)&&domains.includes('common')&&domains.includes('identity')&&domains.some(domain=>domain==='relay'||domain==='outbox')?{commonProfile:'social-v1'}:{}) });
+    version: verified.version, instanceId: descriptor.id, fixture: 'published', domains,...(admission.supportProfile === 'current' && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),...identity,...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(admission.supportProfile)&&domains.includes('media')?{mediaProfile:'finite-live-mp3-v1'}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live'].includes(admission.supportProfile)&&domains.includes('cvm')?{cvmProfile:'free-foreground-v1'}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm'].includes(admission.supportProfile)&&domains.includes('common')&&domains.includes('identity')&&domains.some(domain=>domain==='relay'||domain==='outbox')?{commonProfile:'social-v1'}:{}) });
   try { authority.assertActive(); } catch { return fail(); }
   admission.assertActive();
   return JSON.stringify({ sessionId: descriptor.id, publisher: verified.publisher, appId: verified.appId,
     eventId: verified.eventId, version: verified.version, htmlHash: verified.htmlHash,
-    ...(artifact.manifest.format === 'nip-5d' ? {manifestFormat:artifact.manifest.format} : {}), ...snapshot,handle, configuration });
+    ...(artifact.manifest.format === 'nip-5d' ? {manifestFormat:artifact.manifest.format} : {}), ...identity,handle, configuration });
 }

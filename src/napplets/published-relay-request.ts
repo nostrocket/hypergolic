@@ -34,6 +34,7 @@ function coordinateFields(value: unknown): NappletLookupCoordinate {
   const kind = descriptors.kind!.value;
   const pubkey = descriptors.pubkey!.value;
   const identifier = descriptors.identifier!.value;
+  if (kind === 15129 && isPublishedEventId(pubkey) && identifier === '') return Object.freeze({kind, pubkey, identifier:''});
   if (kind !== 35129 || typeof pubkey !== 'string' || !HEX64.test(pubkey) || typeof identifier !== 'string' ||
       identifier.length === 0 || identifier.trim() !== identifier || /[\u0000-\u001f\u007f]/.test(identifier) ||
       new TextEncoder().encode(identifier).byteLength > 255) return fail();
@@ -61,14 +62,14 @@ export function publishedRelayFilter(coordinateInput: NappletLookupCoordinate, p
   }
   return Object.freeze({
     ...(pinnedEventId === undefined ? {} : { ids: Object.freeze([pinnedEventId]) }),
-    kinds: Object.freeze([35129]),
+    kinds: Object.freeze([coordinate.kind]),
     authors: Object.freeze([coordinate.pubkey]),
-    '#d': Object.freeze([coordinate.identifier]),
+    ...(coordinate.kind === 35129 && {'#d': Object.freeze([coordinate.identifier])}),
     limit: 32,
   });
 }
 
-/** Build one bounded NIP-01 REQ for a named coordinate or exact snapshot. */
+/** Build one bounded NIP-01 REQ for a named coordinate, publisher root or exact snapshot. */
 export function buildPublishedRelayRequest(coordinateInput: NappletLookupCoordinate, pinnedEventId?: string): PublishedRelayRequest {
   const filter = publishedRelayFilter(coordinateInput,pinnedEventId);
   const subscriptionId = generatedSubscriptionId();

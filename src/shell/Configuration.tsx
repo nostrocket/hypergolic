@@ -28,9 +28,9 @@ function fields(schema: ConfigSchema, path: readonly string[] = [], section = ''
   if (schema.type !== 'object' || path.length > 0 && Object.keys(schema.properties ?? {}).length === 0) return [{path, schema, section: group}];
   return Object.entries(schema.properties!).flatMap(([key, child]) => fields(child, [...path, key], group));
 }
-function Action({label, id, onPress, disabled = false}: {label: string; id: string; onPress(): void; disabled?: boolean}) {
+function Action({label, id, onPress, disabled = false, primary = false}: {primary?: boolean; label: string; id: string; onPress(): void; disabled?: boolean}) {
   const { styles } = useShellStyles(createStyles);
-  return <Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} testID={id} onPress={onPress} style={styles.button}><Text style={styles.action}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} testID={id} onPress={onPress} style={[styles.button, primary && styles.primary]}><Text style={[styles.action, primary && styles.primaryText]}>{label}</Text></Pressable>;
 }
 function Editor({service, review}: {service: ConfigBroker; review: ConfigReview}) {
   const { styles } = useShellStyles(createStyles);
@@ -85,18 +85,18 @@ function Editor({service, review}: {service: ConfigBroker; review: ConfigReview}
       </View>;
   };
   return <Modal visible transparent animationType="fade" onRequestClose={() => service.closeReview(review.id)}><View style={[styles.shade, {paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right}]}><View style={styles.attribution}>
-    <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>Settings for {review.origin.snapshot?.title ?? publishedAppLabel(review.origin.appId)}</Text>
+    <Text accessibilityRole="header" style={styles.title}>Settings for {review.origin.snapshot?.title ?? publishedAppLabel(review.origin.appId)}</Text>
     <Text style={styles.detail}>{review.origin.fixture === 'published' ? `Publisher · ${compactPublisher(review.origin.publisher)}` : 'Built into Hypergolic'}</Text>
-    <Text style={styles.detail}>This napplet supplies the fields and receives saved values. Keep your Nostr private key out of this form.</Text>
   </View><FlatList automaticallyAdjustKeyboardInsets testID="configuration-settings" keyboardShouldPersistTaps="handled" data={rows} keyExtractor={field => fieldKey(field.path)} renderItem={renderField} initialNumToRender={8} windowSize={5} removeClippedSubviews={false} contentContainerStyle={[styles.sheet, {paddingBottom: Math.max(insets.bottom, 24)}]} ListHeaderComponent={<View style={styles.group}>
     <Text accessibilityRole="header" style={styles.heading}>Napplet configuration</Text>
+    <Text style={styles.detail}>This napplet supplies the fields and receives saved values. Keep your Nostr private key out of this form.</Text>
     <Text style={styles.title}>{review.origin.snapshot?.title ?? publishedAppLabel(review.origin.appId)}</Text><Text selectable style={styles.detail}>{formatNpub(review.origin.publisher)}</Text>
     {review.origin.snapshot && <Text selectable style={styles.detail}>Snapshot (kind 5129) · {review.origin.snapshot.eventId}</Text>}
     <Text style={styles.detail}>Selected identity: {formatNpub(review.origin.user)}</Text><Text selectable style={styles.detail}>Version: {review.origin.version}</Text>
     <Text style={styles.detail}>Only Save settings commits changes. Secret values stay masked here and are delivered to this napplet when explicitly supplied.</Text>
   </View>} ListFooterComponent={<View style={styles.group}>
     {status.error !== '' && <Text testID="config-save-error" accessibilityLiveRegion="polite" style={styles.detail}>{status.error}</Text>}
-    <Action id="config-save" label={status.busy ? 'Saving settings…' : 'Save settings'} disabled={status.busy} onPress={() => {void save();}}/>
+    <Action primary id="config-save" label={status.busy ? 'Saving settings…' : 'Save settings'} disabled={status.busy} onPress={() => {void save();}}/>
     <Action id="config-cancel" label="Cancel" onPress={() => service.closeReview(review.id)}/>
   </View>}/></View></Modal>;
 }
@@ -105,8 +105,8 @@ export function Configuration({service, blocked}: {service: ConfigBroker; blocke
   return !blocked && review ? <Editor key={review.id} service={service} review={review}/> : null;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  attribution: {backgroundColor: colors.surface, paddingVertical: 8, paddingHorizontal: 20},
-  group: {gap: 12}, shade: {flex: 1, backgroundColor: colors.shade}, sheet: {backgroundColor: colors.background, padding: 24, gap: 12}, field: {gap: 8, paddingVertical: 8},
+  attribution: {backgroundColor: colors.surface, paddingVertical: 12, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle},
+  group: {gap: 12}, shade: {flex: 1, backgroundColor: colors.background}, sheet: {backgroundColor: colors.background, padding: 24, gap: 12}, field: {gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.surface},
   heading: { fontFamily: fonts.display,color: colors.text, fontSize: 28, }, title: { fontFamily: fonts.strong,color: colors.text, fontSize: 18, }, detail: { fontFamily: fonts.body,color: colors.muted, fontSize: 14, lineHeight: 21},
-  input: { fontFamily: fonts.body,borderColor: colors.border, borderWidth: 1, borderRadius: 0, minHeight: 44, padding: 12, color: colors.text, fontSize: 16}, button: {backgroundColor: colors.surface, minHeight: 44, padding: 12, borderRadius: 0}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,color: colors.accent, fontSize: 14},
+  input: { fontFamily: fonts.body,borderColor: colors.border, borderWidth: 1, borderRadius: 10, minHeight: 48, padding: 12, color: colors.text, fontSize: 16}, button: {minHeight: 48, padding: 12, justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: colors.subtle}, primary: {backgroundColor: colors.primary, borderColor: colors.primary}, primaryText: {color: colors.onPrimary}, action: {fontFamily: fonts.medium, color: colors.accent, fontSize: 16},
 });

@@ -4,7 +4,8 @@ import { configure } from '../storage/schema.ts';
 import { fail, type RequestOptions, type SQLiteModule, type TrustedUser } from '../storage/ports.ts';
 import { assertVerifiedArtifact, MAX_MANIFEST_BYTES, verifyManifest, type VerifiedNappletArtifact, type VerifiedNappletManifest } from '../napplets/verified-artifact.ts';
 import { routingRole, routingText, stableConvention, type IntentContract } from './routing-contract.ts';
-import {isPublishedEventId,matchesPublishedAppKey,snapshotEventId} from '../napplets/published-identity.ts';
+import {referenceForPublishedPin} from '../napplets/resolve-link.ts';
+import {rootPublisher,snapshotEventId} from '../napplets/published-identity.ts';
 import {verifiedPublicationIdentity} from '../napplets/verified-publication-identity.ts';
 
 const NAMED_ROUTING_DATABASE = 'hypergolic-routing-v1.db';
@@ -82,7 +83,7 @@ function handlerFrom(manifest: VerifiedNappletManifest): CatalogHandler {
   const publication = verifiedPublicationIdentity(manifest);
   const appId = routingText(publication.appId, 255);
   const roles = manifest.format === 'nip-5d' ? modernRoles(manifest) : legacyRoles(manifest);
-  const title = publication.kind === 5129 ? publication.title : catalogNamedTitle(appId);
+  const title = publication.kind === 35129 ? catalogNamedTitle(appId) : publication.title;
   return Object.freeze({ publisher: manifest.pubkey, appId, eventId: manifest.eventId, version: manifest.versionId, title,
     roles, manifest });
 }
@@ -132,10 +133,8 @@ async function verifiedRow(row: Row, check: () => void): Promise<CatalogHandler 
   try {
     if (typeof row.signed_event !== 'string' || utf8Bytes(row.signed_event) > MAX_MANIFEST_BYTES) return fail('CORRUPT_STORAGE');
     const pubkey = publicKey(row.publisher), appId = routingText(row.app_id,255), eventId = row.event_id;
-    if (!isPublishedEventId(eventId) || !matchesPublishedAppKey(appId,eventId)) return fail('CORRUPT_STORAGE');
-    const manifest = await verifyManifest(snapshotEventId(appId)
-      ? {kind:5129,pubkey,eventId}
-      : {kind:35129,pubkey,identifier:appId,relayHints:[]}, JSON.parse(row.signed_event));
+    if (typeof eventId !== 'string') return fail('CORRUPT_STORAGE');
+    const manifest = await verifyManifest(referenceForPublishedPin(pubkey,appId,eventId), JSON.parse(row.signed_event));
     check(); if (manifest.eventId !== eventId) return fail('CORRUPT_STORAGE');
     return handlerFrom(manifest);
   } catch {check(); return null;}
@@ -232,7 +231,7 @@ async function readNamedCatalog(sqlite: SQLiteModule): Promise<LegacyRows | null
     const defaults = await legacy.getAllAsync<DefaultRow & {user:string}>(
       'SELECT user,archetype,publisher,app_id FROM routing_defaults');
     if (rows.length !== b.rows || defaults.length !== b.defaults) return fail('STORAGE_FAILURE');
-    if (rows.some(row => snapshotEventId(row.app_id))) return null;
+    if (rows.some(row => snapshotEventId(row.app_id) || rootPublisher(row.app_id))) return null;
     const keys = new Set(rows.map(row => JSON.stringify([row.user, row.publisher, row.app_id])));
     if (defaults.some(row => !keys.has(JSON.stringify([row.user, row.publisher, row.app_id])))) return null;
     const counts = new Map<string, number>();

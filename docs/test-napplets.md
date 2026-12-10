@@ -6,18 +6,21 @@ Start with UX Lab → State Lab → Approval Lab, then exercise every MVP capabi
 
 | Fixture | Purpose |
 | --- | --- |
+| [System Lab](../napplets/system-lab/README.md) | Eight scoped runtime status accessors, unknown-scope errors, and a disposable storage sample |
 | [NAP Support](../napplets/nap-support/README.md) | Reviewed proposal catalogue, reported operation support, search/filter and truthful fallback discovery; separate publication project |
 | [UX Lab](../napplets/ux-lab/README.md) | Multiple temporary input/counter/scroll instances, gestures, overview and close lifecycle |
 | [State Lab](../napplets/state-lab/README.md) | Saved/unsaved data; user/publisher/stable app scope; public profile/relay/follows/mutes/lists/badges |
 | [Approval Lab](../napplets/approval-lab/README.md) | Individually reviewed note/update/list publication, delayed requests, deny/cancel and exact independent signed results |
 | [Feed Lab](../napplets/feed-lab/README.md) | Query/EOSE/failure, streams/teardown/bounds, public follows and Outbox read/route/publication |
-| [Resource Lab](../napplets/resource-lab/README.md) | Complete image/audio/video Blobs, scheme/bulk/cache/handle lifetime and external-link review |
+| [Keyboard Lab](../napplets/keyboard-lab/README.md) | Registered hardware shortcut on a focused hyperlink, native link activation, text entry and unregister |
+| [Catalog Lab](../napplets/catalog-lab/README.md) | Verified local applications, role and handler snapshots, reviewed Intent selection and cancellation |
+| [Resource Lab](../napplets/resource-lab/README.md) | Verified immutable Hashtree image and file reads, complete image/audio/video Blobs, bulk results, cancellation, preview lifetime and external-link review |
 | [Upload Lab](../napplets/upload-lab/README.md) / Upload Queue Lab | Prepared photos/unchanged attachments, exact preview/hash/destination, picker revocation, signing/PUT faults, queues and durable uncertainty |
 | [Routing Lab](../napplets/routing-lab/README.md) and Peer | Handler intent/INC, sender/recipient correlation, denial/replay, foreground notify and config persistence |
 | Signed host/local-update fixtures | Fixed locally signed artifacts exercise signature/hash/native transfer, update consent and exact pinned restart; not remote publication |
 | [Live published fixture](../tests/native/live-published-fixture/README.md) / [live updates](../tests/native/live-update-publication/README.md) | Real Nostr/Blossom retrieval and v1/v2 update harness; preparation alone is not native/public acceptance |
 
-The reviewed catalogue is `src/runtime/bundled-catalog.ts`; artifacts are staged in `runtime/fixtures`. Existing versioned Feed/Approval bytes remain pinned for saved sessions. `runtime:build` verifies staged bytes/hashes, never silently rebuilds napplet sources. [The fixture publisher](fixture-publisher.md) publishes only sealed acceptance artifacts and keeps its publisher separate from disposable run accounts. Run accounts survive the restart being tested; reset only between independent runs. Publish the same reviewed bytes and repeat native journeys after normal verification/consent. Embedded/local-signed/published routes are distinct evidence.
+The reviewed catalogue is `src/runtime/bundled-catalog.ts`; artifacts are staged in `runtime/fixtures`. Existing versioned Feed, Approval and Routing Lab bytes remain pinned for saved sessions. `runtime:build` verifies staged bytes/hashes, never silently rebuilds napplet sources. [The fixture publisher](fixture-publisher.md) publishes only sealed acceptance artifacts and keeps its publisher separate from disposable run accounts. Run accounts survive the restart being tested; reset only between independent runs. Publish the same reviewed bytes and repeat native journeys after normal verification/consent. Embedded/local-signed/published routes are distinct evidence.
 
 Approval Lab captures original content/timestamp/sequence, supports one note, three separate notes or a five-second delayed note, bounds active requests to four and never retries. Unsubmitted timers cancel on identity/pagehide; issued stale completions are ignored. Its kind10002 editor freezes exact read/write tags and empty content, disables batching and permits one pending list. This is explicit list publication, never automatic list creation or routing authority.
 

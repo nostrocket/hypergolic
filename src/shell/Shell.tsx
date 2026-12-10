@@ -1,3 +1,4 @@
+import { intentCaller, returnFromIntent } from './intent-navigation';
 import { useReducedMotion } from './useReducedMotion';
 import type { WorkspaceViews } from './workspace-views';
 import { useOverviewSwipe } from './useOverviewSwipe';
@@ -12,9 +13,10 @@ import { WorkspaceFullscreenContext, useWorkspaceFullscreen } from './WorkspaceF
 import { useWorkspaceDiscovery } from './useWorkspaceDiscovery';
 import { DiscoveryAccessReview } from './DiscoveryAccessReview';
 import { useFullscreenExit } from './useFullscreenExit';
+import { LinkOpenNotice } from './LinkOpenNotice';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
-import { WorkspaceMenu } from './WorkspaceMenu';
+import { OverviewCardMenu, WorkspaceMenu } from './WorkspaceMenu';
 import { useWorkspaceMenu } from './useWorkspaceMenu';
 import { useWorkspaceConfig } from './useWorkspaceConfig';
 import { OwnerContext } from './IdentityOwnerContext';
@@ -26,7 +28,7 @@ import { PublishedUpdateContext } from './PublishedUpdateContext';
 import {snapshotEventId} from '../napplets/published-identity';
 import {useCloseChecks} from './useCloseChecks';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, Platform, useWindowDimensions, StyleSheet, Text, View, type ViewInstance } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Platform, ScrollView, useWindowDimensions, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 import { ShellModal as Modal } from './ShellModal';
 import { SettingsKeyboardViewport } from './SettingsKeyboardViewport';
 import { ShellPressable as Pressable } from './ShellPressable';
@@ -51,6 +53,7 @@ import { type BundledVariant } from './fixtures';
 
 const noPending = new Set<string>();
 export interface SettingsActions {
+  identity?: ShellIdentity;
   closeSettings: () => void;
   indexHeader: ReactNode;
   backHandler: RefObject<(() => void) | null>;
@@ -149,8 +152,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   });
   const focusedIndex = Math.max(0, workspace.sessions.findIndex(session => session.id === workspace.focusedId));
   const focused = workspace.sessions.find(session => session.id === workspace.focusedId);
-  const { session: menuSession, visible: menuVisible, anchor: menuAnchor, dismiss: dismissMenu, open: openMenu, clear: clearMenu } =
-    useWorkspaceMenu(focused, workspace.overview, { blocked, fullscreen, busy: busyRef, dragging: handleDragging, closeChecks });
+  const { session: menuSession, cardSession, openCard, visible: menuVisible, anchor: menuAnchor, dismiss: dismissMenu, open: openMenu, clear: clearMenu } =
+    useWorkspaceMenu(workspace, overview, { blocked, fullscreen, busy: busyRef, dragging: handleDragging, closeChecks });
   const navigationBlocked = blocked || busy || closeCheck !== null;
   const progress = useSharedValue(workspace.overview ? 1 : 0);
   const position = useSharedValue(focusedIndex);
@@ -190,10 +193,17 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     change(showOverview(current.current));
     runAnimation(progress, 1, () => overview.current?.focusCard(current.current.focusedId));
   }, [busyRef, blocked, change, closeChecks, dismissForNavigation, progress, runAnimation]);
-  const {openHome, openPin, togglePin, unpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
+  const {openHome, openPin, togglePin, unpin, undoUnpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
     clearMenu, change, progress, focusSession, discover: () => openDiscovery()});
-  useWorkspaceBack({ workspace, blocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
-    closeChecks, dismissMenu, openOverview, openHome, focusSession });
+  const returnToCaller = useCallback(() => {
+    const state = current.current;
+    const next = returnFromIntent(state);
+    if (next === state || blocked || busyRef.current || closeChecks.isPending()) return false;
+    dismissForNavigation();
+    change(next);
+    AccessibilityInfo.announceForAccessibility(intentCaller(state)!.title);
+    return true;
+  }, [blocked, busyRef, change, closeChecks, dismissForNavigation]);
   const onHandleEnd = (side: HandleSide, result: 'overview' | 'switch' | 'cancel') => handleWorkspaceGestureEnd({
     side, result, blocked, fullscreen, busyRef, focusedIndex, current, position, openOverview, runAnimation, change,
     setHandleDragging,
@@ -236,6 +246,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const inputBlocked = useStageInputBlocked(blocked || closeCheck !== null || obscured);
   const stageBlocked = busy || inputBlocked;
   const {swipeId, swipeY, onDragEnd} = useOverviewSwipe(workspace, inputBlocked, scrollY, runAnimation, closeSession);
+  useWorkspaceBack({ workspace, blocked: inputBlocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
+    closeChecks, dismissMenu, openOverview, openHome, focusSession, returnToCaller });
   const fullscreenExit = useFullscreenExit({focusedId: workspace.focusedId, fullscreen, blocked: stageBlocked, dragging: handleDragging});
   const {resetZoom, registerZoomTarget, zoomResetAvailable} = useZoomReset({workspace, identity: identityKey, lifetime: runtime,
     active: AppState.currentState === 'active', blocked: navigationBlocked, dragging: handleDragging, settings,
@@ -245,13 +257,14 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <WorkspaceBackdrop home={homeVisible(workspace)} overview={workspace.overview} />
       <ReviewFocus sessionId={workspace.focusedId} overview={workspace.overview} busy={busy} dragging={handleDragging} blocked={blocked} settings={obscured} closing={closingId !== null} />
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
-        <WorkspaceHeader exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
+        <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} />
         {!obscured && reviewBanner}
+        <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home workspace={workspace} disabled={stageBlocked} onOpen={openPin}
-          onUnpin={unpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
-          pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onDiagnostics={inspect} onOpen={openDiscovery}
+        <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin}
+          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
+          pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
           onHandleStart={() => { setHandleDragging(true); dismissForNavigation(); cancelAnimation(position); }}
           onHandleEnd={onHandleEnd} />
@@ -260,8 +273,11 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <WorkspaceFullscreenContext value={fullscreen}>{footer}</WorkspaceFullscreenContext>
       <DiscoveryAccessReview review={discovery.review} decide={discovery.decide} />
       {panel}
-      {menuSession && <WorkspaceMenu {...(menuSession.source === 'published' && {publisher: menuSession.publisher})} gameControls={usesGameControls(workspace, menuSession)}
-        onGameControls={enabled => change(setGameControls(current.current, menuSession, enabled))} pinned={isPinned(workspace, menuSession)} onPin={() => togglePin(menuSession)} title={menuSession.title} disabled={navigationBlocked} onNappletSettings={openNappletSettings}
+      {cardSession && <OverviewCardMenu session={cardSession} onDismiss={dismissMenu}
+        onOpen={() => { clearMenu(); focusSession(cardSession.id); }} onDiagnostics={() => inspect(cardSession.id)}
+        onClose={() => { clearMenu(); requestClose(cardSession.id); }} />}
+      {menuSession && <WorkspaceMenu session={menuSession} gameControls={usesGameControls(workspace, menuSession)}
+        onGameControls={enabled => change(setGameControls(current.current, menuSession, enabled))} pinned={isPinned(workspace, menuSession)} onPin={() => togglePin(menuSession)} disabled={navigationBlocked} onNappletSettings={openNappletSettings}
         onDiagnostics={() => inspect(menuSession.id)} onResetZoom={() => resetZoom(menuSession)} zoomResetDisabled={!zoomResetAvailable}
         onDismiss={dismissMenu} onOverview={() => { clearMenu(); openOverview(); }}
         onSettings={() => { clearMenu(); openSettings(); }} onClose={() => { clearMenu(); requestClose(menuSession.id); }} />}
@@ -352,13 +368,13 @@ function ShellSettings({ settings, blocked, identity, SettingsContent, published
     }}>
       <SafeAreaProvider><SafeAreaView style={styles.settingsScreen} onAccessibilityEscape={back}>
         <SettingsKeyboardViewport>
-        {settings && (SettingsContent ? <SettingsContent closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
+        {settings && (SettingsContent ? <SettingsContent identity={identity} closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
           openBundledTest={openBundledTest} openStateLab={openFixture} openPublished={openPublished}
-          publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<View style={styles.settingsBody}>
+          publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<ScrollView contentContainerStyle={styles.settingsBody}>
           <Text selectable testID="settings-full-npub" style={styles.settingsText}>{identity ? identity.npub : 'Identity is not configured in this build.'}</Text>
           {developerToolsEnabled && <><Text accessibilityRole="header" style={styles.settingsSection}>Bundled test napplets</Text>
           <Pressable testID="settings-open-ux-lab" accessibilityRole="button" onPress={openBundledTest} style={styles.openTest}><Text style={styles.openTestText}>Open UX Lab</Text><Text style={styles.addMark} accessible={false}>+</Text></Pressable></>}
-        </View></>)}
+        </ScrollView></>)}
         </SettingsKeyboardViewport>
       </SafeAreaView></SafeAreaProvider>
     </Modal>
@@ -370,13 +386,13 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   content: { flex: 1 },
   settingsScreen: { flex: 1, backgroundColor: colors.background },
   settingsHeader: { minHeight: 60, flexWrap: 'wrap', paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  settingsTitle: { fontFamily: fonts.display, fontSize: 28, color: colors.text },
+  settingsTitle: { fontFamily: fonts.strong, fontSize: 28, color: colors.text },
   done: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  doneText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, fontSize: 14, color: colors.accent },
+  doneText: { fontFamily: fonts.strong, fontSize: 16, color: colors.accent },
   settingsBody: { padding: 24, gap: 24 },
   settingsText: { fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 23 },
   settingsSection: { fontFamily: fonts.strong, color: colors.text, fontSize: 17, marginTop: 16 },
-  openTest: { padding: 18, minHeight: 60, borderRadius: 0, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  openTest: { padding: 18, minHeight: 60, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.subtle, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   openTestText: { fontFamily: fonts.body, color: colors.text, fontSize: 16 },
   addMark: { fontFamily: fonts.body, color: colors.accent, fontSize: 26 },
 });

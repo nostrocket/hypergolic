@@ -216,6 +216,11 @@ public final class NappletHostModule: Module {
     Function("subscriptionCapacity") { (token: String) -> Bool in RelaySubscriptionTransport.shared.hasCapacity(token) }
     Function("sendSubscription") { (token: String, response: String) -> Int in RelaySubscriptionTransport.shared.send(token, response: response) }
     Function("closeSubscription") { (token: String) in RelaySubscriptionTransport.shared.close(token) }
+    AsyncFunction("synchronizeShellUser") { (user: String, epoch: Double, connected: Bool) async throws in
+      guard user.utf8.count == 64, user.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+        let number = UInt64(exactly:epoch), number <= 9_007_199_254_740_991 else { throw NSError(domain:"HypergolicShellUser",code:1) }
+      await ShellUserIdentity.shared.synchronize(user,epoch:number,connected:connected)
+    }
     Function("synchronizeRoutingOwner") { (user: String, epoch: Double, available: Bool) throws in
       guard epoch.isFinite, epoch >= 0, epoch <= 9_007_199_254_740_991, epoch.rounded(.towardZero) == epoch,
         RoutingTransport.shared.synchronizeOwner(user, epoch: UInt64(epoch), available: available) else { throw NSError(domain: "HypergolicRoutingOwner", code: 1) }
@@ -278,6 +283,13 @@ public final class NappletHostModule: Module {
                                           verifiedTitle: String, aggregateHash: String, htmlHash: String,
                                           byteLength: Int) -> String? in
       PublishedArtifactTransfer.shared.beginPublishedSnapshot(
+        sessionId: sessionId, publisher: publisher, eventId: eventId, verifiedTitle: verifiedTitle,
+        aggregateHash: aggregateHash, htmlHash: htmlHash, byteLength: byteLength)
+    }
+    Function("beginPublishedRoot") { (sessionId: String, publisher: String, eventId: String,
+                                          verifiedTitle: String, aggregateHash: String, htmlHash: String,
+                                          byteLength: Int) -> String? in
+      PublishedArtifactTransfer.shared.beginPublishedRoot(
         sessionId: sessionId, publisher: publisher, eventId: eventId, verifiedTitle: verifiedTitle,
         aggregateHash: aggregateHash, htmlHash: htmlHash, byteLength: byteLength)
     }

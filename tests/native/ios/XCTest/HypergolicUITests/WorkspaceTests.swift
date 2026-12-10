@@ -13,7 +13,7 @@ final class WorkspaceTests: XCTestCase {
   private var nonce = ""
   private let placeholder = "Something you will recognise…"
   private let expected: [String: Set<String>] = [
-    "ui-style": ["empty-shelf", "settings-index", "address-validation", "identity-import-review", "workspace-navigation", "close-protection", "trusted-review"],
+    "ui-style": ["empty-shelf", "settings-index", "address-validation", "key-name-fast-entry", "identity-import-review", "workspace-navigation", "close-protection", "trusted-review"],
     "identity-delete-unavailable": ["delete-exact-target", "unavailable-has-no-confirm", "cancel-keeps-workspace"],
     "state-close": ["state-close-warning", "state-reopen-shared", "state-reopen-instance"],
     "state-storage": ["state-identity", "state-storage-operations", "state-restart", "state-instance-scope", "state-owner-isolation", "state-identity-isolation"],
@@ -97,6 +97,21 @@ final class WorkspaceTests: XCTestCase {
     capture("settings-address-keyboard")
     try tap("settings-room-back")
     try tap("settings-section-identity")
+    let name = app.textFields["identity-local-name"]
+    try until("Key name field ready") { name.isHittable }
+    name.tap()
+    name.typeText("Personal\n")
+    try until("Keyboard Done commits fast entry") {
+      !self.app.keyboards.firstMatch.exists && name.value as? String == "Personal"
+    }
+    name.tap()
+    name.typeText(" keys")
+    try tap("identity-local-name-save")
+    try tap("settings-room-back")
+    let savedName = app.staticTexts["settings-identity-name"]
+    try until("Button saves every typed character") { savedName.label == "Personal keys" }
+    record("key-name-fast-entry", true, ["keyboard": "Personal", "button": savedName.label])
+    try tap("settings-section-identity")
     try tap("settings-import-identity")
     let review = app.buttons["identity-import-review"]
     try until("Trusted import review visible") { review.isHittable }
@@ -108,6 +123,12 @@ final class WorkspaceTests: XCTestCase {
     try tap("ui-fixture-workspace")
     let menu = app.buttons["shell-napplet-menu"]
     try until("Visible workspace navigation") { menu.exists && menu.isHittable }
+    let home = app.buttons["shell-home-button"]
+    XCTAssertEqual(home.label, "Home")
+    XCTAssertTrue(home.isHittable)
+    XCTAssertEqual(menu.label, "Options for " + currentTitle())
+    let titleFrame = app.staticTexts["focused-napplet-name"].frame
+    XCTAssertTrue(menu.frame.contains(CGPoint(x: titleFrame.midX, y: titleFrame.midY)))
     let guestReady = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Ready ·")).firstMatch
     try until("Actual napplet rendered") { guestReady.exists }
     let increment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Add one")).firstMatch
@@ -120,7 +141,7 @@ final class WorkspaceTests: XCTestCase {
     try until("Live overview has first card") { card.exists && card.isHittable }
     capture("glass-overview")
     card.tap()
-    try until("Overview returns to focused napplet") { overview.exists && menu.isHittable }
+    try until("Overview returns to focused napplet") { guestReady.exists && menu.isHittable }
     record("workspace-navigation", currentTitle() == "UX Lab 1", ["title": currentTitle()])
     try tap("shell-napplet-menu")
     try until("Focused napplet menu is reachable") { app.buttons.matching(identifier: "shell-close").firstMatch.isHittable }
@@ -1377,6 +1398,14 @@ final class WorkspaceTests: XCTestCase {
     try openOverview(expected: [1, 2, 3])
     let scroller = try one(app.scrollViews, "overview scroll surface")
     let card = try overviewCard(1)
+    card.press(forDuration: 0.8)
+    let menu = app.otherElements["overview-card-menu"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["overview-action-open"].isHittable)
+    XCTAssertFalse(app.buttons["overview-action-diagnostics"].exists)
+    XCTAssertTrue(app.buttons["overview-action-close"].isHittable)
+    app.buttons["shell-menu-done"].tap()
+    try overviewReady([1, 2, 3])
     let initial = card.frame
     guard initial.intersection(scroller.frame).height >= initial.height - 2 else { throw Failure.invalid("Card must be fully visible for bounded cancellation inputs") }
     let start = CGPoint(x: initial.midX, y: initial.minY + initial.height * 0.6)
@@ -1477,9 +1506,9 @@ final class WorkspaceTests: XCTestCase {
     try nativeTap(one(app.buttons.matching(identifier: "settings-done"), "Settings Done"), name: "settings-done")
     try overviewReady([])
     try nativeTap(one(app.buttons.matching(identifier: "home-overview"), "Open overview"), name: "empty-overview")
-    let discover = app.buttons.matching(identifier: "empty-open-napplet").firstMatch
-    record("empty-settings-and-open", discover.waitForExistence(timeout: 5) && discover.isHittable, ["remainingCards": overviewIDs()])
-    capture("empty-overview-discover")
+    let home = app.buttons.matching(identifier: "empty-open-napplet").firstMatch
+    record("empty-settings-and-open", home.waitForExistence(timeout: 5) && home.isHittable, ["remainingCards": overviewIDs()])
+    capture("empty-overview-home")
     complete = true
   }
 
@@ -1500,7 +1529,7 @@ final class WorkspaceTests: XCTestCase {
     let wanted = numbers.map { "ux-lab-\($0)" }.sorted()
     try until("Expected overview cards") {
       self.overviewIDs() == wanted && self.visibleLeaves().isEmpty && !self.closePromptVisible()
-        && self.app.buttons.matching(identifier: numbers.isEmpty ? "home-overview" : "overview-open").firstMatch.exists
+        && (numbers.isEmpty ? self.app.buttons["home-overview"].exists : self.app.staticTexts.matching(identifier: "focused-napplet-name").matching(NSPredicate(format: "label == %@", "All napplets")).firstMatch.exists)
     }
   }
   private func openOverview(expected: [Int]) throws {

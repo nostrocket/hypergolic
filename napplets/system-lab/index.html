@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>System Lab</title>
+  <style>
+    :root {color-scheme:dark; font:16px/1.5 system-ui,sans-serif; background:#140f0b; color:#f3efeb}
+    main {max-width:44rem; margin:auto; padding:1rem 1.25rem 4rem}
+    h1 {margin:.25rem 0} h2 {font-size:1.15rem; margin:1.5rem 0 .5rem}
+    button,input {font:inherit; padding:.65rem .8rem; border-radius:.45rem; border:1px solid #8b7367}
+    button {background:#352921; color:inherit; margin:.18rem .16rem .18rem 0}
+    button:disabled {opacity:.55} button:focus-visible,input:focus-visible {outline:3px solid #f3a16e}
+    input {max-width:100%; box-sizing:border-box; background:#211b17; color:inherit}
+    label {display:block} pre {white-space:pre-wrap; overflow-wrap:anywhere; background:#211b17; padding:1rem}
+  </style>
+</head>
+<body><main>
+  <h1>System Lab</h1>
+  <p id="status" role="status">Connecting to the shell…</p>
+  <h2>Runtime snapshots</h2>
+  <section aria-label="Snapshots" id="operations">
+    <button data-read="naps" disabled>Capabilities</button>
+    <button data-read="services" disabled>Services</button>
+    <button data-read="relays" disabled>Connected relays</button>
+    <button data-read="eventCache" disabled>Event cache</button>
+    <button data-read="media" disabled>Media</button>
+    <button data-read="nappletStorage" disabled>Napplet storage</button>
+    <button data-read="scopes" disabled>List scopes</button>
+    <label for="name">Scope name</label>
+    <input id="name" value="storage" maxlength="128" autocomplete="off">
+    <button data-read="scope" disabled>Inspect scope</button>
+  </section>
+  <h2>Storage sample</h2>
+  <p>Save or remove a sample in this Lab, then read its storage snapshot again.</p>
+  <button id="save" disabled>Save sample</button>
+  <button id="remove" disabled>Remove sample</button>
+  <h2>Result</h2>
+  <pre id="result" aria-live="polite">No snapshot requested.</pre>
+  <script>
+    const status = document.getElementById('status');
+    const result = document.getElementById('result');
+    const controls = [...document.querySelectorAll('[data-read]')];
+    const save = document.getElementById('save');
+    const remove = document.getElementById('remove');
+    let active = true;
+    let busy = false;
+    let system;
+    let storage;
+    function refresh() {
+      for (const control of controls) control.disabled = !active || busy || !system;
+      save.disabled = remove.disabled = !active || busy || !storage;
+    }
+    async function run(label, read) {
+      if (!active || busy) return;
+      busy = true;
+      refresh();
+      status.textContent = label + '…';
+      try {
+        const value = await read();
+        if (active) {
+          result.textContent = JSON.stringify(value, null, 2);
+          status.textContent = label + ' complete.';
+        }
+      } catch (error) {
+        if (active) {
+          status.textContent = label + ' failed.';
+          result.textContent = error instanceof Error ? error.message : 'Unavailable';
+        }
+      } finally {
+        busy = false;
+        refresh();
+      }
+    }
+    const readScope = () => system.scope(document.getElementById('name').value);
+    document.getElementById('operations').addEventListener('click', event => {
+      const method = event.target.closest('button')?.dataset.read;
+      if (method) void run('system.' + method, method === 'scope' ? readScope : () => system[method]());
+    });
+    save.addEventListener('click', () => run('Save sample', async () => {
+      await storage.setItem('system-lab-sample', 'x'.repeat(4096));
+      return 'Saved';
+    }));
+    remove.addEventListener('click', () => run('Remove sample', async () => {
+      await storage.removeItem('system-lab-sample');
+      return 'Removed';
+    }));
+    window.addEventListener('pagehide', () => { active = false; refresh(); }, {once: true});
+    async function connect() {
+      try {
+        const api = window.napplet;
+        await api.shell.ready();
+        if (!active) return;
+        system = api.shell.supports('system') && api.system;
+        storage = api.shell.supports('storage') && api.storage;
+        status.textContent = system ? 'Ready.' : 'System access is unavailable.';
+        refresh();
+      } catch { status.textContent = 'Shell unavailable.'; }
+    }
+    void connect();
+  </script>
+</main></body></html>

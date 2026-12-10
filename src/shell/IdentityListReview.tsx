@@ -1,3 +1,4 @@
+import { reviewStyles } from './review-styles';
 import {useReviewControl, usePermissionClaim} from './useReviewControl';
 import type {ReviewSlot} from './review-slot';
 import {publishedAppLabel, snapshotEventId} from '../napplets/published-identity';
@@ -30,23 +31,29 @@ export function IdentityListReview({service, slot, blocked = false}: {slot?: Rev
   const decide = (allow: boolean) => {void service.decide(review.id, allow).catch(() => { /* Service publishes the current failure. */ });};
   return <Modal key={review.id} visible onShow={() => {control.onShow(); decline.current?.focus();}} transparent animationType="none" onRequestClose={() => {if (!disabled) decide(false);}}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View testID="identity-list-review" accessibilityViewIsModal style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
-      <TrustedBand />
+      <TrustedBand label="List access" />
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>Allow public list access?</Text>
         <Text style={styles.text}>This napplet wants to read your public mutes, bookmarks, pins and interests. These signed lists are already public on relays.</Text>
+        <Text style={styles.text}>Allow remembers this permission for this identity, publisher and app. You can revoke it in Settings.</Text>
+        <View style={styles.summary}>
+          <Text style={styles.label}>Selected public identity</Text>
+          <Text selectable testID="identity-list-user" style={styles.mono}>{formatNpub(review.owner.user)}</Text>
+        </View>
         <Text style={styles.label}>{manifestEventId ? 'Requesting snapshot (kind 5129)' : 'Requesting app'}</Text>
         <Text selectable testID="identity-list-app" style={styles.text}>{manifestEventId ?? publishedAppLabel(review.owner.appId)}</Text>
         {review.source === 'bundled' && <Text style={styles.text}>Reviewed bundled fixture</Text>}
         <Text style={styles.label}>{review.source === 'bundled' ? 'Publisher namespace' : 'Publisher'}</Text><Text selectable testID="identity-list-publisher" style={styles.mono}>{formatNpub(review.owner.publisher)}</Text>
-        <Text style={styles.label}>Selected public identity</Text><Text selectable testID="identity-list-user" style={styles.mono}>{formatNpub(review.owner.user)}</Text>
-        <Text style={styles.text}>Allow remembers this permission for this identity, publisher and app. You can revoke it in Settings.</Text>
         {state.error && <Text accessibilityLiveRegion="polite" style={styles.text}>{state.error}</Text>}
       </ScrollView>
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.button} onPress={() => decide(true)}><Text style={styles.action}>{disabled ? 'Saving permission…' : 'Allow public lists'}</Text></Pressable>
-        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.button} onPress={() => decide(false)}><Text style={styles.action}>Decline public lists</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.primary} onPress={() => decide(true)}><Text style={styles.primaryText}>{disabled ? 'Saving permission…' : 'Allow public lists'}</Text></Pressable>
+        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.secondary} onPress={() => decide(false)}><Text style={styles.secondaryText}>Decline public lists</Text></Pressable>
       </View>
     </View></View>
   </Modal>;
 }
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({backdrop: {flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end'}, sheet: {maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border}, content: {gap: 12, padding: 24}, title: { fontFamily: fonts.display,color: colors.text, fontSize: 28, }, text: { fontFamily: fonts.body,color: colors.text, fontSize: 16, lineHeight: 24}, mono: { fontFamily: fonts.mono,color: colors.text, fontSize: 13, lineHeight: 20}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,color: colors.muted, fontSize: 12}, actions: {paddingHorizontal: 24, gap: 8}, button: {minHeight: 48, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: colors.border}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,color: colors.accent, fontSize: 14}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  ...reviewStyles(colors, fonts),
+  content: { gap: 12, padding: 20 },
+});

@@ -33,7 +33,12 @@ function immutable(workspace: Workspace, previous?: Workspace): Workspace {
     const original = workspace.sessions[index]!;
     return existing.has(original) ? original : normalized;
   }));
-  return Object.freeze({ ...restoreWorkspace(saved), sessions, pins: saved.pins, overview: workspace.overview });
+  // Identity-scoped history lives only on this controller. The database format contains no return links.
+  const trail = workspace.intentTrail;
+  const retain = trail && !workspace.home && !workspace.overview && trail.at(-1) === workspace.focusedId &&
+    trail.every(id => sessions.some(session => session.id === id));
+  return Object.freeze({ ...restoreWorkspace(saved), sessions, pins: saved.pins, overview: workspace.overview,
+    ...(retain ? {intentTrail: Object.freeze([...trail])} : {}) });
 }
 
 export async function openWorkspaceController(

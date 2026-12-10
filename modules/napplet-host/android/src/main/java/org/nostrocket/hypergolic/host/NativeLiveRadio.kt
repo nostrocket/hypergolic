@@ -1,6 +1,5 @@
 package org.nostrocket.hypergolic.host
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.content.res.ColorStateList
@@ -71,25 +70,25 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     text = title; isAllCaps = false; textSize = 14f; maxLines = 2
     minimumHeight = dp(48); minimumWidth = 0; minWidth = 0
     setPadding(dp(12), dp(8), dp(12), dp(8))
-    setTextColor(if (primary) Color.rgb(24, 17, 11) else Color.rgb(238, 243, 247))
-    backgroundTintList = ColorStateList.valueOf(if (primary) Color.rgb(245, 160, 75) else Color.rgb(28, 43, 59))
+    setTextColor(if (primary) host.context.getColor(R.color.hg_shell_on_accent) else host.context.getColor(R.color.hg_shell_text))
+    backgroundTintList = ColorStateList.valueOf(if (primary) host.context.getColor(R.color.hg_shell_accent) else host.context.getColor(R.color.hg_shell_raised))
     filterTouchesWhenObscured = true
   }
   private fun show(row: Session) {
     val controls = LinearLayout(host.context).apply {
       orientation = LinearLayout.VERTICAL; isClickable = true
       setPadding(dp(12), dp(10), dp(12), dp(10))
-      background = GradientDrawable().apply { setColor(Color.rgb(17, 29, 41)); setStroke(dp(1).coerceAtLeast(1), Color.rgb(60, 76, 93)) }
+      background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(host.context.getColor(R.color.hg_shell_surface)); setStroke(dp(1).coerceAtLeast(1), host.context.getColor(R.color.hg_shell_border)) }
     }
     val details = LinearLayout(host.context).apply { orientation = LinearLayout.VERTICAL }
     fun text(value: String, size: Float, color: Int) = TextView(host.context).apply {
       text = value; textSize = size; setTextColor(color)
     }
-    val title = text(heading(row), 13f, Color.rgb(245, 160, 75)).apply { setTypeface(typeface, Typeface.BOLD) }
-    val source = text(row.url, 13f, Color.rgb(238, 243, 247)).apply {
+    val title = text(heading(row), 13f, host.context.getColor(R.color.hg_shell_accent)).apply { setTypeface(typeface, Typeface.BOLD) }
+    val source = text(row.url, 13f, host.context.getColor(R.color.hg_shell_text)).apply {
       contentDescription = "Source: ${row.url}"
     }
-    val limits = text("MP3 · 15 minutes / 32 MiB · foreground only", 12f, Color.rgb(175, 189, 203))
+    val limits = text("MP3 · 15 minutes / 32 MiB · foreground only", 12f, host.context.getColor(R.color.hg_shell_muted))
     for (view in listOf(title, source, limits)) details.addView(view, LinearLayout.LayoutParams(-1, -2))
     val scroll = ScrollView(host.context).apply { addView(details); isFillViewport = false }
     val buttons = LinearLayout(host.context)

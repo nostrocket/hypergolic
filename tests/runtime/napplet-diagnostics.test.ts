@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createNappletDiagnostics, redactedSummary} from '../../src/runtime/napplet-diagnostics.ts';
+import {createSessionDiagnostics} from '../../src/runtime/session-diagnostics.ts';
 import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 
 const raw = {type:'relay.subscribe', id:'private-id', subId:'private-sub', relay:'wss://relay.example.org/private-path',
@@ -31,4 +32,44 @@ test('snapshots freeze pending work, keep separate bindings independent and evic
   for (let i = 0; i < 100; i++) trace.resource();
   assert.equal(trace.snapshot().length,64);
   assert.equal(other.snapshot().length,1);
+});
+
+test('failure summaries admit only canonical reasons for their own public operation', () => {
+  const trace = createNappletDiagnostics(() => 0);
+  trace.requestFailed('fs.pickFile', false, '/Documents/private-title');
+  trace.requestFailed('fs.read', false, 'catalog unavailable');
+  trace.requestFailed('neighbor.private-operation', false, 'denied');
+  trace.resource()(false, 'timeout', 'decode-failed', 'timeout', 'private-host/detail');
+  assert.deepEqual(trace.snapshot().slice(1).map(row => row.detail), [
+    'fs.pickFile', 'fs.read', 'neighbor · denied', 'Elapsed 0 ms.\ntimeout\ndecode-failed',
+  ]);
+});
+
+test('recording is opt-in and stays within one exact publication and account generation', () => {
+  const registry = createSessionDiagnostics();
+  const session = {source: 'published' as const, id: 'demo', eventId: '1'.repeat(64), version: '2'.repeat(64),
+    publisher: '3'.repeat(64), appId: 'demo', title: 'Demo'};
+  const account = {user: '4'.repeat(64), epoch: 1};
+  assert.equal(registry.trace(session, account), undefined);
+  const trace = registry.start(session, account);
+  trace.verified(['fs', 'relay'], ['unknown-private-value'], ['fs']);
+  trace.requestFailed('fs.private-value', true);
+  trace.requestFailed('identity.getBlocked', true);
+  trace.hostError('artifact-integrity');
+  trace.hostError('private-value');
+  const summary = redactedSummary(trace.snapshot(), session);
+  for (const expected of [session.eventId, session.version, 'Required: fs, relay', 'Granted: fs', 'Unavailable: relay, 1 unrecognized', 'identity.getBlocked', 'Host failed', 'artifact-integrity']) {
+    assert.ok(summary.includes(expected));
+  }
+  for (const excluded of ['private-value', account.user, session.publisher]) assert.ok(!summary.includes(excluded));
+  assert.equal(registry.trace({...session, version: '5'.repeat(64)}, account), undefined);
+  assert.equal(registry.trace(session, {...account, epoch: 2}), undefined);
+  assert.equal(registry.trace(session, {...account, user: '6'.repeat(64)}), undefined);
+  registry.forget(session.id);
+  assert.equal(registry.trace(session, account), undefined);
+  const fresh = registry.start(session, account);
+  trace.hostError();
+  assert.equal(fresh.snapshot().length, 1);
+  registry.clear();
+  assert.equal(registry.trace(session, account), undefined);
 });

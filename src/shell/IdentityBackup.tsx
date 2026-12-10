@@ -77,8 +77,8 @@ export function IdentityBackup({ actions, session, npub, reviewing, onReview, on
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => ({
-  group: { gap: 20 },
-  title: { fontSize: 28, fontFamily: fonts.display, color: colors.text },
+  group: { gap: 10, padding: 16, backgroundColor: colors.surface, borderRadius: 16 },
+  title: { fontSize: 22, fontFamily: fonts.strong, color: colors.text },
   detail: { color: colors.muted, fontFamily: fonts.body, fontSize: 16, lineHeight: 24 },
   npub: { color: colors.text, fontSize: 13, lineHeight: 22, fontFamily: fonts.mono },
 });

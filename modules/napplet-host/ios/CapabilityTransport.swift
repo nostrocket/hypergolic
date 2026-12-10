@@ -39,11 +39,11 @@ struct CapabilityConfiguration {
   let publisher: String
   let appId: String
   let version: String
-  init(_ raw: String, generation: String, expectedSnapshot: [String: Any]? = nil) throws {
+  init(_ raw: String, generation: String, expectedSnapshot: [String: Any]? = nil, expectedRoot: [String: Any]? = nil) throws {
     enum Invalid: Error { case configuration }
     guard raw.utf8.count <= 8192, let bytes = raw.data(using: .utf8),
       var value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-      Set(value.keys).subtracting(["commonProfile","cvmProfile","mediaProfile","appData","legacyReadOnly","snapshot"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
+      Set(value.keys).subtracting(["commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
       else { throw Invalid.configuration }
     for name in ["sessionId", "instanceId", "fixture"] {
       guard let text = value[name] as? String, text.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { throw Invalid.configuration }
@@ -59,6 +59,16 @@ struct CapabilityConfiguration {
       epoch.doubleValue.rounded(.towardZero) == epoch.doubleValue,
       let domains = value["domains"] as? [String], domains.count == Set(domains).count,
       let fixture = value["fixture"] as? String, let sessionId = value["sessionId"] as? String else { throw Invalid.configuration }
+    guard appId.hasPrefix(" 15129:") == (expectedRoot != nil) else { throw Invalid.configuration }
+    if let expectedRoot {
+      guard expectedSnapshot == nil, fixture == "published", value["appData"] == nil, value["legacyReadOnly"] == nil,
+        appId == " 15129:" + publisher, expectedRoot["publisher"] as? String == publisher,
+        Set(expectedRoot.keys) == ["kind","publisher","eventId","title"], expectedRoot["kind"] as? Int == 15129,
+        let supplied = value["root"] as? [String:Any],
+        try JSONSerialization.data(withJSONObject: supplied, options: .sortedKeys)
+          == JSONSerialization.data(withJSONObject: expectedRoot, options: .sortedKeys) else { throw Invalid.configuration }
+      value["root"] = expectedRoot
+    } else if value["root"] != nil { throw Invalid.configuration }
     guard appId.hasPrefix(" 5129:") == (expectedSnapshot != nil) else { throw Invalid.configuration }
     if let expectedSnapshot {
       guard fixture == "published", value["appData"] == nil, value["legacyReadOnly"] == nil,
@@ -70,19 +80,22 @@ struct CapabilityConfiguration {
     } else if value["snapshot"] != nil { throw Invalid.configuration }
     let expected: Set<String>
     switch fixture {
+    case "keyboard-lab": expected = ["keys"]
+    case "catalog-lab": expected = ["catalog", "intent"]
     case "ux-lab", "close-lab": expected = ["theme"]
     case "napplet-discovery": expected = ["relay", "resource", "theme", "link", "lists"]
-    case "state-lab", "state-lab-peer": expected = ["identity", "storage", "theme"]
+    case "state-lab", "state-lab-peer", "state-lab-v1", "state-lab-peer-v1": expected = ["identity", "storage", "theme"]
     case "approval-lab", "approval-lab-v1", "approval-lab-v2", "approval-lab-v3": expected = ["identity", "relay", "theme"]
     case "upload-lab", "upload-queue-lab": expected = ["upload", "theme"]
-    case "resource-lab": expected = ["resource", "link", "theme"]
+    case "resource-lab", "resource-lab-v1": expected = ["resource", "link", "theme"]
+    case "system-lab": expected = ["storage", "system"]
     case "nap-support": expected = ["link", "theme"]
-    case "routing-lab", "routing-lab-peer": expected = ["intent", "inc", "notify", "config", "theme"]
+    case "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1": expected = ["intent", "inc", "notify", "config", "theme"]
     case "feed-lab-v1": expected = ["identity", "outbox", "relay", "theme"]
     case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count"]
+      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count", "catalog", "system"]
       if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {
@@ -91,6 +104,9 @@ struct CapabilityConfiguration {
     default: throw Invalid.configuration
     }
     if fixture != "published" && Set(domains) != expected { throw Invalid.configuration }
+    if let profile = value["resourceProfile"] {
+      guard profile as? String == "hashtree-read-v1", ["published", "resource-lab"].contains(fixture), domains.contains("resource") else { throw Invalid.configuration }
+    }
     if let profile = value["mediaProfile"] {
       guard profile as? String == "finite-live-mp3-v1", fixture == "published", expected.contains("media") else { throw Invalid.configuration }
     }

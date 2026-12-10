@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /** Trusted React Native configuration. No field is accepted from a napplet request. */
 internal class CapabilityConfiguration(
-  raw: String, generation: String, allowPublished: Boolean = false, expectedSnapshot: JSONObject? = null
+  raw: String, generation: String, allowPublished: Boolean = false, expectedSnapshot: JSONObject? = null, expectedRoot: JSONObject? = null
 ) {
   val snapshot: String
   val sessionId: String
@@ -28,10 +28,11 @@ internal class CapabilityConfiguration(
     val names = setOf("sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains")
     val common = value.has("commonProfile")
     val cvm = value.has("cvmProfile")
+    val hashtree=value.has("resourceProfile")
     val media=value.has("mediaProfile")
     val data=value.has("appData")
     val legacy=value.has("legacyReadOnly")
-    require(value.keys().asSequence().toSet() == names + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()))
+    require(value.keys().asSequence().toSet() == names + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(hashtree)setOf("resourceProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()) + (if(expectedRoot != null)setOf("root") else emptySet()))
     fun string(name: String): String = (value.get(name) as? String) ?: error("Invalid configuration")
     for (name in listOf("sessionId", "instanceId", "fixture")) require(string(name).matches(Regex("[A-Za-z0-9_-]{1,80}")))
     for (name in listOf("user", "publisher", "version")) require(string(name).matches(Regex("[0-9a-f]{64}")))
@@ -43,14 +44,17 @@ internal class CapabilityConfiguration(
     require(granted.size == granted.toSet().size)
     fixture = string("fixture")
     val expected = when (fixture) {
+      "keyboard-lab" -> setOf("keys")
+      "catalog-lab" -> setOf("catalog", "intent")
       "ux-lab", "close-lab" -> setOf("theme")
       "napplet-discovery" -> setOf("relay", "resource", "theme", "link", "lists")
-      "state-lab", "state-lab-peer" -> setOf("identity", "storage", "theme")
+      "state-lab", "state-lab-peer", "state-lab-v1", "state-lab-peer-v1" -> setOf("identity", "storage", "theme")
       "approval-lab", "approval-lab-v1", "approval-lab-v2", "approval-lab-v3" -> setOf("identity", "relay", "theme")
       "upload-lab", "upload-queue-lab" -> setOf("upload", "theme")
-      "resource-lab" -> setOf("resource", "link", "theme")
+      "resource-lab", "resource-lab-v1" -> setOf("resource", "link", "theme")
+      "system-lab" -> setOf("storage", "system")
       "nap-support" -> setOf("link", "theme")
-      "routing-lab", "routing-lab-peer" -> setOf("intent", "inc", "notify", "config", "theme")
+      "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1" -> setOf("intent", "inc", "notify", "config", "theme")
       "feed-lab-v1" -> setOf("identity", "outbox", "relay", "theme")
       "feed-lab" -> if ("outbox" in granted) setOf("identity", "outbox", "relay", "theme") else setOf("identity", "relay", "theme")
       "published" -> {
@@ -66,6 +70,7 @@ internal class CapabilityConfiguration(
     allowsUpload = "upload" in granted
     allowsRelay = "relay" in granted
     grantedDomains = granted.sorted()
+    if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
     mediaProfile = if(media) string("mediaProfile").also { require(it=="finite-live-mp3-v1"&&fixture=="published"&&"media" in granted) } else null
     commonProfile = if(common) string("commonProfile").also { require(it=="social-v1"&&fixture=="published"&&granted.containsAll(listOf("common","identity"))&&granted.any { domain->domain=="relay"||domain=="outbox" }) } else null
     cvmProfile = if(cvm) string("cvmProfile").also { require(it=="free-foreground-v1"&&fixture=="published"&&"cvm" in granted) } else null
@@ -73,6 +78,16 @@ internal class CapabilityConfiguration(
     sessionId = string("sessionId")
     publisher = string("publisher")
     appId = string("appId")
+    require(appId.startsWith(" 15129:") == (expectedRoot != null))
+    if (expectedRoot != null) {
+      require(expectedSnapshot == null && allowPublished && fixture == "published" && !data && !legacy)
+      require(appId == " 15129:" + publisher && expectedRoot.opt("publisher") == publisher && expectedRoot.opt("kind") == 15129)
+      val fields = setOf("kind", "publisher", "eventId", "title")
+      val supplied = value.getJSONObject("root")
+      require(expectedRoot.keys().asSequence().toSet() == fields && supplied.keys().asSequence().toSet() == fields &&
+        fields.all { supplied.get(it) == expectedRoot.get(it) })
+      value.put("root", expectedRoot)
+    }
     require(appId.startsWith(" 5129:") == (expectedSnapshot != null))
     if (expectedSnapshot != null) {
       require(allowPublished && fixture == "published" && !data && !legacy)

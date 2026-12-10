@@ -1,17 +1,21 @@
+import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
-import { MEDIA_ACCESS_DETAIL } from '../runtime/support-report';
+import { reviewedAccessDetails } from './launch-access-copy';
 import type { ReviewSlot } from './review-slot';
 import { TrustedBand } from './TrustedBand';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { AppState, ScrollView, StyleSheet, Text, View, type ViewInstance, useWindowDimensions } from 'react-native';
 import { ShellModal as Modal } from './ShellModal';
 import { ShellPressable as Pressable } from './ShellPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CatalogHandler } from '../routing/routing-catalog';
 import type { RoutingReviewItem, RoutingReviewService, RoutingReviewRequest } from '../routing/routing-review';
-import { formatNpub } from '../security/public-identity';
-import {publishedAppLabel,type SnapshotIdentity} from '../napplets/published-identity';
+import { compactPublisher, formatNpub } from '../security/public-identity';
+import { verifiedPublicationIdentity } from '../napplets/verified-publication-identity';
+import { profileToOpen, singlePublicKeyToOpen } from './intent-open-summary';
+import { ProfileIntentHeading } from './ProfileIntentHeading';
+import {publishedAppLabel,type RootIdentity,type SnapshotIdentity} from '../napplets/published-identity';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 const subscribe = () => () => {}, empty = () => null;
 export function RoutingReview({service, reviewSlot, blocked = false}: {service: RoutingReviewService | null; reviewSlot?: ReviewSlot; blocked?: boolean}) {
@@ -27,15 +31,16 @@ export function RoutingReview({service, reviewSlot, blocked = false}: {service: 
   return service && item && !blocked && (!reviewSlot || current?.lane === 'routing' && current.item.id === item.id) ? <RoutingReviewSheet key={item.id} service={service} item={item} /> : null;
 }
 type IntentReviewRequest = Extract<RoutingReviewRequest, {kind: 'intent'}>;
-function NappletIdentity({appId, publisher, fixture, snapshot}: {appId: string; publisher: string; fixture: string; snapshot?: SnapshotIdentity | undefined}) {
+function NappletIdentity({appId, publisher, fixture, snapshot, root}: {appId: string; publisher: string; fixture: string; snapshot?: SnapshotIdentity | undefined; root?: RootIdentity | undefined}) {
   const { styles } = useShellStyles(createStyles);
-  return <View style={styles.group}><Text selectable style={styles.text}>{snapshot?.title ?? publishedAppLabel(appId)}</Text>
-    {snapshot && <SnapshotDetails eventId={snapshot.eventId}/>}
+  const publication = root ?? snapshot;
+  return <View style={styles.group}><Text selectable style={styles.text}>{publication?.title ?? publishedAppLabel(appId)}</Text>
+    {publication && <PublicationDetails kind={publication.kind} eventId={publication.eventId}/>}
     <Text selectable style={styles.mono}>{formatNpub(publisher)}</Text>{fixture !== 'published' && <Text style={styles.detail}>Unsigned embedded test napplet</Text>}</View>;
 }
-function SnapshotDetails({eventId}: {eventId:string}) {
+function PublicationDetails({kind,eventId}: {kind:5129|15129;eventId:string}) {
   const {styles} = useShellStyles(createStyles);
-  return <><Text style={styles.detail}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{eventId}</Text></>;
+  return <><Text style={styles.detail}>{kind === 15129 ? 'Publisher root (kind 15129)' : 'Snapshot (kind 5129)'}</Text><Text selectable style={styles.mono}>{eventId}</Text></>;
 }
 type PublishedOpenRequest = Extract<RoutingReviewRequest, {kind: 'published-open'}>;
 type StandardReviewRequest = Exclude<RoutingReviewRequest, PublishedOpenRequest>;
@@ -58,10 +63,10 @@ function IntentReviewDetails({request, selected, onSelect, remember, onRemember}
     <Text style={styles.detail}>{request.newInstance ? 'Approval opens another view.' : 'A matching loaded view is reused; otherwise the saved handler opens.'} {request.request.behavior?.focus === false ? 'Your current view keeps focus.' : 'The handler receives focus.'}</Text>
     <Text style={styles.label}>Handler and publisher</Text>
     {handlers.map(handler => <Pressable key={handler.publisher + ':' + handler.appId} testID={'routing-candidate-' + handler.publisher + '-' + publishedAppLabel(handler.appId)} accessibilityRole="radio" accessibilityState={{selected: selected === handler}} onPress={() => onSelect(handler)} style={[styles.choice, selected === handler && styles.chosen]}>
-      <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind === 5129 && <SnapshotDetails eventId={handler.eventId}/>}
+      <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind !== 35129 && <PublicationDetails kind={handler.manifest.kind} eventId={handler.eventId}/>}
       <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text><Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
     </Pressable>)}
-    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.button}><Text style={styles.action}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
+    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.secondary}><Text style={styles.secondaryText}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
     <Text style={styles.detail}>A saved default still needs your approval for each dispatch. Change it in Settings.</Text>
   </>;
 }
@@ -77,12 +82,12 @@ function PermissionReviewDetails({request}: {request: Extract<RoutingReviewReque
   const { styles } = useShellStyles(createStyles);
   const { consent } = request;
   return <>
-    <Text style={styles.label}>Handler</Text><NappletIdentity appId={consent.appId} publisher={consent.publisher} fixture="published" snapshot={consent.snapshot}/>
+    <Text style={styles.label}>Handler</Text><NappletIdentity appId={consent.appId} publisher={consent.publisher} fixture="published" snapshot={consent.snapshot} root={consent.root}/>
     <Text style={styles.label}>Required capabilities</Text><Text selectable style={styles.text}>{consent.domains.join(', ') || 'None'}</Text>
     {consent.optionalDomains.length > 0 && <><Text style={styles.label}>Optional capabilities</Text><Text selectable style={styles.text}>{consent.optionalDomains.join(', ')}</Text></>}
     {(consent.domains.includes('keys') || consent.optionalDomains.includes('keys')) &&
       <Text style={styles.detail}>Keys lets this napplet use hardware shortcuts while it has focus.</Text>}
-    {(consent.domains.includes('media') || consent.optionalDomains.includes('media')) && <Text style={styles.text}>{MEDIA_ACCESS_DETAIL}</Text>}
+    {reviewedAccessDetails(consent.domains, consent.optionalDomains).map(detail => <Text key={detail} style={styles.text}>{detail}</Text>)}
     {consent.unsupportedDomains.length > 0 && <Text style={styles.detail}>Unavailable required capabilities: {consent.unsupportedDomains.join(', ')}.</Text>}
     {consent.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Unavailable optional capabilities: {consent.unsupportedOptionalDomains.join(', ')}.</Text>}
     <Text style={styles.detail}>Hypergolic saves available access for this identity, publisher and app. Uploads, intent dispatch and new communication permissions still need their own approval.</Text>
@@ -97,11 +102,66 @@ function ReviewDetails({request, selected, onSelect, remember, onRemember}: {req
   }
 }
 const reviewActions = { intent: 'Approve dispatch', channel: 'Open channel once', permissions: 'Allow capabilities', topic: 'Allow this topic'} as const;
+function openSummary(request: StandardReviewRequest, selected: CatalogHandler | null) {
+  if (request.kind !== 'intent' || !request.selected || !selected) return null;
+  const key = singlePublicKeyToOpen(request.request);
+  if (!key) return null;
+  const origin = request.origin;
+  return {
+    target: verifiedPublicationIdentity(selected.manifest).title,
+    source: origin.root?.title ?? origin.snapshot?.title ?? publishedAppLabel(origin.appId),
+    key: compactPublisher(key), publisher: compactPublisher(selected.publisher),
+    profileKey: profileToOpen(request.request),
+  };
+}
+
+function RequestDisclosure({summary, children}: {summary: ReturnType<typeof openSummary>; children: ReactNode}) {
+  const {styles} = useShellStyles(createStyles);
+  const [expanded, setExpanded] = useState(false);
+  if (!summary) return <>{children}</>;
+  return <>
+    {!summary.profileKey && <>
+      <Text style={styles.text}>{summary.source} wants to share one public key with {summary.target}.</Text>
+      <View style={styles.summary}>
+        <Text style={styles.label}>Public key to share</Text>
+        <Text selectable style={styles.mono}>{summary.key}</Text>
+        <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
+      </View>
+    </>}
+    <Pressable testID="routing-request-details" accessibilityRole="button" accessibilityState={{expanded}}
+      onPress={() => setExpanded(value => !value)} style={styles.disclosure}>
+      <Text style={styles.linkText}>{expanded ? 'Hide request details' : 'View request details'}</Text>
+    </Pressable>
+    {expanded && <>
+      {summary.profileKey && <>
+        <Text style={styles.label}>Profile address shared</Text><Text selectable style={styles.mono}>{formatNpub(summary.profileKey)}</Text>
+      </>}
+      {children}
+    </>}
+  </>;
+}
+
+function RoutingActions({primary, simple, disabled, landscape, accept, cancel, cancelControl}: {
+  primary: string; simple: boolean; disabled: boolean; landscape: boolean; accept(): void; cancel(): void; cancelControl: Ref<ViewInstance>;
+}) {
+  const {styles} = useShellStyles(createStyles);
+  return <View style={[styles.actions, landscape && styles.actionsLandscape]}>
+    <Pressable accessibilityRole="button" testID="routing-approve" disabled={disabled} accessibilityState={{disabled}}
+      style={[styles.primary, landscape && styles.actionLandscape]} onPress={accept}>
+      <Text style={styles.primaryText}>{primary}</Text>
+    </Pressable>
+    <Pressable ref={cancelControl} accessibilityRole="button" testID="routing-cancel" onPress={cancel}
+      style={[styles.secondary, landscape && styles.actionLandscape]}>
+      <Text style={styles.secondaryText}>{simple ? 'Stay here' : 'Cancel'}</Text>
+    </Pressable>
+  </View>;
+}
+
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
   const { styles } = useShellStyles(createStyles);
   const request = item.request, insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const landscape = width > height;
+  const { width, height, fontScale } = useWindowDimensions();
+  const landscape = width > height && fontScale <= 1.4;
   const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected : null);
   const [remember, setRemember] = useState(false);
   const cancelControl = useRef<ViewInstance>(null);
@@ -111,17 +171,28 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
   if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={cancel}
     onAccept={legacyReadOnly => service.decide(item.id, {allow: true, ...(legacyReadOnly ? {legacyReadOnly: true as const} : {})})} />;
   const disabled = !control.ready || request.kind === 'intent' && selected === null;
+  const summary = openSummary(request, selected);
   return <Modal visible onShow={() => {control.onShow(); cancelControl.current?.focus();}} transparent animationType="none" onRequestClose={cancel}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text accessibilityRole="header" style={styles.title}>{reviewTitle(request)}</Text>
-        <Text style={styles.label}>Requesting napplet</Text>
-        <NappletIdentity {...request.origin}/>
-        <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
+        {summary?.profileKey
+          ? <ProfileIntentHeading pubkey={summary.profileKey} target={summary.target} origin={request.origin}/>
+          : <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>}
+        <RequestDisclosure summary={summary}>
+          <View style={styles.summary}>
+            <Text style={styles.label}>Requesting napplet</Text>
+            <NappletIdentity {...request.origin}/>
+          </View>
+          {summary?.profileKey && request.kind === 'intent' && <>
+            <Text style={styles.label}>Current requester access</Text><Text selectable style={styles.text}>{request.origin.domains.join(', ') || 'None'}</Text>
+            <Text style={styles.label}>Exact request</Text><Text selectable style={styles.mono}>{JSON.stringify(request.request, null, 2)}</Text>
+          </>}
+          <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
+        </RequestDisclosure>
       </ScrollView>
-      <View style={[styles.actions, landscape && styles.actionsLandscape]}><Pressable accessibilityRole="button" testID="routing-approve" disabled={disabled} accessibilityState={{disabled}} style={[styles.button, landscape && styles.actionLandscape]} onPress={accept}><Text style={styles.action}>{reviewActions[request.kind]}</Text></Pressable>
-        <Pressable ref={cancelControl} accessibilityRole="button" testID="routing-cancel" style={[styles.button, landscape && styles.actionLandscape]} onPress={cancel}><Text style={styles.action}>Cancel</Text></Pressable></View>
+      <RoutingActions primary={summary?.profileKey ? 'View profile' : summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}
+        disabled={disabled} landscape={landscape} accept={accept} cancel={cancel} cancelControl={cancelControl}/>
     </View></View>
   </Modal>;
 }
@@ -141,12 +212,23 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
     {...(legacyReadOnly && { approveLabel: 'Open read-only' })}>
     {request.legacyReadOnlyAvailable && <View style={styles.group}>
       <Pressable testID="routing-legacy-read-only" accessibilityRole="checkbox" accessibilityState={{checked: legacyReadOnly}}
-        accessibilityLabel="Use legacy read-only mode" onPress={() => setLegacyReadOnly(value => !value)} style={styles.button}>
-        <Text style={styles.action}>{legacyReadOnly ? '✓ ' : '□ '}Use legacy read-only mode</Text>
+        accessibilityLabel="Use legacy read-only mode" onPress={() => setLegacyReadOnly(value => !value)} style={styles.secondary}>
+        <Text style={styles.secondaryText}>{legacyReadOnly ? '✓ ' : '□ '}Use legacy read-only mode</Text>
       </Pressable>
       <Text style={styles.detail}>Hypergolic supplies compatibility libraries and reads public content through your configured relays. Public HTTPS images use bounded native downloads. Results may be limited. Signing, publishing and uploads are unavailable in this mode.</Text>
     </View>}
   </PublishedLaunchReview>;
 }
 
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({backdrop: {flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end'}, sheet: {maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, paddingTop: 0}, content: {gap: 12, padding: 24}, group: {gap: 6}, title: { fontFamily: fonts.display,fontSize: 28, color: colors.text}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,fontSize: 12, color: colors.muted}, text: { fontFamily: fonts.body,fontSize: 16, lineHeight: 24, color: colors.text}, mono: { fontFamily: fonts.mono,fontSize: 13, lineHeight: 20, color: colors.text}, detail: { fontFamily: fonts.body,fontSize: 14, lineHeight: 21, color: colors.muted}, choice: {padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border}, chosen: {borderColor: colors.accent}, actions: {paddingHorizontal: 24, gap: 8}, actionsLandscape: {flexDirection: 'row'}, actionLandscape: {flex: 1}, button: {minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center'}, action: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong,fontSize: 14, color: colors.accent}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  ...reviewStyles(colors, fonts),
+  content: { gap: 12, padding: 20 },
+  group: { gap: 6 },
+  disclosure: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  linkText: { fontFamily: fonts.medium, fontSize: 16, color: colors.accent },
+  detail: { fontFamily: fonts.body, fontSize: 15, lineHeight: 22, color: colors.muted },
+  choice: { padding: 16, gap: 6, borderWidth: 1, borderRadius: 14, borderColor: colors.border },
+  chosen: { borderColor: colors.accent, backgroundColor: colors.raised },
+  actionsLandscape: { flexDirection: 'row' },
+  actionLandscape: { flex: 1 },
+});

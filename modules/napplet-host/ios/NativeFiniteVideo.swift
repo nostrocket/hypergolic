@@ -109,9 +109,11 @@ final class NativeFiniteVideo {
   }
 
   private func show(_ row: Session) {
-    let card = UIView(); card.backgroundColor = .black
+    let card = UIView(); card.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
+    card.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
+    card.layer.cornerRadius = 16; card.clipsToBounds = true
     let picture = UIView(); picture.backgroundColor = .black
-    let title = UILabel(); title.text = offer(row); title.textColor = .white; title.numberOfLines = 3
+    let title = UILabel(); title.text = offer(row); title.textColor = UIColor(named: "ShellText") ?? .label; title.font = .preferredFont(forTextStyle: .body); title.adjustsFontForContentSizeCategory = true; title.numberOfLines = 3
     let play = UIButton(type: .system); play.setTitle("Play video", for: .normal)
     play.addAction(UIAction { [weak self, weak row] _ in if let row { self?.trustedPlay(row) } }, for: .touchUpInside)
     let close = UIButton(type: .system); close.setTitle("Close video", for: .normal)
@@ -123,7 +125,7 @@ final class NativeFiniteVideo {
     NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
       content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
       content.topAnchor.constraint(equalTo: card.topAnchor, constant: 8), content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
-      buttons.heightAnchor.constraint(equalToConstant: 44)])
+      buttons.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
     panel = card; self.picture = picture; heading = title; self.play = play; stop = close
     play.isEnabled = false
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self, weak row, weak play] in

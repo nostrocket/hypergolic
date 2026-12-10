@@ -1,17 +1,20 @@
 import { emptyWorkspace, focusNapplet, openNapplet, type NappletDescriptor, type Workspace } from './workspace.ts';
-import { BUNDLED_FIXTURES, type BundledFixture } from '../runtime/bundled-catalog.ts';
-import { snapshotEventId } from '../napplets/published-identity.ts';
+import { ARCHIVED_FIXTURES, BUNDLED_FIXTURES, type BundledFixture } from '../runtime/bundled-catalog.ts';
+import { rootPublisher, snapshotEventId } from '../napplets/published-identity.ts';
 
-export type BundledVariant = Exclude<BundledFixture, 'approval-lab-v1' | 'approval-lab-v2' | 'approval-lab-v3' | 'feed-lab-v1'> | 'state-lab-other-publisher';
-const variants: readonly BundledVariant[] = ['napplet-discovery', 'close-lab', 'nap-support', 'routing-lab-peer', 'routing-lab', 'upload-lab', 'state-lab-other-publisher', 'resource-lab', 'feed-lab', 'approval-lab', 'state-lab-peer', 'state-lab', 'ux-lab'];
+export type BundledVariant = Exclude<BundledFixture, (typeof ARCHIVED_FIXTURES)[number]> | 'state-lab-other-publisher';
+const variants: readonly BundledVariant[] = ['napplet-discovery', 'keyboard-lab', 'catalog-lab', 'system-lab', 'close-lab', 'nap-support', 'routing-lab-peer', 'routing-lab', 'upload-lab', 'state-lab-other-publisher', 'resource-lab', 'feed-lab', 'approval-lab', 'state-lab-peer', 'state-lab', 'ux-lab'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
 const previousSupportVersions = [
+  'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
+  '397397607b5ee29b59a024b9c223095720a62857f162f9c883b28cec0f6ea47b',
   '2d98a33d2de274693e69191347614149f768844281a2bd0c184ba506e03cf341',
   'a03b45352c3123bca712ecdd4f4ee659694b9299a10aa7d1478e0f14dcd8e66c',
   'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
 ];
 const previousDiscoveryVersions = [
+  '10acb5192d626ca5b73a48a4067c62964ffc8fed69a6b40216fb1b0f178fb743',
   '27b942464ddf6fbb2479922acc06e33bc0926edfff36dd8f2d55336380836fda',
   'd090578d980c6b5eae07bc6ff1d17484eafdf478266caeddbd24c3958d163e2b',
   '013ae4e8a8ca58bf29f684f3acdde671cb95985cc28f8122c5f8bb776dcae5e8',
@@ -30,6 +33,7 @@ const previousDiscoveryVersions = [
   '54f25dd032cb8916b526f0a55888fdfd0fc9e685d622a112cd760424dc32c6ce',
   '388c5b99b75a8f9e8ee228eca5d81b3a0d96597a41710bbb69eea315b8a347fa',
   'f07c32a2bf46d5c84b403356f4183bfe0e310148d1585cc9a7fc1b9639a6cfd6',
+  '22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2',
 ] as const;
 
 function compatiblePackagedVersion(variant: BundledVariant, version: string): boolean {
@@ -64,10 +68,10 @@ export function resolveBundledSession(session: NappletDescriptor) {
   if (instance !== String(number) && !uuid.test(instance)) throw new Error('Unavailable saved napplet');
   if (variant === 'ux-lab' && instance !== String(number)) throw new Error('Unavailable saved napplet');
   const expected = bundledDescriptor(variant, number, instance);
-  const archivedFixture = variant === 'approval-lab'
-    ? (['approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3'] as const).find(key => session.version === BUNDLED_FIXTURES[key].aggregateHash)
-    : variant === 'feed-lab' && session.version === BUNDLED_FIXTURES['feed-lab-v1'].aggregateHash
-      ? 'feed-lab-v1' : undefined;
+  const archivedFixture = ARCHIVED_FIXTURES.find(key => {
+    const archived = BUNDLED_FIXTURES[key];
+    return archived.appId === expected.appId && archived.aggregateHash === session.version;
+  });
   if (session.title !== expected.title || session.publisher !== expected.publisher || session.appId !== expected.appId ||
       session.source !== expected.source || !/^[0-9a-f]{64}$/.test(session.version)) throw new Error('Unavailable saved napplet');
   if (session.version !== expected.version && !archivedFixture && !compatiblePackagedVersion(variant, session.version)) {
@@ -76,7 +80,7 @@ export function resolveBundledSession(session: NappletDescriptor) {
   // Archived labs keep their exact bytes. Compatible bundled descriptors use the packaged replacement.
   const fixture = archivedFixture ?? (variant === 'state-lab-other-publisher' ? 'state-lab' : variant);
   const entry = BUNDLED_FIXTURES[fixture];
-  return Object.freeze({ fixture, appId: entry.appId, version: entry.aggregateHash, domains: entry.domains,
+  return Object.freeze({ fixture, ...(fixture === 'resource-lab' ? {resourceProfile:'hashtree-read-v1' as const} : {}), appId: entry.appId, version: entry.aggregateHash, domains: entry.domains,
     // Reserved unsigned-fixture namespace identifiers, never presented as Nostr publisher identities.
     publisher: variant === 'state-lab-other-publisher' ? 'f'.repeat(62) + 'fe' : 'f'.repeat(64),
     instanceId: session.id });
@@ -90,7 +94,8 @@ const validAppId = (value: string): boolean => value.length > 0 && value.trim() 
   !/[\u0000-\u001f\u007f]/.test(value) && new TextEncoder().encode(value).byteLength <= 255;
 function assertPublishedSession(session: NappletDescriptor): void {
   const snapshotId = snapshotEventId(session.appId);
-  const validPin = snapshotId === null ? validAppId(session.appId) : snapshotId === session.eventId;
+  const root = rootPublisher(session.appId);
+  const validPin = snapshotId ? snapshotId === session.eventId : root ? root === session.publisher : validAppId(session.appId);
   if (session.source !== 'published' || !uuid.test(session.id) || !HEX64.test(session.publisher) || !HEX64.test(session.version) ||
       !HEX64.test(session.eventId ?? '') || !validPin || session.title.length === 0 ||
       new TextEncoder().encode(session.title).byteLength > 128) throw new Error('Unavailable saved napplet');

@@ -10,6 +10,7 @@ import { createResourceService } from '../../src/resources/resource-service.ts';
 import { createResourceAdapter } from '../../runtime/src/resource-adapter.ts';
 import { RESOURCE_LIMITS } from '../../src/resources/resource-contract.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
+import {createNappletDiagnostics, redactedSummary} from '../../src/runtime/napplet-diagnostics.ts';
 
 const registration: NativeRegistration = {sessionId:'resource-lab-1',generation:'generation-1',epoch:0,user:'1'.repeat(64),publisher:'2'.repeat(64),appId:'resource-lab',version:'3'.repeat(64),instanceId:'resource-lab-1',fixture:'resource-lab',domains:['resource','theme']};
 const authority = {nativeToken:randomUUID(),assertActive() {}};
@@ -29,6 +30,21 @@ function harness(body = new TextEncoder().encode('a'.repeat(3 * 1024 * 1024)), f
   const adapter = createResourceAdapter(native, () => () => current);
   return {broker, adapter, requests, revoke:() => {current=false;broker.revoke();}, finish:()=>broker.revoke()};
 }
+test('single and mixed bulk resource failures retain safe codes and omit source URLs', async t => {
+  const diagnostics = createNappletDiagnostics(() => 0);
+  const service = createResourceService({https: async () => { throw Error('private transport failure'); }, servers: () => [], sha256: async () => ''});
+  const broker = createResourceBroker({service, transfers: createResourceTransfers(randomUUID)}, {registration, diagnostics, assertActive() {}});
+  t.after(() => broker.revoke());
+  await broker.dispatch({type: 'resource.bytes', id: 'private-id', url: 'nhash1private'}, authority);
+  await broker.dispatch({type: 'resource.bytesMany', id: 'private-batch', urls: [
+    'data:text/plain,hello', 'https://example.org/private-source', 'unknown:private-scheme',
+  ]}, authority);
+  assert.deepEqual(diagnostics.snapshot().slice(1).map(row => row.detail), [
+    'Elapsed 0 ms.\ndecode-failed', 'Elapsed 0 ms.\nnetwork-error\nunsupported-scheme',
+  ]);
+  assert.doesNotMatch(redactedSummary(diagnostics.snapshot()), /private|example.org|hello/);
+});
+
 test('private carrier delivers a real 3 MiB Blob while every native reply stays below the 2 MiB gate',async () => {
   const h = harness();
   try {

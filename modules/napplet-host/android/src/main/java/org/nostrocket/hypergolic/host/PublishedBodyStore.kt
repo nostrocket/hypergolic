@@ -129,6 +129,11 @@ internal object PublishedBodyStore {
 
   fun stage(token: String, json: String): String? {
     val c = JSONObject(json)
+    val identity = when {
+      c.has("root") -> { require(!c.has("title")); requireNotNull(parseRootMetadata(c.getJSONObject("root"))) }
+      c.has("title") -> requireNotNull(PublishedArtifactRegistry.Snapshot.create(c.getString("eventId"), c.getString("title")))
+      else -> null
+    }
     val entry = synchronized(this) { checkNotNull(entries[token]).also { check(it.verified && it.user == c.getString("user")) } }
     val data = bytes(entry)
     try {
@@ -136,7 +141,7 @@ internal object PublishedBodyStore {
         check(entries[token] === entry && foreground)
         PublishedArtifactTransfer.INSTANCE.stageOwned(data, c.getString("sessionId"), c.getString("publisher"),
           c.getString("identifier"), c.getString("eventId"), c.getString("aggregateHash"), c.getString("htmlHash"),
-          if (c.has("title")) c.getString("title") else null)
+          identity)
       }
     } finally { data.fill(0) }
   }

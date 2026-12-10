@@ -1,9 +1,10 @@
+import {boundedPublishedTitle} from '../napplets/published-identity.ts';
 import type {IdentityTransition} from '../security/identity-transition.ts';
 import {publicKey} from '../storage/codec.ts';
 import type {TrustedIdentityDataPort} from './identity-service.ts';
 import type {ProfileAvatarImage, ProfileAvatarReader} from './profile-avatar-image.ts';
 
-export type ProfileAvatarSnapshot = Readonly<{user: string; epoch: number; avatar?: ProfileAvatarImage}>;
+export type ProfileAvatarSnapshot = Readonly<{user: string; epoch: number; displayName?: string; avatar?: ProfileAvatarImage}>;
 export interface ProfileAvatarStore {
   getSnapshot(): ProfileAvatarSnapshot | null;
   subscribe(listener: () => void): () => void;
@@ -35,10 +36,14 @@ export function createProfileAvatarStore(profiles: Pick<TrustedIdentityDataPort,
       live();
       const profile = await profiles.readProfile(captured.user, controller.signal, live);
       live();
-      if (!profile?.picture) return;
+      if (!profile) return;
+      const displayName = boundedPublishedTitle(profile.displayName ?? '') || boundedPublishedTitle(profile.name ?? '');
+      const person = {user: captured.user, epoch: captured.epoch, ...(displayName && {displayName})};
+      if (displayName) publish(Object.freeze(person));
+      if (!profile.picture) return;
       const avatar = await readImage(profile.picture, controller.signal, live);
       live();
-      publish(Object.freeze({user: captured.user, epoch: captured.epoch, avatar}));
+      publish(Object.freeze({...person, avatar}));
     } catch { /* Absence, denied network, invalid bytes and stale work keep the local fallback. */ }
     finally {clearTimeout(timer); if (pending === controller) pending = null;}
   };

@@ -1,7 +1,8 @@
+import { reviewStyles } from './review-styles';
 import {reviewTextPage, signingReviewText} from './review-text-page';
 import {useReviewControl} from './useReviewControl';
 import { ThumbAction } from './ThumbAction';
-import { LaunchHorizon } from './ShellBackdrop';
+import { publicProfileRows } from './public-profile-review';
 import { TrustedBand } from './TrustedBand';
 import {OutboxReview} from './OutboxReview';
 import { useRef, useState } from 'react';
@@ -25,7 +26,7 @@ export type ApprovalSheetProps = Readonly<{
 }>;
 
 const eventKinds = new Map([
-  [0, 'Replace your public profile'], [1, 'Publish a note'], [3, 'Replace your follow list'],
+  [0, 'Update your public profile?'], [1, 'Publish a note'], [3, 'Replace your follow list'],
   [5, 'Request event deletion'], [10002, 'Replace your public relay list'],
 ]);
 
@@ -116,34 +117,44 @@ function RecommendationDetails({item}: {item: ApprovalItem}) {
             </View>}</>;
 }
 
-function SecondaryActions({busy, reject, rejectItem, dismiss, stacked}: {
-  busy: boolean; reject: React.RefObject<ViewInstance | null>; rejectItem(): void; dismiss(): void; stacked: boolean;
+function SecondaryActions({busy, reject, rejectItem, dismiss}: {
+  busy: boolean; reject: React.RefObject<ViewInstance | null>; rejectItem(): void; dismiss(): void;
 }) {
   const {styles} = useShellStyles(createStyles);
-  return <View style={[styles.secondaryActions, stacked && styles.stacked]}>
-      <Pressable ref={reject} testID="approval-sheet-reject" accessibilityRole="button"
+  return <View style={styles.secondaryActions}>
+      <Pressable ref={reject} testID="approval-sheet-reject" accessibilityRole="button" accessibilityHint="Reject this signing request."
         accessibilityState={{disabled: busy}} disabled={busy} onPress={rejectItem}
-        style={({pressed}) => [styles.reject, !stacked && styles.secondaryAction, (pressed || busy) && styles.pressed]}>
-        <Text style={styles.rejectText}>Reject</Text>
+        style={({pressed}) => [styles.reject, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
+        <Text style={styles.rejectText}>Decline</Text>
       </Pressable>
-      <Pressable testID="approval-sheet-dismiss" accessibilityRole="button" accessibilityLabel="Dismiss signing request"
+      <Pressable testID="approval-sheet-dismiss" accessibilityRole="button" accessibilityLabel="Decline and pause reviews" accessibilityHint="Reject this request and pause the remaining reviews until you resume them."
         accessibilityState={{disabled: busy}} disabled={busy} onPress={dismiss}
-        style={({pressed}) => [styles.dismiss, !stacked && styles.secondaryAction, (pressed || busy) && styles.pressed]}>
-        <Text style={styles.dismissText}>Dismiss</Text>
+        style={({pressed}) => [styles.dismiss, styles.secondaryAction, (pressed || busy) && styles.pressed]}>
+        <Text style={styles.dismissText}>Decline and pause reviews</Text>
       </Pressable>
   </View>;
 }
 
-function SigningRoute({item}: {item: ApprovalItem}) {
+function PublicationRoute({item}: {item: ApprovalItem}) {
   const {styles} = useShellStyles(createStyles);
-  return <View style={styles.route}>
-    <Text style={styles.label}>Your signing identity</Text>
-    <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
-    <View style={styles.divider} />
-    {item.outbox ? <OutboxReview plan={item.outbox}/> : <>
-      <Text style={styles.label}>{item.recommendationExcludedRelays ? 'Publish to reachable relays' : 'Publish to'}</Text>
-      <Text testID="approval-sheet-destinations" selectable style={styles.destination}>{item.event.destinations.join('\n')}</Text>
-    </>}
+  return item.outbox ? <OutboxReview plan={item.outbox}/> : <View style={styles.record}>
+    <Text style={styles.label}>{item.recommendationExcludedRelays ? 'Publish to reachable relays' : 'Publish to'}</Text>
+    <Text testID="approval-sheet-destinations" selectable style={styles.destination}>{item.event.destinations.join('\n')}</Text>
+  </View>;
+}
+
+function PublicProfileContent({content}: {content: string}) {
+  const {styles} = useShellStyles(createStyles);
+  const rows = publicProfileRows(content);
+  return <View style={styles.record}>
+    <Text style={styles.sectionTitle} accessibilityRole="header">What becomes public</Text>
+    <Text style={styles.value}>This replaces the profile for the signing identity above. Fields left out of the new profile are removed.</Text>
+    {rows === null ? <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
+      : rows.length === 0 ? <Text style={styles.value}>The new profile has no fields.</Text>
+      : rows.map(row => <View key={row.label} style={styles.field}>
+          <Text style={styles.label}>{row.label}</Text>
+          <Text selectable style={styles.content}>{signingReviewText(row.value)}</Text>
+        </View>)}
   </View>;
 }
 
@@ -152,6 +163,7 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
 }) {
   const {styles} = useShellStyles(createStyles);
   const record = item.appData?.record;
+  if (item.event.event.kind === 0) return <PublicProfileContent content={item.event.event.content}/>;
   return <View style={styles.record}>
     <Text style={styles.label}>Event content</Text>
     {item.recommendation && <RecommendationDetails item={item}/>}
@@ -170,15 +182,21 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
   const [details, setDetails] = useState(false);
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
-  const stacked = fontScale > 1.4;
-  const wideFooter = width > height && !stacked;
+  const wideFooter = width > height && fontScale <= 1.4;
+  const scrollActions = height < 480 && fontScale > 1.4;
   const publisherNpub = formatNpub(item.origin.publisher);
   const manifestEventId = snapshotEventId(item.origin.appId);
   const [confirmedNewList, setConfirmedNewList] = useState(false);
   const needsNewList = requiresNewFollowListConfirmation(item);
   const approveDisabled = busy || !control.ready || (needsNewList && !confirmedNewList);
   const dismiss = () => { if (!busy) onDismiss(item.id); };
-  const secondary = <SecondaryActions busy={busy} reject={reject} rejectItem={() => onReject(item.id)} dismiss={dismiss} stacked={stacked}/>;
+  const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
+    <SecondaryActions busy={busy} reject={reject} rejectItem={() => onReject(item.id)} dismiss={dismiss}/>
+    <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
+      accessibilityLabel="Continue to signer" disabled={approveDisabled}
+      style={wideFooter ? styles.actionLandscape : undefined}
+      onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
+  </View>;
   return <Modal visible transparent animationType="none" onRequestClose={dismiss} onShow={() => {
     control.onShow();
     reject.current?.focus();
@@ -188,14 +206,17 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
       <View testID="approval-sheet" accessibilityViewIsModal style={[styles.sheet, { paddingBottom: Math.max(16, insets.bottom) }]}>
         <TrustedBand label="Signing request" />
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          {stacked && secondary}
-          <View style={styles.hero}><LaunchHorizon /><View style={styles.heading}>
+          <View style={styles.heading}>
             <Text accessibilityRole="header" style={[styles.title, {fontSize: displayFontSize(30, fontScale)}]}>{requestedAction(item)}</Text>
             <Text style={styles.requester}>Requested by <Text style={styles.source}>{signingReviewText(nappletTitle)}</Text></Text>
-          </View></View>
-          <SigningRoute item={item}/>
+          </View>
+          <View style={styles.route}>
+            <Text style={styles.label}>Your signing identity</Text>
+            <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
+          </View>
           <EventReview item={item} busy={busy} confirmedNewList={confirmedNewList}
             onToggleNewList={() => setConfirmedNewList(value => !value)}/>
+          <PublicationRoute item={item}/>
           <View style={styles.divider} />
           <Text style={styles.metadata}>Kind {item.event.event.kind} · {item.event.event.tags.length} tags</Text>
           <Text style={styles.metadata}>Event time · {new Date(item.event.event.created_at * 1000).toISOString()}</Text>
@@ -207,14 +228,9 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
           </Pressable>
           {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+          {scrollActions && actions}
         </ScrollView>
-        <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
-          {!stacked && secondary}
-          <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
-            accessibilityLabel="Continue to signer" disabled={approveDisabled}
-            style={wideFooter ? styles.actionLandscape : undefined}
-            onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
-        </View>
+        {!scrollActions && actions}
       </View>
     </View>
   </Modal>;
@@ -227,36 +243,36 @@ export function ApprovalSheet(props: ApprovalSheetProps) {
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: colors.shade, justifyContent: 'flex-end' },
-  sheet: { maxHeight: '90%', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
-  scroll: { gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
-  hero: { overflow: 'hidden', borderWidth: 1, borderColor: colors.border },
-  heading: { gap: 2, backgroundColor: colors.surface, padding: 12 },
+  sheet: reviewStyles(colors, fonts).sheet,
+  scroll: { gap: 14, paddingHorizontal: 20, paddingVertical: 16 },
+  heading: { gap: 5 },
   requester: { fontFamily: fonts.body, fontSize: 16, color: colors.muted },
   source: { fontFamily: fonts.strong, color: colors.text },
-  route: { backgroundColor: colors.raised, padding: 14, gap: 6, borderLeftWidth: 2, borderColor: colors.accent },
+  route: { backgroundColor: colors.raised, padding: 14, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   metadata: { fontFamily: fonts.body, color: colors.muted, fontSize: 14 },
   title: { fontFamily: fonts.strong, color: colors.text, fontSize: 30, letterSpacing: 0.2 },
   content: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
-  record: { gap: 10 },
+  record: { gap: 8 },
+  sectionTitle: { fontFamily: fonts.strong, color: colors.text, fontSize: 20 },
+  field: { gap: 3, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: 2 },
-  label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono, color: colors.muted, fontSize: 12 },
+  label: { fontFamily: fonts.medium, color: colors.muted, fontSize: 15 },
   value: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
   mono: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   destination: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   pageControls: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8},
   details: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },
-  detailsText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.accent, fontSize: 14, },
+  detailsText: { fontFamily: fonts.strong, color: colors.accent, fontSize: 14, },
   json: { fontFamily: fonts.mono, color: colors.muted, fontSize: 12, lineHeight: 18 },
-  error: { fontFamily: fonts.body, color: colors.accent, fontSize: 16, lineHeight: 24 },
-  secondaryActions: { flexGrow: 1, flexDirection: 'row', gap: 8 },
-  secondaryAction: { flex: 1 },
-  stacked: { flexDirection: 'column' },
+  error: { fontFamily: fonts.body, color: colors.accessRequiredUnavailable, fontSize: 16, lineHeight: 24 },
+  secondaryActions: { flexGrow: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  secondaryAction: { flex: 1, minWidth: 96 },
   actions: { gap: 6, paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, borderColor: colors.border },
   actionsLandscape: { flexDirection: 'row', paddingVertical: 8 },
   actionLandscape: { flex: 1 },
-  reject: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 0, borderWidth: 1, borderColor: colors.border, padding: 12 },
-  rejectText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.text, fontSize: 14, },
+  reject: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: 12 },
+  rejectText: { fontFamily: fonts.strong, color: colors.text, fontSize: 14, },
   dismiss: { minHeight: 48, alignItems: 'center', justifyContent: 'center', padding: 12 },
-  dismissText: { textTransform: 'uppercase', letterSpacing: 1.8, fontFamily: fonts.strong, color: colors.muted, fontSize: 14 },
+  dismissText: { fontFamily: fonts.strong, color: colors.muted, fontSize: 14 },
   pressed: { opacity: 0.65 },
 });

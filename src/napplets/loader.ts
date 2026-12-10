@@ -1,12 +1,12 @@
 import type { NativePublishedBody } from './native-published-body.ts';
 import { MAX_HTML_BYTES } from './artifact-limits.ts';
-import { resolvePublishedReference, type NappletCoordinate, type NappletSnapshot } from './resolve-link.ts';
+import { resolvePublishedReference, type NappletCoordinate, type NappletRoot, type NappletSnapshot } from './resolve-link.ts';
 import { MAX_RELAYS_PER_ROLE, normalizeRelayUrl } from '../network/relay-settings.ts';
 import { NappletHashMismatchError, NappletHtmlEnvelopeError, UnsupportedNappletManifestError, releasePublishedArtifact, verifyPublishedBody, verifyManifest,
   type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 
 /** The source receives only the verified coordinate, never untrusted encoded relay hints. */
-export type NappletLookupCoordinate = Pick<NappletCoordinate, 'kind' | 'pubkey' | 'identifier'> | NappletSnapshot;
+export type NappletLookupCoordinate = Pick<NappletCoordinate, 'kind' | 'pubkey' | 'identifier'> | Omit<NappletRoot, 'relayHints'> | NappletSnapshot;
 /** Trusted transport hooks. Neither relay replies nor blob servers grant execution authority. */
 export interface PublishedArtifactSource {
   query(coordinate: NappletLookupCoordinate, relays: readonly string[], pinnedEventId: string | null,
@@ -73,8 +73,11 @@ export async function resolvePublishedManifest(link: unknown, options: Published
   active(options);
   let candidates: readonly unknown[];
   try {
-    const lookup = coordinate.kind === 5129 ? coordinate
-      : Object.freeze({ kind: coordinate.kind, pubkey: coordinate.pubkey, identifier: coordinate.identifier });
+    let lookup: NappletLookupCoordinate = coordinate;
+    if ('relayHints' in coordinate) {
+      const {relayHints: _hints, ...address} = coordinate;
+      lookup = address;
+    }
     candidates = await options.source.query(lookup, relays, coordinate.kind === 5129 ? null : options.pinnedEventId ?? null,
       options.signal, discovery ? true : undefined);
   }

@@ -5,7 +5,7 @@ import type { TrustedApp } from '../storage/ports.ts';
 import { reviewedCapabilityCompatibility, type ReviewedSupportProfile } from '../runtime/support-report.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
 import { verifiedLaunchMetadata, type VerifiedLaunchMetadata } from './verified-launch-metadata.ts';
-import type {SnapshotIdentity} from './published-identity.ts';
+import type {RootIdentity, SnapshotIdentity} from './published-identity.ts';
 
 export class FirstOpenConsentError extends Error {
   readonly code = 'NAPPLET_CONSENT_DENIED';
@@ -19,6 +19,7 @@ export type NappletConsentReview = Readonly<{
   eventId: string;
   metadata: VerifiedLaunchMetadata;
   snapshot?: SnapshotIdentity;
+  root?: RootIdentity;
   domains: readonly string[];
   unsupportedDomains: readonly string[];
   optionalDomains: readonly string[];
@@ -111,8 +112,8 @@ export async function requestFirstOpenConsent(
     accepted = { domains, supportProfile: 'current' };
   } else {
     const grants = new Set(domains);
-    const needsFreshReview = grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
-    for (const profile of ['before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
+    const needsFreshReview = grants.has('resource') || grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
+    for (const profile of ['before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
       const previous = publishedCapabilityCompatibility(requestedDomains, optionalDomains, profile);
       if (current?.supportReview === previous.review && sameSet(existing, previous.grantedDomains) &&
           (mode === 'saved-pin' || !needsFreshReview && sameSet(previous.domains, domains))) {
@@ -123,7 +124,9 @@ export async function requestFirstOpenConsent(
   }
 
   if (!accepted || (mode === 'direct-open' && artifact.manifest.format === 'legacy-path')) {
-    const request = Object.freeze({ user, publisher, appId, eventId, metadata: verifiedLaunchMetadata(artifact), ...(publication.kind===5129?{snapshot:publication.snapshot}:{}),
+    const request = Object.freeze({ user, publisher, appId, eventId, metadata: verifiedLaunchMetadata(artifact),
+      ...(publication.kind === 5129 && {snapshot:publication.snapshot}),
+      ...(publication.kind === 15129 && {root:publication.root}),
       domains: requestedDomains, unsupportedDomains,
       optionalDomains, unsupportedOptionalDomains });
     let approved = false;

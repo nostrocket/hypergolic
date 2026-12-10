@@ -314,6 +314,44 @@ import Foundation
     try check(liveSnapshot.claims.snapshot?.requester(publisher: liveSnapshot.claims.publisher) ==
       "Snapshot (kind 5129): \(snapshotTitle)\nManifest event ID: \(eventId)\nPublisher: \(publisher)",
       "native requester displays trusted title, full event ID and publisher")
+    let root = PublishedArtifactRegistry.Root(publisher: publisher, eventId: eventId, title: "Root title")!
+    try check(transfer.beginPublishedArtifact(sessionId: session, publisher: publisher, identifier: root.appKey,
+      eventId: eventId, aggregateHash: snapshotVersion, htmlHash: snapshotHash, byteLength: snapshotBytes.count) == nil,
+      "ordinary named transfer rejects a root owner key")
+    let rootUpload = transfer.beginPublishedRoot(sessionId: session, publisher: publisher, eventId: eventId, verifiedTitle: root.title,
+      aggregateHash: snapshotVersion, htmlHash: snapshotHash, byteLength: snapshotBytes.count)!
+    try check(transfer.appendPublishedArtifact(rootUpload, sequence: 0, base64Chunk: snapshotBytes.prefix(cut).base64EncodedString()) &&
+      transfer.appendPublishedArtifact(rootUpload, sequence: 1, base64Chunk: snapshotBytes.suffix(1).base64EncodedString()), "root byte transfer")
+    var rootConfig = publishedConfig
+    rootConfig["appId"] = root.appKey
+    rootConfig["version"] = snapshotVersion
+    rootConfig["root"] = root.wire
+    var rootFields = fields
+    rootFields["appId"] = root.appKey
+    rootFields["version"] = snapshotVersion
+    rootFields["htmlHash"] = snapshotHash
+    rootFields["manifestFormat"] = "nip-5d"
+    rootFields["root"] = root.wire
+    rootFields["configuration"] = try json(rootConfig)
+    rootFields["handle"] = transfer.finishPublishedArtifact(rootUpload)!
+    let rootInput = PublishedArtifactHostInput(try json(rootFields))!
+    let rootConfiguration = try CapabilityConfiguration(try json(rootConfig), generation: generation, expectedRoot: rootInput.claims.root?.wire)
+    let liveRoot = registry.claim(rootInput.handle, claims: rootInput.claims, viewGeneration: generation)!
+    let rootReader = PublishedArtifactReadOwner(claimed: liveRoot, domains: rootConfiguration.domains, manifestFormat: "nip-5d")
+    let rootFrame = try frame(rootReader.read(sequence: 0)!).0
+    try check(rootFrame["root"].flatMap(PublishedArtifactRegistry.Root.init) == root && rootFrame["snapshot"] == nil,
+      "verified caller and root event carried to guest")
+    for (name, replacement) in [("publisher", eventId), ("eventId", publisher), ("title", "Other root")] {
+      var changed = rootConfig
+      var metadata = root.wire
+      metadata[name] = replacement
+      changed["root"] = metadata
+      try check((try? CapabilityConfiguration(try json(changed), generation: generation, expectedRoot: root.wire)) == nil,
+        "root registration rejects changed " + name)
+    }
+    var mixedRoot = rootFields
+    mixedRoot["snapshot"] = snapshot.wire
+    try check(PublishedArtifactHostInput(try json(mixedRoot)) == nil, "root and snapshot claims cannot mix")
     print("{\"language\":\"Swift\",\"checks\":\(checks),\"failed\":0}")
   }
 }

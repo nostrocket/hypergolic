@@ -1,5 +1,6 @@
 import { fail, type SQLiteConnection } from './ports.ts';
 export const SHELL_DATABASE = 'hypergolic-shell-v1.db';
+export const APP_OWNER_PREDICATE = 'user = ? AND publisher = ? AND app = ?';
 const owner = 'user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL';
 export const VERSION_4_TABLES = Object.freeze({
   app_versions: `CREATE TABLE app_versions (${owner}, version TEXT NOT NULL, PRIMARY KEY (user, publisher, app, version)) WITHOUT ROWID`,

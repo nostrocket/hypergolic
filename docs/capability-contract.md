@@ -12,10 +12,12 @@ revision before changing wire behavior:
 
 | Surface | Selected authority | Profile |
 | --- | --- | --- |
-| SHELL | [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md) | Synchronous feature discovery reflects the installed guest objects. Services arrive with the Shell environment. Independent first-request dispatch is tracked in [#108](https://github.com/nostrocket/hypergolic/issues/108). |
+| SYSTEM | [b896ed2](https://github.com/napplet/naps/blob/b896ed2d49e432211d2851633162b5c3071cb9d4/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
+| SHELL | [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md) | Synchronous discovery reflects the installed guest objects. A verified modern guest can call Theme before `shell.ready`. Services arrive with the Shell environment. |
 | THEME, IDENTITY | [NAPs 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps) | Theme and read-only identity |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
 | RELAY | [0be8abc](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) | Bounded query/subscribe/close and individually approved publish |
+| CATALOG | [7573383](https://github.com/napplet/naps/blob/7573383ffe33b9ef7c57248ec84736cc93d8d184/naps/NAP-CATALOG.md) | Read the [verified local catalog](catalog.md) and implicit handler state |
 | RESOURCE | [8c0645d](https://github.com/napplet/naps/blob/8c0645d32ceb159bc3e8bcec1107a92862b7e86a/naps/NAP-RESOURCE.md) | Bounded info/bytes/bytesMany/cancel; [limits](resource-access.md) |
 | UPLOAD | [a7cc174](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md), [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990) | Per-file approval and metadata-only recovery; [profile](upload-access.md) |
 | OUTBOX | [8865f73](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md) | Selected reads, subscriptions and approved publication; [routing](outbox-routing.md) |
@@ -28,14 +30,16 @@ Other selected capabilities have their own references: [links](external-links.md
 NAP-IDENTITY is read-only; NAP-KEYS concerns keyboard bindings. There is no
 `identity.signEvent` or `keys.sign`. Required domain tags are bare names, not ACL
 strings. Supported published domains are identity, storage, theme, relay,
-resource, upload, link, intent, inc, notify, config, outbox, keys, media, common and cvm. The Outbox grant
+resource, upload, link, intent, inc, notify, config, outbox, keys, media, common,
+cvm, lists, fs, gamepad, neighbor, count, catalog and system. The Outbox grant
 covers selected Outbox operations. Raw Relay operations require a separate grant.
 [Tolerant admission](nap-support.md) never grants an unavailable domain. Keys
 allows up to 32 registered actions per verified frame. The trusted binding only
 reacts to eligible keyboard events in the focused foreground frame. Its selected
-surfaces are a directly focused native canvas or button, and the document body
-when it is the ordinary focus fallback. A focused button retains native Space
-activation. It leaves focused custom elements and other DOM surfaces to the
+surfaces are a directly focused native canvas, button, ordinary hyperlink, or the
+document body when it is the ordinary focus fallback. A hyperlink must have an
+`href`, no custom role, and be outside editable content. Enter and Space retain
+their browser behavior on links. A focused button retains native Space activation. It leaves focused custom elements and other DOM surfaces to the
 guest, including editors inside closed shadow roots. Text editing, composition,
 repeated events and reserved controls remain excluded. On eligible surfaces an
 unbound modifier chord is forwarded to the shell. The mobile shell currently has
@@ -45,6 +49,17 @@ Bindings are local to that frame and expire with it.
 The selected SDK/core exports accept an unsigned `EventTemplate`. The NAP 0.31.1
 `RelayPublishMessage` signed-event type disagrees with that owning draft/API;
 never add a dummy signature to satisfy the type.
+
+## Secondary capability gaps in v0.5.0
+
+The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional focused-link surface using its existing Keys grant. Four other published profiles retain narrower boundaries.
+
+| Domain | Current operation | Deferred change and reason |
+| --- | --- | --- |
+| FS | Atomic, revision-checked writes to private files in a flat `/Documents` directory. [Documents](documents.md) | Folders, moves and watches require rules for descendant identity, conflicts and change delivery across restart. The current directory model has file rows only. |
+| Lists | Publish a reviewed addition to the user's public napplet curation set and report the relay outcome. [Recommendations](discovery.md#details-and-public-recommendations) | Removing items, replacing other list kinds and editing private entries each changes signing authority. The current access review describes public recommendations. |
+| Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The pinned draft mentions a manifest schema without defining its encoding. Accepting references or deeper schemas would also require changes to validation and the trusted editor. |
+| Media | Native Play starts each foreground finite MP4 or bounded live MP3 stream. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
 
 ## Message shapes
 

@@ -72,6 +72,32 @@ test('genuine SDK topic subscription receives canonical native-attested events a
   await expect.poll(() => page.evaluate(() => (window as any).routingNative.acks.length)).toBe(1);
   const sequences = await page.evaluate(() => (window as any).routingNative.sequences); expect(sequences).toEqual(sequences.map((_: number, index: number) => index + 1));
 });
+test('reused INC listener keeps each handle alive until its own close', async ({page}) => {
+  const guest = await open(page);
+  await guest.locator('#use-ping').click();
+  await guest.locator('#subscribe').click();
+  await guest.locator('#second-subscribe').click();
+  const operations = (type: string) => page.evaluate(type =>
+    (window as any).routingNative.calls.filter((call: any) => call.type === type && call.topic === 'napplet:ping').length, type);
+  await expect.poll(() => operations('inc.subscribe')).toBe(1);
+  const deliver = (payload: number) => page.evaluate(payload =>
+    (window as any).routingPush({type:'inc.event',topic:'napplet:ping',sender:'peer',payload}), payload);
+  const received = () => guest.locator('#topic-events').evaluate(node =>
+    JSON.parse(node.textContent || '[]').map((event: {payload:number}) => event.payload));
+  await deliver(1);
+  await expect.poll(received).toEqual([1, 1]);
+  await guest.locator('#unsubscribe').click();
+  await deliver(2);
+  await expect.poll(received).toEqual([1, 1, 2]);
+  expect(await operations('inc.unsubscribe')).toBe(0);
+  await guest.locator('#second-unsubscribe').click();
+  await expect.poll(() => operations('inc.unsubscribe')).toBe(1);
+  await deliver(3);
+  await expect.poll(() => page.evaluate(() => (window as any).routingNative.acks.length)).toBe(3);
+  expect(await received()).toEqual([1, 1, 2]);
+  await guest.locator('#emit').click();
+  await expect.poll(() => operations('inc.emit')).toBe(1);
+});
 test('INC emissions stay fire-and-forget in the guest wire despite internal native correlation', async ({page}) => {
   const guest = await open(page); await guest.locator('#emit').click();
   await expect.poll(() => page.evaluate(() => (window as any).routingNative.calls.filter((value: any) => value.type === 'inc.emit').length)).toBe(1);
@@ -103,7 +129,7 @@ test('invalid push fields and duplicated delivery counters never reach SDK topic
 });
 
 test('genuine SDK channel handles preserve symmetric ids, payloads and retained terminal closure', async ({page}) => {
- const guest=await open(page);await guest.locator('#open-channel').click();await expect(guest.locator('#channel-info')).toHaveText('{"id":"native-channel","peer":"signed-routing-peer-lab"}');
+ const guest=await open(page);await guest.locator('#peer').fill('signed-routing-peer-lab');await guest.locator('#open-channel').click();await expect(guest.locator('#channel-info')).toHaveText('{"id":"native-channel","peer":"signed-routing-peer-lab"}');
  await guest.locator('#channel-emit').click();await expect.poll(()=>page.evaluate(()=>(window as any).routingNative.calls.some((value:any)=>value.type==='inc.channel.emit'))).toBe(true);const sent=await page.evaluate(()=>(window as any).routingNative.calls.find((value:any)=>value.type==='inc.channel.emit'));
  expect(Object.keys(sent).sort()).toEqual(['channelId','payload','type']);expect(sent.channelId).toBe('native-channel');
  await page.evaluate(()=>(window as any).routingPush({type:'inc.channel.event',channelId:'native-channel',sender:'real-peer',payload:{nested:[null,false,3],literal:'+'}}));

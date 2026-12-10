@@ -26,7 +26,8 @@ import HypergolicIdentityStore
   }
   required init?(coder: NSCoder) { nil }
   override func viewDidLoad() {
-    super.viewDidLoad(); view.backgroundColor = .systemBackground
+    super.viewDidLoad(); view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
+    view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     let title = UILabel(); title.text = "Import an identity"; title.numberOfLines = 0
     title.font = .preferredFont(forTextStyle: .title2); title.adjustsFontForContentSizeCategory = true
     let explanation = UILabel(); explanation.text = "Enter your nsec here. Your private key stays in native storage. Import does not switch accounts until you confirm the transition."
@@ -49,7 +50,14 @@ import HypergolicIdentityStore
     prepare.accessibilityIdentifier = "native-vault.import-continue"
     prepare.addAction(UIAction { [weak self] _ in self?.prepare() }, for: .touchUpInside)
     for button in [cancel, prepare] { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true }
-    let actions = UIStackView(arrangedSubviews: [cancel, prepare]); actions.distribution = .fillEqually
+    var primary = UIButton.Configuration.filled()
+    primary.title = prepare.currentTitle
+    primary.baseBackgroundColor = view.tintColor
+    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    primary.titleLineBreakMode = .byWordWrapping
+    primary.cornerStyle = .medium
+    prepare.configuration = primary
+    let actions = UIStackView(arrangedSubviews: [cancel, prepare]); actions.spacing = 8; actions.axis = .vertical; actions.distribution = .fillEqually
     let stack = UIStackView(arrangedSubviews: [title, explanation, input, status, actions])
     stack.axis = .vertical; stack.spacing = 24; stack.translatesAutoresizingMaskIntoConstraints = false
     let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false

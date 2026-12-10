@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
-import { isPinned, pinKey, pinNapplet, showHome, unpinNapplet } from './pins';
+import { isPinned, pinnedNapplets, pinKey, pinNapplet, restoreHomePin, showHome, unpinNapplet, type RemovedHomePin } from './pins';
 import { openNapplet, type NappletDescriptor, type Workspace } from './workspace';
 
 export function useHomeNavigation({dismissForNavigation, blocked, busyRef, closeChecks, current, clearMenu, change, progress, focusSession, discover}: {
@@ -30,6 +30,24 @@ export function useHomeNavigation({dismissForNavigation, blocked, busyRef, close
       AccessibilityInfo.announceForAccessibility(removing ? 'Unpinned from Home' : 'Pinned to Home'); clearMenu();
     } catch { AccessibilityInfo.announceForAccessibility('Your Home is full. Unpin a napplet first.'); }
   };
-  const unpin = (pin: NappletDescriptor) => { if (!blocked) change(unpinNapplet(current.current, pin)); };
-  return {openHome, openPin, togglePin, unpin};
+  const unpin = (item: NappletDescriptor): RemovedHomePin | undefined => {
+    if (blocked) return;
+    const state = current.current;
+    const pins = pinnedNapplets(state);
+    const index = pins.findIndex(pin => pinKey(pin) === pinKey(item));
+    if (index < 0) return;
+    change(unpinNapplet(state, pins[index]));
+    return {pin: pins[index], index};
+  };
+  const undoUnpin = (removed: RemovedHomePin): boolean => {
+    if (blocked) return false;
+    try {
+      change(restoreHomePin(current.current, removed));
+      return true;
+    } catch {
+      AccessibilityInfo.announceForAccessibility('Your Home is full. Unpin a napplet first.');
+      return false;
+    }
+  };
+  return {openHome, openPin, togglePin, unpin, undoUnpin};
 }

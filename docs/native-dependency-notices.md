@@ -60,6 +60,12 @@ The source-map comparisons establish the stated source matches. They do not
 establish reproducibility of the compiled packages. The shipped inventory
 includes build tools only when their code contributes to the product.
 
+The v0.5.0 Resource reader adds the maintainer-approved `@msgpack/msgpack@3.1.3`
+ISC original to each mobile package. The direct `@noble/hashes@2.0.1` use is
+covered by its existing MIT original. Both Metro maps contain 59 contributor
+identities, with 56 supplied files and four shared-original mappings. The
+Hashtree decoder and key derivation run in the trusted React Native shell.
+
 The Expo 58.0.24 update refreshed both main JavaScript inventories from
 production Metro exports: 58 package identities, 55 supplied original files and
 four shared-original mappings. The exports no longer include six development

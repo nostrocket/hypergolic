@@ -9,6 +9,7 @@ export const componentCases = [
   ['config-reference-trace','CONFIG','presentation/config-oracle','Config matches the seven post-bootstrap steps of the pinned Lean trace'],
   ['cvm-message','CVM','cvm/contract','all MCP forms preserve payload, typed IDs and immutable capture'],
   ['fs-device-file','FS','runtime/capability-broker','FS picker returns one private virtual file and preserves selected bytes'],
+  ['inc-opaque-topic','INC','routing/inc','INC routes opaque napplet topics by exact equality after approval','topic-routing'],
   ['link-result','LINK','network/link-contract','canonical results require captured correlation, exact status and denial-only optional error'],
   ['lists-add','LISTS','runtime/lists-preparation','standard list preparation accepts an ordinary published caller with both grants and authenticates its captured owner'],
   ['neighbor-outbox','NEIGHBOR','runtime/neighbor-outbox-reads','private Outbox resolves, merges, and deduplicates only addressed signed content; mixed reads never dial','addresses'],

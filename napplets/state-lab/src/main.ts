@@ -19,7 +19,7 @@ function acceptIdentity(value: string): void {
   identityEpoch++;
   publicKey = /^[0-9a-f]{64}$/.test(value) ? value : '';
   pending = false;
-  controls.disabled = !publicKey;
+  controls.disabled = false;
   profileControls.disabled = !publicKey;
   publicControls.disabled = !publicKey;
   element('public-status').textContent = 'No public data request yet.';
@@ -29,7 +29,7 @@ function acceptIdentity(value: string): void {
   element('profile-result').textContent = '';
   element('profile-result').dataset.state = 'idle';
   element('identity').textContent = publicKey;
-  element('identity-status').textContent = publicKey ? 'Identity connected' : 'No identity selected';
+  element('identity-status').textContent = publicKey ? 'Identity connected' : 'No signer connected. Workspace storage is available.';
   element('result').textContent = '';
   element('result').dataset.state = 'idle';
   element('key-list').replaceChildren();
@@ -56,7 +56,7 @@ async function connectIdentity(): Promise<void> {
 
 type Action = 'read' | 'write' | 'remove' | 'keys';
 async function run(action: Action): Promise<void> {
-  if (pending || !publicKey || disposed) return;
+  if (pending || controls.disabled || disposed) return;
   const epoch = identityEpoch;
   const api = scopeInput.value === 'instance' ? storage.instance : storage;
   const key = keyInput.value;
@@ -93,7 +93,7 @@ async function run(action: Action): Promise<void> {
     element('result').dataset.state = 'error';
     element('status').textContent = 'Request failed: ' + (error instanceof Error ? error.message.slice(0, 240) : 'storage unavailable');
   } finally {
-    if (current()) { pending = false; controls.disabled = !publicKey; }
+    if (current()) { pending = false; controls.disabled = false; }
   }
 }
 for (const action of ['read', 'write', 'remove', 'keys'] as const) {

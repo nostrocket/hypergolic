@@ -8,9 +8,11 @@ Discover and other napplets with Link access use NAP-LINK to open a named kind-3
 | --- | --- | --- | --- |
 | Named (35129) | Yes, by address | Yes | Yes, by address |
 | Snapshot (5129) | Yes, by event link | No | No |
-| Root (15129) | No | No | No |
+| Root (15129) | Yes, by publisher root address | No | No |
 
 The [pinned NIP-5D draft](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md) defines all three kinds. A root belongs to a publisher and has no named identifier.
+
+Settings accepts a kind-15129 `naddr` with an empty identifier. The shell queries for the publisher’s root, verifies its signature and signed HTML hash, and presents the exact event for review. The saved pin reopens that event. Checking for an update compares another signed revision at the same root address. Access and storage are scoped to the selected account and publisher’s root, separately from named releases and snapshots.
 
 ## Review and launch
 

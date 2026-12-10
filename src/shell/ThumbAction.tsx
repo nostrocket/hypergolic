@@ -46,6 +46,6 @@ export function ThumbAction({ label, onPress, testID, accessibilityLabel = label
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
   lift: { boxShadow: '0 3px 4px rgba(0,0,0,0.24)' },
   face: { flexGrow: 1, minHeight: 50, minWidth: 48, paddingHorizontal: 12, paddingVertical: 10,
-    borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+    borderRadius: 12, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   label: { color: colors.onPrimary, fontFamily: fonts.strong, fontSize: 16, textAlign: 'center' },
 });

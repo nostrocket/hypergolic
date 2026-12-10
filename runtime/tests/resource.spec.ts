@@ -42,6 +42,14 @@ async function open(page: import('@playwright/test').Page, mode = 'image') {
   await page.goto('/assets/runtime/index.html?sessionId=resource-browser&fixture=resource-lab');
   const frame=page.frameLocator('#napplet');await expect(frame.getByTestId('lab')).toHaveAttribute('data-ready','true');return frame;
 }
+test('Resource Lab sends its immutable example through the ordinary Resource SDK and renders the returned preview', async ({page}) => {
+  const frame = await open(page);
+  await frame.getByRole('button', {name:'Try a verified Hashtree image'}).click();
+  await expect(frame.locator('#status')).toHaveText('Hashtree file verified and loaded.');
+  await expect(frame.locator('#preview img')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).resourceCalls[0]?.url)).toMatch(/^htree:\/\/nhash1/);
+});
+
 test('genuine SDK receives Blob, renders PNG and sees only public canonical envelopes',async({page})=>{
   const frame=await open(page);await frame.locator('#load').click();await expect(frame.locator('#status')).toHaveText('Resource loaded.');
   await expect(frame.getByTestId('lab')).toHaveAttribute('data-rendered','1x1');

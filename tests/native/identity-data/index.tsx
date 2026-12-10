@@ -11,6 +11,7 @@ import {createNativeRelayQuery, type RelayQueryService} from '../../../src/netwo
 import {openShellDatabase} from '../../../src/storage/database';
 import {openIdentityCache, IDENTITY_DATA_DATABASE} from '../../../src/identity/identity-cache';
 import {createIdentityDataService} from '../../../src/identity/identity-service';
+import {fixtureShellUser} from './fixture-user';
 import {BUNDLED_FIXTURES} from '../../../src/runtime/bundled-catalog';
 import type {NativeRegistration} from '../../../src/runtime/capability-protocol';
 import type {NativeCapabilityEvent} from '../../../src/runtime/runtime-owner';
@@ -52,6 +53,7 @@ function Fixture() {
     const queries: RelayQueryService = {query(filters, signal, active) {attempts++; return (scenario === 'empty' || scenario === 'revoked' || scenario === 'owner-epoch' ? controlled : real).query(filters, signal, active);}};
     stop.current = () => {broker?.revoke(); setVisible(false);};
     void (async () => {
+      const shellUser=fixtureShellUser(); await shellUser.synchronize(user,index);
       database = await openShellDatabase(SQLite, platform);
       cache = await openIdentityCache(SQLite, platform);
       if (scenario === 'tampered') {
@@ -62,7 +64,7 @@ function Fixture() {
         } finally {await writer.closeAsync();}
       }
       if (!live) {await cache.close(); await database.close(); return;}
-      const identity = createIdentityDataService(cache, queries, () => Date.now() + (scenario === 'offline' ? 300001 : 0));
+      const identity = createIdentityDataService(cache, queries, () => Date.now() + (scenario === 'offline' ? 300001 : 0),undefined,shellUser.publicKey);
       receiver.current = event => {
         if (event.type !== 'capability') {if (event.type === 'ready') setStatus('Native profile host connected'); else {broker?.revoke(); setStatus('Native profile host failed');} return;}
         if (event.sessionId !== configuration.sessionId || event.lane !== undefined) return;

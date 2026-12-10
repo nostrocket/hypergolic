@@ -107,9 +107,8 @@ internal object NativeDevicePrivacy {
     }
     if (!enabled || !locked) { dismiss(); return }
     if (curtain != null) return
-    val content = android.widget.Button(activity)
-    content.text = "Unlock Hypergolic"
-    content.setOnClickListener {
+    val panel = Dialog(activity, R.style.HypergolicLockWindow)
+    val content = NativeLockScreen(activity) {
       scope.launch {
         if (confirm(activity, "Unlock Hypergolic", "Unlock your workspace.") { locked }) {
           locked = false
@@ -119,14 +118,18 @@ internal object NativeDevicePrivacy {
         }
       }
     }
-    val layout = android.widget.FrameLayout(activity)
-    layout.setBackgroundColor(android.graphics.Color.rgb(20, 24, 31))
-    layout.addView(content, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
-    val panel = Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    panel.setContentView(layout)
+    panel.setContentView(content)
     panel.setCancelable(false)
     curtain = panel
-    panel.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    panel.window?.apply {
+      addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
+      else {
+        @Suppress("DEPRECATION")
+        decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+          android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+      }
+    }
     panel.show()
     panel.window?.setLayout(-1, -1)
   }

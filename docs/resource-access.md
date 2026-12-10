@@ -24,7 +24,26 @@ The [default Resource policy](https://github.com/napplet/naps/blob/8c0645d32ceb1
 | `blossom:sha256:<hash>`, `blossom:<hash>[.<extension>]` | Fetch by lowercase SHA-256 from configured HTTPS origins and verify the complete bytes. Advisory `servers` and URI `xs` hints move exact matching configured origins earlier in the search. Unmatched hints confer no destination authority. The extension has no effect on the verified MIME type. |
 | `nostr:note…`, `nostr:nevent…`, `nostr:naddr…` | One query through the configured shell relays; strictly verify the signed event/filter and return UTF-8 JSON. Do not follow content URLs, relay hints, decrypt or recursively resolve. Kinds 4 and 1059 are denied. This is a selected public-event representation, not generic encrypted-resource support. |
 | `data:` | Decode through the trusted broker, then apply the same byte/MIME limits. MIME labels are untrusted. |
-| `htree:` | Explicit `unsupported-scheme`; revisit after Phase 4. |
+| `htree://nhash…[/path]`, `nhash…` | Read an immutable raw file or a path through a directory to a blob or chunked file. Each stored object is fetched by SHA-256 from the configured Blossom origins. |
+
+### Immutable Hashtree reads
+
+A newly reviewed Resource grant enables this profile. A saved older grant keeps
+its previous schemes. An empty path requests a raw file. A path supplies directory
+context for traversal. Each link supplies the type of its child. File manifests
+are assembled in order, and the final plaintext must match the declared size.
+The reader accepts plaintext, CHK and randomized AES-GCM objects. It verifies
+the stored digest before decryption and the plaintext hash for CHK. Keys stay
+inside the shell. Mutable Nostr roots and directory fanout are outside this
+profile. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
+
+The existing file size, MIME, lifetime and cancellation limits apply. Each item
+allows up to 64 storage GET attempts. Each native GET retains at most 10 MiB.
+The shell copies at most 20 MiB of response bodies per item, counting hash mismatches.
+It checks the remaining allowance before reading native chunks. Failed network
+attempts may transfer additional bytes within the per-GET limit and deadline.
+Manifests are bounded to 128 KiB, 256 links and 8,192 MessagePack values.
+The reader supports 12 path segments and eight levels of file manifests. A failed read returns no partial file.
 
 New download settings seed `https://blossom.primal.net`, `https://cdn.satellite.earth` and `https://blssm.us`, in that order. The same list is selected by the explicit **Restore download defaults** action in trusted Settings. Every saved schema1 list is preserved, including the original two defaults, custom orders and an empty disabled list; there is no automatic migration. Up to four distinct public HTTPS origins are saved in the dedicated native SQLite settings database. These public device settings apply across identities and persist after restart. They do not select an upload provider. Unavailable settings disable Blossom without blocking identity startup or other resource schemes.
 

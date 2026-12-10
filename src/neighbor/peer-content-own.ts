@@ -1,6 +1,6 @@
 import {selectQueryEvents, verifyQueryEvent} from '../network/relay-query-contract.ts';
 import {PUBLISHED_ARTIFACT_CACHE_DATABASE} from '../napplets/published-artifact-cache.ts';
-import {snapshotEventId} from '../napplets/published-identity.ts';
+import {referenceForPublishedPin} from '../napplets/resolve-link.ts';
 import {MAX_HTML_BYTES, MAX_MANIFEST_BYTES, verifyArtifact, verifyManifest} from '../napplets/verified-artifact.ts';
 import type {SQLiteModule} from '../storage/sqlite.ts';
 import {hexKey} from './catalog-types.ts';
@@ -38,9 +38,7 @@ export function ownedPublicArtifacts(sqlite:SQLiteModule):Required<OwnContent> {
   }
   async function publication(peer:ConnectedPeer,row:Row) {
     const pubkey=peer.owner.user, event=JSON.parse(row.signed_event) as unknown;
-    const coordinate=snapshotEventId(row.identifier)
-      ? {kind:5129 as const,pubkey,eventId:row.event_id}
-      : {kind:35129 as const,pubkey,identifier:row.identifier,relayHints:[]};
+    const coordinate=referenceForPublishedPin(pubkey,row.identifier,row.event_id);
     const manifest=await verifyManifest(coordinate,event);
     if(manifest.id!==row.event_id || manifest.pubkey!==pubkey)throw Error('invalid');
     return {event,manifest};

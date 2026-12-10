@@ -119,3 +119,18 @@ test('Home shortcuts remain isolated across identities and process-style reopen'
   assert.deepEqual(pinnedNapplets(restored.getSnapshot().workspace).map(pin => pin.title), ['Discover', 'saved']);
   assert.deepEqual(pinnedNapplets(other.getSnapshot().workspace), []);
 });
+
+test('return paths survive a workspace save in memory but never cross an identity or reopening', async t => {
+  const { database } = await setup(t);
+  const owner = registration();
+  const controller = await openWorkspaceController(database.bindWorkspace(owner), seed, accept);
+  const initial = controller.getSnapshot().workspace;
+  controller.change({...focusNapplet(initial,'one'),intentTrail:['two','one']});
+  await controller.flush();
+  assert.deepEqual(controller.getSnapshot().workspace.intentTrail,['two','one']);
+  const other = await openWorkspaceController(database.bindWorkspace(registration({user:'fa'.repeat(32)})),seed,accept);
+  assert.equal(other.getSnapshot().workspace.intentTrail,undefined);
+  const restored=await openWorkspaceController(database.bindWorkspace(owner),seed,accept);
+  assert.equal(restored.getSnapshot().workspace.intentTrail,undefined);
+  assert.equal(restored.getSnapshot().workspace.focusedId,'one');
+});

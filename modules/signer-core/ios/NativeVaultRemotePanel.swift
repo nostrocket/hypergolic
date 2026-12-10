@@ -11,7 +11,8 @@ import SafariServices
   }
   required init?(coder: NSCoder) { nil }
   override func viewDidLoad() {
-    super.viewDidLoad(); view.backgroundColor = .systemBackground
+    super.viewDidLoad(); view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
+    view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     let title = UILabel(); title.text = "Connect a remote signer"; title.numberOfLines = 0; title.font = .preferredFont(forTextStyle: .title2)
     let explanation = UILabel(); explanation.text = "Paste a bunker URL from your signer. The connection stays on this device. You will review the account and signer before switching."; explanation.numberOfLines = 0; explanation.font = .preferredFont(forTextStyle: .body)
     input.isSecureTextEntry = true; input.placeholder = "bunker://…"; input.keyboardType = .asciiCapable; input.textContentType = nil
@@ -26,7 +27,14 @@ import SafariServices
     prepare.addAction(UIAction { [weak self] _ in self?.prepare() }, for: .touchUpInside)
     for button in [cancel, prepare] { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true; button.titleLabel?.font = .preferredFont(forTextStyle: .headline) }
     for label in [title, explanation, status] { label.adjustsFontForContentSizeCategory = true }; input.adjustsFontForContentSizeCategory = true
-    let actions = UIStackView(arrangedSubviews: [cancel, prepare]); actions.distribution = .fillEqually
+    var primary = UIButton.Configuration.filled()
+    primary.title = prepare.currentTitle
+    primary.baseBackgroundColor = view.tintColor
+    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    primary.titleLineBreakMode = .byWordWrapping
+    primary.cornerStyle = .medium
+    prepare.configuration = primary
+    let actions = UIStackView(arrangedSubviews: [cancel, prepare]); actions.spacing = 8; actions.axis = .vertical; actions.distribution = .fillEqually
     let stack = UIStackView(arrangedSubviews: [title, explanation, input, status, actions]); stack.axis = .vertical; stack.spacing = 24; stack.translatesAutoresizingMaskIntoConstraints = false
     let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(scroll); scroll.addSubview(stack)
     NSLayoutConstraint.activate([

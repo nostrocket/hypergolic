@@ -27,7 +27,7 @@ try:
         '  private func refresh()', '  private func activeEpoch()', '  private func current(', '  private func idle()', '  func open()'])
     privacy = root/'modules/signer-core/ios/NativeDevicePrivacy.swift'
     privacy_methods = '\n'.join(block(privacy.read_text(), marker) for marker in [
-        '  private func show()', '  @objc private func inactive()', '  func cancelSigning(', '  func confirm(', '  @objc func lockNow()', '  @objc private func background()', '  @objc private func active()'])
+        '  private func show()', '  private func unlock()', '  @objc private func inactive()', '  func cancelSigning(', '  func confirm(', '  @objc func lockNow()', '  @objc private func background()', '  @objc private func active()'])
     adapter = (here/'HostSupport.swift').read_text().replace('  // ACTUAL_SESSION_METHODS', methods)
     adapter = adapter.replace('  // ACTUAL_PRIVACY_METHODS', privacy_methods.replace('@objc ', ''))
     panel = root/'modules/signer-core/ios/NativeSignerReviewPanel.swift'

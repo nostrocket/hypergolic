@@ -45,9 +45,9 @@ internal object LinkTransport {
         (!options.has("label") || options.opt("label") is String && options.getString("label").toByteArray().size <= 256 && options.getString("label").none { it.code < 32 || it.code == 127 }))
     val error = if (!shape) "invalid-url" else LinkUrl.error(url)
     if (error != null) { reply(result(id, "denied", error)); return }
-    val requester = if (config.appId.startsWith(" 5129:")) {
-      val snapshot = runCatching { parseSnapshotMetadata(JSONObject(config.snapshot).getJSONObject("snapshot")) }.getOrNull()
-      if (snapshot == null || snapshot.appKey() != config.appId) {
+    val requester = if (config.appId.startsWith(" 5129:") || config.appId.startsWith(" 15129:")) {
+      val snapshot = runCatching { publicationIdentity(JSONObject(config.snapshot)) }.getOrNull()
+      if (snapshot == null || snapshot.appKey() != config.appId || (snapshot.rootPublisher != null && snapshot.rootPublisher != config.publisher)) {
         reply(result(id, "denied", "blocked-by-policy")); return
       }
       snapshot.requester(config.publisher)

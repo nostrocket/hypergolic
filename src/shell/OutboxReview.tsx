@@ -12,7 +12,7 @@ export function OutboxReview({plan}:{plan:OutboxPublicationPlan}){
   const { styles } = useShellStyles(createStyles);
  return <View style={styles.group} testID="outbox-approval-routing">
   <Text accessibilityRole="header" style={styles.heading}>Publication destinations</Text>
-  {plan.destinations.map(row=><View key={row.relay} style={styles.group}><Text selectable style={styles.mono}>{row.relay}</Text><Text style={styles.label}>{row.sources.map(sourceLabel).join(' · ')}</Text></View>)}
+  {plan.destinations.map(row=><View key={row.relay} style={styles.destination}><Text selectable style={styles.mono}>{row.relay}</Text><Text style={styles.label}>{row.sources.map(sourceLabel).join(' · ')}</Text></View>)}
   {plan.ancillary&&<View style={styles.group} testID="outbox-approval-ancillary">
    <Text accessibilityRole="header" style={styles.heading}>Also send your existing relay list</Text>
    <Text style={styles.label}>Approve once sends this already signed event to the same destinations. Its results are shown separately.</Text>
@@ -20,4 +20,4 @@ export function OutboxReview({plan}:{plan:OutboxPublicationPlan}){
   </View>}
  </View>;
 }
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({group:{gap:8},heading:{ fontFamily: fonts.strong,color:colors.text,fontSize:17,marginTop:12},label:{ textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,color:colors.muted,fontSize: 12,lineHeight:21},mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:12,lineHeight:19}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({group:{gap:8},heading:{ fontFamily: fonts.strong,color:colors.text,fontSize:17,marginTop:12},destination: {gap: 4, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle}, label: {fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 22},mono:{ fontFamily: fonts.mono,color:colors.text,fontSize:12,lineHeight:19}});

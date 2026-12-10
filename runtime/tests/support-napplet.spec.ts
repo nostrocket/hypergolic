@@ -41,6 +41,26 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
   expect(result).toEqual({fs: false, media: false, identity: false, domains: true, bridge: 'undefined', writable: false});
 });
 
+test('the bundled support page follows appearance changes and keeps filters reachable at large text', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window === window.top) (window as any).HypergolicHost = {postMessage: () => undefined};
+  });
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.goto('/assets/runtime/index.html?sessionId=support-appearance&fixture=nap-support');
+  const frame = page.frameLocator('#napplet');
+  const selected = frame.getByRole('button', {name: 'All', exact: true});
+  await expect(selected).toHaveCSS('background-color', 'rgb(245, 160, 75)');
+  await page.emulateMedia({colorScheme: 'light'});
+  await expect(selected).toHaveCSS('background-color', 'rgb(170, 71, 8)');
+  await frame.locator('html').evaluate(root => { root.style.fontSize = '150%'; });
+  await frame.getByLabel('Find a NAP').fill('relay');
+  await expect(frame.locator('#naps > li').first()).toBeVisible();
+  await frame.locator('#naps summary').first().click();
+  await expect(frame.locator('#naps details[open] .detail').first()).toBeVisible();
+  const overflow = await frame.locator('html').evaluate(root => root.scrollWidth > root.clientWidth);
+  expect(overflow).toBe(false);
+});
+
 for (const fixture of ['napplet-discovery', 'nap-support']) {
   test(`bundled ${fixture} retires when it uses the window after connecting`, async ({page}) => {
     await page.addInitScript(() => {

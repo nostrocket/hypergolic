@@ -1,6 +1,6 @@
 import {base64} from '@scure/base';
 import { requireNativeModule } from 'expo';
-import { digest, CryptoDigestAlgorithm } from 'expo-crypto';
+import { digest, CryptoDigestAlgorithm, AESEncryptionKey, AESSealedData, aesDecryptAsync } from 'expo-crypto';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import { createNativeResourceHttps, type NativeResourceHttpsPort } from './native-resource-https.ts';
 import { createResourceService } from './resource-service.ts';
@@ -10,6 +10,10 @@ import type { ResourceHost } from './resource-broker.ts';
 export function loadNativeResourceHost(servers: () => readonly string[], query: RelayQueryService): ResourceHost {
   const native = requireNativeModule<NativeResourceHttpsPort & {extendNeighborResource(token: string, address: string, hash: string): boolean; rasterizeResourceSvg(encoded:string): Promise<string | null>}>('HypergolicNappletHost');
   return Object.freeze({service:createResourceService({https:createNativeResourceHttps(native),servers,query,
+    decryptHashtree: async (rawKey, nonce, ciphertext) => {
+      const key = await AESEncryptionKey.import(rawKey);
+      return Uint8Array.from(await aesDecryptAsync(AESSealedData.fromParts(nonce, ciphertext, 16), key));
+    },
     extendUpdate:(token,address,hash)=>native.extendNeighborResource(token,address,hash),
     neighborhood:async (...args) => (await import('../neighbor/resource-read.ts')).readNeighborBlob(...args),
     rasterizeSvg:async bytes => {

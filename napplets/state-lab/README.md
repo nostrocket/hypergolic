@@ -18,6 +18,8 @@ and checks each build with conformance-cli0.2.18. The separate pnpm lockfile kee
 fixture tooling out of the native application dependency graph. Builds reject
 `VITE_DEV_PRIVKEY_HEX`; signing belongs to a separate trusted publication workflow.
 
+A signerless account displays an empty identity key and keeps its selected workspace’s Storage controls. A signer change discards stale request results.
+
 The controls expose `identity`, `identity-status`, `scope`, `key`, `value`, `read`,
 `write`, `remove`, `keys`, `status`, `result`, `key-list` and `requests` as stable
 test IDs. `result[data-state]` distinguishes idle, missing, present and error.

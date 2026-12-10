@@ -1,11 +1,10 @@
-import { FrameCorners } from './FrameCorners';
 import { useCallback } from 'react';
 import { StyleSheet, Text, View, type ViewInstance } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import { Gesture, GestureDetector, type GestureTouchEvent, type LegacyGestureStateManager as GestureStateManager } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { clamp, shouldCloseCard, wantsCardClose, type Drag, type Rect, type CardMeasurement } from './motion';
+import { clamp, OVERVIEW_RADIUS, overviewCardHitFrame, shouldCloseCard, wantsCardClose, type Drag, type Rect, type CardMeasurement } from './motion';
 import type { NappletDescriptor } from './workspace';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { cardDragFromTouch, releasedCardTouch, isCardTapRelease, type CardTouchOrigin, type CardTouchPoint } from './cardTouch';
@@ -22,6 +21,7 @@ interface Props {
   swipeY: SharedValue<number>;
   scrollGesture: ReturnType<typeof Gesture.Native>;
   onFocus: (id: string) => void;
+  onActions: (id: string) => void;
   onDiagnostics: (id: string) => void;
   onClose: (id: string) => void;
   onDragEnd: (id: string, cardBottom: number | null) => void;
@@ -29,7 +29,7 @@ interface Props {
   setRef: (id: string, view: ViewInstance | null) => void;
 }
 
-export function OverviewCard({ session, loaded, rect, captionHeight, busy, selected, pending, swipeId, swipeY, scrollGesture, onFocus, onDiagnostics, onClose, onDragEnd, onMeasure, setRef }: Props) {
+export function OverviewCard({ session, loaded, rect, captionHeight, busy, selected, pending, swipeId, swipeY, scrollGesture, onFocus, onActions, onDiagnostics, onClose, onDragEnd, onMeasure, setRef }: Props) {
   const { styles } = useShellStyles(createStyles);
   const { id, title } = session;
   const tapOrigin = useSharedValue<CardTouchPoint | null>(null);
@@ -96,6 +96,11 @@ export function OverviewCard({ session, loaded, rect, captionHeight, busy, selec
       dragging.set(false); origin.set(null); releaseAccepted.set(false);
       if (wasDragging) scheduleOnRN(onDragEnd, id, close ? cardBottom : null);
     });
+  // The manual close recognizer waits for release on a still finger. A hold must
+  // be able to win before release, while movement hands the gesture to pan/scroll.
+  const hold = Gesture.LongPress().enabled(!busy).minDuration(500).maxDistance(8)
+    .onTouchesDown((event, manager) => { if (event.numberOfTouches !== 1) manager.fail(); })
+    .onStart(() => { scheduleOnRN(onActions, id); });
   const tap = Gesture.Tap().enabled(!busy).maxDistance(8).requireExternalGestureToFail(pan)
     .onTouchesDown((event, manager) => {
       const point = event.allTouches.length === 1 ? event.allTouches[0] : undefined;
@@ -115,23 +120,29 @@ export function OverviewCard({ session, loaded, rect, captionHeight, busy, selec
   const movement = useAnimatedStyle(() => ({ transform: [{ translateY: swipeId.get() === id ? swipeY.get() : 0 }] }));
   return <GestureDetector gesture={pan}>
     <Animated.View
-      style={[styles.card, { width: rect.width, height: rect.height + captionHeight }, movement]}>
-      <GestureDetector gesture={tap}><View accessible focusable accessibilityState={{ disabled: busy }} onLayout={({ nativeEvent }) => onMeasure(id, { expected: rect, actual: { ...rect, width: nativeEvent.layout.width, height: nativeEvent.layout.height } })} ref={view => setRef(id, view)} testID={`overview-card-${id}`} accessibilityRole="button" accessibilityLabel={`Open ${title}`}
-        accessibilityHint={loaded ? "This napplet is loaded. Swipe quickly upward to close it." : "Loads this napplet. Swipe quickly upward to close it."}
-        accessibilityActions={[{ name: 'activate', label: `Open ${title}` }, { name: 'close', label: `Close ${title}` }]}
+      style={[styles.card, overviewCardHitFrame(rect, captionHeight), movement]}>
+      <GestureDetector gesture={Gesture.Race(hold, tap)}><View accessible focusable accessibilityState={{ disabled: busy, selected }} onLayout={({ nativeEvent }) => onMeasure(id, { expected: rect, actual: { ...rect, width: nativeEvent.layout.width, height: nativeEvent.layout.height } })} ref={view => setRef(id, view)} testID={`overview-card-${id}`} accessibilityRole="button" accessibilityLabel={`Open ${title}`}
+        accessibilityValue={pending ? { text: 'Approval waiting' } : undefined}
+        accessibilityHint={loaded ? "This napplet is loaded. Touch and hold for actions, or swipe quickly upward to close it." : "Loads this napplet. Touch and hold for actions, or swipe quickly upward to close it."}
+        accessibilityActions={[{ name: 'activate', label: `Open ${title}` }, { name: 'actions', label: 'Show napplet actions' },
+          ...(session.source === 'published' ? [{ name: 'diagnostics', label: 'Diagnostics' }] : []),
+          { name: 'close', label: `Close ${title}` }]}
         onAccessibilityTap={() => { if (!busy) onFocus(id); }}
         onAccessibilityAction={({ nativeEvent }) => {
           if (busy) return;
           if (nativeEvent.actionName === 'close') onClose(id);
+          else if (nativeEvent.actionName === 'actions') onActions(id);
+          else if (nativeEvent.actionName === 'diagnostics' && session.source === 'published') onDiagnostics(id);
           else if (nativeEvent.actionName === 'activate') onFocus(id);
         }}
-        style={[styles.previewTarget, { height: rect.height }, selected && styles.selected]}><FrameCorners /></View></GestureDetector>
-      <View style={[styles.caption, { height: captionHeight }]}>
-        <View style={styles.label} pointerEvents="none">
-          <Text numberOfLines={1} style={styles.cardTitle}>{title}</Text>
+        style={[styles.previewTarget, { width: rect.width, height: rect.height }, selected && styles.selected]}>
           {pending && <Text style={styles.pending}>Approval waiting</Text>}
+        </View></GestureDetector>
+      <View style={[styles.caption, { height: captionHeight }]}>
+        <View style={styles.captionText}>
+          <Text numberOfLines={2} style={styles.cardTitle}>{title}</Text>
+          {selected && <Text style={styles.current}>Selected</Text>}
         </View>
-        {session.source === 'published' && <Pressable accessibilityRole="button" accessibilityLabel={`Diagnostics for ${title}`} onPress={() => onDiagnostics(id)} disabled={busy} style={styles.close}><Text style={styles.closeMark}>ⓘ</Text></Pressable>}
         <Pressable testID={`overview-close-${id}`} accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={() => onClose(id)} disabled={busy} style={styles.close}>
           <Text style={styles.closeMark} accessible={false}>×</Text>
         </Pressable>
@@ -140,12 +151,14 @@ export function OverviewCard({ session, loaded, rect, captionHeight, busy, selec
   </GestureDetector>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
-  card: { marginBottom: 20 },
-  previewTarget: { width: '100%', borderRadius: 0, borderWidth: 1, borderColor: colors.border },
-  selected: { borderWidth: 1, borderColor: colors.text },
-  caption: { flexDirection: 'row', alignItems: 'center', paddingLeft: 2 },
-  label: { flex: 1 }, cardTitle: { fontFamily: fonts.medium, fontSize: 15, color: colors.text },
-  pending: { fontFamily: fonts.body, color: colors.accent, fontSize: 11, marginTop: 2 },
-  close: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  closeMark: { fontFamily: fonts.body, fontSize: 25, color: colors.muted },
+  card: { marginBottom: 20, alignSelf: 'center' },
+  previewTarget: { alignSelf: 'center', alignItems: 'flex-start', borderRadius: OVERVIEW_RADIUS, borderWidth: 1, borderColor: colors.border },
+  selected: { borderWidth: 2.5, borderColor: colors.accent },
+  pending: { margin: 8, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.surface, fontFamily: fonts.medium, color: colors.accent, fontSize: 13 },
+  caption: { paddingLeft: 3, flexDirection: 'row', alignItems: 'flex-start' },
+  captionText: { flex: 1, paddingTop: 6, gap: 2 },
+  cardTitle: { fontFamily: fonts.strong, fontSize: 17, lineHeight: 21, color: colors.text },
+  current: { fontFamily: fonts.medium, fontSize: 13, color: colors.accent },
+  close: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
+  closeMark: { fontFamily: fonts.body, fontSize: 23, color: colors.muted },
 });

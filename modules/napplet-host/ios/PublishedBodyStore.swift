@@ -147,17 +147,20 @@ final class PublishedBodyStore: @unchecked Sendable {
   }
 
   func stage(_ token: String, json: String) throws -> String? {
-    guard let c = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String:String],
-      let user=c["user"], let id=c["sessionId"], let publisher=c["publisher"], let identifier=c["identifier"],
-      let event=c["eventId"], let aggregate=c["aggregateHash"], let hash=c["htmlHash"] else { throw Failure.unavailable }
+    guard let c = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String:Any],
+      let user=c["user"] as? String, let id=c["sessionId"] as? String, let publisher=c["publisher"] as? String,
+      let identifier=c["identifier"] as? String, let event=c["eventId"] as? String,
+      let aggregate=c["aggregateHash"] as? String, let hash=c["htmlHash"] as? String else { throw Failure.unavailable }
     let entry = try lock.withLock {
       guard let entry = entries[token], entry.verified, entry.user == user else { throw Failure.unavailable }
       return entry
     }
-    let snapshot = c["title"].flatMap { PublishedArtifactRegistry.Snapshot(eventId: event, title: $0) }
+    let snapshot = (c["title"] as? String).flatMap { PublishedArtifactRegistry.Snapshot(eventId: event, title: $0) }
     guard c["title"] == nil || snapshot != nil else { throw Failure.unavailable }
+    let root = c["root"].flatMap(PublishedArtifactRegistry.Root.init)
+    guard c["root"] == nil || (root != nil && c["title"] == nil) else { throw Failure.unavailable }
     let claims = PublishedArtifactRegistry.Claims(sessionId: id, publisher: publisher, identifier: identifier,
-      eventId: event, aggregateHash: aggregate, htmlHash: hash, snapshot: snapshot)
+      eventId: event, aggregateHash: aggregate, htmlHash: hash, snapshot: snapshot, root: root)
     let data = try BodyDatabase.read(entry.file, length: entry.length)
     return try lock.withLock {
       guard foreground, entries[token] === entry else { throw Failure.unavailable }

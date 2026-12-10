@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Keyboard Lab</title>
+<style>html{font:16px/1.5 system-ui;color-scheme:light dark}main{max-width:38rem;margin:auto;padding:1rem}button,input,a{font:inherit;padding:.55rem;margin:.35rem 0}a{display:inline-block}input{display:block}button{min-height:44px}output{display:block}section{border-top:1px solid;padding-top:1rem}</style></head>
+<body><main><h1>Keyboard Lab</h1><p>Register the shortcut, then focus the link with a hardware keyboard. Press K to trigger the action or Enter to activate the link.</p>
+<button id="register">Register K</button> <button id="unregister" disabled>Unregister K</button><p id="status" role="status">No shortcut registered.</p>
+<section><a id="link" href="#actions">Show action counts</a><label>Text entry<input id="editor" placeholder="Type K here"></label>
+<div id="actions" aria-live="polite"><output id="shortcuts">Shortcut actions · 0</output><output id="activations">Link activations · 0</output></div></section></main><script>
+const api = window.napplet?.keys;
+const register = document.getElementById('register'), unregister = document.getElementById('unregister');
+const status = document.getElementById('status');
+const actionId = 'keyboardlab.increment';
+let actions = 0, links = 0, subscription, disposed = false;
+register.disabled = !api;
+if (!api) status.textContent = 'Keyboard access is unavailable.';
+register.onclick = async () => {
+  register.disabled = true;
+  try {
+    const result = await api.registerAction({id:actionId,label:'Increment shortcut actions',defaultKey:'K'});
+    if (disposed) return;
+    subscription = api.onAction(actionId, () => {document.getElementById('shortcuts').textContent = 'Shortcut actions · ' + (++actions);});
+    status.textContent = result.binding ? 'Registered shortcut · ' + result.binding : 'Registered without a binding.';
+    unregister.disabled = false;
+  } catch (error) {if (!disposed) {status.textContent = error.message || 'Registration failed.'; register.disabled = false;}}
+};
+unregister.onclick = () => {subscription?.close(); subscription = undefined; api.unregisterAction(actionId); register.disabled = false;
+  unregister.disabled = true; status.textContent = 'Shortcut unregistered.';};
+document.getElementById('link').addEventListener('click', event => {
+  event.preventDefault(); document.getElementById('activations').textContent = 'Link activations · ' + (++links);
+});
+window.addEventListener('pagehide', () => {disposed = true; subscription?.close(); if (subscription) api.unregisterAction(actionId);}, {once:true});
+</script></body></html>

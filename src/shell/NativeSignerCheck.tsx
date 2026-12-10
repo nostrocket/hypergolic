@@ -48,7 +48,7 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   group: { gap: 12 },
   title: { fontFamily: fonts.display, color: colors.text, fontSize: 24 },
   detail: { fontFamily: fonts.body, color: colors.muted, fontSize: 16, lineHeight: 24 },
-  action: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 18, minHeight: 56 },
-  actionText: { fontFamily: fonts.strong, color: colors.text, fontSize: 14 },
+  action: { backgroundColor: colors.surface, borderRadius: 10, borderWidth: 1, borderColor: colors.subtle, padding: 14, minHeight: 48 },
+  actionText: { fontFamily: fonts.medium, color: colors.accent, fontSize: 16 },
   result: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
 });

@@ -1,12 +1,12 @@
 {
   "production": {
-    "host.js": "237e52f9e1fa06c78997a5371f1ea96153663c101ccfc123ae1938c9ed469f1b",
-    "index.html": "1026e214e2bd05ecd753be39e18dfd1007a811f79195aa757df45d0a52782620",
+    "host.js": "2af76ecea20284f3db5bc712024a407b425d31e6a49e06324dc0aad5969e727f",
+    "index.html": "20517fee67ee678861452b36172259bfd5ed917bbf307df725a4f35af417a660",
     "fixture-release.json": "10e958547af875efb29f9878d9a1295d2606774563f73bebf3b1642fa11d5c1e"
   },
   "development": {
-    "host.js": "c9032fba0f44bab1083a3ed95cb04891726fa07d3f238f5220d683004f6d6aff",
-    "index.html": "1026e214e2bd05ecd753be39e18dfd1007a811f79195aa757df45d0a52782620",
-    "fixture-release.json": "a3252f211e9eba322c344bfd9d18ea966283076d73cf69fc1e11bd6069d97f6e"
+    "host.js": "e4cea224c8081e14394f9f00f2896904b53aebc0a8d079b773c32c1e93f92acd",
+    "index.html": "20517fee67ee678861452b36172259bfd5ed917bbf307df725a4f35af417a660",
+    "fixture-release.json": "fd2929d7e763a92a6d9d20f56d7b1db9f4aa74bb8b930b3f1116b82f27e594fc"
   }
 }

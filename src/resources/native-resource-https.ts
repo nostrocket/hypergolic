@@ -10,7 +10,7 @@ export interface NativeResourceHttpsPort {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Only app-side code can call this port. Chunk authority never enters SDK resource envelopes. */
 export function createNativeResourceHttps(port: NativeResourceHttpsPort) {
-  return async (url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string): Promise<Uint8Array<ArrayBuffer>> => {
+  return async (url: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, maxBytes: number = RESOURCE_LIMITS.fileBytes): Promise<Uint8Array<ArrayBuffer>> => {
     const target = publicResourceHttps(url);
     const active = () => { if (signal.aborted) throw new ResourceError('timeout'); assertActive(); };
     active();
@@ -26,7 +26,7 @@ export function createNativeResourceHttps(port: NativeResourceHttpsPort) {
       const metadata = JSON.parse(raw);
       if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || Object.keys(metadata).length !== 2) throw new ResourceError('network-error');
       if (metadata.ok === false && Object.hasOwn(metadata,'error') && RESOURCE_ERRORS.includes(metadata.error)) throw new ResourceError(metadata.error);
-      if (metadata.ok !== true || !Object.hasOwn(metadata,'length') || !Number.isSafeInteger(metadata.length) || metadata.length < 0 || metadata.length > RESOURCE_LIMITS.fileBytes) throw new ResourceError('too-large');
+      if (metadata.ok !== true || !Object.hasOwn(metadata,'length') || !Number.isSafeInteger(metadata.length) || metadata.length < 0 || metadata.length > Math.min(maxBytes, RESOURCE_LIMITS.fileBytes)) throw new ResourceError('too-large');
       const bytes = new Uint8Array(metadata.length);
       for (let offset = 0; offset < bytes.length;) {
         active();

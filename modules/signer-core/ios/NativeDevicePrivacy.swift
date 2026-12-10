@@ -9,7 +9,7 @@ import UIKit
   private var locked = true
   private var away: ContinuousClock.Instant?
   private var curtain: UIWindow?
-  private weak var unlockButton: UIButton?
+  private weak var lockControls: UIView?
   private weak var previousKeyWindow: UIWindow?
   private var signingOperation: UUID?
   private let activation = NativeVaultLaunchGate()
@@ -70,38 +70,29 @@ import UIKit
       previousKeyWindow = scene.keyWindow
       curtain = makeCurtain(in: scene)
     }
-    unlockButton?.isHidden = !locked
+    lockControls?.isHidden = !locked
     curtain?.isHidden = false
     if locked { curtain?.makeKey() }
   }
 
   private func makeCurtain(in scene: UIWindowScene) -> UIWindow {
     let window = UIWindow(windowScene: scene)
-    let view = UIViewController()
-    view.view.backgroundColor = .systemBackground
-    view.view.isOpaque = true
-    let button = UIButton(type: .system)
-    button.setTitle("Unlock Hypergolic", for: .normal)
-    button.titleLabel?.font = .preferredFont(forTextStyle: .title2)
-    button.titleLabel?.adjustsFontForContentSizeCategory = true
-    button.addAction(UIAction { [weak self] _ in
-      Task { @MainActor in
-        guard let self, self.locked, await self.confirm("Unlock your Hypergolic workspace.") else { return }
-        self.locked = false
-        self.hide()
-        self.opening?.resume(returning: true)
-        self.opening = nil
-      }
+    let view = WorkspaceLockViewController()
+    view.unlockButton.addAction(UIAction { [weak self] _ in
+      Task { @MainActor in await self?.unlock() }
     }, for: .touchUpInside)
-    button.translatesAutoresizingMaskIntoConstraints = false
-    view.view.addSubview(button)
-    NSLayoutConstraint.activate([button.centerXAnchor.constraint(equalTo: view.view.centerXAnchor),
-      button.centerYAnchor.constraint(equalTo: view.view.centerYAnchor), button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
     window.rootViewController = view
     window.windowLevel = .alert + 2
     window.accessibilityViewIsModal = true
-    unlockButton = button
+    lockControls = view.controls
     return window
+  }
+  private func unlock() async {
+    guard locked, await confirm("Unlock your Hypergolic workspace.") else { return }
+    locked = false
+    hide()
+    opening?.resume(returning: true)
+    opening = nil
   }
   private func hide() {
     guard let window = curtain else { return }
@@ -167,6 +158,104 @@ import UIKit
       hide()
     } else { preferences.set(value, forKey: signingKey(pubkey, mode == "external")) }
     return true
+  }
+}
+
+@MainActor private final class WorkspaceLockViewController: UIViewController {
+  let controls = UIView()
+  let unlockButton = UIButton(type: .system)
+  private let status = UILabel()
+  private var actionWidth: NSLayoutConstraint?
+  private var statusPosition: NSLayoutConstraint?
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
+    view.isOpaque = true
+
+    let horizon = UIImageView(image: UIImage(named: "WorkspaceLockHorizon"))
+    horizon.contentMode = .scaleAspectFill
+    horizon.clipsToBounds = true
+    horizon.isAccessibilityElement = false
+    for layer in [horizon, controls] {
+      layer.frame = view.bounds
+      layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      view.addSubview(layer)
+    }
+
+    let text = NSMutableAttributedString(string: "LOCKED")
+    text.addAttribute(.kern, value: 18, range: NSRange(location: 0, length: text.length - 1))
+    status.attributedText = text
+    status.font = .preferredFont(forTextStyle: .title2)
+    status.adjustsFontForContentSizeCategory = true
+    status.adjustsFontSizeToFitWidth = true
+    status.minimumScaleFactor = 0.65
+    status.textAlignment = .center
+    status.textColor = UIColor(named: "ShellText") ?? .label
+    status.accessibilityLabel = "Locked"
+    status.accessibilityTraits.insert(.header)
+
+    var style = UIButton.Configuration.filled()
+    style.title = "Unlock Hypergolic"
+    style.titleAlignment = .center
+    style.titleLineBreakMode = .byWordWrapping
+    style.baseBackgroundColor = UIColor(named: "ShellAccent") ?? .systemOrange
+    style.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    style.cornerStyle = .fixed
+    style.background.cornerRadius = 14
+    unlockButton.accessibilityLabel = style.title
+    unlockButton.configuration = style
+    for item in [status, unlockButton] {
+      item.translatesAutoresizingMaskIntoConstraints = false
+      controls.addSubview(item)
+    }
+    let safe = controls.safeAreaLayoutGuide
+    let actionPosition = controls.topAnchor.anchorWithOffset(to: unlockButton.centerYAnchor)
+      .constraint(equalTo: controls.heightAnchor, multiplier: 0.87)
+    actionPosition.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      actionPosition,
+      status.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+      status.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -16),
+      status.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor, constant: 4),
+      status.bottomAnchor.constraint(lessThanOrEqualTo: unlockButton.topAnchor, constant: -8),
+      unlockButton.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+      unlockButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 58),
+      unlockButton.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -8),
+    ])
+    updateLayoutForTraits()
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) {
+      (controller: WorkspaceLockViewController, _) in controller.updateLayoutForTraits()
+    }
+  }
+
+  private func updateLayoutForTraits() {
+    statusPosition?.isActive = false
+    let headingFraction = traitCollection.verticalSizeClass == .compact ? 0.26 : 0.40
+    statusPosition = controls.topAnchor.anchorWithOffset(to: status.centerYAnchor)
+      .constraint(equalTo: controls.heightAnchor, multiplier: headingFraction)
+    statusPosition?.priority = .defaultHigh
+    statusPosition?.isActive = true
+
+    let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    actionWidth?.isActive = false
+    let safeWidth = controls.safeAreaLayoutGuide.widthAnchor
+    actionWidth = accessibilitySize
+      ? unlockButton.widthAnchor.constraint(equalTo: safeWidth, constant: -16)
+      : unlockButton.widthAnchor.constraint(equalTo: safeWidth, multiplier: 0.80)
+    actionWidth?.isActive = true
+    let inset: CGFloat = accessibilitySize ? 6 : 16
+    unlockButton.configuration?.contentInsets = .init(top: 12, leading: inset, bottom: 12, trailing: inset)
+    let alignment = NSMutableParagraphStyle()
+    alignment.alignment = .center
+    let font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+      for: .systemFont(ofSize: 21, weight: .semibold), compatibleWith: traitCollection)
+    unlockButton.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var result = attributes
+      result.font = font
+      result.paragraphStyle = alignment
+      return result
+    }
   }
 }
 

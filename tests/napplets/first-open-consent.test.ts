@@ -574,3 +574,22 @@ test('a saved pre-Gamepad pin keeps its approved files and needs a new review fo
     });
   assert.deepEqual(renewed.domains, ['fs', 'gamepad']);
 });
+
+test('v0.4 access reopens without new Catalog, System or Hashtree authority until reviewed', async t => {
+  const {database} = await setup(t), {owner, storage} = control(database);
+  const required = ['resource'], optional = ['catalog', 'system'];
+  const candidate = await artifact(required, optional);
+  const previous = publishedCapabilityCompatibility(required, optional, 'before-catalog');
+  await storage.replaceAccessGrant(previous.grantedDomains, null, {}, previous.review);
+  const signal = new AbortController().signal;
+  const descriptor = descriptorForPublishedArtifact(candidate, '58274370-ec8f-4058-a4cc-b63e7e75ca4b');
+  const configuration = (admission:unknown) => JSON.parse(JSON.parse(publishedHostInput(candidate, admission,
+    descriptor, {user, epoch:7, assertActive:owner.assertActive}, 'stage')).configuration);
+  const saved = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => assert.fail('saved pin already has a reviewed grant'), 'saved-pin');
+  assert.deepEqual(saved.domains, ['resource']);
+  assert.equal(configuration(saved).resourceProfile, undefined);
+  const reviewed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async () => true);
+  assert.deepEqual(reviewed.domains, ['catalog', 'resource', 'system']);
+  assert.equal(configuration(reviewed).resourceProfile, 'hashtree-read-v1');
+});

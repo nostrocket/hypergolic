@@ -64,7 +64,7 @@ export function RoutingSettings({service}: {service: RoutingSettingsService}) {
     finally {if (pending.current === controller) pending.current = null;}
   }
   return <View style={styles.group}><Text accessibilityRole="header" style={styles.heading}>Saved handlers</Text>
-    <Text style={styles.detail}>Verified napplets you have opened are saved for this identity. Defaults still need approval for every dispatch. Removing a registration also clears its defaults; saved napplet data remains. Opening it again restores its registration.</Text>
+    <Text style={styles.detail}>A default chooses which napplet to open. You still approve every handoff. Removing a handler clears its defaults and keeps its saved data. Open the napplet again to register it.</Text>
     {service.publicPreferences && <PublicPreferenceImport service={service.publicPreferences}
       disabled={state.busy || !state.snapshot || importing === service} reserve={reserveImport} finish={finishImport} />}
     {state.snapshot?.handlers.length === 0 && <Text testID="routing-empty" style={styles.detail}>No saved handlers for this identity.</Text>}
@@ -74,4 +74,14 @@ export function RoutingSettings({service}: {service: RoutingSettingsService}) {
     {state.status !== '' && <Text testID="routing-settings-status" accessibilityLiveRegion="polite" style={styles.detail}>{state.status}</Text>}
   </View>;
 }
-const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({group: {gap: 14}, heading: { fontFamily: fonts.display,fontSize: 28, color: colors.text}, title: { fontFamily: fonts.strong,fontSize: 17, color: colors.text}, detail: { fontFamily: fonts.body,color: colors.muted, fontSize: 15, lineHeight: 22}, mono: { fontFamily: fonts.mono,color: colors.text, fontSize: 13, lineHeight: 20, }, handler: {gap: 12, padding: 16, borderRadius: 0, borderWidth: 1, borderColor: colors.border}, button: {minHeight: 52, padding: 14, borderRadius: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border}, label: { textTransform: 'uppercase', letterSpacing: 1.2, fontFamily: fonts.mono,color: colors.text, fontSize: 12}, disabled: {opacity: 0.5}});
+const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  group: {gap: 12},
+  heading: {fontFamily: fonts.strong, fontSize: 20, color: colors.text},
+  title: {fontFamily: fonts.strong, fontSize: 17, color: colors.text},
+  detail: {fontFamily: fonts.body, color: colors.muted, fontSize: 15, lineHeight: 22},
+  mono: {fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20},
+  handler: {gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.surface},
+  button: {minHeight: 48, justifyContent: 'center', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.subtle},
+  label: {fontFamily: fonts.medium, color: colors.accent, fontSize: 16},
+  disabled: {opacity: 0.5},
+});

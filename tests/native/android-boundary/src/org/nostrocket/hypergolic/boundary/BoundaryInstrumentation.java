@@ -243,8 +243,8 @@ public final class BoundaryInstrumentation extends Instrumentation {
       JSONObject colors = response.getJSONObject("theme").getJSONObject("colors");
       boolean light = main("return {light:window.matchMedia('(prefers-color-scheme: light)').matches};").getBoolean("light");
       // The runtime projects the shell palette's accent into the guest's primary color.
-      String background = light ? "#FFFFFF" : "#080F17";
-      String text = light ? "#17202A" : "#EEF3F7";
+      String background = light ? "#F5F2E9" : "#211E1D";
+      String text = light ? "#252C29" : "#F7EFE6";
       String primary = light ? "#AA4708" : "#F5A04B";
       check(background.equals(colors.getString("background")) && text.equals(colors.getString("text"))
           && primary.equals(colors.getString("primary")), "Exact theme palette for the host appearance");

@@ -27,13 +27,24 @@ public final class PublishedArtifactRegistry {
   private static final String SNAPSHOT_PREFIX = " 5129:";
 
   /** Immutable metadata from the trusted shell's exact-event verification. */
-  public static final class Snapshot {
-    public final String eventId;
-    public final String title;
-
-    private Snapshot(String eventId, String title) {
+  public static class PublicationIdentity {
+    public final String eventId, title, rootPublisher;
+    private PublicationIdentity(String eventId, String title, String rootPublisher) {
       this.eventId = eventId;
       this.title = title;
+      this.rootPublisher = rootPublisher;
+    }
+    public String appKey() { return rootPublisher == null ? SNAPSHOT_PREFIX + eventId : " 15129:" + rootPublisher; }
+    public String requester(String publisher) {
+      String label = rootPublisher == null ? "Snapshot (kind 5129)" : "Root (kind 15129)";
+      return label + ": " + title + "\nManifest event ID: " + eventId + "\nPublisher: " + publisher;
+    }
+  }
+
+  public static final class Snapshot extends PublicationIdentity {
+
+    private Snapshot(String eventId, String title) {
+      super(eventId, title, null);
     }
 
     public static Snapshot create(String eventId, String title) {
@@ -44,20 +55,23 @@ public final class PublishedArtifactRegistry {
       return new Snapshot(eventId, title);
     }
 
-    public String appKey() { return SNAPSHOT_PREFIX + eventId; }
-
-    public String requester(String publisher) {
-      return "Snapshot (kind 5129): " + title + "\nManifest event ID: " + eventId + "\nPublisher: " + publisher;
-    }
-
     private static final java.util.regex.Pattern INVALID_TITLE = java.util.regex.Pattern.compile(
         "[\\x{0}-\\x{1f}\\x{7f}-\\x{9f}\\x{a0}\\x{ad}\\x{61c}\\x{1680}\\x{2000}-\\x{200b}" +
         "\\x{200e}\\x{200f}\\x{2028}-\\x{202f}\\x{205f}\\x{2060}\\x{2066}-\\x{206f}\\x{3000}\\x{d800}-\\x{dfff}\\x{feff}]");
   }
 
-  private static boolean sameSnapshot(Snapshot staged, Snapshot claim) {
+  public static final class Root extends PublicationIdentity {
+    private Root(String publisher, String eventId, String title) { super(eventId, title, publisher); }
+    public static Root create(String publisher, String eventId, String title) {
+      if (!isLowerHex64(publisher) || Snapshot.create(eventId, title) == null) return null;
+      return new Root(publisher, eventId, title);
+    }
+  }
+
+  private static boolean sameIdentity(PublicationIdentity staged, PublicationIdentity claim) {
     if (staged == null || claim == null) return staged == claim;
-    return staged.eventId.equals(claim.eventId) && staged.title.equals(claim.title);
+    return staged.eventId.equals(claim.eventId) && staged.title.equals(claim.title)
+        && java.util.Objects.equals(staged.rootPublisher, claim.rootPublisher);
   }
 
   private static final class Entry {
@@ -67,19 +81,19 @@ public final class PublishedArtifactRegistry {
     final String eventId;
     final String aggregateHash;
     final String htmlHash;
-    final Snapshot snapshot;
+    final PublicationIdentity identity;
     final long expiresAt;
     final byte[] html;
 
     Entry(String sessionId, String publisher, String identifier, String eventId,
-        String aggregateHash, String htmlHash, Snapshot snapshot, long expiresAt, byte[] html) {
+        String aggregateHash, String htmlHash, PublicationIdentity identity, long expiresAt, byte[] html) {
       this.sessionId = sessionId;
       this.publisher = publisher;
       this.identifier = identifier;
       this.eventId = eventId;
       this.aggregateHash = aggregateHash;
       this.htmlHash = htmlHash;
-      this.snapshot = snapshot;
+      this.identity = identity;
       this.expiresAt = expiresAt;
       this.html = html;
     }
@@ -90,17 +104,17 @@ public final class PublishedArtifactRegistry {
   /** Private copy plus the native host generation to which a successful claim is bound. */
   public static final class ClaimedArtifact {
     private final String viewGeneration;
-    private final Snapshot snapshot;
+    private final PublicationIdentity identity;
     private byte[] html;
 
-    private ClaimedArtifact(String viewGeneration, Snapshot snapshot, byte[] html) {
-      this.snapshot = snapshot;
+    private ClaimedArtifact(String viewGeneration, PublicationIdentity identity, byte[] html) {
+      this.identity = identity;
       this.viewGeneration = viewGeneration;
       this.html = html;
     }
 
     public String getViewGeneration() { return viewGeneration; }
-    public Snapshot getSnapshot() { return snapshot; }
+    public PublicationIdentity getIdentity() { return identity; }
     /** Transfers the sole claimed byte buffer to its native view owner; the owner must clear it on teardown. */
     public synchronized byte[] takeHtmlBytes() {
       byte[] result = html;
@@ -152,9 +166,10 @@ public final class PublishedArtifactRegistry {
   }
 
   static boolean validClaims(String publisherHex64, String identifier, String eventIdHex64,
-      String aggregateHashHex64, String htmlHashHex64, Snapshot snapshot) {
-    boolean identityMatches = snapshot == null ? validIdentifier(identifier)
-        : snapshot.appKey().equals(identifier) && snapshot.eventId.equals(eventIdHex64);
+      String aggregateHashHex64, String htmlHashHex64, PublicationIdentity identity) {
+    boolean identityMatches = identity == null ? validIdentifier(identifier)
+        : identity.appKey().equals(identifier) && identity.eventId.equals(eventIdHex64)
+          && (identity.rootPublisher == null || identity.rootPublisher.equals(publisherHex64));
     return isLowerHex64(publisherHex64) && identityMatches && isLowerHex64(eventIdHex64) &&
         isLowerHex64(aggregateHashHex64) && isLowerHex64(htmlHashHex64);
   }
@@ -168,10 +183,10 @@ public final class PublishedArtifactRegistry {
 
   synchronized String stage(byte[] originalUtf8Bytes, String sessionId, String publisherHex64,
       String identifier, String eventIdHex64, String aggregateHashHex64, String htmlHashHex64,
-      Snapshot snapshot) {
+      PublicationIdentity identity) {
     long now = now();
     if (now < 0 || !activeSessions.contains(sessionId) ||
-        !validClaims(publisherHex64, identifier, eventIdHex64, aggregateHashHex64, htmlHashHex64, snapshot) ||
+        !validClaims(publisherHex64, identifier, eventIdHex64, aggregateHashHex64, htmlHashHex64, identity) ||
         originalUtf8Bytes == null || originalUtf8Bytes.length < 1 ||
         originalUtf8Bytes.length > MAX_HTML_BYTES) return null;
     prune(now);
@@ -193,7 +208,7 @@ public final class PublishedArtifactRegistry {
       return null;
     }
     pending.put(handle, new Entry(sessionId, publisherHex64, identifier, eventIdHex64,
-        aggregateHashHex64, htmlHashHex64, snapshot, now + MAX_LIFETIME_MS, privateCopy));
+        aggregateHashHex64, htmlHashHex64, identity, now + MAX_LIFETIME_MS, privateCopy));
     return handle;
   }
 
@@ -207,7 +222,7 @@ public final class PublishedArtifactRegistry {
 
   synchronized ClaimedArtifact claim(String handle, String sessionId, String publisherHex64,
       String identifier, String eventIdHex64, String aggregateHashHex64, String htmlHashHex64,
-      Snapshot snapshot, String viewGeneration) {
+      PublicationIdentity identity, String viewGeneration) {
     long now = now();
     if (now < 0 || handle == null) return null;
     prune(now);
@@ -216,14 +231,14 @@ public final class PublishedArtifactRegistry {
     if (!activeSessions.contains(entry.sessionId) || !same(entry.sessionId, sessionId) ||
         !same(entry.publisher, publisherHex64) || !same(entry.identifier, identifier) ||
         !same(entry.eventId, eventIdHex64) || !same(entry.aggregateHash, aggregateHashHex64) ||
-        !same(entry.htmlHash, htmlHashHex64) || !sameSnapshot(entry.snapshot, snapshot) ||
+        !same(entry.htmlHash, htmlHashHex64) || !sameIdentity(entry.identity, identity) ||
         !isCanonicalUuid(viewGeneration)) {
       entry.clear();
       return null;
     }
     byte[] result = entry.html.clone();
     entry.clear();
-    return new ClaimedArtifact(viewGeneration, entry.snapshot, result);
+    return new ClaimedArtifact(viewGeneration, entry.identity, result);
   }
 
   /** Revokes every staged artifact and retires this session; callers may register it again later. */

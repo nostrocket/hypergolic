@@ -76,6 +76,18 @@ test('bundled routing peer has a distinct native session identity despite its sh
   assert.throws(() => resolveBundledSession({...peer, appId: caller.appId}));
 });
 
+test('saved State Lab, peer and other-publisher descriptors retain their own previous bytes', async () => {
+  const {bundledDescriptor,resolveBundledSession} = await import('./fixtures.ts');
+  const {BUNDLED_FIXTURES} = await import('../runtime/bundled-catalog.ts');
+  for (const [variant,archive] of [['state-lab','state-lab-v1'],['state-lab-peer','state-lab-peer-v1'],['state-lab-other-publisher','state-lab-v1']] as const) {
+    const latest = bundledDescriptor(variant,3), expected = BUNDLED_FIXTURES[archive];
+    const saved = resolveBundledSession({...latest,version:expected.aggregateHash});
+    assert.equal(saved.fixture,archive); assert.equal(saved.publisher,resolveBundledSession(latest).publisher);
+    assert.equal(saved.appId,expected.appId); assert.equal(saved.version,expected.aggregateHash);
+    assert.notEqual(saved.version,resolveBundledSession(latest).version);
+  }
+});
+
 for (const archive of ['approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3'] as const) test(`saved Approval Lab ${archive} restores its exact artifact without changing new openings`, async () => {
   const {bundledDescriptor, resolveBundledSession, assertWorkspaceAvailability} = await import('./fixtures.ts');
   const {BUNDLED_FIXTURES} = await import('../runtime/bundled-catalog.ts');
@@ -121,6 +133,17 @@ for (const archive of ['feed-lab-v1'] as const) test(`saved Feed Lab ${archive} 
 });
 
 
+for (const variant of ['routing-lab', 'routing-lab-peer'] as const) {
+  test(`saved ${variant} retains its v1 bytes when a new instance opens`, async () => {
+    const {bundledDescriptor, resolveBundledSession} = await import('./fixtures.ts');
+    const latest = bundledDescriptor(variant, 8);
+    const previous = {...latest, version: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e'};
+    assert.equal(resolveBundledSession(previous).fixture, variant + '-v1');
+    assert.equal(resolveBundledSession(previous).version, previous.version);
+    assert.equal(resolveBundledSession(latest).fixture, variant);
+    assert.notEqual(latest.version, previous.version);
+  });
+}
 test('saved Discover uses the reviewed portable catalog replacement', async () => {
   const {bundledDescriptor, resolveBundledSession} = await import('./fixtures.ts');
   const latest = bundledDescriptor('napplet-discovery', 1);

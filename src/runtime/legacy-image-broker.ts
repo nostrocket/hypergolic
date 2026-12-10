@@ -22,7 +22,7 @@ export function createLegacyImageBroker(native: NativeCapabilityPort, host: Reso
   return Object.freeze({
     revoke() {disposed = true; service.revoke(); transfers.revoke();},
     async dispatch(token: string): Promise<void> {
-      let complete: ((ok: boolean) => void) | undefined;
+      let complete: ((ok: boolean, reason?: unknown) => void) | undefined;
       let reply: string | null = null, type: string | undefined, id: string | undefined;
       try {
         const raw = native.take(token); if (raw === null) return;
@@ -53,10 +53,11 @@ export function createLegacyImageBroker(native: NativeCapabilityPort, host: Reso
           complete?.(true);
         }
       } catch (error) {
-        complete?.(false);
+        const reason = error instanceof ResourceError ? error.code : 'network-error';
+        complete?.(false, reason);
         if (id) try {transfers.cancel(id);} catch { /* Owner revocation already invalidates the carrier. */ }
         if (type === 'legacy.image.bytes' && id) reply = JSON.stringify({type: type + '.error', id,
-          error: error instanceof ResourceError ? error.code : 'network-error'});
+          error: reason});
       } finally {
         try {active(token);} catch {reply = null;}
         try {native.finish(token, reply);} catch { /* Native lease teardown is terminal. */ }

@@ -1,4 +1,4 @@
-import {artifact, modernHandler,snapshotHandler} from './fixtures.ts';
+import {artifact, modernHandler,rootHandler,snapshotHandler} from './fixtures.ts';
 import {namedIntentId} from '../../src/routing/routing-contract.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -146,6 +146,39 @@ test('modern Intent advertisements cannot grant a recipient domain or allow a fo
   h.reviews.decide(approval.id, {allow: true}); await request.promise;
   assert.equal(request.reply().result.ok, false);
   assert.deepEqual(h.sent, []);
+});
+
+test('a root resolves by its opaque publisher ID and dispatches only to its reviewed revision', async t => {
+  const root = await rootHandler(), named = await modernHandler(), other = await rootHandler(11), immutable = await snapshotHandler();
+  const h = await setup(t,root,['intent']), owner = {user,assertActive(){}};
+  for (const item of [named, other, immutable]) await h.catalog.remember(owner,item);
+  await h.register(h.target);
+  const id = ' root:' + root.manifest.pubkey, convention = 'napplet:napptest/open';
+  const list = h.dispatch(h.source,{type:'intent.available',id:'root-availability',archetype:'napptest'}); await list.promise;
+  const candidates = list.reply().availability.candidates;
+  assert.equal(candidates.length,4);
+  assert.deepEqual(candidates.find((c:{id:string}) => c.id === id), {id,title:'Publisher root',actions:['open'],conventions:[convention],contracts:[{convention,params:['msg']}],isDefault:false});
+  const dispatch = h.dispatch(h.source,{type:'intent.invoke',id:'root-dispatch',request:{archetype:'napptest',action:'open',convention,handler:id,payload:{msg:'Root'}}});
+  const review = await reviewReady(h.reviews);
+  if (review.request.kind !== 'intent') throw Error('Expected Intent review');
+  assert.equal(review.request.selected?.eventId,root.manifest.eventId);
+  h.reviews.decide(review.id,{allow:true,remember:true}); await dispatch.promise;
+  assert.equal(dispatch.reply().result.handler,id);
+  assert.deepEqual(h.sent.at(-1)?.message,{type:'intent.deliver',delivery:{sender:namedIntentId(h.source.publisher,h.source.appId),archetype:'napptest',action:'open',convention,payload:{msg:'Root'}}});
+  assert.equal((await h.catalog.list(owner)).defaults[0]?.appId,h.target.appId);
+  const next = await rootHandler(9,1_800_000_001);
+  await h.catalog.remember(owner,next);
+  const stale = h.dispatch(h.source,{type:'intent.invoke',id:'root-new-pin',request:{archetype:'napptest',action:'open',convention}});
+  const fresh = await reviewReady(h.reviews);
+  if (fresh.request.kind !== 'intent') throw Error('Expected Intent review');
+  assert.equal(fresh.request.selected?.eventId,next.manifest.eventId);
+  const start = Date.now(); t.mock.timers.enable({apis:['Date'],now:start});
+  h.reviews.decide(fresh.id,{allow:true});
+  for (let i=0; i<50 && h.activated.length<2; i++) await tick();
+  assert.equal(h.activated.length,2);
+  t.mock.timers.setTime(start+21_000);
+  await stale.promise;
+  assert.equal(stale.reply().result.ok,false);
 });
 
 test('same-HTML snapshots use independent opaque IDs and approved dispatch selects the exact pin',async t=>{

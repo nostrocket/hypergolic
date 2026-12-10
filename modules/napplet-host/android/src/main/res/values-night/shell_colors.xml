@@ -1,0 +1,16 @@
+<resources>
+  <color name="hg_shell_background">#211E1D</color>
+  <color name="hg_shell_surface">#2B2826</color>
+  <color name="hg_shell_raised">#35312E</color>
+  <color name="hg_shell_text">#F7EFE6</color>
+  <color name="hg_shell_muted">#C7BFB7</color>
+  <color name="hg_shell_accent">#F5A04B</color>
+  <color name="hg_shell_on_accent">#18110B</color>
+  <color name="hg_shell_border">#736D65</color>
+  <style name="HypergolicPanelDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+    <item name="android:colorAccent">@color/hg_shell_accent</item>
+    <item name="android:colorBackground">@color/hg_shell_surface</item>
+    <item name="android:textColorPrimary">@color/hg_shell_text</item>
+    <item name="android:textColorSecondary">@color/hg_shell_muted</item>
+  </style>
+</resources>

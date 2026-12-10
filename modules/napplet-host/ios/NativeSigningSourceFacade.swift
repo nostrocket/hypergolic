@@ -64,11 +64,15 @@ public enum NativeSigningSourceFacade {
     guard let publisher = registration["publisher"] as? String, let app = registration["appId"] as? String,
       let version = registration["version"] as? String, let session = registration["sessionId"] as? String else { return nil }
     let label: String
-    if let raw = registration["snapshot"] {
+    if let raw = registration["root"] {
+      guard registration["snapshot"] == nil, let root = PublishedArtifactRegistry.Root(raw),
+        root.appKey == app, root.publisher == publisher else { return nil }
+      label = root.requester
+    } else if let raw = registration["snapshot"] {
       guard let snapshot = PublishedArtifactRegistry.Snapshot(raw), snapshot.appKey == app else { return nil }
       label = snapshot.requester(publisher: publisher)
     } else {
-      guard !app.hasPrefix(" 5129:") else { return nil }
+      guard !app.hasPrefix(" 5129:"), !app.hasPrefix(" 15129:") else { return nil }
       label = "Napplet: \(LinkUrl.displayIdentity(app))\nPublisher: \(publisher)"
     }
     return "\(label)\nVersion: \(version)\nSession: \(session)"

@@ -370,20 +370,32 @@ test('Kehto refuses to emit a request when secure randomness is unavailable', as
 });
 
 
+test('startup canvas follows the active theme before the deferred host program runs', async ({page}) => {
+  await page.route('**/host.js', route => route.abort());
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.goto('/assets/runtime/index.html?sessionId=startup-test');
+  const root = page.locator('html');
+  await expect(root).toHaveCSS('color-scheme', 'dark');
+  await expect(root).toHaveCSS('background-color', 'rgb(33, 30, 29)');
+  await page.emulateMedia({colorScheme: 'light'});
+  await expect(root).toHaveCSS('color-scheme', 'light');
+  await expect(root).toHaveCSS('background-color', 'rgb(245, 242, 233)');
+});
+
 test('host theme follows system appearance and pushes the complete current palette', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const frame = await open(page, 'shell-appearance');
   const read = () => frame.evaluate(() => (window as any).napplet.theme.get());
-  expect((await read()).colors).toEqual({ background: '#080F17', text: '#EEF3F7', primary: '#F5A04B' });
+  expect((await read()).colors).toEqual({ background: '#211E1D', text: '#F7EFE6', primary: '#F5A04B' });
   await frame.evaluate(() => {
     (window as any).__themeChanges = [];
     (window as any).napplet.theme.onChanged((theme: unknown) => (window as any).__themeChanges.push(theme));
   });
   await page.emulateMedia({ colorScheme: 'light' });
   await expect.poll(() => frame.evaluate(() => (window as any).__themeChanges.at(-1)?.colors)).toEqual({
-    background: '#FFFFFF', text: '#17202A', primary: '#AA4708',
+    background: '#F5F2E9', text: '#252C29', primary: '#AA4708',
   });
-  expect((await read()).colors).toEqual({ background: '#FFFFFF', text: '#17202A', primary: '#AA4708' });
+  expect((await read()).colors).toEqual({ background: '#F5F2E9', text: '#252C29', primary: '#AA4708' });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => frame.evaluate(() => (window as any).__themeChanges.at(-1)?.colors.background)).toBe('#080F17');
+  await expect.poll(() => frame.evaluate(() => (window as any).__themeChanges.at(-1)?.colors.background)).toBe('#211E1D');
 });
