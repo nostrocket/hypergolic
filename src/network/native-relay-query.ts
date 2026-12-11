@@ -14,7 +14,7 @@ export interface RelayQueryService {
   queryDetailed?(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
 export type RelayQueryResult = Readonly<{ events: readonly Readonly<{ event: NostrEvent }>[]; incomplete: boolean; relayHints?: Readonly<Record<string, readonly string[]>>; failedRelays?: readonly string[]; reachableRelays?: readonly string[] }>;
-type DetailedQueryOptions = Readonly<{publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true}>;
+type DetailedQueryOptions = Readonly<{publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true; onlyRelays?: readonly string[]}>;
 export interface DetailedRelayQueryService extends RelayQueryService {
   queryDetailed(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
@@ -223,7 +223,9 @@ export function createNativeRelayQuery(port: NativeQueryPort,
     const filters = ranked ? [structuredFilter] : wireFilters;
     const budget = detailed?.timeoutMs ?? timeoutMs;
     if (!Number.isSafeInteger(budget) || budget < 1 || budget > timeoutMs) throw new RelayQueryError();
-    const relays = configuredRelays();
+    const configured = configuredRelays();
+    const relays = detailed?.onlyRelays ? configured.filter(url => detailed.onlyRelays!.includes(url)) : configured;
+    if (!relays.length) throw new RelayQueryError('no approved relay available');
     if (ranked && relays.length !== 1) throw new RelayQueryError();
     return {wireFilters,filters,ranked,budget,relays};
   }
