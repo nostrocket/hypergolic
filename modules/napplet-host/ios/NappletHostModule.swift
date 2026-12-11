@@ -44,6 +44,9 @@ public final class NappletHostModule: Module {
     AsyncFunction("sendNeighborEvent") { (session: String, wire: String, scope: String, event: String) async throws in
       try await neighbor.forward(session, wireKey: wire, scope: scope, event: event)
     }
+    AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
+      await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
+    }
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
     AsyncFunction("joinNeighbor") { (invite: String, account: String) async throws in try await neighbor.join(invite, account: account) }
     AsyncFunction("deleteNeighborIdentity") { (account: String) async throws in try await neighbor.deleteIdentity(account) }

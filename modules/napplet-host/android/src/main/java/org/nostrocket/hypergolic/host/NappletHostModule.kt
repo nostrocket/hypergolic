@@ -129,6 +129,9 @@ class NappletHostModule : Module() {
       ResourceHttpsRequestOwner.INSTANCE.setForeground(foreground)
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
+    AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
+      NappletHostView.getMediaSessionCount(sessionId, generation)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("setWorkspaceFullscreen") { fullscreen: Boolean ->
       workspaceFullscreen = fullscreen
       updateWorkspaceBars()

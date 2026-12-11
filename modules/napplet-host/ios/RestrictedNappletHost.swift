@@ -24,7 +24,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   var onEvent: (@MainActor ([String: Any]) -> Void)?
   // Native-only observation, absent in production. Never exposed through Expo.
   private let onWebViewCreated: (@MainActor (WKWebView) -> Void)?
+  private static let views = NSMapTable<NSString, RestrictedNappletHost>.strongToWeakObjects()
   private let generation = UUID().uuidString.lowercased()
+
+  static func getMediaSessionCount(_ sessionId: String, generation: String) -> Int? {
+    guard CapabilityTransport.leases.sessionActive(generation), let view = views.object(forKey: generation as NSString),
+          view.configuration?.sessionId == sessionId, view.live, view.ready, !view.disposed else { return nil }
+    return view.finiteVideo.hasSession || view.liveRadio.hasSession || view.guestMedia.hasSession ? 1 : 0
+  }
   private let bridgeWorld = WKContentWorld.world(name: "org.nostrocket.hypergolic.diagnostics.v1")
   private let bridgeName = "HypergolicDiagnostic"
   private var configuration: CapabilityConfiguration?
@@ -107,6 +114,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   init(onWebViewCreated: (@MainActor (WKWebView) -> Void)? = nil) {
     self.onWebViewCreated = onWebViewCreated
     super.init(frame: .zero)
+    Self.views.setObject(self, forKey: generation as NSString)
     NotificationCenter.default.addObserver(self, selector: #selector(mediaBackground), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorWindowBecameKey), name: UIWindow.didBecomeKeyNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey), name: UIWindow.didResignKeyNotification, object: nil)
@@ -1112,6 +1120,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   func destroySession() {
     guard !disposed else { return }
     disposed = true
+    Self.views.removeObject(forKey: generation as NSString)
     NativeGamepad.shared.stop(generation)
     KeyboardBindings.retire(generation)
     finiteVideo.retire();liveRadio.dispose();guestMedia.dispose()

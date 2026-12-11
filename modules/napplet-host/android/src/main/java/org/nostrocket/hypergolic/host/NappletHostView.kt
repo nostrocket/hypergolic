@@ -914,6 +914,14 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       val views = synchronized(publishedViews) { publishedViews.toList() }
       views.forEach { if (!foreground) it.closeCheckId = null; it.updateMediaPlayback() }
     }
+    fun getMediaSessionCount(sessionId: String, generation: String): Int? {
+      if (!CapabilityTransport.leases.sessionActive(generation)) return null
+      val host = synchronized(publishedViews) {
+        publishedViews.firstOrNull { it.generation == generation && it.configuration?.sessionId == sessionId }
+      } ?: return null
+      if (!host.live || !host.ready || host.disposed) return null
+      return if (host.finiteVideo.hasSession() || host.liveRadio.hasSession() || host.guestMedia.hasSession()) 1 else 0
+    }
     private val publishedViews = Collections.newSetFromMap(WeakHashMap<NappletHostView, Boolean>())
     fun revokePublishedOnBackground() {
       val views = synchronized(publishedViews) { publishedViews.toList() }
