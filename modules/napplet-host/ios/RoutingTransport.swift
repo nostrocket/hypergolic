@@ -111,9 +111,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
   } }
   func backgroundMediaAllowed(_ generation: String) -> Bool { lock.withLock {
     guard let row = rows[generation], !row.suspended, row.config.mediaProfile == "owners-background-audio-v1" else { return false }
-    let owner = endpoints.state()
-    return owner.ownerAvailable && owner.user == row.config.user && owner.epoch == row.config.epoch &&
-      CapabilityTransport.leases.sessionActive(generation)
+    return endpoints.retainsMediaEndpoint(generation) && CapabilityTransport.leases.sessionActive(generation)
   } }
   func mayReview(_ generation: String, revision: UInt64) -> Bool { lock.withLock { endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation) } }
   func reviewRevision(_ generation: String, revision: UInt64) -> Int64 { lock.withLock { endpoints.matchesRevision(revision) ? endpoints.reviewRevision(generation) : -1 } }

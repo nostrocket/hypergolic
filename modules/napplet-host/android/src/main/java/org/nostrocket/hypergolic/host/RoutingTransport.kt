@@ -89,7 +89,7 @@ internal object RoutingTransport {
   @Synchronized fun backgroundMediaAllowed(generation: String): Boolean {
     val row = rows[generation] ?: return false
     return !row.suspended && row.config.mediaProfile == "owners-background-audio-v1" &&
-      endpoints.ownerAvailable() && endpoints.user() == row.config.user && endpoints.epoch() == row.config.epoch &&
+      endpoints.retainsMediaEndpoint(generation) &&
       CapabilityTransport.leases.sessionActive(generation)
   }
   @Synchronized fun mayReview(generation: String, revision: Long): Boolean = endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation)

@@ -1,9 +1,13 @@
 package org.nostrocket.hypergolic.host
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -37,6 +41,12 @@ internal class NativeGuestMedia(
   private var heading: TextView? = null
   private var toggle: Button? = null
   private var created = 0
+  private var observingRoute = false
+  private val noisy = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) session?.let { pause(it, "focus-lost") }
+    }
+  }
 
   init { instances[generation] = WeakReference(this) }
 
@@ -75,7 +85,9 @@ internal class NativeGuestMedia(
     }
     val row = Session(NativeMediaMetadata(request.optJSONObject("metadata")), actions(request.optJSONArray("capabilities")), push)
     if (!MediaPlaybackReservation.acquire(row)) { reject(MediaPlaybackReservation.hint()); return }
-    if (!requestFocus(row)) { MediaPlaybackReservation.release(row); reject("Audio focus is unavailable."); return }
+    if (!requestFocus(row) || !observeRoute()) {
+      releaseFocus(row); MediaPlaybackReservation.release(row); reject("Audio focus is unavailable."); return
+    }
     session = row
     created++
     show(row)
@@ -92,9 +104,19 @@ internal class NativeGuestMedia(
       .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener({ change ->
         if (session === row && row.focusRevision == revision && change < 0) pause(row, "focus-lost")
       }, main).build()
-    if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+    if (runCatching { audio.requestAudioFocus(request) }.getOrNull() != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
     row.focus = request
     return true
+  }
+
+  @Suppress("DEPRECATION")
+  private fun observeRoute(): Boolean {
+    val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+    return runCatching {
+      if (Build.VERSION.SDK_INT >= 33) host.context.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
+      else host.context.registerReceiver(noisy, filter)
+      observingRoute = true
+    }.isSuccess
   }
 
   private fun releaseFocus(row: Session) {
@@ -178,6 +200,7 @@ internal class NativeGuestMedia(
     session = null
     setOutput(false)
     releaseFocus(row)
+    if (observingRoute) { host.context.unregisterReceiver(noisy); observingRoute = false }
     MediaPlaybackReservation.release(row)
     panel?.let(host::removeView); panel = null; heading = null; toggle = null
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))

@@ -41,10 +41,11 @@ public final class RoutingEndpointRegistry {
     if (endpoint.reviewRevision < MAX) endpoint.reviewRevision++; endpoint.focused = value; return true;
   }
   public synchronized void revoke(String generation) { endpoints.remove(generation); }
-  private boolean active(String generation) {
+  synchronized boolean retainsMediaEndpoint(String generation) {
     Endpoint endpoint = endpoints.get(generation);
-    return revision < MAX && foreground && available && endpoint != null && endpoint.ready && endpoint.epoch == epoch && endpoint.user.equals(user);
+    return revision < MAX && available && endpoint != null && endpoint.ready && endpoint.epoch == epoch && endpoint.user.equals(user);
   }
+  private boolean active(String generation) { return foreground && retainsMediaEndpoint(generation); }
   public synchronized boolean mayDeliver(String generation, String domain) {
     Endpoint endpoint = endpoints.get(generation);
     return active(generation) && (("link".equals(domain) && endpoint.link) || ("intent".equals(domain) && endpoint.intent) || ("inc".equals(domain) && endpoint.inc) || ("notify".equals(domain) && endpoint.notify) || ("config".equals(domain) && endpoint.config));
