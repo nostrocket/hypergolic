@@ -111,6 +111,32 @@ test('revocation fences pending deliveries before permission can be granted agai
   } finally {await cold.close();}
 });
 
+test('grant changes cancel every pending app version atomically and leave unrelated deliveries intact', async t => {
+  const h = await setup(t,async()=>assert.fail('A grant change cannot dispatch'));
+  const otherOwner = {...owner,appId:'another-napplet'};
+  const recorded = [
+    {scope:owner,deliveryId:id},
+    {scope:{...owner,version:'f'.repeat(64)},deliveryId:'reply-fixture-2-uuid'},
+    {scope:otherOwner,deliveryId:id},
+  ];
+  try {
+    for (const {scope,deliveryId} of recorded) {
+      const row = await h.delivery.reserve({...request,options:{...request.options,deliveryId}},scope,authorized,()=>{});
+      await row.persist(plan,verified,effect());
+      row.release();
+    }
+    const status = () => Promise.all(recorded.map(({scope,deliveryId}) => h.delivery.control(scope,deliveryId,false,authorized)));
+    h.sqlite.faults.push({prefix:'UPDATE deliveries',mode:'after'});
+    await assert.rejects(h.delivery.grantChanging(owner,true));
+    await h.delivery.grantChanging(owner,false);
+    assert.deepEqual((await status()).map(row=>row?.state), ['pending','pending','pending']);
+    await h.delivery.grantChanging(owner,true);
+    await h.delivery.grantChanging(owner,false);
+    assert.deepEqual((await status()).map(row=>row?.state), ['cancelled','cancelled','pending']);
+    assert.deepEqual((await status()).map(row=>row?.eventId), Array(3).fill(verified.id));
+  } finally {await h.delivery.close();}
+});
+
 test('explicit cancellation revokes an unsigned reservation and seals the stored outcome as cancelled', async t => {
   const h = await setup(t,async()=>assert.fail('Cancellation leaves no dispatch path'));
   let cancelled = 0;

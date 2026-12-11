@@ -1,12 +1,13 @@
 import {createConnection, type Access} from '../storage/connection.ts';
 import {configure} from '../storage/schema.ts';
 import {fail, type SQLiteModule} from '../storage/ports.ts';
-import {publicKey, utf8Bytes} from '../storage/codec.ts';
-import {captureDeliveryRecord, deliveryKey, deliveryScope, type DeliveryRecord, type DeliveryScope} from './delivery-contract.ts';
+import {publicKey, text, utf8Bytes} from '../storage/codec.ts';
+import {captureDeliveryRecord, deliveryKey, deliveryScope, type DeliveryOwner, type DeliveryRecord, type DeliveryScope} from './delivery-contract.ts';
 
 export const OUTBOX_DELIVERY_DATABASE = 'hypergolic-outbox-delivery-v1.db';
 const TABLE = 'CREATE TABLE deliveries (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, delivery TEXT NOT NULL, payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 65536), PRIMARY KEY (user, publisher, app, delivery)) WITHOUT ROWID';
-const MATCH = 'user = ? AND publisher = ? AND app = ? AND delivery = ?';
+const APPLICATION = 'user = ? AND publisher = ? AND app = ?';
+const MATCH = APPLICATION + ' AND delivery = ?';
 const FIELDS = 'user, publisher, app, delivery, payload';
 const LIMIT = 128;
 const RETAIN_MS = 7 * 24 * 60 * 60_000;
@@ -26,6 +27,27 @@ async function read(io: Access, scope: DeliveryScope) {
   const rows = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries WHERE ${MATCH}`, ...deliveryKey(scope));
   if (rows.length > 1) return fail('CORRUPT_STORAGE');
   return rows[0] ? decode(rows[0]) : null;
+}
+async function cancelApplication(io: Access, owner: readonly [string, string, string]): Promise<void> {
+  const rows = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries WHERE ${APPLICATION} LIMIT 129`, ...owner);
+  if (rows.length > LIMIT) return fail('CORRUPT_STORAGE');
+  const pending = new Map<string, string>();
+  for (const row of rows) {
+    const prior = decode(row);
+    if (prior.next === null) continue;
+    const cancelled = captureDeliveryRecord({...prior, cancelled:true, next:null, revision:prior.revision + 1});
+    pending.set(row.delivery, JSON.stringify(cancelled));
+  }
+  if (!pending.size) return;
+  const ids = [...pending.keys()];
+  // The journal has at most 128 entries. The whole batch occupies one storage lease.
+  const branch = ids.map(() => 'WHEN ? THEN ?').join(' ');
+  const selection = APPLICATION + ' AND delivery IN (' + ids.map(() => '?').join(', ') + ')';
+  const changes = await io.run(`UPDATE deliveries SET payload = CASE delivery ${branch} ELSE payload END WHERE ${selection}`,
+    ...[...pending].flat(), ...owner, ...ids);
+  if (changes !== pending.size) return fail('STORAGE_FAILURE');
+  const saved = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries WHERE ${selection}`, ...owner, ...ids);
+  if (saved.length !== pending.size || saved.some(row => pending.get(row.delivery) !== row.payload)) return fail('STORAGE_FAILURE');
 }
 export type DeliveryStore = Awaited<ReturnType<typeof openDeliveryStore>>;
 
@@ -105,6 +127,10 @@ export async function openDeliveryStore(sqlite: SQLiteModule, platform: 'android
         if (!saved || JSON.stringify(saved) !== wire) return fail('STORAGE_FAILURE');
         return saved;
       });
+    },
+    cancelApplication(owner: Pick<DeliveryOwner, 'user' | 'publisher' | 'appId'>, active: Active) {
+      const identity = [publicKey(owner.user), publicKey(owner.publisher), text(owner.appId,1024)] as const;
+      return transaction(active, io => cancelApplication(io, identity));
     },
     close: conn.close,
   });

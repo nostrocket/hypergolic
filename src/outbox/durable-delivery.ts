@@ -35,15 +35,19 @@ function assess(record: DeliveryRecord, relays: readonly string[], results: unkn
     time < assessed.created + DELIVERY_LIFETIME_MS ? time + backoff[Math.max(0, assessed.attempt - 1)]! : null};
 }
 
-export function createDurableDelivery(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now = Date.now) {
+type DeliveryLocks = Readonly<{
+  reserved: Map<string, {scope: DeliveryScope; cancel(): void}>;
+  changing: Map<string, number>;
+  stopping: Set<string>;
+}>;
+
+function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now: () => number,
+  {reserved, changing, stopping}: DeliveryLocks) {
   let foreground = false;
   let closed = false;
   let running = false;
   let wake: ReturnType<typeof setTimeout> | undefined;
   let job: {scope: DeliveryScope; controller: AbortController} | undefined;
-  const reserved = new Map<string,{scope:DeliveryScope; cancel(): void}>();
-  const changing = new Map<string,number>();
-  const stopping = new Set<string>();
   const assertOpen = () => {if (closed) throw new DurableDeliveryError('delivery unavailable');};
   const schedule = (delay = 0) => {
     if (closed || !foreground) return;
@@ -103,72 +107,96 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
     finally {job=undefined;running=false;schedule(due);}
   }
   return Object.freeze({
+    assertOpen, schedule,
     setForeground(value: boolean) {
       foreground = value;
       if (!value) { clearTimeout(wake); job?.controller.abort(); }
       else schedule();
     },
     accountChanged() {job?.controller.abort();schedule();},
+    abortIf(matches: (scope: DeliveryScope) => boolean) {
+      if (job && matches(job.scope)) job.controller.abort();
+    },
+    close() {closed = true; clearTimeout(wake); job?.controller.abort();},
+  });
+}
+
+type ReservationContext = Readonly<{
+  store: DeliveryStore;
+  authority: DeliveryAuthority;
+  now: () => number;
+  locks: DeliveryLocks;
+  worker: ReturnType<typeof createDeliveryWorker>;
+}>;
+async function reserveDelivery({store, authority, now, locks: {reserved, stopping, changing}, worker}: ReservationContext,
+  request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
+  const id = request.options.deliveryId;
+  if (!id) throw new DurableDeliveryError('delivery id required');
+  const scope = deliveryScope({...origin,deliveryId:id}), scopeKey = key(scope);
+  if (reserved.has(scopeKey) || stopping.has(scopeKey) || changing.has(appKey(scope))) throw new DurableDeliveryError('delivery already pending');
+  const entry = {scope,cancel};
+  reserved.set(scopeKey,entry);
+  const release = () => {if (reserved.get(scopeKey) === entry) reserved.delete(scopeKey);worker.schedule();};
+  try {
+    worker.assertOpen(); active();
+    const fingerprint = requestFingerprint(request,scope);
+    const existing = await store.read(scope,active);
+    if (existing) throw new DurableDeliveryError(existing.requestHash === fingerprint ? 'delivery already recorded' : 'delivery id conflict');
+    const account = authority.current();
+    if (!account || account.user !== scope.user) throw new DurableDeliveryError('delivery unavailable');
+    const grant = await authority.grant(scope,account,active);
+    if (!grant) throw new DurableDeliveryError('durable delivery unavailable for this grant');
+    const check = () => {worker.assertOpen();account.assertActive();active();};
+    check();
+    return Object.freeze({
+      release,
+      async persist(plan: OutboxPublicationPlan, event: VerifiedSignedEvent, execution: EffectAuthority) {
+        // Recheck the durable grant at the final pre-dispatch decision.
+        const checked = () => {
+          worker.assertOpen();account.assertActive();execution.assertActive();
+          if (reserved.get(scopeKey) !== entry || stopping.has(scopeKey) || changing.has(appKey(scope))) {
+            throw new DurableDeliveryError('delivery cancelled');
+          }
+        };
+        checked();
+        const latest = await authority.grant(scope,account,checked);
+        if (latest?.grantRevision !== grant.grantRevision) throw new DurableDeliveryError('delivery grant changed');
+        const created = now();
+        return store.save({owner:scope,requestHash:fingerprint,grantRevision:grant.grantRevision,
+          vaultId:account.vaultId,vaultRevision:account.vaultRevision,created,next:created + backoff[0],
+          attempt:1,revision:0,cancelled:false,event,destinations:plan.event.destinations,required:plan.requiredInboxes,outcomes:{}},null,checked);
+      },
+    });
+  } catch (error) {release();throw error;}
+}
+
+export function createDurableDelivery(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now = Date.now) {
+  const locks: DeliveryLocks = {reserved: new Map(), changing: new Map(), stopping: new Set()};
+  const {reserved, changing, stopping} = locks;
+  const worker = createDeliveryWorker(store, authority, send, now, locks);
+  const reservation = {store, authority, now, locks, worker};
+  return Object.freeze({
+    setForeground: worker.setForeground,
+    accountChanged: worker.accountChanged,
     async grantChanging(owner: Pick<DeliveryOwner,'user'|'publisher'|'appId'>, applying: boolean) {
       const selected = appKey(owner), count = changing.get(selected) ?? 0;
       if (!applying) {
         if (count <= 1) changing.delete(selected); else changing.set(selected,count-1);
-        schedule();
+        worker.schedule();
         return;
       }
       changing.set(selected,count+1);
-      for (const entry of [...reserved.values()]) if (appKey(entry.scope) === selected) entry.cancel();
-      if (job && appKey(job.scope) === selected) job.controller.abort();
-      const rows = await store.forAccount(owner.user,assertOpen);
-      for (const row of rows) {
-        if (appKey(row.owner) !== selected || row.next === null) continue;
-        await store.save({...row,cancelled:true,next:null,revision:row.revision+1},row.revision,assertOpen);
-      }
+      for (const entry of reserved.values()) if (appKey(entry.scope) === selected) entry.cancel();
+      worker.abortIf(scope => appKey(scope) === selected);
+      await store.cancelApplication(owner, worker.assertOpen);
     },
-    async reserve(request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
-      const id = request.options.deliveryId;
-      if (!id) throw new DurableDeliveryError('delivery id required');
-      const scope = deliveryScope({...origin,deliveryId:id}), scopeKey = key(scope);
-      if (reserved.has(scopeKey) || stopping.has(scopeKey) || changing.has(appKey(scope))) throw new DurableDeliveryError('delivery already pending');
-      const entry = {scope,cancel};
-      reserved.set(scopeKey,entry);
-      const release = () => {if (reserved.get(scopeKey) === entry) reserved.delete(scopeKey);schedule();};
-      try {
-        assertOpen(); active();
-        const fingerprint = requestFingerprint(request,scope);
-        const existing = await store.read(scope,active);
-        if (existing) throw new DurableDeliveryError(existing.requestHash === fingerprint ? 'delivery already recorded' : 'delivery id conflict');
-        const account = authority.current();
-        if (!account || account.user !== scope.user) throw new DurableDeliveryError('delivery unavailable');
-        const grant = await authority.grant(scope,account,active);
-        if (!grant) throw new DurableDeliveryError('durable delivery unavailable for this grant');
-        const check = () => {assertOpen();account.assertActive();active();};
-        check();
-        return Object.freeze({
-          release,
-          async persist(plan: OutboxPublicationPlan, event: VerifiedSignedEvent, execution: EffectAuthority) {
-            // Recheck the durable grant at the final pre-dispatch decision.
-            const checked = () => {
-              assertOpen();account.assertActive();execution.assertActive();
-              if (reserved.get(scopeKey) !== entry || stopping.has(scopeKey) || changing.has(appKey(scope))) {
-                throw new DurableDeliveryError('delivery cancelled');
-              }
-            };
-            checked();
-            const latest = await authority.grant(scope,account,checked);
-            if (latest?.grantRevision !== grant.grantRevision) throw new DurableDeliveryError('delivery grant changed');
-            const created = now();
-            return store.save({owner:scope,requestHash:fingerprint,grantRevision:grant.grantRevision,
-              vaultId:account.vaultId,vaultRevision:account.vaultRevision,created,next:created + backoff[0],
-              attempt:1,revision:0,cancelled:false,event,destinations:plan.event.destinations,required:plan.requiredInboxes,outcomes:{}},null,checked);
-          },
-        });
-      } catch (error) {release();throw error;}
+    reserve(request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
+      return reserveDelivery(reservation, request, origin, active, cancel);
     },
     async recordInitial(record: DeliveryRecord, results: unknown) {
-      try {await store.save(assess(record,record.destinations,results,now()),record.revision,assertOpen);}
+      try {await store.save(assess(record,record.destinations,results,now()),record.revision,worker.assertOpen);}
       catch { /* The original persisted event remains eligible for recovery. */ }
-      schedule();
+      worker.schedule();
     },
     async control(owner: DeliveryOwner, deliveryId: string, cancel: boolean, active: () => void) {
       const scope = deliveryScope({...owner,deliveryId}), ownerKey = key(scope);
@@ -181,16 +209,17 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
       try {
         const pending = reserved.get(ownerKey);
         pending?.cancel();
-        if (job && key(job.scope) === ownerKey) job.controller.abort();
+        worker.abortIf(scope => key(scope) === ownerKey);
         const record = await store.read(scope,active);
         if (!record) return pending ? {profile:DELIVERY_PROFILE,deliveryId,eventId:undefined,state:'cancelled' as const,relays:{}} : null;
         const ended = record.next === null ? record
           : await store.save({...record,cancelled:true,next:null,revision:record.revision+1},record.revision,active);
         return deliveryStatus(ended);
-      } finally {stopping.delete(ownerKey);schedule();}
+      } finally {stopping.delete(ownerKey);worker.schedule();}
     },
     async close() {
-      closed=true;clearTimeout(wake);job?.controller.abort();await store.close();
+      worker.close();
+      await store.close();
     },
   });
 }
