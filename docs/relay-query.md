@@ -16,7 +16,13 @@ failures contain the same type/id and `error`, with `events` absent. A complete,
 valid EOSE response with no events is successful empty retrieval. Connection or
 validation failure is never represented as an empty successful result.
 
-Public queries refuse filters that explicitly request encrypted messages, seals or gift wraps. Broader queries omit recognized encrypted content before applying the result limit.
+A verified published app can query kind 4 with a reviewed Relay grant, a
+private message port and separate recipient approval. Every filter in such a
+request selects kind 4 and is constrained to the selected account as the sole
+recipient. The results place plaintext in `events[].event.content`. The shell
+verifies and retains the signed ciphertext internally. Ordinary queries
+omit encrypted events and decline explicit seal or gift-wrap filters.
+[Encrypted Relay messages](relay-subscriptions.md#encrypted-relay-messages)
 
 | Boundary | Selected limit/behavior |
 | --- | --- |

@@ -38,7 +38,7 @@ NIP-5D and eight NAPs have identical commit pins in the model and shell. Those N
 | `upload`, `upload-info`, `upload-refused` | The fixture enables NIP-96 and uses model-specific limits and media. Hypergolic enables Blossom and advertises NIP-96 as disabled. |
 | `resource-data`, `resource-fetch` | The model’s test MIME classifier accepts four arbitrary bytes as an octet-stream. Hypergolic’s byte classifier rejects this sample. The pinned draft requires sniffing and permits scheme-specific allowlists. |
 | `resource-redirect` | The decision is owned by native DNS and redirect policy. The shared Resource adapter sees the final fetch outcome. |
-| `relay-ciphertext` | The retained model trace is outside the selected comparison. Separate component and TLS loopback checks exercise reviewed NIP-04/NIP-44 sends, delivery to the recipient and verification of the original signed ciphertext. |
+| `relay-ciphertext` | The retained model trace is outside the selected comparison. Component and browser checks exercise reviewed NIP-04/NIP-44 sends and plaintext-only recipient queries and subscriptions. Native loopback checks cover validation of the original signed ciphertext and exact relay acknowledgement. |
 | `display`, `pow`, `value`, `value-send-refused` | Outside the ordinary shell profile. |
 
 Review this table and the pinned test vectors together when updating a draft or model revision. [Fixture provenance](../tests/reference-shell/fixtures/README.md) · [Registered comparisons](../tools/conformance/reference-cases.mjs)

@@ -118,11 +118,12 @@ after commit. No clear, dirty-state, transaction or migration wire API exists.
 | `relay.close` | Revoke this session's `subId` only |
 | `relay.publishEncrypted` | Reviewed kind 4 publication to one recipient, using NIP-44 or NIP-04 and an active local signer |
 
-`RelayEventResult` carries the signed public event on ordinary reads. Kind 4
-subscriptions use a recipient-approved plaintext projection with a separate
-signed ciphertext event. Resource sidecars stay disabled. The relay named by
-a subscription must be configured for Network reads. EOSE is nonterminal,
-while explicit close or revocation ends the subscription. [Encrypted Relay messages](relay-subscriptions.md#encrypted-relay-messages) · [Outbox routing](outbox-routing.md)
+`RelayEventResult` carries the signed public event on ordinary reads. A
+recipient-approved kind 4 query or subscription returns plaintext in
+`event.content`. The trusted runtime keeps the verified ciphertext event
+inside the shell. Resource sidecars stay disabled. A named subscription relay
+must be configured for Network reads. EOSE completes stored history.
+Explicit close or revocation ends the subscription. [Encrypted Relay messages](relay-subscriptions.md#encrypted-relay-messages) · [Outbox routing](outbox-routing.md)
 
 ## Startup admission
 

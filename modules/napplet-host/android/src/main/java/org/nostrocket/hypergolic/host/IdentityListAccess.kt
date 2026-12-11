@@ -27,6 +27,7 @@ internal object IdentityListAccess {
       "identity.getMutes" -> null
       "identity.getZaps" -> "zaps"
       "identity.getBlocked" -> "blocks"
+      "relay.queryDirect" -> "relay-direct"
       "relay.subscribe" -> if (request.opt("direct") == true) "relay-direct" else return null
       "identity.getList" -> if (request.optString("visibility") == "private" || request.optString("listType") == "bookmarks.private.v1") "private-bookmarks" else null
       else -> return null

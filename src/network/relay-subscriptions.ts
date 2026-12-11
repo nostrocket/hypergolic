@@ -1,3 +1,4 @@
+import {directRecipientFilters} from '../relay/direct-receive.ts';
 import {directRecipient} from '../relay/direct-contract.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import {RequestHistory} from '../runtime/request-history.ts';
@@ -170,13 +171,10 @@ function sessionCommands(scope:CommandScope) {
         if ((plan ? 'outbox' : 'relay') !== process.domain) throw new RelaySubscriptionError('relay plan denied');
         let request=parseRelaySubscribe(input, process.domain, direct);
         if (direct) {
-          if (!request.direct || scope.legacy || registration.fixture !== 'published' || !authorityToken ||
-              request.filters.some(filter => filter['#p'] !== undefined &&
-               (!Array.isArray(filter['#p']) || filter['#p'].length !== 1 || filter['#p'][0] !== registration.user))) {
+          if (!request.direct || scope.legacy || registration.fixture !== 'published' || !authorityToken) {
             throw new RelaySubscriptionError('direct-message recipient denied');
           }
-          request = Object.freeze({...request,filters:Object.freeze(request.filters.map(filter =>
-            Object.freeze({...filter,'#p':Object.freeze([registration.user])})))});
+          request = Object.freeze({...request, filters:directRecipientFilters(request.filters,registration.user)});
         }
         if(scope.legacy&&(plan!==undefined||!authorityToken||!scope.legacy.isTokenActive(authorityToken)||request.relay===undefined||!scope.legacy.relays.includes(request.relay)))throw new RelaySubscriptionError('legacy native read authority denied');
         const mixed = plan !== undefined || Array.from(subscriptions.values()).some(subscription => subscription.planned);

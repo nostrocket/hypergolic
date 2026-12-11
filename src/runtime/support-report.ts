@@ -39,7 +39,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
   fs: 'Read, create, move, delete and watch files and folders private to this napplet and account. Browse device files imports a copy of one file you select.',
   storage: 'Scoped get, set, remove and keys; version and instance isolation apply.',
-  relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Receiving decrypted messages requires separate approval and a verified private guest channel.',
+  relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Reading decrypted messages through a query or subscription requires separate approval and a verified private guest channel.',
   resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
   lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Private event bookmarks also need Identity access, a compatible signer and approval for each change.',

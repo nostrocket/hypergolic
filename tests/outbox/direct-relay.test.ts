@@ -4,7 +4,10 @@ import {nip04, nip44} from 'nostr-tools';
 import {finalizeEvent, getEventHash, getPublicKey, verifyEvent} from 'nostr-tools/pure';
 import {captureDirectPublish, DIRECT_OPERATION, DIRECT_PROJECTION, projectVerifiedDirect} from '../../src/relay/direct-contract.ts';
 import {createDirectPublications} from '../../src/relay/direct-publication.ts';
-import {createDirectReceiver} from '../../src/relay/direct-receive.ts';
+import {createDirectReceiver, queryDirectMessages} from '../../src/relay/direct-receive.ts';
+import {parseRelayQuery, type QueryFilter} from '../../src/network/relay-query-contract.ts';
+import {createCapabilityBroker, type NativeCapabilityPort} from '../../src/runtime/capability-broker.ts';
+import type {ShellDatabase} from '../../src/storage/database.ts';
 import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
 import type {OutboxReadService} from '../../src/outbox/read-service.ts';
@@ -15,7 +18,7 @@ const signal = new AbortController().signal;
 const relay = 'wss://relay.example.net/';
 const message = 'Message to the selected recipient.';
 const owner: NativeRegistration = {fixture:'published',user:first,publisher:'a'.repeat(64),appId:'fixture',
-  instanceId:'instance',sessionId:'session',generation:'generation',version:'b'.repeat(64),epoch:1,domains:['relay']};
+  instanceId:'instance',sessionId:'session',generation:'generation',version:'b'.repeat(64),epoch:1,domains:['relay'],dataAccessProfile:'reviewed-data-v1'};
 const recipient = {...owner, user:second};
 const raw = {type:DIRECT_OPERATION,id:'read1',recipient:second,event:{kind:4,created_at:12,content:message,tags:[]}};
 const outbox: OutboxReadService = {
@@ -77,7 +80,9 @@ for (const scheme of ['nip04','nip44'] as const) test(`${scheme} retains a singl
   const wrongRecipient = await receive(owner,signal,()=>{},()=>{});
   assert.equal(await wrongRecipient.open(ciphertext),null);
   assert.equal(drafts,1);
-  assert.ok(verifyEvent(result.signedEvent));
+  assert.ok(verifyEvent(ciphertext));
+  assert.equal('signedEvent' in result,false);
+  assert.ok(!JSON.stringify(result).includes(ciphertext.content));
   allowed=false;
   await assert.rejects(receiver.open(ciphertext),/revoked/);
   revokeRecipient();
@@ -126,4 +131,77 @@ test('revoking the direct-message grant during decryption discards the result', 
   retraction();
   finish(message);
   await discarded;
+});
+
+test('kind 4 query requires the reviewed grant and separate consent, then constrains the native relay filters to the selected recipient', async () => {
+  const event = finalizeEvent({kind:4,created_at:12,content:nip44.encrypt(message,nip44.getConversationKey(firstKey,second)),
+    tags:[['p',second]]},firstKey);
+  let consent = false, supported = true;
+  const reads: (readonly QueryFilter[])[] = [];
+  const queries = {async query(filters:readonly QueryFilter[], _signal:AbortSignal, active:()=>void, publicOnly?:boolean) {
+    active();assert.equal(publicOnly,false);reads.push(filters);
+    return [{event:JSON.parse(JSON.stringify(event))}];
+  }};
+  const receiver = createDirectReceiver({
+    async supported() { return supported; },
+    async decrypt(_user, signed) { assert.ok(verifyEvent({...signed})); return message; },
+  }, {
+    async authorize(_owner,_signal,active,_revoke,scope) {
+      active();assert.equal(scope,'relay-direct');
+      if (!consent) throw Error('Denied');
+      return () => {};
+    },
+  });
+  const request = {type:'relay.queryDirect',id:'read',filters:[{kinds:[4],limit:1}]};
+  function brokerFor(registration:NativeRegistration, input:unknown) {
+    let result:unknown;
+    const native:NativeCapabilityPort={take:()=>JSON.stringify({registration,request:JSON.stringify(input)}),
+      isActive:()=>true, finish(_token,response){result=response === null ? null : JSON.parse(response);}};
+    const broker=createCapabilityBroker({} as ShellDatabase,native,{registration,directReceiver:receiver,assertActive(){}},queries);
+    return broker.dispatch('read-token').then(()=>{broker.revoke();return result as Record<string,unknown>;});
+  }
+  assert.throws(()=>parseRelayQuery({...request,type:'relay.query'}),/encrypted queries unsupported/);
+  const {dataAccessProfile,...old} = recipient;
+  assert.match(String((await brokerFor(old,request)).error),/unavailable/);
+  assert.match(String((await brokerFor(recipient,request)).error),/unavailable/);
+  consent = true;
+  supported = false;
+  assert.match(String((await brokerFor(recipient,request)).error),/unavailable/);
+  supported = true;
+  assert.match(String((await brokerFor(recipient,{...request,filters:[{kinds:[4],'#p':[first]}]})).error),/unavailable/);
+  assert.deepEqual(reads,[]);
+  const result=await brokerFor(recipient,request);
+  assert.deepEqual(reads,[[{kinds:[4],limit:1,'#p':[second]}]]);
+  assert.equal(result.type,'relay.queryDirect.result');
+  assert.deepEqual(result.events,[{event:JSON.parse(JSON.stringify(event)),direct:{recipient:second,plaintext:message}}]);
+});
+
+test('revocation during an encrypted query stops it before decrypting or returning any result', async () => {
+  let revoke!: () => void;
+  let unblock!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const blocked = new Promise<void>(resolve => { unblock = resolve; });
+  const receive=createDirectReceiver({
+    async supported() { return true; },
+    async decrypt() { assert.fail('scope was revoked'); },
+  }, {
+    async authorize(_owner,_signal,_active,onRevoke) {
+      revoke = onRevoke!;
+      return () => {};
+    },
+  });
+  const pending=queryDirectMessages(recipient,[{kinds:[4]}],{
+    async query(_filters,sig) {
+      started();
+      await blocked;
+      assert.equal(sig.aborted,true);
+      return [];
+    },
+  },receive,signal,()=>{},()=>true);
+  const rejected=assert.rejects(pending,/closed/);
+  await waiting;
+  revoke();
+  unblock();
+  await rejected;
 });

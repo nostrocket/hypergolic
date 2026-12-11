@@ -2,6 +2,7 @@ import type {NostrEvent} from 'nostr-tools/pure';
 import {captureUnsignedEventTemplate} from '../security/event-snapshot.ts';
 import {publicKey, text, utf8Bytes} from '../storage/codec.ts';
 
+export const DIRECT_QUERY = 'relay.queryDirect';
 export const DIRECT_PREPARE = 'relay.prepareDirect';
 export const DIRECT_PUBLISH = 'relay.publishDirect';
 export const DIRECT_OPERATION = 'relay.publishEncrypted';
@@ -33,7 +34,7 @@ export function projectVerifiedDirect(event: NostrEvent, plaintext: unknown, rec
   if (directRecipient(event) !== recipient) throw Error('invalid direct-message recipient');
   const projected = {id:event.id, pubkey:event.pubkey, created_at:event.created_at, kind:event.kind,
     tags:event.tags, content: directPlaintext(plaintext), sig:event.sig};
-  return Object.freeze({event:projected, projection:DIRECT_PROJECTION, encryption:directScheme(event.content), signedEvent:event});
+  return Object.freeze({event:projected, projection:DIRECT_PROJECTION, encryption:directScheme(event.content)});
 }
 
 export function captureDirectPublish(value: unknown, user: string) {

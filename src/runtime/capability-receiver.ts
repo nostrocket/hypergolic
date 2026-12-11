@@ -64,7 +64,7 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
         identifier(event.token); identifier(event.generation);
         if (generation === null) {
           generation = event.generation;
-          const owner={title:session.title,readCatalog,relayStatus:() => streams?.relayStatus(),get diagnostics() { return readDiagnostics?.(); },registration:{...configuration,generation},assertActive,direct:approvals?.direct,
+          const owner={title:session.title,readCatalog,relayStatus:() => streams?.relayStatus(),get diagnostics() { return readDiagnostics?.(); },registration:{...configuration,generation},assertActive,direct:approvals?.direct,directReceiver:approvals?.directReceiver,
             allowAuthor:(author: string) => identityData?.allowsRelayAuthor?.(configuration.user, author) ?? true};
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && resources) legacyImages=createLegacyImageBroker(native,resources,owner);
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);

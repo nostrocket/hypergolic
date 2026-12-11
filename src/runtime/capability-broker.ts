@@ -2,7 +2,8 @@ import {createNeighborCapability} from '../neighbor/capability.ts';
 import {cvmDirectoryReply} from '../cvm/cvm-directory-broker.ts';
 import {CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
 import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
-import {captureDirectPublish, DIRECT_PREPARE} from '../relay/direct-contract.ts';
+import {queryDirectMessages, type createDirectReceiver} from '../relay/direct-receive.ts';
+import {captureDirectPublish, DIRECT_PREPARE, DIRECT_QUERY} from '../relay/direct-contract.ts';
 import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
@@ -27,6 +28,7 @@ import { outboxReadFailure, OutboxQueryError, type OutboxReadRequest } from '../
 import type { IdentityDataPort } from '../identity/identity-service.ts';
 import { identityFailure, type IdentityRequest } from '../identity/identity-contract.ts';
 import { createResourceBroker, type ResourceHost } from '../resources/resource-broker.ts';
+import {parseRelayQuery} from '../network/relay-query-contract.ts';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import type { ShellDatabase } from '../storage/database.ts';
 import { ShellStorageError, type StringStorage } from '../storage/ports.ts';
@@ -49,6 +51,7 @@ export interface NativeCapabilityPort {
 export interface CapabilityOwner {
   readonly title?: string;
   readonly direct?: ReturnType<typeof createDirectPublications> | undefined;
+  readonly directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
   readonly readCatalog?: ReadCatalog;
   readonly relayStatus?: SystemProbes['relays'];
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
@@ -281,20 +284,44 @@ async function durableDeliveryReply(payload: Record<string, unknown>, type: type
   }
 }
 
+async function directQueryReply(row: Record<string, unknown>, registration: NativeRegistration, seen: RequestHistory,
+  pending: CapabilityReadAdmission, active: () => void, queries: RelayQueryService | undefined,
+  receive: ReturnType<typeof createDirectReceiver> | undefined, identity: IdentityDataPort | undefined) {
+  const {id} = row;
+  if (typeof id !== 'string' || !id || utf8Bytes(id) > 128) return null;
+  const base = {type:DIRECT_QUERY+'.result',id};
+  const unavailable = () => JSON.stringify({...base,error:'direct-message query unavailable'});
+  if (!allowsReviewedData(registration,'relay') || !queries || !receive || seen.claim(id,DIRECT_QUERY)) return unavailable();
+  try {
+    const {filters} = parseRelayQuery({...row,type:'relay.query'},true);
+    const allowAuthor = (author: string) => identity?.allowsRelayAuthor?.(registration.user,author) ?? true;
+    const events = await pending.run(active, signal => queryDirectMessages(registration,filters,queries,receive,signal,active,allowAuthor));
+    active();
+    return JSON.stringify({...base,events});
+  } catch {
+    active();
+    return unavailable();
+  }
+}
+
 interface ReadServices {
   database: ShellDatabase;
   queries?: RelayQueryService | undefined;
   identityData?: IdentityDataPort | undefined;
   outbox?: OutboxReadService | undefined;
   direct?: ReturnType<typeof createDirectPublications> | undefined;
+  directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
   delivery?: DurableDelivery | undefined;
 }
 
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
-  {database, queries, identityData, outbox, direct, delivery}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  {database, queries, identityData, outbox, direct, directReceiver, delivery}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
   if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
     return durableDeliveryReply(payload as Record<string, unknown>, type, registration, seen, active, delivery);
+  }
+  if (type === DIRECT_QUERY) {
+    return directQueryReply(payload as Record<string, unknown>, registration, seen, pending, active, queries, directReceiver, identityData);
   }
   if (type === DIRECT_PREPARE) {
     return directPrepareReply(payload as Record<string, unknown>, registration, seen, pending, active, direct);
@@ -388,7 +415,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
       return prepareList(row, seen, pending, recommendations, active, allowsReviewedData(registration, 'lists'));
     }
-    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, delivery}, seen, pending,
+    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, directReceiver:owner.directReceiver, delivery}, seen, pending,
       token, active, trace);
     if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
     return response;
