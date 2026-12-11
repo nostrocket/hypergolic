@@ -32,9 +32,16 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         if (row.type === 'artifact.read') send({type:'artifact.chunk',sessionId:generation,sequence:0,
           text:html,byteLength:html.length,totalBytes:html.length,publisher,
           appId,eventId,htmlHash:hash,version,domains,...(modern && {manifestFormat:'nip-5d'}),done:true});
-        if (row.type !== 'media' && row.type !== 'capability') return;
+        if (row.type !== 'media' && row.type !== 'capability' && row.type !== 'keys.binding') return;
         if (row.sequence !== lastSequence + 1 || row.type === 'media' && raw.length > 32 * 1024) return;
         lastSequence = row.sequence;
+        if (row.type === 'keys.binding') {
+          if (domains.includes('keys') && row.message.claim === true) {
+            const response = JSON.stringify({type:'keys.binding.result',id:row.message.lease,bound:true});
+            send({type:'capability.result',sessionId:generation,sequence:row.sequence,response});
+          }
+          return;
+        }
         if (row.type === 'capability') {
           const message = JSON.parse(row.message);
           acceptedWire.push(message.type);
