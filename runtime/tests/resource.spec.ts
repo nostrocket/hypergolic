@@ -274,7 +274,10 @@ test('modern Resource arguments preserve single hints and ordered batch items th
   const outputs = await guest.evaluate(async ({input, items}) => {
     const resource = (window as any).napplet.resource;
     const blob = await resource.bytes(input.url, {servers: input.servers});
-    const batch = await resource.bytesMany(items);
+    const pending = resource.bytesMany(items);
+    items[0].url = 'https://assets.example.com/changed.png';
+    items.reverse();
+    const batch = await pending;
     return [blob.type, ...batch.map((item: {url: string; blob: Blob}) => [item.url, item.blob.type])];
   }, {input, items});
   expect(outputs).toEqual(['image/png', ...items.map(item => [item.url, 'image/png'])]);

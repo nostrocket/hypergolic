@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 523bcf1..35a28f9 100644
+index 523bcf1..e7a30d8 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -12,10 +12,17 @@ function hexToBytes(hex) {
@@ -488,11 +488,11 @@ index 523bcf1..35a28f9 100644
 -      bytesMany: (urls) => request({ type: "resource.bytesMany", urls }, "resource.bytesMany.result", (msg) => Array.isArray(msg.items) ? msg.items : []),
 +      bytesMany: (items, options) => {
 +        const fields = typeof items?.[0] === "string" ? { urls: items } : { requests: items };
++        const requestedUrls = Array.isArray(items) ? items.map(item => typeof item === "string" ? item : item?.url) : [];
 +        return resourceRequest("resource.bytesMany", fields, (msg) => {
-+          if (!Array.isArray(msg.items) || msg.items.length !== items.length) throw new Error("decode-failed");
++          if (!Array.isArray(msg.items) || msg.items.length !== requestedUrls.length) throw new Error("decode-failed");
 +          return msg.items.map((entry, index) => {
-+            const caller = items[index];
-+            const url = typeof caller === "string" ? caller : caller?.url;
++            const url = requestedUrls[index];
 +            if (entry?.url !== url) throw new Error("decode-failed");
 +            if (entry.ok === false && typeof entry.error === "string" && !("blob" in entry)) return entry;
 +            try {
