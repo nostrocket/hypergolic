@@ -6,6 +6,8 @@ import {allowsReviewedData} from '../runtime/reviewed-data-access.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
 import {directPlaintext, directRecipient, directScheme} from './direct-contract.ts';
 
+type OpenedDirectMessage = Readonly<{recipient: string; plaintext: string}>;
+
 type Decrypt = {
   supported(user: string): Promise<boolean>;
   decrypt(user: string, event: NostrEvent, active: () => void): Promise<string>;
@@ -25,7 +27,7 @@ export function createDirectReceiver(crypto: Decrypt, permissions: IdentityPermi
     const check = await permissions.authorize(owner, signal, live, revoke, 'relay-direct');
     const active = () => { live(); check(); };
     active();
-    return Object.freeze({active, async open(event: NostrEvent) {
+    return Object.freeze({active, async open(event: NostrEvent): Promise<OpenedDirectMessage | null> {
       active();
       try {
         const recipient = directRecipient(event);
@@ -61,16 +63,23 @@ export async function queryDirectMessages(owner: NativeRegistration, filters: re
   try {
     const reader = await receive(owner,controller.signal,active,stop);
     const rows = await queries.query(scoped,controller.signal,reader.active,false);
-    reader.active();
-    const events = [];
-    for (const row of rows.slice(0,QUERY_LIMITS.events)) {
-      const event = verifyQueryEvent(row.event, scoped);
-      if (!allowAuthor(event.pubkey)) continue;
+    const events: Readonly<{event: NostrEvent; direct: OpenedDirectMessage}>[] = [];
+    async function open(candidate: NostrEvent) {
+      reader.active();
+      const event = verifyQueryEvent(candidate, scoped);
+      if (!allowAuthor(event.pubkey)) return;
       const direct = await reader.open(event);
       reader.active();
-      if (direct && allowAuthor(event.pubkey)) events.push(Object.freeze({event,direct}));
+      if (direct && allowAuthor(event.pubkey)) events.push(Object.freeze({event, direct}));
     }
-    return Object.freeze(events);
+    // The selected signer opens one event at a time in relay result order.
+    await rows.slice(0, QUERY_LIMITS.events).reduce(
+      (previous, {event}) => previous.then(() => open(event)),
+      Promise.resolve(),
+    );
+    const allowed = events.filter(({event}) => allowAuthor(event.pubkey));
+    reader.active();
+    return Object.freeze(allowed);
   } finally {
     signal.removeEventListener('abort',stop);
     stop();

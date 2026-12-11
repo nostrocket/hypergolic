@@ -205,3 +205,47 @@ test('revocation during an encrypted query stops it before decrypting or returni
   unblock();
   await rejected;
 });
+
+test('an encrypted query keeps signer reads sequential and rechecks earlier authors before delivery', async () => {
+  const laterKey = new Uint8Array(32).fill(23);
+  const laterAuthor = getPublicKey(laterKey);
+  const rows = [firstKey, laterKey, laterKey].map((key, index) => {
+    const event = finalizeEvent({
+      kind: 4,
+      created_at: 15 - index,
+      content: nip44.encrypt(`message ${index}`, nip44.getConversationKey(key, second)),
+      tags: [['p', second]],
+    }, key);
+    return {event: JSON.parse(JSON.stringify(event)) as typeof event};
+  });
+  let startSecond!: () => void;
+  let resumeSecond!: () => void;
+  const secondStarted = new Promise<void>(resolve => { startSecond = resolve; });
+  const secondHeld = new Promise<void>(resolve => { resumeSecond = resolve; });
+  const decryptions: string[] = [];
+  const blocked = new Set<string>();
+  const receive = createDirectReceiver({
+    async supported() { return true; },
+    async decrypt(_user, event) {
+      decryptions.push(event.id);
+      if (event.id === rows[1]!.event.id) {
+        startSecond();
+        await secondHeld;
+      }
+      return nip44.decrypt(event.content, nip44.getConversationKey(secondKey, event.pubkey));
+    },
+  }, {async authorize() { return () => {}; }});
+  const pending = queryDirectMessages(recipient, [{kinds: [4]}], {async query() { return rows; }},
+    receive, signal, () => {}, author => !blocked.has(author));
+  await secondStarted;
+  try {
+    assert.deepEqual(decryptions, rows.slice(0, 2).map(({event}) => event.id));
+    blocked.add(first);
+  } finally {
+    resumeSecond();
+  }
+  const delivered = await pending;
+  assert.deepEqual(decryptions, rows.map(({event}) => event.id));
+  assert.deepEqual(delivered.map(({event}) => event.pubkey), [laterAuthor, laterAuthor]);
+  assert.deepEqual(delivered.map(({direct}) => direct.plaintext), ['message 1', 'message 2']);
+});
