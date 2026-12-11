@@ -124,9 +124,10 @@ struct CapabilityConfiguration {
       guard profile as? String=="social-v1",fixture=="published",expected.contains("common"),expected.contains("identity"),!expected.isDisjoint(with:["relay","outbox"]) else{throw Invalid.configuration}
       self.commonProfile="social-v1"
     }else{self.commonProfile=nil}
-    if let profile=value["cvmProfile"] {
-      guard profile as? String == "free-foreground-v1", fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
-      self.cvmProfile = "free-foreground-v1"
+    if let rawProfile = value["cvmProfile"] {
+      guard let profile = rawProfile as? String, ["free-foreground-v1", "directory-free-v2"].contains(profile),
+        fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
+      self.cvmProfile = profile
     } else { self.cvmProfile = nil }
     if let profile = value["legacyReadOnly"] {
       guard let fields = profile as? [String: Any] else { throw Invalid.configuration }

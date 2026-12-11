@@ -385,8 +385,8 @@ async function start(): Promise<void> {
     if (source === 'published') {
       if (Array.from(parameters).length !== 2 || parameters.get('fixture') !== null) { fail('artifact-integrity'); return; }
       const {html, metadata, identityHash} = await readPublishedArtifact(hostWindow.HypergolicHost!, sessionId);
-      const {appId, version: aggregateHash, domains, appData, mesh, legacyReadOnly, snapshot, root} = metadata;
-      if (!stopped) await renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: root?.title ?? snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}),
+      const {appId, version: aggregateHash, domains, appData, mesh, legacyReadOnly, snapshot, root, cvmProfile} = metadata;
+      if (!stopped) await renderGuest({aggregateHash, identityHash, ...(metadata.manifestFormat && {manifestFormat:metadata.manifestFormat}), eventId: metadata.eventId, appId, title: root?.title ?? snapshot?.title ?? appId, domains,...(appData?{appData:appData.policy}:{}), ...(mesh ? {mesh} : {}), ...(legacyReadOnly ? {legacyReadOnly} : {}), ...(cvmProfile ? {cvmProfile} : {}),
         journalCheckpoint: domains.includes('storage') && supportsWorkspaceJournalCheckpoint(metadata), published: true}, html);
       return;
     }

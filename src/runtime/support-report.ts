@@ -13,12 +13,13 @@ const PROGRESSIVE_MEDIA_SUPPORT_PROFILE = 'progressive-audio-v1';
 const GUEST_MEDIA_SUPPORT_PROFILE = 'napplet-owned-media-v1';
 const COMMON_SOCIAL_SUPPORT_PROFILE=`${PROFILE_PREFIX}-common-social-v1`;
 const CVM_SUPPORT_PROFILE=`${PROFILE_PREFIX}-cvm-free-foreground-v1`;
+const CVM_DIRECTORY_SUPPORT_PROFILE = `${PROFILE_PREFIX}-cvm-directory-free-v2`;
 const LISTS_SUPPORT_PROFILE = 'public-napplet-recommendations-v1';
-export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${GUEST_MEDIA_SUPPORT_PROFILE}/${PROGRESSIVE_MEDIA_SUPPORT_PROFILE}/${BACKGROUND_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1/verified-catalog-v1/scoped-system-v1/resource-hashtree-read-v1/config-bounded-schema-v2/documents-tree-v1/hashtree-mutable-v2`;
+export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${GUEST_MEDIA_SUPPORT_PROFILE}/${PROGRESSIVE_MEDIA_SUPPORT_PROFILE}/${BACKGROUND_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_DIRECTORY_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1/verified-catalog-v1/scoped-system-v1/resource-hashtree-read-v1/config-bounded-schema-v2/documents-tree-v1/hashtree-mutable-v2`;
 const beforeCatalogDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'catalog' && domain !== 'system'));
 const beforeCountDomains = Object.freeze(beforeCatalogDomains.filter(domain => domain !== 'count'));
 const beforeNeighborDomains = Object.freeze(beforeCountDomains.filter(domain => domain !== 'neighbor'));
-export type ReviewedSupportProfile = 'current' | 'before-background' | 'before-progressive' | 'before-v060' | 'before-catalog' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
+export type ReviewedSupportProfile = 'current' | 'before-cvm-directory' | 'before-background' | 'before-progressive' | 'before-v060' | 'before-catalog' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
 const beforeGamepadDomains = Object.freeze(beforeNeighborDomains.filter(domain => domain !== 'gamepad'));
 const beforeFsDomains = Object.freeze(beforeGamepadDomains.filter(domain => domain !== 'fs'));
 const beforeListsDomains = Object.freeze(beforeFsDomains.filter(domain => domain !== 'lists'));
@@ -49,7 +50,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   outbox: 'Outbox queries return up to 200 events. Bounded subscriptions and approved publication are available. Raw Relay operations require a separate grant.',
   keys: 'Hardware keyboard actions for the focused napplet. Ordinary suggested shortcuts can work outside text entry.',
   media: 'Foreground napplet-owned playback and shell-owned HTTPS MP4, progressive MP3 and AAC, and bounded MP3 radio. Shell-owned sources require native Play for their first fetch. Finite audio supports system media controls and playback while locked. Radio is limited to 15 minutes and 32 MiB.',
-  cvm: 'Encrypted free-only MCP requests after exact provider, arguments and foreground service review. Up to 2 minutes; no shell payments. Another card may be used while the source napplet stays open. Discovery and registry execution are unavailable.',
+  cvm: 'Discover public providers and tool schemas through your configured relays. Each encrypted request to a free tool needs foreground review of the provider and arguments. Requests can run for up to 2 minutes.',
   common: 'Public NIP-19 helpers. Profile lookup needs a Relay or Outbox grant; follows needs Identity. Social writes need renewed Common access, Identity and Relay or Outbox, a selected signing method and exact event approval. Follow replacements are bounded by the existing 8 KiB publication frame.',
 });
 
@@ -60,6 +61,8 @@ export function supportForDomain(domain: string): Readonly<{status: SupportAvail
 }
 
 function supportProfile(requested: readonly string[], policy: ReviewedSupportProfile,granted:readonly string[]): string {
+  const directory = policy === 'current';
+  if (policy === 'before-cvm-directory') policy = 'current';
   const tree = ['current','before-background','before-progressive'].includes(policy) && requested.includes('fs') && granted.includes('fs');
   const backgroundMedia = policy === 'current' && requested.includes('media');
   const progressiveMedia = ['current', 'before-background'].includes(policy) && requested.includes('media');
@@ -88,7 +91,7 @@ function supportProfile(requested: readonly string[], policy: ReviewedSupportPro
   const read=policy!=='before-common'&&requested.includes('common')?`${playback}/${PROFILE_PREFIX}-common-read-v1`:playback;
   const social=granted.includes('common')&&granted.includes('identity')&&(granted.includes('relay')||granted.includes('outbox'));
   const selected=(['current','before-fs','before-lists','before-live','before-cvm'].includes(policy))&&social&&requested.includes('common')?`${read}/${COMMON_SOCIAL_SUPPORT_PROFILE}`:read;
-  const cvm = (policy==='current'||policy==='before-fs'||policy==='before-lists'||policy==='before-live')&&requested.includes('cvm')&&granted.includes('cvm')?`${selected}/${CVM_SUPPORT_PROFILE}`:selected;
+  const cvm = (policy==='current'||policy==='before-fs'||policy==='before-lists'||policy==='before-live')&&requested.includes('cvm')&&granted.includes('cvm')?`${selected}/${directory ? CVM_DIRECTORY_SUPPORT_PROFILE : CVM_SUPPORT_PROFILE}`:selected;
   const lists = (policy === 'current' || policy === 'before-fs') && granted.includes('lists') && requested.includes('lists') ? `${cvm}/${LISTS_SUPPORT_PROFILE}` : cvm;
   const documents = policy === 'current' && granted.includes('fs') && requested.includes('fs') ? lists + '/private-documents-v1' : lists;
   const controllers = gamepad ? documents + '/focus-gamepad-v1' : documents;
@@ -112,6 +115,6 @@ export function capabilityCompatibility(requested: readonly string[], available:
 }
 
 export function reviewedCapabilityCompatibility(requested: readonly string[], policy: ReviewedSupportProfile,combinedRequested:readonly string[]=requested) {
-  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : (policy==='current'||policy==='before-v060'||policy==='before-progressive'||policy==='before-background') ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-catalog' ? beforeCatalogDomains : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
+  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : (policy==='current'||policy==='before-cvm-directory'||policy==='before-v060'||policy==='before-progressive'||policy==='before-background') ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-catalog' ? beforeCatalogDomains : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
   return capabilityCompatibility(requested, available, policy,combinedRequested);
 }

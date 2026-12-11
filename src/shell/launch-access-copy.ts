@@ -26,7 +26,7 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
   ['outbox', ['Outbox routing', 'Read Nostr events or ask to publish using the relays associated with the accounts involved.']],
   ['keys', ['Keyboard shortcuts', 'Use hardware shortcuts while this napplet has focus.']],
   ['media', ['Media playback', MEDIA_ACCESS_DETAIL]],
-  ['cvm', ['External tools', 'Ask to send encrypted requests to free tools. Hypergolic asks you to review the provider and what is sent.']],
+  ['cvm', ['External tools', 'Find public providers and tools through your configured relays. Each encrypted request to free tools asks you to review the provider and what is sent.']],
   ['dm', ['Direct messages', 'Exchange private messages with other accounts.']],
   ['common', ['Nostr utilities', 'Use common Nostr tools. Profile lookup, public lists and social actions may need additional access.']],
 ]);
@@ -35,7 +35,7 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
 /** Details for compact access sheets that otherwise list only protocol domain names. */
 export function reviewedAccessDetails(required: readonly string[], optional: readonly string[]) {
   const requested = new Set([...required, ...optional]);
-  return ['catalog', 'system', 'resource', 'media'].filter(domain => requested.has(domain))
+  return ['catalog', 'system', 'resource', 'media', 'cvm'].filter(domain => requested.has(domain))
     .map(domain => capabilityCopy.get(domain)![1]);
 }
 

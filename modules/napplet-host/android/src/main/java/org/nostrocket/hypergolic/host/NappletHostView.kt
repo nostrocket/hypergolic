@@ -198,6 +198,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               .put("eventId", claims.eventId).put("version", claims.version)
               .put("htmlHash", claims.htmlHash).put("domains", JSONArray(configuration?.grantedDomains ?: listOf("theme")))
               .put("done", chunk.done)
+            configuration?.cvmProfile?.let { result.put("cvmProfile", it) }
             claims.manifestFormat?.let { result.put("manifestFormat", it) }
             claims.identity?.let { result.put(it.wireField, it.toWire()) }
             configuration?.legacyReadOnly?.let { result.put("legacyReadOnly", JSONObject(it.metadata)) }
@@ -238,7 +239,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
           }
           if (data.optString("type") == "cvm") {
             val sequence = consumeMessageSequence(data) ?: return@addWebMessageListener
-            if (published == null || configuration?.cvmProfile != "free-foreground-v1") return@addWebMessageListener
+            if (published == null || configuration?.cvmProfile == null) return@addWebMessageListener
             val carrier = data.opt("message") as? String ?: return@addWebMessageListener
             val capturedSequence = sequence
             val token = CvmTransport.receive(generation, carrier, { response ->

@@ -112,8 +112,8 @@ export async function requestFirstOpenConsent(
     accepted = { domains, supportProfile: 'current' };
   } else {
     const grants = new Set(domains);
-    const needsFreshReview = grants.has('fs') || grants.has('resource') || grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
-    for (const profile of ['before-background','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
+    const needsFreshReview = grants.has('cvm') || grants.has('fs') || grants.has('resource') || grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
+    for (const profile of ['before-cvm-directory','before-background','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
       const previous = publishedCapabilityCompatibility(requestedDomains, optionalDomains, profile);
       if (current?.supportReview === previous.review && sameSet(existing, previous.grantedDomains) &&
           (mode === 'saved-pin' || !needsFreshReview && sameSet(previous.domains, domains))) {

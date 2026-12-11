@@ -72,7 +72,7 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
         else if(event.lane==='legacy-subscription')legacyStreams?.dispatch(event.token);
         else if(event.lane==='legacy')legacyStreams?.dispatchClose(event.token);
         else if(event.lane==='cvm'){
-          if(configuration.cvmProfile==='free-foreground-v1'&&configuration.domains.includes('cvm'))void cvm?.receive(event.token);
+          if(configuration.cvmProfile&&configuration.domains.includes('cvm'))void cvm?.receive(event.token);
         } else if (event.lane === 'napplet-link') {
           void nappletLinks?.broker.dispatch(event.token, {registration: {...configuration, generation}, assertActive}, nappletLinks.source);
         } else if (event.lane === 'configuration') {

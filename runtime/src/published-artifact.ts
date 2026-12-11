@@ -6,6 +6,7 @@ import { publishedHtmlHead } from '../../src/napplets/html-envelope';
 import { SUPPORTED_CAPABILITY_DOMAINS } from '../../src/runtime/capability-protocol';
 import { MAX_HTML_BYTES } from '../../src/napplets/artifact-limits';
 import type { NativeHost } from './native-client';
+import {isCvmProfile, type CvmProfile} from '../../src/cvm/cvm-profile';
 const CHUNK_BYTES = 256 * 1024;
 const HEADER_CHARS = 24 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -13,7 +14,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 export type PublishedMetadata = Readonly<{
   publisher: string; appId: string; eventId: string; version: string; htmlHash: string;
   manifestFormat?: 'nip-5d'; snapshot?: SnapshotIdentity; root?: RootIdentity;
-  domains: readonly string[]; appData?: AppDataContext; mesh?: NativeMeshContext; legacyReadOnly?: LegacyReadOnlyContext;
+  domains: readonly string[]; cvmProfile?: CvmProfile; appData?: AppDataContext; mesh?: NativeMeshContext; legacyReadOnly?: LegacyReadOnlyContext;
 }>;
 export type PublishedDocument = Readonly<{ metadata: PublishedMetadata; identityHash: string; html: string }>;
 
@@ -39,10 +40,14 @@ function metadata(value: Record<string, unknown>, generation: string): Published
   const unnamed = root ?? snapshot;
   if ((root && value.manifestFormat !== 'nip-5d') || (unnamed ? unnamed.eventId !== eventId || value.legacyReadOnly !== undefined || value.appData !== undefined
     : appId !== appId.trim())) throw new Error('Invalid artifact source metadata');
+  const cvmProfile = isCvmProfile(value.cvmProfile) ? value.cvmProfile : undefined;
+  if (value.cvmProfile !== undefined && (!cvmProfile || !domains.includes('cvm') || value.legacyReadOnly !== undefined)) {
+    throw new Error('Invalid CVM profile');
+  }
   if (mesh && !domains.includes('mesh')) throw new Error('Mesh context without actual grant');
   const legacyReadOnly=value.legacyReadOnly === undefined ? undefined : captureLegacyReadOnly(value.legacyReadOnly, {publisher,appId,eventId,version,htmlHash}, domains as string[]);
   const appData=value.appData===undefined?null:captureAppDataContext(value.appData,{publisher,appId,fixture:'published',domains});
-  return Object.freeze({ ...(value.manifestFormat === 'nip-5d' ? {manifestFormat:'nip-5d' as const} : {}), ...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly ? {legacyReadOnly} : {}), ...(mesh ? {mesh} : {}), ...(appData?{appData}:{}),publisher, appId, eventId, version, htmlHash, domains: Object.freeze([...domains]) });
+  return Object.freeze({ ...(value.manifestFormat === 'nip-5d' ? {manifestFormat:'nip-5d' as const} : {}), ...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly ? {legacyReadOnly} : {}), ...(mesh ? {mesh} : {}), ...(appData?{appData}:{}), ...(cvmProfile ? {cvmProfile} : {}), publisher, appId, eventId, version, htmlHash, domains: Object.freeze([...domains]) });
 }
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', bytes);
@@ -95,7 +100,7 @@ export async function readPublishedArtifact(native: NativeHost, generation: stri
       const remainingTime = 15_000 - (performance.now() - started);
       if (remainingTime <= 0) throw new Error('Artifact read timed out');
       const value = await receiveChunk(native, generation, sequence, Math.min(2500, remainingTime));
-      if (Object.keys(value).length !== (13 + (value.manifestFormat === undefined ? 0 : 1) + (value.snapshot === undefined ? 0 : 1) + (value.root === undefined ? 0 : 1) + (value.appData === undefined ? 0 : 1) + (value.mesh === undefined ? 0 : 1) + (value.legacyReadOnly === undefined ? 0 : 1)) || typeof value.totalBytes !== 'number' || !Number.isSafeInteger(value.totalBytes) ||
+      if (Object.keys(value).length !== (13 + (value.manifestFormat === undefined ? 0 : 1) + (value.snapshot === undefined ? 0 : 1) + (value.root === undefined ? 0 : 1) + (value.appData === undefined ? 0 : 1) + (value.mesh === undefined ? 0 : 1) + (value.legacyReadOnly === undefined ? 0 : 1) + (value.cvmProfile === undefined ? 0 : 1)) || typeof value.totalBytes !== 'number' || !Number.isSafeInteger(value.totalBytes) ||
           value.totalBytes < 1 || value.totalBytes > MAX_HTML_BYTES ||
           typeof value.byteLength !== 'number' || typeof value.done !== 'boolean') throw new Error('Invalid artifact reply');
       const nextClaims = metadata(value, generation);

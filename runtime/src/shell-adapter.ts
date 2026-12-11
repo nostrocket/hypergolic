@@ -18,9 +18,11 @@ import type {createNativeClient} from './native-client';
 import {isNativeMeshContext,type NativeMeshContext} from './mesh-native';
 import {createIdentityAdapter} from './identity-adapter';
 
+import type {CvmProfile} from '../../src/cvm/cvm-profile';
+
 export type RuntimeMetadata = Readonly<{
   manifestFormat?: 'nip-5d'; aggregateHash: string; identityHash?: string; eventId?: string; appId: string; title: string;
-  journalCheckpoint?: boolean; domains: readonly string[]; appData?:AppDataPolicy; mesh?:NativeMeshContext; legacyReadOnly?:LegacyReadOnlyContext; publishTimeoutMs?: number; published: boolean;
+  journalCheckpoint?: boolean; domains: readonly string[]; cvmProfile?: CvmProfile; appData?:AppDataPolicy; mesh?:NativeMeshContext; legacyReadOnly?:LegacyReadOnlyContext; publishTimeoutMs?: number; published: boolean;
 }>;
 
 export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<typeof createNativeClient>, captureRecipient: () => () => boolean,

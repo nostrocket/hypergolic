@@ -16,4 +16,6 @@ test('live Media profile composes with independent Common and CVM native feature
   assert.equal(decoded.commonProfile,'social-v1');assert.equal(decoded.cvmProfile,'free-foreground-v1');assert.equal(decoded.mediaProfile,'finite-live-mp3-v1');
   assert.throws(()=>decodeNativeRegistration({...input,domains:input.domains.filter(value=>value!=='media')}));
   assert.throws(()=>decodeNativeRegistration({...input,cvmProfile:'unknown'}));
+  assert.equal(decodeNativeRegistration({...input, cvmProfile:'directory-free-v2'}).cvmProfile, 'directory-free-v2');
+  assert.throws(() => decodeNativeRegistration({...base, domains:['theme'], cvmProfile:'directory-free-v2'}));
 });

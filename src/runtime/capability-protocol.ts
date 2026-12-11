@@ -8,6 +8,8 @@ import { parseRelayQuery, type RelayQueryRequest } from '../network/relay-query-
 import { parseCountRequest, type CountRequest } from '../count/count-contract.ts';
 import { LIMITS, type Scope } from '../storage/ports.ts';
 
+import {isCvmProfile, type CvmProfile} from '../cvm/cvm-profile.ts';
+
 export const CAPABILITY_LIMITS = Object.freeze({ messageBytes: 2 * 1024 * 1024, sessionRequests: 1024 });
 export const SUPPORTED_CAPABILITY_DOMAINS = Object.freeze(['identity', 'storage', 'theme', 'relay', 'resource', 'upload', 'link', 'intent', 'inc', 'notify', 'config', 'outbox', 'keys', 'media', 'common', 'cvm', 'lists', 'fs', 'gamepad', 'neighbor', 'count', 'catalog', 'system']);
 // Published and bundled admission use the same reviewed domain set; operations still enforce grants.
@@ -34,7 +36,7 @@ export interface NativeRegistration {
   readonly user: string; readonly publisher: string; readonly appId: string;
   readonly version: string; readonly instanceId: string;
   readonly root?: RootIdentity; readonly snapshot?: SnapshotIdentity;
-  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'; readonly fsProfile?: 'documents-tree-v1'; readonly resourceProfile?: 'hashtree-read-v1';
+  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: CvmProfile; readonly mediaProfile?: 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'; readonly fsProfile?: 'documents-tree-v1'; readonly resourceProfile?: 'hashtree-read-v1';
 }
 export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string; visibility?: "private" }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
@@ -65,7 +67,8 @@ export function decodeNativeRegistration(value: unknown): NativeRegistration {
       data.domains.includes('neighbor') && data.fixture !== 'published' ||
       data.domains.includes('lists') && !data.domains.includes('relay')) return invalid();
   if(Object.prototype.hasOwnProperty.call(data,'commonProfile')&&(data.commonProfile!=='social-v1'||data.fixture!=='published'||!data.domains.includes('common')||!data.domains.includes('identity')||!data.domains.some(d=>d==='relay'||d==='outbox')))return invalid();
-  if(Object.prototype.hasOwnProperty.call(data,'cvmProfile')&&(data.cvmProfile!=='free-foreground-v1'||data.fixture!=='published'||!data.domains.includes('cvm')))return invalid();
+  const cvmProfile = isCvmProfile(data.cvmProfile) ? data.cvmProfile : undefined;
+  if (Object.prototype.hasOwnProperty.call(data, 'cvmProfile') && (!cvmProfile || data.fixture !== 'published' || !data.domains.includes('cvm'))) return invalid();
   const appData=Object.prototype.hasOwnProperty.call(data,'appData')?captureAppDataContext(data.appData,{publisher:publicKey(data.publisher),appId:text(data.appId,1024),fixture:identifier(data.fixture),domains:data.domains as string[]}):null;
   const legacy = data.legacyReadOnly;
   if (legacy !== undefined && data.fixture !== 'published') return invalid();
@@ -82,7 +85,7 @@ export function decodeNativeRegistration(value: unknown): NativeRegistration {
   return Object.freeze({ ...(tree ? {fsProfile:'documents-tree-v1' as const} : {}), ...(hashtree?{resourceProfile:'hashtree-read-v1' as const}:{}),...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:data.mediaProfile as 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
     epoch: revision(data.epoch), user: publicKey(data.user), publisher: publicKey(data.publisher),
     appId, version: publicKey(data.version), instanceId: identifier(data.instanceId),
-    fixture: identifier(data.fixture), ...(data.cvmProfile==='free-foreground-v1'?{cvmProfile:'free-foreground-v1' as const}:{}), ...(data.commonProfile==='social-v1'?{commonProfile:'social-v1' as const}:{}), domains: Object.freeze([...data.domains].sort()) });
+    fixture: identifier(data.fixture), ...(cvmProfile ? {cvmProfile} : {}), ...(data.commonProfile==='social-v1'?{commonProfile:'social-v1' as const}:{}), domains: Object.freeze([...data.domains].sort()) });
 }
 export function parseCapabilityRequest(value: unknown): CapabilityRequest {
   const data = record(value);

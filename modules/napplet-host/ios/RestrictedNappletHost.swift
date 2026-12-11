@@ -518,7 +518,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       input.claims.publisher == "b902388aa1e557a54b91081dfaf431fffd22739c1eac2502f3bdc9b3e6522278" &&
       input.claims.eventId == "54ae23083f1dccfaecf88e0df7281d6c9f1502dc31f288c127379169a36f53e2" &&
       input.claims.aggregateHash == "4b916fa338865a96e18ff1c4d9468eb6de8040a2bae4d2b90b65fccaa3819573"
-    publishedReader = PublishedArtifactReadOwner(claimed: claimed, domains: publishedConfiguration?.domains ?? ["theme"], manifestFormat: input.manifestFormat, appData: publishedConfiguration?.appData, legacyReadOnly: publishedConfiguration?.legacyReadOnly?.metadata)
+    publishedReader = PublishedArtifactReadOwner(claimed: claimed, domains: publishedConfiguration?.domains ?? ["theme"], manifestFormat: input.manifestFormat, appData: publishedConfiguration?.appData, legacyReadOnly: publishedConfiguration?.legacyReadOnly?.metadata, cvmProfile: publishedConfiguration?.cvmProfile)
     publishedSource = raw
     // Loaded verified read views survive suspension. Native stream/approval/transfer
     // owners independently stop network work and sensitive authority on inactivity.
@@ -889,7 +889,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private func receiveCvm(_ value: [String: Any], reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
     guard ready, Set(value.keys) == ["type","sessionId","sequence","message"],
       let sequence = streamInteger(value["sequence"]), CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
-      publishedSource != nil, let configuration, configuration.cvmProfile == "free-foreground-v1",
+      publishedSource != nil, let configuration, configuration.cvmProfile != nil,
       configuration.domains.contains("cvm"), let message = value["message"] as? String,
       let capturedView = webView, let capturedURL = expectedURL else { reply(nil, "CVM request denied"); return }
     let deliver: @MainActor @Sendable (String?) -> Void = { [weak self, weak capturedView] response in

@@ -503,7 +503,7 @@ test('CVM requires fresh effective review; saved finite/social pins retain their
   assert.equal(config(saved).cvmProfile,undefined);assert.equal(config(saved).domains.includes('cvm'),false);assert.equal(config(saved).commonProfile,'social-v1');
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>false),FirstOpenConsentError);assert.deepEqual(await storage.readAccessGrant(),old);
   const renewed=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
-  assert.equal(config(renewed).cvmProfile,'free-foreground-v1');assert.equal(config(renewed).commonProfile,'social-v1');assert.equal(config(renewed).domains.includes('cvm'),true);
+  assert.equal(config(renewed).cvmProfile,'directory-free-v2');assert.equal(config(renewed).commonProfile,'social-v1');assert.equal(config(renewed).domains.includes('cvm'),true);
   assert.equal(config(saved).cvmProfile,undefined);
  });
 });
@@ -549,7 +549,7 @@ test('live renewal preserves the deployed Common and CVM authority independently
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>false),FirstOpenConsentError);
   assert.deepEqual(await storage.readAccessGrant(),old);
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
-  assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'owners-background-audio-v1');
+  assert.equal(config(approved).cvmProfile,'directory-free-v2');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'owners-background-audio-v1');
   assert.equal(config(saved).mediaProfile,undefined);
 });
 
@@ -623,4 +623,32 @@ test('background audio requires renewal of a foreground progressive Media approv
   const renewed=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
   assert.equal(config(renewed).mediaProfile,'owners-background-audio-v1');
   assert.equal(config(saved).mediaProfile,'owners-progressive-audio-v1');
+});
+
+test('saved direct CVM keeps its grant until public directory access is reviewed', async t => {
+  const {database} = await setup(t), {owner, storage} = control(database);
+  const required = ['resource'], optional = ['cvm', 'media'];
+  const candidate = await artifact(required, optional);
+  const previous = publishedCapabilityCompatibility(required, optional, 'before-cvm-directory');
+  assert.match(previous.review, /cvm-free-foreground-v1/);
+  assert.match(publishedCapabilityCompatibility(required, optional).review, /cvm-directory-free-v2/);
+  await storage.replaceAccessGrant(previous.grantedDomains, null, {}, previous.review);
+  const unchanged = await storage.readAccessGrant();
+  const signal = new AbortController().signal;
+  const descriptor = descriptorForPublishedArtifact(candidate, '58274370-ec8f-4058-a4cc-b63e7e75ca4b');
+  const config = (admission: unknown) => JSON.parse(JSON.parse(publishedHostInput(candidate, admission,
+    descriptor, {user, epoch: 7, assertActive: owner.assertActive}, 'stage')).configuration);
+  const saved = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => assert.fail('saved direct grant must reopen'), 'saved-pin');
+  assert.equal(saved.supportProfile, 'before-cvm-directory');
+  assert.equal(config(saved).cvmProfile, 'free-foreground-v1');
+  assert.equal(config(saved).resourceProfile, 'hashtree-read-v1');
+  assert.equal(config(saved).mediaProfile, 'owners-background-audio-v1');
+  await assert.rejects(requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async () => false),
+    FirstOpenConsentError);
+  assert.deepEqual(await storage.readAccessGrant(), unchanged);
+  const reviewed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async () => true);
+  assert.equal(config(reviewed).cvmProfile, 'directory-free-v2');
+  assert.deepEqual(reviewed.domains, saved.domains);
+  assert.equal(config(saved).cvmProfile, 'free-foreground-v1');
 });
