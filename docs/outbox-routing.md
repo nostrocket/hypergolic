@@ -85,9 +85,9 @@ Raw Relay and subscriptions use structured filters only.
 
 Before trusted review, freeze the exact unsigned primary template and the full unique union of own write, explicitly requested inbox read and explicit relay destinations. Bounds are 64 authors and 16 unique relay destinations; required fanout is never silently truncated. No automatic p-tag recipient inference is selected. toOutbox:false skips own discovery and own-list redistribution while explicit and required inbox destinations still apply.
 
-Each new primary event needs exact approval. The native owner binds reviewed event/hash/identity/source/targets, freezes the signed primary bytes once, consumes each approved group/relay pair once and checks revocation at final emission. Fanout uses at most four concurrent connections and a shared 15-second deadline. The complete signed EVENT frame must fit 8192 bytes, including UTF-8, escaping and signature overhead; an oversized existing ancillary list denies review rather than disappearing.
+Each new primary event needs exact approval. The native owner binds reviewed event/hash/identity/source/targets, freezes the signed primary bytes once, consumes each approved destination once and checks revocation at final emission. Fanout uses at most four concurrent connections and a shared 15-second deadline. The complete signed EVENT frame must fit 8192 bytes, including UTF-8, escaping and signature overhead.
 
-The exact existing verified signed own kind10002 may be a separately reviewed ancillary item, sent only to approved destinations. No new list signature, automatic list creation or unrelated indexer broadcast occurs. This selected redistribution policy extends the pinned draft's at-most-one-signed-event rule, even though only one new event is signed. It must not be described as strict draft conformance.
+A publish request sends only the reviewed signed event. The shell uses verified kind 10002 relay lists to resolve routes.
 
 On a development build, use a disposable identity with a signed relay list and a controlled write relay. In Feed Lab, prepare a draft under **Publish your draft through Outbox**. Inspect the review for the primary event, the existing signed list and each destination. Decline to finish without dispatch. Repeat with `{"toOutbox":false,"relays":["wss://YOUR-CONTROLLED-RELAY"]}` to review an explicit destination without own-list redistribution. Approval Lab exercises the ordinary Relay publication review for a single unsigned template. The per-relay acknowledgements and separate list outcome belong to the Outbox review in the shell.
 
@@ -112,7 +112,7 @@ Local and selected external methods use the same exact approval binding; [extern
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.
 
-Run `pnpm run test:outbox`, `pnpm run typecheck`, original-SDK runtime tests and the [native Outbox runners](../tests/native/outbox/README.md) / [publication proofs](../tests/native/outbox/publication/README.md). Require ordinary app-UID/Expo/guest/protected-signer composition, exact independent frames and signer counters, all-required/ancillary fanout, lifecycle/cache/race/faults and published parity on both hosts. Standalone shell-UID/pre-signed TLS proofs establish only their named primitives.
+Run `pnpm run test:outbox`, `pnpm run typecheck`, original-SDK runtime tests and the [native Outbox runners](../tests/native/outbox/README.md) / [publication proofs](../tests/native/outbox/publication/README.md). Require ordinary app-UID/Expo/guest/protected-signer composition, exact independent frames and signer counters, all-required fanout and one-event enforcement, lifecycle/cache/race/faults and published parity on both hosts. Standalone shell-UID/pre-signed TLS proofs establish only their named primitives.
 
 ## Private conversation approval
 

@@ -420,10 +420,8 @@ final class OutboxReviewPresentationTests:XCTestCase {
   app.terminate();app.launch();XCTAssertTrue(app.staticTexts["Presentation only · no signing or publication"].waitForExistence(timeout:30));record("presentation-only-launch")
   tap("Review destinations");XCTAssertTrue(app.staticTexts["Your signing identity"].waitForExistence(timeout:10));record("exact-event-identity")
   let destinations=app.staticTexts.matching(NSPredicate(format:"label == %@","Publication destinations")).firstMatch;reveal(destinations);record("exact-destinations-origins")
-  let ancillary=app.staticTexts.matching(NSPredicate(format:"label == %@","Also send your existing relay list")).firstMatch;reveal(ancillary);record("existing-list-review")
   let details=app.buttons["Show exact event"];reveal(details);details.tap();app.scrollViews.firstMatch.swipeUp();record("exact-primary-template")
-  tap("Reject");tap("Show successful primary");XCTAssertTrue(app.staticTexts["Primary event accepted."].waitForExistence(timeout:10));record("primary-success-independent-list")
-  let list=app.staticTexts.matching(NSPredicate(format:"label == %@","Existing relay list")).firstMatch;reveal(list);record("separate-list-rejected-cancelled")
+  tap("Reject");tap("Show successful primary");XCTAssertTrue(app.staticTexts["Primary event accepted."].waitForExistence(timeout:10));record("primary-success")
   tap("Close results");tap("Show required inbox unknown");XCTAssertTrue(app.staticTexts["publication result unknown"].waitForExistence(timeout:10),app.debugDescription);record("required-inbox-unknown-failure")
   tap("Close results");app.terminate()
  }

@@ -184,7 +184,9 @@ public final class PlanProof {
     check(send.getEventId().equals(fixture.getJSONObject("primary").getString("id")));
     check(send.getFrame().startsWith("[\"EVENT\",")); check(!send.getAttempted()); check(send.getDeadline() == 15001);
     denied(() -> plan.reserve("primary", primary, relay, 2));
-    check(plan.reserve("relay-list", list, relay, 2).getEventId().equals(fixture.getJSONObject("list").getString("id")));
+    JSONObject secondEvent = new JSONObject(raw).put("ancillary", fixture.getJSONObject("list"));
+    denied(() -> NativeOutboxPlan.Companion.capture(snapshot, secondEvent.toString()));
+    denied(() -> plan.reserve("primary", list, plan.getDestinations().get(1), 2));
     denied(() -> plan.reserve("relay-list", list, relay, 3));
     denied(() -> plan.reserve("primary", primary, "wss://elsewhere.org/", 3));
     denied(() -> plan.reserve("unknown", primary, plan.getDestinations().get(1), 3));

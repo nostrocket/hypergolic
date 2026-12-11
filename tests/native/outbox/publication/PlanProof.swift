@@ -184,7 +184,9 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     check(send.eventId == (fixture["primary"] as! [String: Any])["id"] as! String)
     check(send.frame.hasPrefix("[\"EVENT\",")); check(!send.wasAttempted)
     denied { _ = try plan.reserve(group: "primary", wire: primary, relay: relay) }
-    check(try plan.reserve(group: "relay-list", wire: list, relay: relay).eventId == (fixture["list"] as! [String: Any])["id"] as! String)
+    var secondEvent = fixture["plan"] as! [String: Any]; secondEvent["ancillary"] = fixture["list"]
+    denied { _ = try NativeOutboxPlan.capture(snapshot: snapshot, raw: wire(secondEvent)) }
+    denied { _ = try plan.reserve(group: "primary", wire: list, relay: plan.destinations[1]) }
     denied { _ = try plan.reserve(group: "relay-list", wire: list, relay: relay) }
     denied { _ = try plan.reserve(group: "primary", wire: primary, relay: "wss://elsewhere.org/") }
     denied { _ = try plan.reserve(group: "unknown", wire: primary, relay: plan.destinations[1]) }

@@ -7,26 +7,24 @@ import java.security.MessageDigest
 /** Immutable app-only review capture. App Schnorr verification is still mandatory. */
 internal class NativeOutboxPlan private constructor(
   val requestId: String, private val template: String, private val identity: String,
-  private val hash: String, val destinations: List<String>, private val ancillary: String?, private val neighbor: NeighborRoutes.Lease?
+  private val hash: String, val destinations: List<String>, private val neighbor: NeighborRoutes.Lease?
 ) {
   internal fun conversationName(): String? = neighbor?.let(NeighborRoutes::conversationName)
   private val consumed = mutableSetOf<String>()
   private var primary: String? = null
   private var deadline: Long? = null
   fun reserve(group: String, wire: String, relay: String, now: Long): Send {
-    require(relay in destinations && group in listOf("primary", "relay-list"))
+    require(relay in destinations && group == "primary")
     require(UploadJsonBounds.accepts(wire, NativeApprovalAuthority.MAX_BYTES))
-    require(neighbor == null || group == "primary" && NeighborRoutes.live(neighbor))
-    val signed = signed(JSONObject(wire), identity)
-    if (group == "primary") {
-      val event = JSONObject(wire)
-      require(unsigned(event) == template && event.getString("id") == hash)
-      require(primary == null || primary == signed)
-      primary = signed
-    } else require(ancillary != null && signed == ancillary && primary != null)
-    require(consumed.add("$group\n$relay")) { "Publication pair already consumed" }
+    require(neighbor == null || NeighborRoutes.live(neighbor))
+    val event = JSONObject(wire)
+    val signed = signed(event, identity)
+    require(unsigned(event) == template && event.getString("id") == hash)
+    require(primary == null || primary == signed)
+    require(consumed.add(relay)) { "Publication destination already consumed" }
+    primary = signed
     if (deadline == null) deadline = now + 15_000
-    return Send(relay, JSONObject(wire).getString("id"), "[\"EVENT\",$signed]", deadline!!,neighbor)
+    return Send(relay, hash, "[\"EVENT\",$signed]", deadline!!,neighbor)
   }
   internal fun matchesSigning(event: JSONObject,user: String,relays: List<String>,eventId: String): Boolean =
     identity==user && template==unsigned(event,true) && destinations==relays && hash==eventId && (neighbor==null || NeighborRoutes.live(neighbor))
@@ -78,6 +76,7 @@ internal class NativeOutboxPlan private constructor(
         else NativeCommonPlan.granted(registration) && request.getString("type") in NativeCommonPlan.operations)
       val plan = JSONObject(raw)
       fields(plan, setOf("requestId", "event", "destinations", "requiredInboxes", "ownSource", "ancillary"))
+      require(plan.isNull("ancillary"))
       val event = plan.getJSONObject("event")
       fields(event, setOf("event", "selectedPubkey", "destinations", "hash"))
       require(plan.getString("requestId") == request.getString("id") && event.getString("selectedPubkey") == identity)
@@ -93,27 +92,22 @@ internal class NativeOutboxPlan private constructor(
       val destinations = strings(event.getJSONArray("destinations"))
       require(destinations.size in 1..16 && destinations.toSet().size == destinations.size)
       val neighbor=validateDestinations(registration,request,destinations,template)
-      if(neighbor!=null) require(derived==null && plan.isNull("ancillary") && plan.getJSONArray("requiredInboxes").length()==0 && plan.getString("ownSource")=="skipped")
+      if(neighbor!=null) require(derived==null && plan.getJSONArray("requiredInboxes").length()==0 && plan.getString("ownSource")=="skipped")
       val reviewed = plan.getJSONArray("destinations")
       require(reviewed.length() == destinations.size)
       for (index in destinations.indices) require(reviewed.getJSONObject(index).getString("relay") == destinations[index])
       require(strings(plan.getJSONArray("requiredInboxes")).all { it in destinations })
       if (request.getString("type") == "relay.publish") {
         fields(request, setOf("type", "id", "event"))
-        require(plan.isNull("ancillary") && plan.getJSONArray("requiredInboxes").length() == 0)
+        require(plan.getJSONArray("requiredInboxes").length() == 0)
       }
       if (NativeAppDataPolicy.claims(request)) {
         NativeAppDataPolicy.validatePublication(registration, request, destinations)
-        require(plan.isNull("ancillary") && (request.getString("type") != "relay.publish" || plan.getJSONArray("requiredInboxes").length() == 0))
       }
       val options = request.optJSONObject("options")
       val skipped = options?.opt("toOutbox") == false
       require(!skipped || plan.getString("ownSource") == "skipped")
-      val ancillary = if (plan.isNull("ancillary")) null else signed(plan.getJSONObject("ancillary"), identity).also {
-        require(!skipped && plan.getJSONObject("ancillary").getInt("kind") == 10002)
-      }
-      require(ancillary == null || ("[\"EVENT\",$ancillary]").toByteArray(Charsets.UTF_8).size <= PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES)
-      return NativeOutboxPlan(plan.getString("requestId"), template, identity, hash, destinations.toList(), ancillary,neighbor)
+      return NativeOutboxPlan(plan.getString("requestId"), template, identity, hash, destinations.toList(), neighbor)
     }
     private fun fields(value: JSONObject, expected: Set<String>) { require(value.keys().asSequence().toSet() == expected) }
     private fun string(value: JSONObject, key: String): String = value.get(key) as? String ?: error("Invalid string")

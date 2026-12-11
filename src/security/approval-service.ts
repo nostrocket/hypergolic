@@ -245,16 +245,7 @@ export class ApprovalService {
   private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority):Promise<OutboxPublicationReceipt>{
     if(!entry.outbox||!this.native.publishOutbox)denied();
     const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution),entry.event.destinations,verified.id);execution.assertActive();
-    let ancillary:readonly RelayOutcome[]|null=null;
-    if(entry.outbox.ancillary){
-      try { ancillary=await this.native.publishOutbox(entry.lease,'relay-list',entry.outbox.ancillary,entry.event.destinations,execution); }
-      catch {
-        execution.assertActive();
-        // A bridge failure cannot establish whether a list frame reached a relay. Preserve primary ACKs.
-        ancillary=entry.event.destinations.map(relay=>({relay,eventId:entry.outbox!.ancillary!.id,status:'unknown',reason:'relay-list result unavailable'}));
-      }
-    }
-    execution.assertActive();return captureOutboxPublicationReceipt(entry.outbox,verified,primary,ancillary);
+    return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
   async approve(id: string, confirmedNewListId?: string): Promise<readonly RelayOutcome[]> {
     this.refresh();
@@ -333,7 +324,7 @@ export class ApprovalService {
       if(entry.outbox){
         publicationStarted = true; entry.publicationStarted = true;
         const receipt=await this.publishOutbox(entry,verified,execution);execution.assertActive();response=JSON.stringify(receipt.response);
-        if (receipt.primary.outcomes.some(row => row.status === 'unknown') || receipt.ancillary?.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
+        if (receipt.primary.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
         this.receipts.set(receipt.primary.outcomes,receipt);return receipt.primary.outcomes;
       }
       publicationStarted = true; entry.publicationStarted = true;
