@@ -140,7 +140,9 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
     if (workerLab || reviewedPresentationApp(artifact) === 'mapplets') {
       policy = policy.replace("worker-src 'none'", "worker-src blob:");
     }
-    if (artifact.domains.includes('resource')) policy = policy.replace("media-src 'none'", 'media-src blob:');
+    if (artifact.domains.some(domain => domain === 'resource' || domain === 'media')) {
+      policy = policy.replace("media-src 'none'", 'media-src blob:');
+    }
   }
   originRegistry.register(source, sessionId, identity);
   originRegistry.setEnvironment(source, environment);

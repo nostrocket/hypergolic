@@ -3,11 +3,11 @@ import { expect, test, holdShellReadiness, type Page, type Frame } from './publi
 
 const generation = '4ba3bdc3-8130-4a46-b5b9-3d4087a214a6';
 const media = 'media-90c4a736-d407-472b-bf89-8b6de2abdd0d';
-async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false) {
+async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false, guestProfile = false) {
   const html = '<!doctype html><html><head><title>Media proof</title></head><body><p>Media proof</p></body></html>';
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const hash = digest(html);
-  await page.addInitScript(({generation, media, html, hash, version, grant, mixed, liveProfile, modern}) => {
+  await page.addInitScript(({generation, media, html, hash, version, grant, mixed, liveProfile, modern, guestProfile}) => {
     if (window !== window.top) return;
     const listeners = new Set<(event:{data:string})=>void>();
     const send = (value:object) => { for (const listener of listeners) listener({data:window.nativeMessage(value)}); };
@@ -47,6 +47,11 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         requests.push(row.message);
         acceptedWire.push(row.message.type);
         if (row.message.type === 'media.session.create') {
+          if (row.message.owner === 'napplet' && guestProfile) {
+            push({type:'media.session.create.result',id:row.message.id,sessionId:media,owner:'napplet'});
+            push({type:'media.controls',sessionId:media,controls:['play','pause','stop']});
+            return;
+          }
           if (row.message.owner !== 'shell') {
             push({type:'media.session.create.result',id:row.message.id,error:'Unsupported media owner.'});return;
           }
@@ -60,7 +65,7 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         }
       },
     }});
-  }, {generation,media,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern});
+  }, {generation,media,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern,guestProfile});
   await page.goto(`/assets/runtime/index.html?sessionId=${generation}&source=published`);
   await expect(page.frameLocator('#napplet').getByText('Media proof')).toBeVisible();
   const guest = await (await page.locator('#napplet').elementHandle())?.contentFrame();
@@ -348,4 +353,67 @@ test('Media keeps terminal delivery and uses canonical IDs with late controls an
   }, media);
   expect(events).toEqual({terminal:{sessionId:media},states:[{status:'paused',volume:1},{status:'stopped',position:4200}]});
   expect(await page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(4);
+});
+
+
+test('a verified napplet reports its own playback, accepts shell pause and loses output on retirement', async ({page}) => {
+  const guest = await open(page, true, false, false, true, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const session = await api.createSession({owner:'napplet',sessionId:'local',source:{url:'https://example.com/advisory'},
+      metadata:{title:'Tone'},capabilities:['play','pause']});
+    const controls = await new Promise(resolve => api.onControls(session.sessionId, resolve));
+    const button = document.createElement('button');
+    button.textContent = 'Start local tone';
+    document.body.append(button);
+    const audio = new AudioContext();
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    volume.gain.value = 0.002;
+    tone.connect(volume).connect(audio.destination);
+    (window as any).guestMediaHistory = {audio, commands: []};
+    button.addEventListener('click', async () => {
+      tone.start(); await audio.resume();
+      api.reportState(session.sessionId, {status:'playing',position:0,reason:'user'});
+      api.updateSession(session.sessionId, {title:'Playing local tone'});
+      api.reportCapabilities(session.sessionId, ['pause','stop']);
+      api.command(session.sessionId, {action:'stop'});
+    });
+    api.onCommand(session.sessionId, async (command:{action:string;reason?:string}) => {
+      (window as any).guestMediaHistory.commands.push(command);
+      if (command.action !== 'pause') return;
+      await audio.suspend();
+      api.reportState(session.sessionId, {status:'paused',reason:command.reason});
+    });
+    api.onEnded(session.sessionId, () => { tone.stop(); void audio.close(); });
+    return {session, controls};
+  });
+  expect(result).toEqual({session:{sessionId:media,owner:'napplet'},controls:['play','pause','stop']});
+  await page.evaluate(() => {
+    (window as any).__hypergolicMediaActive(true);
+    (window as any).__hypergolicInputActive(true);
+    (window as any).__hypergolicGuestOutput(true,true);
+  });
+  await guest.getByRole('button', {name:'Start local tone'}).click();
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('running');
+  await page.evaluate(media => {
+    (window as any).__hypergolicGuestOutput(false,true);
+    (window as any).__mediaProof.push({type:'media.command',sessionId:media,action:'pause',reason:'focus-lost'});
+  }, media);
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('suspended');
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'napplet',metadata:{title:'Tone'},capabilities:['play','pause']},
+    {type:'media.state',sessionId:media,status:'playing',position:0,reason:'user'},
+    {type:'media.session.update',sessionId:media,metadata:{title:'Playing local tone'}},
+    {type:'media.capabilities',sessionId:media,actions:['pause','stop']},
+    {type:'media.state',sessionId:media,status:'paused',reason:'focus-lost'},
+  ]);
+  await page.evaluate(media => {
+    (window as any).__hypergolicMediaActive(true);
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.session.ended', sessionId:media,reason:'preempted'});
+    push({type:'media.command',sessionId:media,action:'play',reason:'focus-gained'});
+  }, media);
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('closed');
+  expect(await guest.evaluate(() => (window as any).guestMediaHistory.commands)).toEqual([{action:'pause',reason:'focus-lost'}]);
 });

@@ -31,7 +31,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
       for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil }
       if before.user != user || before.epoch != epoch || !available {
         let generations = Set(rows.keys)
-        Task { @MainActor in NativeFiniteVideo.revokeGenerations(generations);NativeLiveRadio.revokeGenerations(generations) }
+        Task { @MainActor in NativeFiniteVideo.revokeGenerations(generations);NativeLiveRadio.revokeGenerations(generations);NativeGuestMedia.revokeGenerations(generations) }
       }
       if before.user != user || before.epoch != epoch {
         for generation in Array(rows.keys) { rows[generation]?.credits.clear() }
@@ -106,7 +106,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     return "\(revision):\(endpoints.reviewRevision(generation))"
   } }
   func liveMediaRevision(_ generation: String) -> String? { lock.withLock {
-    guard rows[generation]?.config.mediaProfile == "finite-live-mp3-v1", let revision = mediaRevision(generation) else { return nil }
+    guard let profile = rows[generation]?.config.mediaProfile, ["finite-live-mp3-v1", "owners-foreground-v1"].contains(profile), let revision = mediaRevision(generation) else { return nil }
     return "\(revision):finite-live-mp3-v1"
   } }
   func mayReview(_ generation: String, revision: UInt64) -> Bool { lock.withLock { endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation) } }

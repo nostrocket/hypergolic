@@ -77,13 +77,27 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }()
   private lazy var liveRadio: NativeLiveRadio = {
     let generation = self.generation
-    return NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile },scope:{ [weak self] in self?.configuration?.snapshot },
+    return NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile == nil ? nil : LiveMP3Owner.profile },scope:{ [weak self] in self?.configuration?.snapshot },
       permit:{ RoutingTransport.shared.liveMediaRevision(generation) }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && UIApplication.shared.applicationState == .active && self.webView?.url == self.expectedURL
     }
   }()
+
+  private var guestOutputAllowed = true
+  private var guestOutputManaged = false
+  private var guestOutputRevision = 0
+  private lazy var guestMedia = NativeGuestMedia(host: self, generation: generation, eligible: { [weak self] in
+    guard let self else { return false }
+    return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
+      self.configuration?.mediaProfile == "owners-foreground-v1" && self.webView?.url == self.expectedURL &&
+      UIApplication.shared.applicationState == .active && RoutingTransport.shared.mediaRevision(self.generation) != nil
+  }, setOutput: { [weak self] allowed, done in
+    guard let self else { done(); return }
+    self.guestOutputAllowed = allowed; self.guestOutputManaged = true
+    self.applyGuestMediaOutput(done: done)
+  })
 
   private lazy var selectedFilePicker = SelectedFilePicker(live: { [weak self] in self?.maySelectFile() == true })
   private func maySelectFile() -> Bool {
@@ -111,7 +125,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     webView?.frame = bounds
-    finiteVideo.layout();liveRadio.layout()
+    finiteVideo.layout();liveRadio.layout();guestMedia.layout()
   }
 
   override func didMoveToWindow() {
@@ -375,16 +389,28 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     guard let view = webView, !disposed else { return }
     let allowed = active && (foreground ?? (UIApplication.shared.applicationState == .active))
     finiteVideo.focusChanged(visible: allowed);liveRadio.focusChanged(visible: allowed)
+    guestMedia.focusChanged(visible: allowed)
     updateInputActivity(foreground: foreground)
     if loaded { view.evaluateJavaScript("window.__hypergolicMediaActive?.(\(allowed))", completionHandler: nil) }
-    if !allowed { view.setAllMediaPlaybackSuspended(true, completionHandler: nil) }
-    else {
-      // Pause first: lifting suspension must not resume the old player automatically.
+    applyGuestMediaOutput(foreground: foreground, pauseFirst: true)
+  }
+
+  private func applyGuestMediaOutput(foreground: Bool? = nil, pauseFirst: Bool = false, done: @escaping @MainActor () -> Void = {}) {
+    guard let view = webView else { done(); return }
+    guestOutputRevision += 1
+    let revision = guestOutputRevision
+    let allowed = !disposed && active && guestOutputAllowed && (foreground ?? (UIApplication.shared.applicationState == .active))
+    if loaded && !disposed { view.evaluateJavaScript("window.__hypergolicGuestOutput?.(\(allowed),\(guestOutputManaged))", completionHandler: nil) }
+    if !allowed {
+      view.setAllMediaPlaybackSuspended(true, completionHandler: done)
+    } else if pauseFirst {
+      // Lifting focus suspension must not restart the previous playback automatically.
       view.pauseAllMediaPlayback { [weak self, weak view] in
-        guard let self, let view, !self.disposed, self.active,
-          UIApplication.shared.applicationState == .active else { return }
-        view.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        guard let self, let view, self.guestOutputRevision == revision else { done(); return }
+        view.setAllMediaPlaybackSuspended(false, completionHandler: done)
       }
+    } else {
+      view.setAllMediaPlaybackSuspended(false, completionHandler: done)
     }
   }
 
@@ -887,11 +913,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       }
     }
     let creating = request["type"] as? String == "media.session.create",radio = request["live"] as? Bool == true
-    if creating && ((radio && finiteVideo.hasSession) || (!radio && liveRadio.hasSession)) {
+    let guestOwner = request["owner"] as? String == "napplet", target = request["sessionId"] as? String
+    if creating && ((guestOwner && (finiteVideo.hasSession || liveRadio.hasSession)) ||
+      (!guestOwner && guestMedia.hasSession) || (radio && finiteVideo.hasSession) || (!radio && liveRadio.hasSession)) {
       if let id=request["id"] as? String,id.range(of:"^[!-~]{1,128}$",options:.regularExpression) != nil {
-        deliver(["type":"media.session.create.result","id":id,"error":"Close this source's video or radio player before creating another."])
+        deliver(["type":"media.session.create.result","id":id,"error":"Close this napplet's current player before creating another."])
       }
-    } else if radio || liveRadio.ownsSession(request["sessionId"] as? String) { liveRadio.receive(request,push:deliver) }
+    } else if guestOwner || guestMedia.ownsSession(target) { guestMedia.receive(request, push: deliver) }
+    else if radio || liveRadio.ownsSession(target) { liveRadio.receive(request,push:deliver) }
     else { finiteVideo.receive(request,push:deliver) }
   }
 
@@ -1085,7 +1114,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     disposed = true
     NativeGamepad.shared.stop(generation)
     KeyboardBindings.retire(generation)
-    finiteVideo.retire();liveRadio.dispose()
+    finiteVideo.retire();liveRadio.dispose();guestMedia.dispose()
     closeCheckId = nil
     guestFrame = nil
     cancelRestoredFocus("destroy")

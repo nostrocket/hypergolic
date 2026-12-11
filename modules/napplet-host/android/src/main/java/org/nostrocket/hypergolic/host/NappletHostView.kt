@@ -59,11 +59,18 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
-  private val liveRadio = NativeLiveRadio(this, generation, { configuration?.mediaProfile }, { configuration?.snapshot },
+  private val liveRadio = NativeLiveRadio(this, generation, { if (configuration?.mediaProfile != null) LiveMP3Owner.PROFILE else null }, { configuration?.snapshot },
     { RoutingTransport.liveMediaRevision(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
+  private var guestOutputAllowed = true
+  private var guestOutputManaged = false
+  private val guestMedia = NativeGuestMedia(this, generation, { RoutingTransport.mediaRevision(generation) }, {
+    live && ready && loaded && !disposed && active && mediaForeground && published != null &&
+      configuration?.mediaProfile == "owners-foreground-v1" && webView.url == expectedUrl &&
+      WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
+  }, ::setGuestMediaOutput)
   private val imeLocation = IntArray(2)
   private val assetLoader = WebViewAssetLoader.Builder()
     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context)).build()
@@ -253,11 +260,16 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             }
             val creating = request.opt("type") == "media.session.create"
             val radio = request.opt("live") == true
-            if (creating && ((radio && finiteVideo.hasSession()) || (!radio && liveRadio.hasSession()))) {
+            val guestOwner = request.opt("owner") == "napplet"
+            val target = request.opt("sessionId") as? String
+            if (creating && ((guestOwner && (finiteVideo.hasSession() || liveRadio.hasSession())) ||
+                (!guestOwner && guestMedia.hasSession()) || (radio && finiteVideo.hasSession()) ||
+                (!radio && liveRadio.hasSession()))) {
               (request.opt("id") as? String)?.takeIf { it.matches(Regex("[!-~]{1,128}")) }?.let { id ->
-                deliver(JSONObject().put("type", "media.session.create.result").put("id", id).put("error", "Close this source's video or radio player before creating another."))
+                deliver(JSONObject().put("type", "media.session.create.result").put("id", id).put("error", "Close this napplet's current player before creating another."))
               }
-            } else if (radio || liveRadio.ownsSession(request.opt("sessionId") as? String)) liveRadio.receive(request, deliver)
+            } else if (guestOwner || guestMedia.ownsSession(target)) guestMedia.receive(request, deliver)
+            else if (radio || liveRadio.ownsSession(target)) liveRadio.receive(request, deliver)
             else finiteVideo.receive(request, deliver)
             return@addWebMessageListener
           }
@@ -326,7 +338,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
     if (changed) refreshImeViewport()
-    finiteVideo.layout(); liveRadio.layout()
+    finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -490,11 +502,23 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     finiteVideo.focusChanged(); liveRadio.focusChanged()
     updateInputActivity()
     val playingAllowed = active && mediaForeground
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, !playingAllowed)
+    guestMedia.focusChanged(playingAllowed)
+    applyGuestMediaOutput()
     if (loaded) webView.evaluateJavascript("window.__hypergolicMediaActive?.($playingAllowed)", null)
     // Loaded foreground views also render the live overview. Focus gates media and
     // privileged actions separately; pausing an unfocused renderer blanks its card.
     if (mediaForeground) webView.onResume() else webView.onPause()
+  }
+
+  private fun setGuestMediaOutput(allowed: Boolean) {
+    guestOutputAllowed = allowed; guestOutputManaged = true
+    applyGuestMediaOutput()
+  }
+
+  private fun applyGuestMediaOutput() {
+    val allowed = !disposed && active && mediaForeground && guestOutputAllowed
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, !allowed)
+    if (loaded && !disposed) webView.evaluateJavascript("window.__hypergolicGuestOutput?.($allowed,$guestOutputManaged)", null)
   }
 
   /** Compile-gated controlled fault; no guest operation or production behavior. */
@@ -857,7 +881,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     AndroidGamepads.remove(this)
     KeyboardBindings.retire(generation)
     restoreEditorFocus = false
-    finiteVideo.retire(); liveRadio.dispose()
+    finiteVideo.retire(); liveRadio.dispose(); guestMedia.dispose()
     closeCheckId = null
     pendingNativeReplies.clear()
     live = false

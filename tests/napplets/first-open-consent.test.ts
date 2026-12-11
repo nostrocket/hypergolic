@@ -523,7 +523,7 @@ for (const optionalMedia of [false,true]) test(`live Media renews equal-domain $
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>{reviews++;return false;}),FirstOpenConsentError);
   assert.equal(reviews,1);assert.deepEqual(await storage.readAccessGrant(),old);
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>{reviews++;return true;});
-  assert.equal(reviews,2);assert.equal(approved.supportProfile,'current');assert.equal(configuration(approved).mediaProfile,'finite-live-mp3-v1');
+  assert.equal(reviews,2);assert.equal(approved.supportProfile,'current');assert.equal(configuration(approved).mediaProfile,'owners-foreground-v1');
   assert.equal(configuration(saved).mediaProfile,undefined,'existing immutable admission never broadens');
 });
 
@@ -549,7 +549,7 @@ test('live renewal preserves the deployed Common and CVM authority independently
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>false),FirstOpenConsentError);
   assert.deepEqual(await storage.readAccessGrant(),old);
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
-  assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'finite-live-mp3-v1');
+  assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'owners-foreground-v1');
   assert.equal(config(saved).mediaProfile,undefined);
 });
 
@@ -592,4 +592,20 @@ test('v0.4 access reopens without new Catalog, System or Hashtree authority unti
   const reviewed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async () => true);
   assert.deepEqual(reviewed.domains, ['catalog', 'resource', 'system']);
   assert.equal(configuration(reviewed).resourceProfile, 'hashtree-read-v1');
+});
+
+
+test('a v0.5.0 Media approval keeps radio while napplet ownership requires renewal', async t => {
+  const {database}=await setup(t), {owner,storage}=control(database), signal=new AbortController().signal;
+  const required=['media','resource'], candidate=await artifact(required);
+  const prior=publishedCapabilityCompatibility(required,[],'before-v060');
+  await storage.replaceAccessGrant(prior.domains,null,{},prior.review);
+  const descriptor=descriptorForPublishedArtifact(candidate,'58274370-ec8f-4058-a4cc-b63e7e75ca4b');
+  const config=(admission:unknown)=>JSON.parse(JSON.parse(publishedHostInput(candidate,admission,descriptor,{user,epoch:7,assertActive:owner.assertActive},'stage')).configuration);
+  const saved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>assert.fail('saved pin must keep its review'),'saved-pin');
+  assert.equal(config(saved).mediaProfile,'finite-live-mp3-v1');
+  assert.equal(config(saved).resourceProfile,'hashtree-read-v1');
+  const renewed=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
+  assert.equal(config(renewed).mediaProfile,'owners-foreground-v1');
+  assert.equal(config(saved).mediaProfile,'finite-live-mp3-v1');
 });

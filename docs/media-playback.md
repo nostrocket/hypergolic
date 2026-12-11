@@ -38,11 +38,17 @@ fit. iOS uses `AVPlayerLayer.resizeAspect` within its existing bounded picture.
 These layout rules leave native Play, pause and close controls in the panel.
 
 
+## Napplet-owned foreground playback
+
+A fresh Media review adds `owners-foreground-v1`. A saved v0.5.0 pin keeps its original finite-video and live-radio approval. The guest creates `owner: "napplet"`, plays locally and reports its actual state and current actions. The shell treats source references as advisory. The Media grant permits locally generated media blobs, and remote artwork remains subject to the separate RESOURCE policy.
+
+The native card shows the latest title, artist, album and reported playback status. It sends Play and Pause commands when the guest reports support, and Close retires the session. The shell supports one registered player per renderer and one output reservation across owners. Leaving the foreground or losing platform audio focus withdraws output and sends `pause` with `focus-lost`. A player without Pause support is retired when it needs to relinquish focus. Playback stays paused when focus returns until the user explicitly presses Play. Closing the card, revoking access or switching accounts stops output and retires the session.
+
 ## Selected live MP3 profile
 
 `finite-live-mp3-v1` adds foreground, shell-owned MP3 radio. It does not turn an existing finite-video grant into live access. A fresh access review records a different support identity even when the requested domains are identical. Declining preserves the old grant; an exact saved pin can still reopen with finite access and its previous Common and CVM grants. Declarations without Media keep their previous review bytes. Already mounted cards retain their immutable configuration; close the card and open its publication from Discover to request renewal.
 
-The native-only `mediaProfile` field is emitted solely from the branded admission's effective reviewed profile when Media is actually granted. Absence means finite-only. Both native parsers reject other values, bundled configurations and live profiles without Media. The native live permit additionally checks that exact enum, current user/epoch, published generation, foreground focus and review revision. Guest `live:true` selects a request shape, never authority. An old finite grant receives an immediate correlated creation error and no transfer.
+The native-only `mediaProfile` field reflects the effective reviewed profile when Media is granted. Both `finite-live-mp3-v1` and `owners-foreground-v1` allow bounded live MP3. Absence means finite-video only. Bundled configurations and configurations without Media cannot carry a Media profile. The native live permit additionally checks that exact enum, current user/epoch, published generation, foreground focus and review revision. Guest `live:true` selects a request shape, never authority. An old finite grant receives an immediate correlated creation error and no transfer.
 
 The native source card shows the immutable HTTPS URL and **15-minute / 32 MiB** limits. Only native Play starts or resumes the connection and output. Publisher autoplay and Play-on-capabilities do not substitute for it. Initial and paused capabilities omit Play; a publisher can pause or stop its own current session. Native resume reconnects at the live edge under the original clock and cumulative byte allowance. No seek, queue, artwork, napplet-owned playback, background service or automatic resume is added.
 
