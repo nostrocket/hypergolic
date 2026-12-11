@@ -1,4 +1,4 @@
-import {routingPayload} from '../routing/routing-contract.ts';
+import {ROUTING_LIMITS, routingPayload} from '../routing/routing-contract.ts';
 export type ConfigValue = string | number | boolean | null | readonly ConfigValue[] | {readonly [key: string]: ConfigValue};
 export type ConfigValues = Readonly<Record<string, ConfigValue>>;
 export type ConfigSchemaCode = 'invalid-schema' | 'unsupported-draft' | 'ref-not-allowed' | 'pattern-not-allowed' | 'secret-with-default' | 'schema-too-deep' | 'version-conflict' | 'no-schema';
@@ -19,7 +19,14 @@ export function containsPrivateKeyInput(value: unknown, masked = false): boolean
     Object.values(value).some(child => containsPrivateKeyInput(child, masked));
 }
 
-export const CONFIG_LIMITS = Object.freeze({bytes: 32 * 1024, properties: 128, depth: 4, stringLength: 4096, items: 256, enumValues: 64});
+export const CONFIG_LIMITS = Object.freeze({
+  bytes: ROUTING_LIMITS.payloadBytes,
+  properties: 128,
+  depth: 4,
+  stringLength: ROUTING_LIMITS.payloadBytes,
+  items: ROUTING_LIMITS.payloadNodes,
+  enumValues: 64,
+});
 type Kind = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean';
 export interface ConfigSchema {
   readonly type: Kind;
@@ -52,7 +59,11 @@ const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 function fail(code: ConfigSchemaCode = 'invalid-schema'): never {throw new ConfigSchemaError(code);}
 const keywords = new Set(['type', 'properties', 'required', 'items', 'additionalProperties', 'default', 'enum', 'enumDescriptions', 'minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'title', 'description', 'markdownDescription', 'deprecationMessage', 'format', '$schema', '$version']);
-function text(value: unknown, maximum: number = CONFIG_LIMITS.stringLength): value is string {return typeof value === 'string' && Array.from(value).length <= maximum && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);}
+function text(value: unknown, maximum: number = CONFIG_LIMITS.stringLength, minimum = 0): value is string {
+  if (typeof value !== 'string' || value.length > maximum * 2) return false;
+  const length = Array.from(value).length;
+  return length >= minimum && length <= maximum && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
+}
 function canonical(value: ConfigValue): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (record(value)) return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key] as ConfigValue)).join(',') + '}';
@@ -61,7 +72,7 @@ function canonical(value: ConfigValue): string {
 export function configValueValid(schema: ConfigSchema, value: unknown, requireRequired = true): value is ConfigValue {
   let valid = false;
   switch (schema.type) {
-    case 'string': valid = text(value) && Array.from(value).length >= (schema.minLength ?? 0) && Array.from(value).length <= (schema.maxLength ?? CONFIG_LIMITS.stringLength); break;
+    case 'string': valid = text(value, Math.min(schema.maxLength ?? CONFIG_LIMITS.stringLength, CONFIG_LIMITS.stringLength), schema.minLength); break;
     case 'number': case 'integer': valid = typeof value === 'number' && Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value)) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity); break;
     case 'boolean': valid = typeof value === 'boolean'; break;
     case 'array': valid = Array.isArray(value) && value.length >= (schema.minItems ?? 0) && value.length <= (schema.maxItems ?? CONFIG_LIMITS.items) && value.length <= CONFIG_LIMITS.items && value.every(item => configValueValid(schema.items!, item)); break;
@@ -115,8 +126,9 @@ export function captureConfigSchema(input: unknown): ConfigSchema {
       if (!record(value.items) || !['string', 'number', 'integer', 'boolean'].includes(value.items.type as string)) fail();
       node(value.items, objectDepth, false);
     } else if (own(value, 'items')) fail();
-    for (const [low, high, kind, maximum] of [['minLength', 'maxLength', 'string', CONFIG_LIMITS.stringLength], ['minItems', 'maxItems', 'array', CONFIG_LIMITS.items]] as const) {
-      for (const key of [low, high]) if (own(value, key) && (schema.type !== kind || !boundedInteger(value[key], maximum))) fail();
+    // The JSON envelope bounds actual values independently of the schema's declared constraints.
+    for (const [low, high, kind] of [['minLength', 'maxLength', 'string'], ['minItems', 'maxItems', 'array']] as const) {
+      for (const key of [low, high]) if (own(value, key) && (schema.type !== kind || !boundedInteger(value[key], Number.MAX_SAFE_INTEGER))) fail();
       if (own(value, low) && own(value, high) && (value[low] as number) > (value[high] as number)) fail();
     }
     for (const key of ['minimum', 'maximum']) if (own(value, key) && (!['number', 'integer'].includes(schema.type) || typeof value[key] !== 'number' || !Number.isFinite(value[key]))) fail();
@@ -135,29 +147,30 @@ export function captureConfigSchema(input: unknown): ConfigSchema {
   }
   return node(captured, 1, true);
 }
-function resolve(schema: ConfigSchema, persisted: unknown, inherited: unknown, useDefaults: boolean): ConfigValue | undefined {
+function resolve(schema: ConfigSchema, persisted: unknown, inherited: readonly unknown[], useDefaults: boolean): ConfigValue | undefined {
   if (!useDefaults && persisted === undefined) return undefined;
   if (schema['x-napplet-secret'] === true || schema.type === 'array' && schema.items?.['x-napplet-secret'] === true) return configValueValid(schema, persisted) ? persisted : undefined;
   if (schema.type !== 'object') {
-    for (const value of useDefaults ? [persisted, schema.default, inherited] : [persisted]) if (value !== undefined && configValueValid(schema, value)) return value;
+    for (const value of useDefaults ? [persisted, schema.default, ...inherited] : [persisted]) if (value !== undefined && configValueValid(schema, value)) return value;
     return undefined;
   }
   const saved = record(persisted) ? persisted : {};
-  const defaults = record(schema.default) ? schema.default : record(inherited) ? inherited : {};
+  const defaults = useDefaults ? [schema.default, ...inherited].filter(record) : [];
   const result: Record<string, ConfigValue> = {};
   for (const [key, child] of Object.entries(schema.properties!)) {
-    const value = resolve(child, own(saved, key) ? saved[key] : undefined, own(defaults, key) ? defaults[key] : undefined, useDefaults);
+    const ancestorValues = defaults.filter(candidate => own(candidate, key)).map(candidate => candidate[key]);
+    const value = resolve(child, own(saved, key) ? saved[key] : undefined, ancestorValues, useDefaults);
     if (value !== undefined) Object.defineProperty(result, key, {value, enumerable: true});
   }
-  if (Object.keys(result).length === 0 && persisted === undefined && schema.default === undefined && inherited === undefined) return undefined;
+  if (Object.keys(result).length === 0 && persisted === undefined && defaults.length === 0) return undefined;
   return result;
 }
 export function resolveConfigValues(schema: ConfigSchema, persisted: unknown): ConfigValues {
-  const result = resolve(schema, persisted, undefined, true) ?? {};
+  const result = resolve(schema, persisted, [], true) ?? {};
   return routingPayload(result) as ConfigValues;
 }
 export function savedConfigValues(schema: ConfigSchema, persisted: unknown): ConfigValues {
-  return routingPayload(resolve(schema, persisted, undefined, false) ?? {}) as ConfigValues;
+  return routingPayload(resolve(schema, persisted, [], false) ?? {}) as ConfigValues;
 }
 export const configValuesConform = configValueValid;
 export type ConfigSecretField = Readonly<{path: readonly string[]; schema: ConfigSchema}>;

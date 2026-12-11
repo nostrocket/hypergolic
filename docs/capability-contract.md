@@ -61,7 +61,7 @@ The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional 
 | --- | --- | --- |
 | FS | Atomic, revision-checked writes to private files in a flat `/Documents` directory. [Documents](documents.md) | Folders, moves and watches require rules for descendant identity, conflicts and change delivery across restart. The current directory model has file rows only. |
 | Lists | Publish a reviewed addition to the user's public napplet curation set and report the relay outcome. [Recommendations](discovery.md#details-and-public-recommendations) | Removing items, replacing other list kinds and editing private entries each changes signing authority. The current access review describes public recommendations. |
-| Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The pinned draft mentions a manifest schema without defining its encoding. Accepting references or deeper schemas would also require changes to validation and the trusted editor. |
+| Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The current draft defines runtime registration and a verified manifest/artifact scope. The profile bounds schema and value payloads and accepts four object levels. |
 | Media | Native Play starts each foreground finite MP4 or bounded live MP3 stream. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
 
 ## Message shapes

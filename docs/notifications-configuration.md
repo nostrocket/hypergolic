@@ -8,7 +8,7 @@ published napplet capability boundary. They remain drafts, not released standard
 | Contract | Pinned revision | Document SHA256 |
 | --- | --- | --- |
 | NAP-NOTIFY | [e14f5c9](https://github.com/napplet/naps/blob/e14f5c9d6a6dd2a69ccf79668c4a3c1e955e1ac9/naps/NAP-NOTIFY.md) | `892d338587627f71899a4594096cf08795faa5e9fa230af72c31083f12abc5a2` |
-| NAP-CONFIG | [448013e](https://github.com/napplet/naps/blob/448013e6d8cb8c75dce49576b3e7c0d46d960eac/naps/NAP-CONFIG.md) | `2d34af51d84edd4353ec142002d9ffe0a7a5477ce9b0fd71835273fd4034931b` |
+| NAP-CONFIG | [bed9cb5](https://github.com/napplet/naps/blob/bed9cb5b1e7c9b5babee8870aa18b12949af1d62/naps/NAP-CONFIG.md) | `93b30f50e895aa5cda7129f875f5466a081ee77d8429c3ccc9bebf122fe1f01c` |
 
 The genuine pinned SDK produces the public messages. A captured native registration
 supplies identity, publisher, application, artifact version and generation. Guests
@@ -76,11 +76,14 @@ the default. Resetting a field and saving makes it follow future defaults.
 Older records did not track which values were chosen, so valid stored values
 are treated as prior choices until the user resets them.
 
-Configuration persistence is scoped to identity, publisher, application and the
-verified aggregate artifact hash. Instance IDs do not alter persistence. A
-same-version restart keeps saved values. A newly accepted artifact hash starts a
-fresh scope; this profile does not silently migrate values. Declining an update
-keeps the currently loaded version and its configuration.
+Configuration belongs to the active account, verified manifest key and verified
+single artifact. Named manifests use publisher, kind 35129 and the signed `d`
+value. Root manifests use publisher and kind 15129. Snapshots use their signed
+event ID. The stored version is the SHA-256 of the verified artifact hash in the
+fixed `/index.html` projection. This preserves existing settings keys across
+restarts and format changes for the same manifest key and bytes. Opening a new
+artifact hash starts a fresh scope. Declining an update keeps the currently
+loaded artifact and its configuration.
 
 A pending identity confirmation keeps the current configuration endpoint and
 subscription. Cancelling does not require another schema registration or subscribe
@@ -104,9 +107,11 @@ The identity-list permission interception also recognizes this routing boundary.
 
 ## Interoperability gaps
 
-The selected draft mentions a preferred manifest schema without defining its
-encoding. Hypergolic uses public runtime `config.registerSchema`; it does not
-invent a manifest encoding. Configuration listeners share one wire subscription per view. Each receives its
+Napplets declare configuration through runtime `config.registerSchema`.
+The schema and stored values remain bounded by a 32 KiB JSON envelope and
+2,048 JSON nodes. String and primitive-array constraints may declare maxima
+greater than what fits in that envelope. Configuration listeners share one
+wire subscription per view. Each receives its
 own initial values. Closing the last listener releases the subscription and its
 cached values. Schema-error listeners support both `.close()` and the existing
 callable teardown. Negative schema
