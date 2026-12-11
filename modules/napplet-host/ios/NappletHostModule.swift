@@ -222,6 +222,7 @@ public final class NappletHostModule: Module {
     AsyncFunction("synchronizeShellUser") { (user: String, epoch: Double, connected: Bool) async throws in
       guard user.utf8.count == 64, user.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
         let number = UInt64(exactly:epoch), number <= 9_007_199_254_740_991 else { throw NSError(domain:"HypergolicShellUser",code:1) }
+      OutboxPublicationOwner.shared.synchronizeRedelivery(user: user, epoch: number, connected: connected)
       await ShellUserIdentity.shared.synchronize(user,epoch:number,connected:connected)
     }
     Function("synchronizeRoutingOwner") { (user: String, epoch: Double, available: Bool) throws in
@@ -261,6 +262,14 @@ public final class NappletHostModule: Module {
     Function("failCommonApproval") { (token:String,error:String) in ApprovalTransport.registry.failCommon(token,error:error) }
     Function("prepareOutboxApproval") { (token: String, plan: String) -> Bool in ApprovalTransport.registry.prepareOutbox(token, raw: plan) }
     Function("failOutboxApproval") { (token: String, error: String) in ApprovalTransport.registry.failOutbox(token, error: error) }
+    Function("beginOutboxRedelivery") { (token: String, user: String, epoch: Double, event: String, relays: String) throws -> Bool in
+      guard let exactEpoch = UInt64(exactly: epoch) else { return false }
+      return try OutboxPublicationOwner.shared.beginRedelivery(token: token, user: user, epoch: exactEpoch, event: event, relays: relays)
+    }
+    Function("cancelOutboxRedelivery") { (token: String) in OutboxPublicationOwner.shared.cancelRedelivery(token) }
+    AsyncFunction("publishOutboxRedelivery") { (token: String, relay: String) async throws -> String in
+      try await OutboxPublicationOwner.shared.publishRedelivery(token: token, relay: relay)
+    }
     AsyncFunction("publishOutboxApproval") { (token: String, group: String, event: String, relay: String) async throws -> String in
       try await OutboxPublicationOwner.shared.publish(token: token, group: group, event: event, relay: relay)
     }

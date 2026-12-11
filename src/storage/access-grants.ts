@@ -47,16 +47,18 @@ async function revokeAccessGrant(io: Access, owner: Params, expected: number): P
   if (await io.run(`DELETE FROM access_grants WHERE ${OWNER} AND revision = ?`, ...owner, expected) !== 1) fail('STORAGE_FAILURE');
 }
 
-export function bindAccessGrants(connection: StorageConnection, binding: ReturnType<StorageConnection['lease']>, owner: Params) {
+export function bindAccessGrants(connection: StorageConnection, binding: ReturnType<StorageConnection['lease']>, owner: Params,
+  change: <T>(operation: () => Promise<T>) => Promise<T>) {
   const {access, transaction} = connection;
   function grantRead(options?: RequestOptions) { return binding.submit(options, check => readAccessGrant(access(check), owner)); }
   function grantReplace(domains: readonly string[], expected: number | null, options?: RequestOptions, supportReview = '') {
     // Snapshot the trusted UI's reviewed capability set before queuing any SQLite work.
     const canonical = canonicalDomains(domains), selectedExpected = expected === null ? null : revision(expected), reviewed = text(supportReview, 16384, true);
-    return binding.submit(options, check => transaction(check, io => replaceAccessGrant(io, owner, canonical, selectedExpected, reviewed)));
+    return change(() => binding.submit(options, check => transaction(check, io => replaceAccessGrant(io, owner, canonical, selectedExpected, reviewed))));
   }
   function grantRevoke(expected: number, options?: RequestOptions) {
-    return binding.submit(options, check => transaction(check, io => revokeAccessGrant(io, owner, revision(expected))));
+    const selected = revision(expected);
+    return change(() => binding.submit(options, check => transaction(check, io => revokeAccessGrant(io, owner, selected))));
   }
   return {readAccessGrant: grantRead, replaceAccessGrant: grantReplace, revokeAccessGrant: grantRevoke};
 }

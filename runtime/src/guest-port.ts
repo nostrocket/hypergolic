@@ -8,7 +8,7 @@ export type GuestBindingTransport = {send(value: object): void; listen(callback:
 /** One guest-created channel per verified frame generation. */
 export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge: ShellBridge,
   domains: readonly string[], account: () => string | undefined, consumeIntent: (receipt: unknown) => void,
-  routes: {intentAddress(value:unknown):boolean; snapshots?: (value:unknown)=>boolean; neighbor?: ((value:unknown)=>boolean) | undefined; gamepad?: ((value: unknown) => boolean) | undefined; files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
+  routes: {intentAddress(value:unknown):boolean; delivery?: ((value:unknown)=>boolean) | undefined; snapshots?: (value:unknown)=>boolean; neighbor?: ((value:unknown)=>boolean) | undefined; gamepad?: ((value: unknown) => boolean) | undefined; files?: ((value:Record<string,unknown>)=>void) | undefined; enforcePrivateChannel: boolean; checkpoint: ((value: Record<string, unknown>) => void) | undefined; keys: ReturnType<typeof createKeysSession> | null; media(value: unknown): boolean;
     cvm: ((value: unknown) => void) | null; mesh: ((value: unknown) => boolean) | undefined}, ready: () => void, fail: () => void) {
   let port: MessagePort | undefined;
   let stopObserving: (() => void) | undefined;
@@ -73,7 +73,7 @@ export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge
           routes.keys?.receive(value);
           return;
         }
-        if (routes.intentAddress(value) || routes.snapshots?.(value) || routes.neighbor?.(value) || routes.gamepad?.(value) || routes.mesh?.(value) || routes.media(value)) return;
+        if (routes.intentAddress(value) || routes.delivery?.(value) || routes.snapshots?.(value) || routes.neighbor?.(value) || routes.gamepad?.(value) || routes.mesh?.(value) || routes.media(value)) return;
         if (typeof value?.type === 'string' && value.type.startsWith('cvm.')) {
           routes.cvm?.(value);
           return;

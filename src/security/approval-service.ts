@@ -1,3 +1,5 @@
+import {DELIVERY_PROFILE, type DeliveryRecord} from '../outbox/delivery-contract.ts';
+import {DurableDeliveryError, type DurableDelivery, type DeliveryReservation} from '../outbox/durable-delivery.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
 import {LIST_PUBLICATION_PREFIX} from '../lists/napplet-recommendations.ts';
@@ -50,13 +52,13 @@ export interface ApprovalEffects extends SigningHandoffReader {
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
+export type ApprovalItem = Readonly<{ durableDelivery?: true; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
 export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
   return item.common?.request.type === 'common.follow' && item.common.basis === null;
 }
 
 export type ApprovalSnapshot = Readonly<{ focusedSessionId: string | null; reviewPaused: boolean; current: ApprovalItem | null; pending: number; pendingSessionIds: readonly string[] }>;
-type Entry = ApprovalItem & { revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
+type Entry = ApprovalItem & { delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
 const PER_SESSION = 4, GLOBAL = 16;
 let nextPresentationId = 0;
 
@@ -81,7 +83,7 @@ function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationG
 function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
   if (paused || focus === null) return null;
   const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
+  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
 }
 
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
@@ -100,10 +102,11 @@ export class ApprovalService {
   private readonly appDataPreparing:AppDataApprovalPreparation;
   private readonly appDataPlanner:AppDataPlanner|undefined;
   private readonly commonPlanner:CommonSocialPlanner|undefined;
+  private readonly delivery: DurableDelivery | undefined;
   private readonly closeRisks = new Map<string, number>();
   private readonly receipts=new WeakMap<readonly RelayOutcome[],OutboxPublicationReceipt>();
-  constructor(native: NativeApprovalLeasePort, owner: TrustedApprovalOwner, effects: ApprovalEffects,planner?:OutboxPublicationPlanner,commonPlanner?:CommonSocialPlanner,appDataPlanner?:AppDataPlanner) {
-    this.commonPlanner=commonPlanner;this.appDataPlanner=appDataPlanner;
+  constructor(native: NativeApprovalLeasePort, owner: TrustedApprovalOwner, effects: ApprovalEffects,planner?:OutboxPublicationPlanner,commonPlanner?:CommonSocialPlanner,appDataPlanner?:AppDataPlanner,delivery?:DurableDelivery) {
+    this.commonPlanner=commonPlanner;this.appDataPlanner=appDataPlanner;this.delivery=delivery;
     this.native = native; this.owner = owner; this.effects = effects;
     this.snapshot = Object.freeze({ focusedSessionId: null, reviewPaused: false, current: null, pending: 0, pendingSessionIds: Object.freeze([]) });
     this.appDataPreparing=new AppDataApprovalPreparation(native,owner,appDataPlanner,()=>this.foregroundState.active,(taken,plan)=>{
@@ -115,10 +118,10 @@ export class ApprovalService {
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER||!plan.publication)denied();
       this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.publication.event,common:plan,lease:taken.lease,controller:null});
     },()=>this.publish());
-    this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan,conversation)=>{
+    this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan,conversation,reservation)=>{
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER)denied();
-      this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,...(conversation && {conversation}),lease:taken.lease,controller:null});
-    },()=>this.publish());
+      this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,...(conversation && {conversation}),...(reservation ? {delivery:reservation} : {}),lease:taken.lease,controller:null});
+    },()=>this.publish(),delivery);
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   getSnapshot = (): ApprovalSnapshot => this.snapshot;
@@ -136,11 +139,13 @@ export class ApprovalService {
       this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
       const type = entry.bookmarks ? BOOKMARK_PUBLISH : entry.common ? entry.common.request.type : entry.outbox ? 'outbox.publish' : 'relay.publish';
       const error = entry.appData ? 'app-data-publication-unknown' : entry.common ? 'publication-result-unknown' : 'publication result unknown';
-      response = JSON.stringify({type:type + '.result', id:entry.requestId, ok:false, error});
+      response = JSON.stringify({type:type + '.result', id:entry.requestId, ok:false, error,
+        ...(entry.deliveryRecord ? {eventId:entry.deliveryRecord.event.id, deliveryId:entry.deliveryRecord.owner.deliveryId} : {})});
     }
     this.entries = this.entries.filter(item => item !== entry);
     entry.revalidateRecommendation?.release(!entry.publicationStarted);
     entry.bookmarks?.release();
+    entry.delivery?.release();
     if(entry.common)this.commonPlanner?.release(entry.common);
     if(entry.appData)this.appDataPlanner?.release(entry.appData);
     try { if (cancel) this.native.cancel(entry.lease); } catch { /* Native lease remains authoritative. */ }
@@ -168,7 +173,11 @@ export class ApprovalService {
       this.owner.assertActive(taken.origin,taken.commonRequest?'common':taken.outboxRequest?'outbox':undefined);
       const origins=[...this.entries.map(entry=>entry.origin),...this.preparing.origins(),...this.commonPreparing.origins(),...this.appDataPreparing.origins()];
       if(origins.length>=GLOBAL||origins.filter(origin=>origin.sessionId===taken!.origin.sessionId).length>=PER_SESSION)denied();
-      if(!taken.privateBookmarks && claimsAppDataTemplate(taken.event)){if(!this.appDataPreparing.start(taken))denied();return true;}
+      if(!taken.privateBookmarks && claimsAppDataTemplate(taken.event)){
+        if(taken.outboxRequest?.options.deliveryId) {
+          this.native.failOutbox?.(taken.lease,'durable delivery unavailable for coordinated app data');
+          return false;
+        }if(!this.appDataPreparing.start(taken))denied();return true;}
       if(taken.commonRequest){if(!this.commonPreparing.start(taken))denied();return true;}
       if(taken.outboxRequest){if(!this.preparing.start(taken))denied();return true;}
       let event = captureEventSnapshot(taken.event, taken.origin.user, destinationsFromTrustedConfig);
@@ -253,7 +262,7 @@ export class ApprovalService {
   }
   private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority):Promise<OutboxPublicationReceipt>{
     if(!entry.outbox||!this.native.publishOutbox)denied();
-    const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution),entry.event.destinations,verified.id);execution.assertActive();
+    const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
     return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
   async approve(id: string, confirmedNewListId?: string): Promise<readonly RelayOutcome[]> {
@@ -358,8 +367,18 @@ export class ApprovalService {
         return outcomes;
       }
       if(entry.outbox){
+        if (entry.delivery) {
+          try {entry.deliveryRecord=await entry.delivery.persist(entry.outbox,verified,execution);}
+          catch {throw new DurableDeliveryError('delivery could not be saved');}
+          execution.assertActive();
+        }
         publicationStarted = true; entry.publicationStarted = true;
-        const receipt=await this.publishOutbox(entry,verified,execution);execution.assertActive();response=JSON.stringify(receipt.response);
+        const receipt=await this.publishOutbox(entry,verified,execution);execution.assertActive();
+        const durable = entry.deliveryRecord;
+        if (durable) await this.delivery?.recordInitial(durable,receipt.primary.outcomes);
+        execution.assertActive();
+        response=JSON.stringify({...receipt.response,
+          ...(durable ? {profile:DELIVERY_PROFILE,deliveryId:durable.owner.deliveryId,eventId:verified.id} : {})});
         if (receipt.primary.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
         this.receipts.set(receipt.primary.outcomes,receipt);return receipt.primary.outcomes;
       }
@@ -378,6 +397,10 @@ export class ApprovalService {
       response = completedResponse;
       return captured;
     } catch (error) {
+      if (entry.delivery && !publicationStarted && error instanceof DurableDeliveryError) {
+        try {this.native.failOutbox?.(entry.lease,error.message);}
+        catch { /* Native terminal cleanup still runs. */ }
+      }
       if (entry.bookmarks && !publicationStarted && error instanceof BookmarkMutationError) {
         try { this.native.failOutbox?.(entry.lease, error.message); }
         catch { /* Native terminal cleanup still runs. */ }

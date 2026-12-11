@@ -376,6 +376,14 @@ class NappletHostModule : Module() {
     Function("failCommonApproval") { token:String,error:String -> ApprovalTransport.failCommon(token,error) }
     Function("prepareOutboxApproval") { token: String, plan: String -> ApprovalTransport.prepareOutbox(token, plan) }
     Function("failOutboxApproval") { token: String, error: String -> ApprovalTransport.failOutbox(token, error) }
+    Function("beginOutboxRedelivery") { token: String, user: String, epoch: Long, event: String, relays: String ->
+      OutboxPublicationOwner.beginRedelivery(token, user, epoch, event, relays)
+    }
+    Function("cancelOutboxRedelivery") { token: String -> OutboxPublicationOwner.cancelRedelivery(token) }
+    AsyncFunction("publishOutboxRedelivery") Coroutine { token: String, relay: String ->
+      val job = currentCoroutineContext()[Job]
+      withContext(Dispatchers.IO) { OutboxPublicationOwner.publishRedelivery(token, relay) { job?.isActive == true } }
+    }
     AsyncFunction("publishOutboxApproval") Coroutine { token: String, group: String, event: String, relay: String ->
       val job = currentCoroutineContext()[Job]
       withContext(Dispatchers.IO) { OutboxPublicationOwner.publish(token, group, event, relay) { job?.isActive == true } }
@@ -411,7 +419,10 @@ class NappletHostModule : Module() {
     Function("sendSubscription") { token: String, response: String -> RelaySubscriptionTransport.send(token, response) }
     Function("closeSubscription") { token: String -> RelaySubscriptionTransport.close(token) }
     AsyncFunction("synchronizeShellUser") Coroutine { user: String, epoch: Long, connected: Boolean ->
-      withContext(Dispatchers.Main.immediate) { ShellUserIdentity.synchronize(user,epoch,connected) }
+      withContext(Dispatchers.Main.immediate) {
+        OutboxPublicationOwner.synchronizeRedelivery(user,epoch,connected)
+        ShellUserIdentity.synchronize(user,epoch,connected)
+      }
     }
     Function("synchronizeRoutingOwner") { user: String, epoch: Long, available: Boolean ->
       require(RoutingTransport.synchronizeOwner(user, epoch, available)) { "Routing owner unavailable" }

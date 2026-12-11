@@ -15,7 +15,7 @@ import { parseRelaySubscribe, parseRelayClose } from '../../src/network/relay-su
 
 const privilegedRequests = new Set([...COMMON_OPERATIONS,'identity.getPublicKey', 'identity.getRelays', 'identity.getProfile',
   'identity.getFollows', 'identity.getMutes', 'identity.getBlocked', 'identity.getList',
-  'identity.getZaps', 'identity.getBadges', 'count.query', 'storage.get', 'storage.set', 'storage.remove', 'storage.keys', 'relay.query', 'outbox.query', 'outbox.getEvent', 'outbox.resolveRelays', 'outbox.publish', 'resource.info', 'resource.bytes', 'resource.bytesMany', 'resource.cancel']);
+  'identity.getZaps', 'identity.getBadges', 'count.query', 'storage.get', 'storage.set', 'storage.remove', 'storage.keys', 'relay.query', 'outbox.query', 'outbox.getEvent', 'outbox.resolveRelays', 'outbox.publish', 'outbox.deliveryStatus', 'outbox.cancelDelivery', 'resource.info', 'resource.bytes', 'resource.bytesMany', 'resource.cancel']);
 const additionalCorrelatedRequests = new Set(['lists.supported','lists.add','lists.remove','relay.publish', 'relay.publishEncrypted', 'inc.subscribe', 'theme.get', 'link.open', 'upload.info',
   'upload.upload', 'upload.status', 'intent.invoke', 'intent.available', 'intent.handlers', 'inc.channel.open',
   'inc.channel.list', 'config.get', 'config.registerSchema', 'keys.registerAction', 'notify.send',

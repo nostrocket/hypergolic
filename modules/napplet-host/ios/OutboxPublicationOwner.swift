@@ -6,6 +6,59 @@ final class OutboxPublicationOwner: @unchecked Sendable {
   static let shared = OutboxPublicationOwner()
   private let lock = NSLock()
   private var active = 0
+  private struct DeliveryAccount: Equatable { let user: String; let epoch: UInt64 }
+  private final class Delivery: @unchecked Sendable {
+    let deadline: ContinuousClock.Instant
+    var remaining: [String: NativeOutboxPlan.Send]
+    init(_ remaining: [String: NativeOutboxPlan.Send], deadline: ContinuousClock.Instant) {
+      self.remaining = remaining; self.deadline = deadline
+    }
+  }
+  private var deliveryForeground = false
+  private var deliveryAccount: DeliveryAccount?
+  private var deliveries: [String: Delivery] = [:]
+  func redeliveryForeground(_ value: Bool) { lock.withLock {
+    deliveryForeground = value
+    if !value { deliveries.removeAll() }
+  } }
+  func synchronizeRedelivery(user: String, epoch: UInt64, connected: Bool) { lock.withLock {
+    let selected = connected ? DeliveryAccount(user: user, epoch: epoch) : nil
+    if deliveryAccount != selected { deliveries.removeAll() }
+    deliveryAccount = selected
+  } }
+  func revokeRedelivery() { lock.withLock { deliveries.removeAll(); deliveryAccount = nil } }
+  func beginRedelivery(token: String, user: String, epoch: UInt64, event: String, relays: String) throws -> Bool {
+    guard UUID(uuidString: token)?.uuidString.lowercased() == token, relays.utf8.count <= 32_768,
+      let destinations = try JSONSerialization.jsonObject(with: Data(relays.utf8)) as? [String] else { throw NativeOutboxPlan.Failure.invalid }
+    return try lock.withLock {
+      let now = ContinuousClock.now
+      deliveries = deliveries.filter { $0.value.deadline > now }
+      guard deliveryForeground, deliveryAccount == DeliveryAccount(user: user, epoch: epoch),
+        deliveries.count < 4, deliveries[token] == nil else { return false }
+      let deadline = now.advanced(by: .seconds(30))
+      deliveries[token] = Delivery(try NativeOutboxPlan.redelivery(event, user: user, relays: destinations, deadline: deadline), deadline: deadline)
+      return true
+    }
+  }
+  func cancelRedelivery(_ token: String) { lock.withLock { _ = deliveries.removeValue(forKey: token) } }
+  func publishRedelivery(token: String, relay: String) async throws -> String {
+    let (delivery, send) = try lock.withLock {
+      guard let delivery = deliveries[token], let send = delivery.remaining.removeValue(forKey: relay) else { throw NativeOutboxPlan.Failure.revoked }
+      return (delivery, send)
+    }
+    guard lock.withLock({ if active >= 4 { return false }; active += 1; return true }) else {
+      return try Self.receipt(send, status: "cancelled-before-send", reason: "publication capacity unavailable")
+    }
+    defer { lock.withLock { active -= 1 } }
+    return await publishPublic(send: send, maySend: {
+      self.lock.withLock { self.deliveryForeground && self.deliveries[token] === delivery }
+    }, authorize: { emit in
+      try self.lock.withLock {
+        guard self.deliveryForeground, self.deliveries[token] === delivery, ContinuousClock.now < send.deadline else { throw NativeOutboxPlan.Failure.revoked }
+        send.markAttempted(); emit()
+      }
+    })
+  }
   typealias NearbySend = @Sendable (NativeNeighborRoutes.Binding,String,String,@escaping @Sendable (Bool)->Void)->Bool
   private var nearbySend: NearbySend?
   func configureNearby(_ sender: NearbySend?) { lock.withLock { nearbySend=sender } }
@@ -40,7 +93,12 @@ final class OutboxPublicationOwner: @unchecked Sendable {
       }
       return try Self.receipt(send,status:confirmed ? "accepted" : send.wasAttempted ? "unknown" : "cancelled-before-send",reason:confirmed ? "paired phone accepted the event" : "peer acknowledgement unavailable")
     }
-    let run = Run(token: token, send: send)
+    return await publishPublic(send: send, maySend: { ApprovalTransport.isApproved(token) },
+      authorize: { emit in try ApprovalTransport.registry.sendOutbox(token, operation: send, send: emit) })
+  }
+  private func publishPublic(send: NativeOutboxPlan.Send, maySend: @escaping @Sendable () -> Bool,
+    authorize: @escaping @Sendable (@Sendable () -> Void) throws -> Void) async -> String {
+    let run = Run(send: send, maySend: maySend, authorize: authorize)
 #if HYPERGOLIC_NETWORK_PROOF
     run.proofTarget = proofTarget
 #endif
@@ -53,7 +111,8 @@ final class OutboxPublicationOwner: @unchecked Sendable {
     return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
   }
   private final class Run: @unchecked Sendable {
-    let token: String
+    let maySend: @Sendable () -> Bool
+    let authorize: @Sendable (@Sendable () -> Void) throws -> Void
     let send: NativeOutboxPlan.Send
     let acknowledgement: OutboxAcknowledgement
     private let lock = NSLock()
@@ -65,9 +124,12 @@ final class OutboxPublicationOwner: @unchecked Sendable {
 #if HYPERGOLIC_NETWORK_PROOF
     fileprivate var proofTarget: ProofTarget?
 #endif
-    init(token: String, send: NativeOutboxPlan.Send) { self.token = token; self.send = send; acknowledgement = OutboxAcknowledgement(send.eventId) }
+    init(send: NativeOutboxPlan.Send, maySend: @escaping @Sendable () -> Bool, authorize: @escaping @Sendable (@Sendable () -> Void) throws -> Void) {
+      self.send = send; self.maySend = maySend; self.authorize = authorize
+      acknowledgement = OutboxAcknowledgement(send.eventId)
+    }
     func mayContinue() -> Bool {
-      !lock.withLock { cancelled || ended } && ContinuousClock.now < send.deadline && ApprovalTransport.isApproved(token)
+      !lock.withLock { cancelled || ended } && ContinuousClock.now < send.deadline && maySend()
     }
     func execute() async -> String {
       await withCheckedContinuation { continuation in
@@ -103,7 +165,7 @@ final class OutboxPublicationOwner: @unchecked Sendable {
     private func performSend(_ emit: @Sendable () -> Void) throws {
       try lock.withLock {
         guard !cancelled, !ended else { throw NativeOutboxPlan.Failure.revoked }
-        try ApprovalTransport.registry.sendOutbox(token, operation: send, send: emit)
+        try authorize(emit)
       }
     }
     func cancel() {

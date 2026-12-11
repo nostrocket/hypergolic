@@ -186,6 +186,21 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard value["id"] as? String == hash else { throw Failure.invalid }
     return "{\"id\":\(quote(hash)),\"pubkey\":\(quote(identity)),\"created_at\":\(try integer(value["created_at"], maximum: 9_007_199_254_740_991)),\"kind\":\(try integer(value["kind"], maximum: 65535)),\"tags\":\(try tags(value["tags"])),\"content\":\(quote(content)),\"sig\":\(quote(signature))}"
   }
+  static func redelivery(_ raw: String, user: String, relays: [String], deadline: ContinuousClock.Instant) throws -> [String: Send] {
+    guard raw.utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
+      !raw.lowercased().contains("neighborhood:"), (1...16).contains(relays.count),
+      Set(relays).count == relays.count else { throw Failure.invalid }
+    let event = try object(raw), kind = try integer(event["kind"], maximum: 65535)
+    guard ![22242, 24242, 27235].contains(kind), let eventID = event["id"] as? String else { throw Failure.invalid }
+    _ = try unsigned(event)
+    let frame = "[\"EVENT\"," + (try signed(event, identity: user)) + "]"
+    guard frame.utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
+    let owner = UUID()
+    return try Dictionary(uniqueKeysWithValues: relays.map { relay in
+      try relayURL(relay)
+      return (relay, Send(owner, relay, eventID, frame, deadline, neighbor: nil))
+    })
+  }
   static func publishedUpdate(_ raw: String) throws -> [String: Any] {
     guard raw.utf8.count <= 32000 else { throw Failure.invalid }
     let event = try object(raw)

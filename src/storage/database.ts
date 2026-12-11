@@ -36,7 +36,9 @@ export interface AppStorageControl {
   revokeAccessGrant(expectedRevision: number, options?: RequestOptions): Promise<void>;
 }
 /** Trusted-shell factory. Never expose this object, binding/revoke controls or SQL to a napplet. */
+type AppAuthorityChange = (owner: TrustedApp, applying: boolean) => void | Promise<void>;
 export interface ShellDatabase {
+  observeAppAuthority?(listener: AppAuthorityChange): () => void;
   sharedStorageUsage?(owner: TrustedRegistration): Promise<number>;
   importDocument?(owner: TrustedApp, name: string, bytes: Uint8Array): Promise<Record<string,unknown>>;
   document?(owner: DocumentOwner, input: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -313,17 +315,23 @@ async function recoverUpdate(io: Access, plan: UpdateTarget): Promise<UpdateRece
   if (actual === null && selected === from) return fail('STORAGE_FAILURE');
   return fail('STORAGE_INDETERMINATE');
 }
-function bindApp(connection: StorageConnection, context: TrustedApp): Binding<AppStorageControl> {
+function bindApp(connection: StorageConnection, context: TrustedApp, notify: AppAuthorityChange): Binding<AppStorageControl> {
   const { lease, transaction, access } = connection;
   const owner = appParams(context);
   const binding = lease(liveFunction(context.assertActive));
+  const change = <T>(action: () => Promise<T>): Promise<T> => {
+    context.assertActive();
+    const observers = notify(context,true);
+    if (!observers) return action();
+    return observers.then(action).finally(() => notify(context,false));
+  };
   return Object.freeze({ revoke: binding.revoke, port: Object.freeze({
     selectedVersion: (options?: RequestOptions) => binding.submit(options, check => selection(access(check), owner)),
     receipt: (id: string, options?: RequestOptions) => {
       const selectedId = identifier(id);
       return binding.submit(options, check => receipt(access(check), owner, selectedId));
     },
-    ...bindAccessGrants(connection, binding, owner),
+    ...bindAccessGrants(connection, binding, owner, change),
     selectInitialVersion: (value: string, options?: RequestOptions) => {
       const aggregate = version(value);
       return binding.submit(options, check => transaction(check, async io => {
@@ -336,7 +344,7 @@ function bindApp(connection: StorageConnection, context: TrustedApp): Binding<Ap
     acceptUpdate: (update: AcceptedUpdate, options?: RequestOptions) => {
       const from = version(update.fromVersion), target = version(update.targetVersion), targetEventId = publicKey(update.targetEventId), id = identifier(update.receiptId), assertFrozen = liveFunction(update.assertFrozen);
       if (from === target || snapshotEventId(owner[2])) fail('INVALID_INPUT');
-      return binding.submit(options, async check => {
+      return change(() => binding.submit(options, async check => {
         function authorized(): void { check(); try { assertFrozen(); } catch { fail('REVOKED'); } }
         const plan = { owner, from, target, targetEventId, id };
         try { return await transaction(authorized, io => applyUpdate(io, plan)); }
@@ -345,7 +353,7 @@ function bindApp(connection: StorageConnection, context: TrustedApp): Binding<Ap
           authorized();
           return recoverUpdate(access(authorized), plan);
         }
-      });
+      }));
     },
   }) });
 }
@@ -360,7 +368,15 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
     await connection.transaction(connection.assertOpen, async () => schema(db));
   } catch (error) { await connection.abort(); throw sanitize(error); }
   const validated = new Map<string, string>();
+  const authorityListeners = new Set<AppAuthorityChange>();
+  const notifyAuthority: AppAuthorityChange = (owner, applying) => {
+    if (authorityListeners.size) return Promise.all([...authorityListeners].map(listener => listener(owner, applying))).then(() => {});
+  };
   return Object.freeze({
+    observeAppAuthority(listener: AppAuthorityChange) {
+      authorityListeners.add(listener);
+      return () => { authorityListeners.delete(listener); };
+    },
     bindWorkspace: (owner: TrustedUser) => {
       validated.clear();
       return bindWorkspace(connection, owner);
@@ -387,7 +403,7 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
       }).finally(binding.revoke);
     },
     bindStorage: (owner: TrustedRegistration) => bindStorage(connection, owner, validated),
-    bindApp: (owner: TrustedApp) => bindApp(connection, owner),
-    close: () => { validated.clear(); return connection.close(); },
+    bindApp: (owner: TrustedApp) => bindApp(connection, owner, notifyAuthority),
+    close: () => { validated.clear(); authorityListeners.clear(); return connection.close(); },
   });
 }

@@ -189,6 +189,7 @@ enum CapabilityTransport {
   #if canImport(UIKit)
   nonisolated static let lifecycle = CapabilityLifecycle()
   nonisolated static func foreground(_ value: Bool, retainingUpload: String? = nil) {
+    OutboxPublicationOwner.shared.redeliveryForeground(value)
     RoutingTransport.shared.foreground(value)
     LinkTransport.foreground(value)
     UploadTransport.foreground(value, retaining: retainingUpload)

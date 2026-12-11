@@ -182,7 +182,7 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
           else if (wire.type === 'resource.info') response = {type:'resource.info.result', id:wire.id, info:{schemes:['data']}};
           else if (wire.type === 'identity.getPublicKey') response = {type: 'identity.getPublicKey.result', id: wire.id, pubkey: '1'.repeat(64)};
           else if (wire.type === 'outbox.query') response = {type: 'outbox.query.result', id: wire.id, events: []};
-          else if (wire.type === 'outbox.publish') response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
+          else if (wire.type === 'outbox.publish' && wire.options?.deliveryId === undefined) response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
           if (response) for (const listener of listenerSet) listener({data: JSON.stringify({type: 'capability.result', sessionId: generation, sequence: request.sequence, response: JSON.stringify(response)})});
         }
       },
@@ -1346,4 +1346,34 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
     await expect.poll(()=>guest.evaluate(()=>(window as any).outcome)).toEqual(kind==='valid'?{mime:'application/octet-stream',text:source}:kind.endsWith('revoked')?'revoked':'decode-failed');
   }
   expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
+});
+
+test('modern Outbox uses its existing publish method and resolves delivery status on the bound port',async({page})=>{
+  await openPublished(page,'modern-services');
+  await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Services');
+  const guest=(await (await page.locator('#napplet').elementHandle())?.contentFrame())!;
+  const deliveryId='sdk-correlated-delivery';
+  await guest.evaluate(id=>{
+    const state=window as any;
+    void state.napplet.outbox.publish({kind:1,created_at:1791158400,tags:[],content:'Reviewed retry fixture'},{deliveryId:id})
+      .then((result:unknown)=>{state.delivered=result;});
+    void state.hypergolicOutboxDelivery.status(id).then((result:unknown)=>{state.recovered=result;});
+  },deliveryId);
+  const calls=()=>page.evaluate(()=>(window as any).__publishedTest.requests
+    .filter((row:any)=>row.type==='capability')
+    .map((row:any)=>({sequence:row.sequence,request:JSON.parse(row.message)}))
+    .filter((row:any)=>row.request.type==='outbox.publish'||row.request.type==='outbox.deliveryStatus'));
+  await expect.poll(async()=> (await calls()).length).toBe(2);
+  const [publish,status]=(await calls()).sort((left:any,right:any)=>right.request.type.localeCompare(left.request.type));
+  expect(publish.request).toMatchObject({type:'outbox.publish',options:{deliveryId}});
+  expect(status.request).toMatchObject({type:'outbox.deliveryStatus',deliveryId});
+  await page.evaluate(({publish,status,deliveryId})=>{
+    const reply=(window as any).__publishedTest.reply;
+    const eventId='a'.repeat(64);
+    reply(publish.sequence,{type:'outbox.publish.result',id:publish.request.id,ok:false,error:'publication result unknown',eventId});
+    reply(status.sequence,{type:'outbox.deliveryStatus.result',id:status.request.id,
+      result:{profile:'hypergolic.outbox-delivery/1',deliveryId,eventId,state:'pending',relays:{}}});
+  },{publish,status,deliveryId});
+  await expect.poll(()=>guest.evaluate(()=>(window as any).recovered)).toMatchObject({deliveryId,state:'pending',eventId:'a'.repeat(64)});
+  await expect.poll(()=>guest.evaluate(()=>(window as any).delivered)).toMatchObject({ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
 });

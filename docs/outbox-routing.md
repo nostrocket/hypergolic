@@ -108,6 +108,49 @@ Declaration sets containing Outbox use a revised support identity that also refl
 
 Local and selected external methods use the same exact approval binding; [external signing](external-signing.md) defines method choice, explicit Resume, cancellation and uncertain outcomes. Production protected iOS identity is unavailable on Simulator; never substitute a fixture signer and call that production proof.
 
+## Durable delivery for reviewed Outbox events
+
+A verified napplet on the private message port can pass a stable
+`deliveryId` in the normal `outbox.publish(event, options)` call. Generate
+and save the ID before submitting the draft. Use 16–96 ASCII letters, digits,
+underscores or hyphens. The ID and exact event template and destination options
+identify one submission for this account, publisher and app. A repeated ID
+returns a conflict when the submission differs, or an already-recorded result
+if the host has the original. The original request's routing and review still
+apply.
+
+The shell injects `window.hypergolicOutboxDelivery` with `version: 1`,
+`status(deliveryId)` and `cancel(deliveryId)`. They use the correlated
+`outbox.deliveryStatus` and `outbox.cancelDelivery` wires. Each request
+has `id` and `deliveryId`; each result has the original `id`,
+`result` or `error`. A recorded result contains
+`profile: "hypergolic.outbox-delivery/1"`, `deliveryId`, `eventId`,
+`state` and per-relay `relays`. Status returns null for an unknown ID.
+Cancel can return a cancelled result without an event ID if it stopped
+an approval before signing.
+
+- `pending` indicates delivery is still unconfirmed and the shell may retry.
+- `delivered` requires an affirmative acknowledgement and acceptance by
+  every required inbox. Optional destinations may still have pending retries.
+- `rejected` records a failed required inbox or final rejection.
+- `unconfirmed` indicates the shell could not establish delivery within its budget.
+- `cancelled` ends retries. The returned relay outcomes retain prior acknowledgements.
+
+Before the first send, the shell durably records the exact signed event,
+reviewed destinations, required inboxes and account and app grant. Recovery
+resends the same signed event only to its eligible targets. Retrying never
+returns to the signer. Definitive rejections are terminal per destination.
+The journal allows up to six total attempts over 24 hours while the app is
+active. It resumes when the app reopens with the same authority. The oldest
+records become eligible for removal after seven days. Revoking or replacing
+the app grant cancels its pending deliveries, and the selected account and
+vault revision are checked before each attempt. The journal is scoped to
+public WSS routes for ordinary Outbox events. Coordinated App Data and
+Neighbor addresses have their own policies.
+
+Hypergolic exposes this profile as an additive extension to
+[NAP-OUTBOX](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md).
+
 ## Testing
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.

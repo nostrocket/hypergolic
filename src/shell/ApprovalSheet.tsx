@@ -168,6 +168,7 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
   return <View style={styles.record}>
     <Text style={styles.label}>Event content</Text>
     {item.recommendation && <RecommendationDetails item={item}/>}
+    {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
     {item.bookmarks && <View>
       <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
       <Text style={styles.label}>Event references</Text>

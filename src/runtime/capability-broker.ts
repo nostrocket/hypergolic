@@ -9,6 +9,8 @@ import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
+import {DELIVERY_CANCEL, DELIVERY_STATUS, parseDeliveryControl} from '../outbox/delivery-contract.ts';
+import {DurableDeliveryError, type DurableDelivery} from '../outbox/durable-delivery.ts';
 import {BOOKMARK_PREPARE, BOOKMARK_SUPPORT_REQUEST, parseBookmarkMutation} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {LIST_PREPARE} from '../lists/napplet-recommendations.ts';
@@ -267,7 +269,7 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
 }
 
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
@@ -320,6 +322,22 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         if (typeof type === 'string' && type.startsWith('fs.')) {
           response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, watches, () => assertActive(token), owner.title, trace,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
+          return;
+        }
+        if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
+          if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return;
+          const control = parseDeliveryControl(payload as Record<string,unknown>);
+          const base = {type:type + '.result',id:control.id};
+          const live = () => assertActive(token);
+          try {
+            if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
+            const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,live);
+            live();
+            response = JSON.stringify({...base,result});
+          } catch (error) {
+            live();
+            response = JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
+          }
           return;
         }
         if (type === 'outbox.close' || type === 'relay.close') {

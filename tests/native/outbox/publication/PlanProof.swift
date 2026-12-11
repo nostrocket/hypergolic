@@ -183,6 +183,21 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     let send = try plan.reserve(group: "primary", wire: primary, relay: relay)
     check(send.eventId == (fixture["primary"] as! [String: Any])["id"] as! String)
     check(send.frame.hasPrefix("[\"EVENT\",")); check(!send.wasAttempted)
+    let author = (fixture["primary"] as! [String: Any])["pubkey"] as! String
+    let resumedEvent = try NativeOutboxPlan.redelivery(primary, user: author, relays: plan.destinations, deadline: send.deadline)
+    check(resumedEvent[relay]?.frame == send.frame)
+    check(resumedEvent[relay]?.eventId == send.eventId)
+    denied { _ = try NativeOutboxPlan.redelivery(primary, user: String(repeating: "f", count: 64), relays: [relay], deadline: send.deadline) }
+    denied { _ = try NativeOutboxPlan.redelivery(primary, user: author, relays: [relay,relay], deadline: send.deadline) }
+    let sender = OutboxPublicationOwner()
+    let redeliveryID = UUID().uuidString.lowercased()
+    sender.synchronizeRedelivery(user: author, epoch: 1, connected: true)
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    sender.redeliveryForeground(true)
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 2, event: primary, relays: wire([relay])))
+    check(try sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    sender.redeliveryForeground(false)
     denied { _ = try plan.reserve(group: "primary", wire: primary, relay: relay) }
     var secondEvent = fixture["plan"] as! [String: Any]; secondEvent["ancillary"] = fixture["list"]
     denied { _ = try NativeOutboxPlan.capture(snapshot: snapshot, raw: wire(secondEvent)) }

@@ -51,6 +51,18 @@ internal class NativeOutboxPlan private constructor(
       require(requested.size == 1 && destinations == requested)
       return NeighborRoutes.capture(registration, requested.single())
     }
+    fun redelivery(raw: String, user: String, relays: List<String>, deadline: Long): Map<String, Send> {
+      require(UploadJsonBounds.accepts(raw, PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES))
+      require(!raw.contains("neighborhood:", ignoreCase = true) && relays.size in 1..16 && relays.toSet().size == relays.size)
+      val event = JSONObject(raw)
+      require(event.getInt("kind") !in setOf(22242, 24242, 27235))
+      val frame = "[\"EVENT\"," + signed(event, user) + "]"
+      require(frame.toByteArray(Charsets.UTF_8).size <= PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES)
+      return relays.associateWith { relay ->
+        PublishedRelayWssQuery.parseUrl(transportUrl(relay))
+        Send(relay, event.getString("id"), frame, deadline, null)
+      }
+    }
     fun sharedUpdate(raw: String): JSONObject {
       require(UploadJsonBounds.accepts(raw, 32_000) && !raw.contains("neighborhood:", ignoreCase=true))
       val event = JSONObject(raw)

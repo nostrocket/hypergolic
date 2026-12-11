@@ -12,6 +12,8 @@ import { ReviewSlot } from '../shell/review-slot';
 import { createNappletLinkBroker } from '../links/napplet-link-broker';
 import {createNativeFixturePublisher} from '../fixture-release/native-publisher';
 import type {FixturePublisher} from '../fixture-release/publisher';
+import type {DurableDelivery} from '../outbox/durable-delivery';
+import {openOwnerDelivery} from '../outbox/delivery-owner';
 import {loadNativeOutboxSubscriptions} from '../outbox/native-subscription-port';
 import {openOutboxRelayListCache} from '../outbox/relay-list-cache';
 import {loadNativeOutboxReadService} from '../outbox/native-read-port';
@@ -129,6 +131,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
   let cvm:CvmService|null=null;
   let identityCache: Awaited<ReturnType<typeof openIdentityCache>> | null = null;
   let outboxCache: Awaited<ReturnType<typeof openOutboxRelayListCache>> | null = null;
+  let delivery: DurableDelivery | null = null;
   try {
     try { relaySettings = await openNativeRelaySettings(SQLite, platform); } catch { relaySettings = null; }
     try { resourceSettings = await openNativeResourceSettings(SQLite); } catch { resourceSettings = null; }
@@ -146,7 +149,9 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
-    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox);
+    try { delivery = await openOwnerDelivery(SQLite, platform, database, transition, shellUser); }
+    catch { delivery = null; }
+    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox, delivery ?? undefined);
     const bookmarkCryptography = vault.bookmarkCryptography();
     const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
@@ -173,7 +178,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
-      { service: approvals, bookmarks, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
+      { service: approvals, bookmarks, ...(delivery ? {delivery} : {}), destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
@@ -185,7 +190,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
-    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
+    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache, delivery,
       uploadSettings, resourceSettings, relaySettings, database];
     // Each store owns its SQLite connection. A close failure must preserve the original startup error.
     await Promise.allSettled(stores.map(async store => store?.close()));
@@ -194,7 +199,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
 }
 
 function createWorkspaceApprovals(vault: NativeIdentityVault, transition: IdentityTransition, runtime: () => RuntimeOwner | null,
-  outbox: ReturnType<typeof loadNativeOutboxReadService>) {
+  outbox: ReturnType<typeof loadNativeOutboxReadService>, delivery?: DurableDelivery) {
   const port = loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local');
   const owner = createApprovalOwner(transition, (origin, domain) => {
     const current = runtime();
@@ -204,7 +209,7 @@ function createWorkspaceApprovals(vault: NativeIdentityVault, transition: Identi
   return new ApprovalService(port, owner, {
     handoffState: source => vault.signingHandoffState(source),
     sign: (snapshot, execution, privateBookmarks) => privateBookmarks ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
-  }, outbox.publication, outbox.common, outbox.appData);
+  }, outbox.publication, outbox.common, outbox.appData, delivery);
 }
 
 function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTransition,runtime:()=>RuntimeOwner|null){

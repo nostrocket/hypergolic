@@ -15,23 +15,29 @@ export function assertOutboxEventFrameFits(event:UnsignedEventTemplate,user:stri
   const signed={kind:event.kind,content:event.content,tags:event.tags,created_at:event.created_at,id:'0'.repeat(64),pubkey:user,sig:'0'.repeat(128)};
   if(utf8Bytes(JSON.stringify(['EVENT',signed]))>OUTBOX_EVENT_FRAME_BYTES)throw new OutboxPublicationError('publication frame too large');
 }
+export function checkedDeliveryId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{16,96}$/u.test(value)) throw new OutboxPublicationError('invalid delivery id');
+  return value;
+}
 export type OutboxPublishRequest = Readonly<{type:'outbox.publish'; id:string; event:UnsignedEventTemplate;
-  options:Readonly<{toOutbox:boolean; toInboxes:readonly string[]; relays:readonly string[]}>}>;
+  options:Readonly<{toOutbox:boolean; toInboxes:readonly string[]; relays:readonly string[]; deliveryId?:string}>}>;
 /** The selected identity is an app-owned input, never a guest option. */
 export function parseOutboxPublish(input:unknown, user:string, allowNeighbor = false):OutboxPublishRequest {
   try {
     const value=outboxRecord(input);
     if(value.type!=='outbox.publish' || !Object.hasOwn(value,'event') || Object.keys(value).some(key=>!['type','id','event','options'].includes(key)))throw new OutboxPublicationError();
     const options=Object.hasOwn(value,'options') ? outboxRecord(value.options) : {};
-    if(Object.keys(options).some(key=>!['toOutbox','toInboxes','relays'].includes(key)) || (Object.hasOwn(options,'toOutbox')&&typeof options.toOutbox!=='boolean'))throw new OutboxPublicationError();
+    if(Object.keys(options).some(key=>!['toOutbox','toInboxes','relays','deliveryId'].includes(key)) || (Object.hasOwn(options,'toOutbox')&&typeof options.toOutbox!=='boolean'))throw new OutboxPublicationError();
     const event=captureUnsignedEventTemplate(value.event,user);assertOutboxEventFrameFits(event,user);
     if(deniedNappletPublication(event.kind, event.content))throw new OutboxPublicationError('policy denied');
     const relays = options.relays;
     const privateOnly = allowNeighbor && options.toOutbox === false && Array.isArray(relays) && relays.length === 1 &&
       isNeighborhoodAddress(relays[0]) && (!Object.hasOwn(options,'toInboxes') || Array.isArray(options.toInboxes) && options.toInboxes.length === 0);
+    const deliveryId = Object.hasOwn(options,'deliveryId') ? checkedDeliveryId(options.deliveryId) : undefined;
+    if (deliveryId && privateOnly) throw new OutboxPublicationError('durable delivery supports public destinations only');
     if (privateOnly && JSON.stringify(event).includes('neighborhood:')) throw new OutboxPublicationError('private address in event');
     return Object.freeze({type:'outbox.publish',id:text(value.id,128),event,
-      options:Object.freeze({toOutbox:options.toOutbox!==false,
+      options:Object.freeze({toOutbox:options.toOutbox!==false, ...(deliveryId ? {deliveryId} : {}),
         toInboxes:Object.hasOwn(options,'toInboxes') ? outboxList(options.toInboxes,OUTBOX_LIST_LIMITS.authors,publicKey) : Object.freeze([]),
         relays:privateOnly ? Object.freeze([relays[0] as string]) : Object.hasOwn(options,'relays') ? outboxList(options.relays,OUTBOX_LIST_LIMITS.relays,normalizeRelayUrl) : Object.freeze([])})});
   } catch(error) {if(error instanceof OutboxPublicationError)throw error;throw new OutboxPublicationError();}
