@@ -62,7 +62,7 @@ export function projectBrowserGamepad(read: () => PadState, subscribe: () => voi
 
 /** Serialized into the opaque guest. Only the trusted parent reads hardware. */
 export function installGamepad(wire: GuestBindingTransport | undefined, granted: boolean, projectBrowser: typeof projectBrowserGamepad) {
-  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}; gamepad?: object}};
+  const guest = window as Window & {napplet?: {gamepad?: object}};
   const owner = window.parent;
   const prefix = granted ? 'gamepad.' : 'hypergolic.gamepad.';
   let state: PadState = {available:true, focused:false, pads:[]};
@@ -75,8 +75,7 @@ export function installGamepad(wire: GuestBindingTransport | undefined, granted:
   function subscribe() {
     if (started || closed) return;
     started = true;
-    if (wire) send('subscribe');
-    else void Promise.resolve(guest.napplet?.shell?.ready()).then(() => { if (!closed) send('subscribe'); });
+    send('subscribe');
   }
   const updateProjection = projectBrowser(() => state, subscribe, !granted);
   function receive(raw: unknown) {

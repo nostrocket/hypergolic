@@ -3,7 +3,7 @@ import {secureUuidV4} from './secure-random-compat';
 
 /** The namespace is installed only for a newly reviewed effective CVM grant. Parent validates every operation. */
 export function installCvmFacade(wire: GuestBindingTransport | undefined, newUuid: () => string):void{
-  const guest=window as Window&{napplet?:{shell?:{ready():Promise<unknown>};cvm?:object}};
+  const guest=window as Window&{napplet?:{cvm?:object}};
   const parent=window.parent,post=wire?.send ?? ((value:object)=>parent.postMessage(value,'*')),pending=new Map<string,{type:string;resolve:(reply:Record<string,unknown>)=>void;reject:(error:Error)=>void;timer:number;provider?:string}>();
   const closedProviders=new Set<string>();
   const handlers=new Set<((event:unknown)=>void)|((server:unknown,message:unknown)=>void)>();let closed=false;
@@ -14,7 +14,8 @@ export function installCvmFacade(wire: GuestBindingTransport | undefined, newUui
       const timer=window.setTimeout(()=>{pending.delete(id);reject(new Error('relay timeout'));},Math.min(120000,Math.max(1,timeout))+2000);
       const server=(fields as {server?:{pubkey?:unknown}}).server,provider=typeof server?.pubkey==='string'?server.pubkey:undefined;
       pending.set(id,{type,resolve,reject,timer,...(provider===undefined?{}:{provider})});
-      void Promise.resolve().then(()=>wire ? undefined : guest.napplet?.shell?.ready()).then(()=>{if(pending.has(id))post({...fields,type,id});},()=>{const row=pending.get(id);if(row){pending.delete(id);clearTimeout(timer);reject(new Error('CVM unavailable'));}});
+      void Promise.resolve().then(()=>{if(pending.has(id))post({...fields,type,id});})
+        .catch(()=>{const row=pending.get(id);if(row){pending.delete(id);clearTimeout(timer);reject(new Error('CVM unavailable'));}});
     });
   }
   const receive=(raw:unknown)=>{

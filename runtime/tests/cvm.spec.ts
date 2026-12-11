@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';import {expect,test,holdShellReadiness,type Page} from './published-wire';
 const generation='8487e847-a1e9-4ad5-ac5d-42c3a5e104d9',pubkey='4'.repeat(64);
 const alternate = '5'.repeat(64), schemaHash = 'a'.repeat(64);
-async function open(page:Page,granted=true,modern=false,directory=false){
+async function open(page:Page,granted=true,modern=false,directory=false, waitForShell=true){
  const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
  const html='<!doctype html><html><head><title>CVM fixture</title></head><body><p>CVM fixture</p></body></html>',hash=createHash('sha256').update(html).digest('hex');
  await page.addInitScript(({generation,pubkey,alternate,schemaHash,html,hash,version,granted,modern,directory})=>{
@@ -44,7 +44,7 @@ async function open(page:Page,granted=true,modern=false,directory=false){
   }}});
  },{generation,pubkey,alternate,schemaHash,html,hash,version:digest(hash+' /index.html\n'),granted,modern,directory});
  await page.goto(`/assets/runtime/index.html?source=published&sessionId=${generation}`);await expect(page.frameLocator('#napplet').getByText('CVM fixture')).toBeVisible();
- const guest=await(await page.locator('#napplet').elementHandle())!.contentFrame();if(!guest)throw Error('missing guest');if (!modern) await guest.evaluate(async()=>{await(window as any).napplet.shell.ready();});return guest;
+ const guest=await(await page.locator('#napplet').elementHandle())!.contentFrame();if(!guest)throw Error('missing guest');if (!modern && waitForShell) await guest.evaluate(async()=>{await(window as any).napplet.shell.ready();});return guest;
 }
 test('modern CVM shares the Media port and receives native replies and events before Shell readiness', async ({page}) => {
  const readWire = await holdShellReadiness(page);
@@ -195,4 +195,22 @@ test('an unpinned registry call reopens the selected provider for events after C
   });
   await guest.evaluate(schemaHash => (window as any).napplet.cvm.registry.call({schemaHash},'search'),schemaHash);
   await expect(guest.locator('body')).toHaveAttribute('data-progress','1');
+});
+
+
+test('older-format CVM can read the directory while Shell readiness is withheld', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    window.addEventListener('message', event => {
+      if (event.source === document.querySelector('iframe')?.contentWindow && event.data?.type === 'shell.ready') {
+        event.stopImmediatePropagation();
+      }
+    });
+  });
+  const guest = await open(page,true,false,true,false);
+  const result = await guest.evaluate(async () => {
+    const {cvm,shell} = (window as any).napplet;
+    return {servers:await cvm.discover(), services:shell.services};
+  });
+  expect(result).toMatchObject({servers:[{pubkey},{pubkey:alternate}],services:[]});
 });

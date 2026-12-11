@@ -4,7 +4,7 @@ import type {createNativeClient} from './native-client';
 import {secureUuidV4} from './secure-random-compat';
 
 export function installFileFacade(wire: GuestBindingTransport | undefined, newId: () => string) {
-  const guest = window as Window & {napplet?:{fs?:object; shell?:{ready():Promise<unknown>}}};
+  const guest = window as Window & {napplet?:{fs?:object}};
   const parent = window.parent;
   const pending = new Map<string,{type:string;field:string;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:number}>();
   const listeners = new Set<(change:unknown) => void>();
@@ -15,7 +15,7 @@ export function installFileFacade(wire: GuestBindingTransport | undefined, newId
     return new Promise((resolve,reject) => {
       const timer = window.setTimeout(() => { pending.delete(id); reject(Error('io-error')); },method === 'pickFile' ? 123_000 : 28_000);
       pending.set(id,{type,field,resolve,reject,timer});
-      void Promise.resolve(wire ? undefined : guest.napplet?.shell?.ready()).then(() => {
+      void Promise.resolve().then(() => {
         if (!pending.has(id)) return;
         const message = {type,id,...fields};
         if (wire) wire.send(message); else parent.postMessage(message,'*');

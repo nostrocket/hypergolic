@@ -88,11 +88,10 @@ export function installNeighborFacade(wire: GuestBindingTransport, newId: () => 
 /** A path-manifest guest uses the original parent-window transport for its other domains. */
 function legacyNeighborTransport(): GuestBindingTransport {
   const host = window.parent;
-  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}}};
   let active = true;
   return {
     send(value) {
-      void guest.napplet?.shell?.ready().then(() => {
+      void Promise.resolve().then(() => {
         if (active) host.postMessage(value, '*');
       }).catch(() => { /* Pending requests time out when the shell session closes. */ });
     },

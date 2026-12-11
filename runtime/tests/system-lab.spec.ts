@@ -1,6 +1,7 @@
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
+import {holdShellReadiness} from './published-wire';
 
-test('System Lab sends all eight public methods from its sandbox and renders failures', async ({page}) => {
+async function openSystemLab(page: Page) {
   await page.addInitScript(() => {
     if (window !== window.top) return;
     const listeners = new Set<(event: {data:string}) => void>();
@@ -30,7 +31,11 @@ test('System Lab sends all eight public methods from its sandbox and renders fai
     Object.defineProperty(window, 'HypergolicHost', {value:host});
   });
   await page.goto('/assets/runtime/index.html?sessionId=system-lab-check&fixture=system-lab');
-  const lab = page.frameLocator('#napplet');
+  return page.frameLocator('#napplet');
+}
+
+test('System Lab sends all eight public methods from its sandbox and renders failures', async ({page}) => {
+  const lab = await openSystemLab(page);
   await expect(lab.getByRole('status')).toHaveText('Ready.');
   for (const [button, result] of [
     ['Capabilities','"domain": "system"'], ['Services','capability-broker'], ['Connected relays','unavailable'],
@@ -43,4 +48,15 @@ test('System Lab sends all eight public methods from its sandbox and renders fai
   await lab.getByLabel('Scope name').fill('outside');
   await lab.getByRole('button',{name:'Inspect scope'}).click();
   await expect(lab.locator('#result')).toHaveText('unknown scope');
+});
+
+
+test('the modern System binding returns scoped metadata before optional Shell readiness', async ({page}) => {
+  await holdShellReadiness(page);
+  const lab = await openSystemLab(page);
+  const observed = await lab.locator('body').evaluate(async () => {
+    const {system, shell} = (window as any).napplet;
+    return {naps:await system.naps(), services:shell.services};
+  });
+  expect(observed).toEqual({naps:[{domain:'system',supported:true}],services:[]});
 });

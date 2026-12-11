@@ -202,7 +202,20 @@ function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, sen
 
 function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof createGuestEndpoint>['bridge'],
   source: Window, startup: ReturnType<typeof guestStartup>, mesh: ReturnType<typeof createMeshGuestReceiver> | null, markReady: () => void) {
-  return (event: MessageEvent) => {
+  let dispatchWindow: ReturnType<typeof bridge.bindPort> | undefined;
+  function prepare(value: unknown) {
+    if (dispatchWindow || !value || typeof value !== 'object' || Array.isArray(value)) return;
+    const type = (value as {type?: unknown}).type;
+    if (typeof type !== 'string' || type.length > 64) return;
+    const domain = type.startsWith('hypergolic.neighbor.') ? 'neighbor' : type.split('.')[0]!;
+    const startsGuest = type === 'shell.ready' ? validEnvelope(value) :
+      type === 'hypergolic.gamepad.subscribe' || artifact.domains.includes(domain);
+    if (!startsGuest) return;
+    // Use the same verified endpoint registration without changing this guest's window transport.
+    dispatchWindow = bridge.bindPort(source, 'null', message => source.postMessage(message, '*'));
+    markReady();
+  }
+  function dispatch(event: MessageEvent) {
     if (mesh?.receive(event)) return;
     if (event.origin !== 'null' || event.ports.length !== 0) {
       for (const unused of event.ports) unused.close();
@@ -231,9 +244,9 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
       return;
     }
     // Kehto enforces the session and its frozen capabilities before dispatch.
-    bridge.handleMessage(event);
-    markReady();
-  };
+    dispatchWindow?.(event.data);
+  }
+  return {prepare, dispatch};
 }
 
 function routeDeliveryRequest(value: unknown, native: ReturnType<typeof createNativeClient>, send: (value: unknown) => void) {
@@ -311,7 +324,7 @@ function mount(artifact: RuntimeMetadata) {
     domains: artifact.domains, routing, keys, intentAddress, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
-    dispatch: runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
+    ...runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
   });
   const failed = () => fail('frame-navigation');
   const loaded = createLoadHandler(frame, source, media, legacyGuard, failed);

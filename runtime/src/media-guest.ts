@@ -60,7 +60,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
 
 /** Runs in the verified guest bootstrap before publisher scripts. */
 export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent): void {
-  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}; media?: object}};
+  const guest = window as Window & {napplet?: {media?: object}};
   const parentWindow = window.parent;
   const post = wire?.send ?? ((value: object) => parentWindow.postMessage(value, '*'));
   const pending = new Map<string, Request>();
@@ -113,7 +113,7 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
         const settle = (message: object) => {pending.delete(id); clearTimeout(timeout); resolve(message);};
         const timeout = setTimeout(() => settle({error: 'Media session creation timed out.'}), 8000);
         pending.set(id, {owner: options?.owner, settle});
-        void Promise.resolve().then(() => wire ? undefined : guest.napplet?.shell?.ready()).then(() => {
+        void Promise.resolve().then(() => {
           if (pending.has(id)) post({...options, type: 'media.session.create', id});
         }).catch(() => settle({error: 'Invalid media request.'}));
       });

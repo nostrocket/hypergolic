@@ -18,6 +18,7 @@ type GuestMessageRoutes = Readonly<{
   account?(): string | undefined;
   closed(): boolean;
   live(): boolean;
+  prepare(value: unknown): void;
   dispatch(event: MessageEvent): void;
 }>;
 export function handleMediaRequest(value: unknown, sendMedia: GuestMessageRoutes['sendMedia'], reply: (message: object) => void): boolean {
@@ -47,7 +48,10 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
       return;
     }
     if (routes.routing.connect(event)) return;
-    if (!event.ports.length && event.origin === 'null' && routes.intentAddress(event.data)) return;
+    if (!event.ports.length && event.origin === 'null') {
+      if (!routes.live()) routes.prepare(event.data);
+      if (routes.intentAddress(event.data)) return;
+    }
     if (isKeysMessage(event.data)) {
       if (routes.live()) routes.keys?.receive(event.data);
       return;

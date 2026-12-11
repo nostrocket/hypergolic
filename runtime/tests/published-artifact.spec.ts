@@ -308,7 +308,7 @@ test('an authenticated modern guest gets one scoped Shell snapshot after other d
   expect((await trace()).replies).toEqual([{type:'shell.init', ...ready.snapshot}]);
 });
 
-test('legacy path-format Shell discovers grants eagerly and delivers one retained init after ready', async ({page}) => {
+test('legacy path-format uses granted Theme before receiving its one retained Shell init', async ({page}) => {
   await page.addInitScript(() => {
     if (window !== top) return;
     (window as any).holdReady = true;
@@ -320,14 +320,17 @@ test('legacy path-format Shell discovers grants eagerly and delivers one retaine
   await openPublished(page, 'normal');
   const body = page.frameLocator('#napplet').locator('body');
   await expect(body).toBeVisible();
-  expect(await body.evaluate(() => {
-    const {shell} = (window as any).napplet;
+  const early = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
     (window as any).inits = [];
     window.addEventListener('message', event => {
       if (event.isTrusted && event.source === parent && event.data?.type === 'shell.init') (window as any).inits.push(event.data);
     });
-    return {theme:shell.supports('theme'), relay:shell.supports('relay'), services:shell.services};
-  })).toEqual({theme:true, relay:false, services:[]});
+    return {theme:shell.supports('theme'), relay:shell.supports('relay'), services:shell.services,
+      colors:(await theme.get()).colors, inits:(window as any).inits};
+  });
+  expect(early).toMatchObject({theme:true, relay:false, services:[], inits:[]});
+  expect(early.colors.primary).toBeTruthy();
   await page.evaluate(() => { (window as any).holdReady = false; });
   const ready = await body.evaluate(async () => {
     const {shell, theme} = (window as any).napplet;

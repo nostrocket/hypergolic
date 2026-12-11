@@ -13,7 +13,7 @@ revision before changing wire behavior:
 | Surface | Selected authority | Profile |
 | --- | --- | --- |
 | SYSTEM | [43a112d](https://github.com/napplet/naps/blob/43a112db9d1c22aaa644939a673d126d31fca8a6/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
-| SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Modern guests can call granted domains before `shell.ready`. |
+| SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Verified guests can call granted domains before `shell.ready`. |
 | THEME | [5ac0490](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-THEME.md) | Shell theme |
 | IDENTITY | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md) | Read-only account data with separate permission for private bookmarks, zap receipts and the shell’s block list. [Identity data](public-identity-data.md) |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
@@ -74,10 +74,11 @@ The binding retains the snapshot for `ready()` and `onReady()`. Domain discovery
 works as soon as the namespace is installed. A delayed Shell snapshot leaves
 other domain calls available.
 
-The legacy path-format compatibility shim also exposes its namespace
-synchronously. Its window-message transport still waits for `shell.ready`
-to initialise runtime dispatch. The reviewed legacy read-only profile has a
-separate document binding and exposes no Shell domain.
+The older path-format compatibility shim retains its window-message transport.
+The first eligible message from the verified frame establishes its runtime
+endpoint. A granted call can arrive before the optional `shell.ready` exchange.
+The reviewed legacy read-only profile uses a separate document binding and
+exposes no Shell domain.
 
 ## Message shapes
 
