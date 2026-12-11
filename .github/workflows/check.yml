@@ -279,7 +279,7 @@ jobs:
         working-directory: .
         run: |
           node --test tools/conformance/check.test.mjs
-          node tools/conformance/check.mjs --neighbor-browser-report runtime/test-results/results.json --json "$RUNNER_TEMP/shell-conformance.json" --markdown "$RUNNER_TEMP/shell-conformance.md"
+          node tools/conformance/check.mjs --runtime-browser-report runtime/test-results/results.json --json "$RUNNER_TEMP/shell-conformance.json" --markdown "$RUNNER_TEMP/shell-conformance.md"
       - name: Show conformance evidence in the workflow summary
         if: ${{ !cancelled() }}
         run: |

@@ -1,6 +1,6 @@
 # Shell protocol conformance
 
-Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures.
+Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures. The runtime browser report supplies separate Chromium and WebKit results for Media ownership, retirement, long-form seek and Neighbor operations. Physical playback and Bluetooth have separate acceptance checks.
 
 ## Run locally
 

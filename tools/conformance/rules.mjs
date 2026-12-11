@@ -1,3 +1,4 @@
+import {mediaBrowserCases} from './media.mjs';
 import {browserCases} from './neighbor.mjs';
 import {componentCases} from './component-cases.mjs';
 
@@ -24,6 +25,7 @@ export const rules = [
   ['theme-reply', 'NAP-THEME', 'error-handling', 'Return the correlated Theme result on quota refusal'],
   ['cleartext-publication', 'NIP-5D', 'security-considerations', 'Refuse ciphertext submitted through generic Relay and Outbox publication'],
   ...['chromium', 'webkit'].flatMap(engine => [
+    ...mediaBrowserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-MEDIA',section,engine+' '+title]),
     ...browserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-NEIGHBOR',section,engine+' '+title]),
     [engine + '-count-oracle', 'NAP-COUNT', 'operation-rules', engine + ' returns exact, estimated and unavailable counts through the published Count binding'],
     [engine + '-gamepad-trace', 'NAP-GAMEPAD', 'shell-behavior', engine + ' replays the local Lean focus, disconnect and subscription trace'],

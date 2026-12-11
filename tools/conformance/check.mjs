@@ -2,7 +2,9 @@ import {observeCount} from './count.mjs';
 import {execFileSync} from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import {neighborBrowserChecks} from './neighbor.mjs';
+import {browserChecks} from './browser-cases.mjs';
+import {browserCases, neighborFixture} from './neighbor.mjs';
+import {mediaBrowserCases, mediaFixture} from './media.mjs';
 import { observations } from './observations.mjs';
 import { observeFirstThemeRequest, observeHost } from './host.mjs';
 import {observeGamepadTrace, observeGamepadIsolation, observeGamepadPair, observeGamepadAdmission} from './gamepad.mjs';
@@ -11,8 +13,9 @@ import { assess, gate, markdown } from './report.mjs';
 import specs from './specs.json' with {type:'json'};
 import {runComponent} from './component-cases.mjs';
 
-const {values} = parseArgs({options:{'neighbor-browser-report':{type:'string'}, strict:{type:'boolean'}, json:{type:'string'}, markdown:{type:'string'}}});
-const checks = {...observations, ...neighborBrowserChecks(values['neighbor-browser-report']), 'cleartext-publication':() => runComponent('security/approval', 'Relay and Outbox refuse encrypted guest content before review')};
+const {values} = parseArgs({options:{'runtime-browser-report':{type:'string'}, 'neighbor-browser-report':{type:'string'}, strict:{type:'boolean'}, json:{type:'string'}, markdown:{type:'string'}}});
+const checks = {...observations, ...browserChecks(values['runtime-browser-report'] ?? values['neighbor-browser-report'],neighborFixture,browserCases),
+  ...browserChecks(values['runtime-browser-report'],mediaFixture,mediaBrowserCases), 'cleartext-publication':() => runComponent('security/approval', 'Relay and Outbox refuse encrypted guest content before review')};
 for (const engine of ['chromium', 'webkit']) {
   checks[engine + '-gamepad-trace'] = () => observeGamepadTrace(engine);
   checks[engine + '-gamepad-native-trace'] = () => observeGamepadTrace(engine, true);
