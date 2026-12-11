@@ -26,7 +26,7 @@ Use `pnpm run conformance --strict` to return a failure while any measured or re
 
 The rule catalog covers selected operations in the ordinary shell domains. For example, Config has separate cases for a default the user never touched and a value the user explicitly saved. Two browser results for the same defect count as one issue. Passing an individual rule gives evidence about that observation. Physical devices, operating-system signers and any untested operations retain their own acceptance requirements. [Rule catalog](../tools/conformance/rules.mjs) · [Component cases](../tools/conformance/component-cases.mjs) · [Device acceptance](testing.md)
 
-The signing check submits encrypted requests through Relay and Outbox and checks that both refuse them before review. A cleartext request exercises the ordinary path. Physical signer and relay checks have their own acceptance requirements. [Signing issue](https://github.com/nostrocket/hypergolic/issues/106)
+The signing check exercises rejection of ciphertext sent through generic Relay and Outbox publication. Separate NIP-04 and NIP-44 cases use the reviewed direct-message path, with a recipient-scoped subscription and the original signed event available for verification. The physical signer and relay acceptance tests are tracked separately. [Signing issue](https://github.com/nostrocket/hypergolic/issues/106)
 
 ## Follow upstream changes
 
