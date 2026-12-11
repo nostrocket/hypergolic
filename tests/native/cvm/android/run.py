@@ -47,7 +47,7 @@ def main():
     cp.append(extract('androidx.core','core','1.18.0','androidx-core'))
     cp += [abi/'expo-core.jar',abi/'react-android.jar',abi/'expo-modules-v2-react.jar',extract('androidx.webkit','webkit','1.17.0','webkit'),
            jar('org.jetbrains.kotlin','kotlin-stdlib','2.2.21'),jar('org.jetbrains','annotations','23.0.0'),jar('androidx.annotation','annotation-jvm','1.9.1'),
-           jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.8.0')]
+           jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.10.2')]
     assert all(path.exists()for path in cp)
     java=[src/(name+'.java')for name in JAVA_NAMES]+[host/(name+'.java')for name in HOST_NAMES]
     kotlin=[src/'SignerCoreModule.kt']+[host/(name+'.kt')for name in KOTLIN_NAMES]
