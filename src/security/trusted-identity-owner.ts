@@ -118,6 +118,34 @@ function reportCapacity(reason: 'cards' | 'views', openOverview: () => void): vo
     [{text: 'Cancel', style: 'cancel'}, {text: 'All napplets', onPress: openOverview}]);
 }
 
+function createPrivateServices(vault: NativeIdentityVault, queries: ReturnType<typeof loadNativeRelayQuery>,
+  outbox: ReturnType<typeof loadNativeOutboxReadService>, listAccess: IdentityListAccess | null) {
+  const bookmarkCryptography = vault.bookmarkCryptography();
+  const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
+  const directCryptography = vault.directMessageCryptography();
+  const direct = createDirectPublications(directCryptography, outbox);
+  const directReceiver = createDirectReceiver(directCryptography, listAccess ?? undefined);
+  return {bookmarkCryptography, bookmarks, direct, directReceiver};
+}
+
+function createIdentityReaders(blockStorage: SQLiteStorage, transition: IdentityTransition,
+  identityCache: Awaited<ReturnType<typeof openIdentityCache>>, queries: ReturnType<typeof loadNativeRelayQuery>,
+  listAccess: IdentityListAccess | null, shellUser: ReturnType<typeof createShellUserIdentity>,
+  bookmarkCryptography: ReturnType<NativeIdentityVault['bookmarkCryptography']>) {
+  const https = requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost');
+  const hardBlocks = createHardBlocks(blockStorage, () => {
+    const state = transition.getSnapshot();
+    return state.phase === 'ready' ? state.session : null;
+  });
+  const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined, shellUser.publicKey,
+    createBookmarkSource(queries, bookmarkCryptography), createZapReceiptReader(queries, createNativePublishedHttpsFetch(https)), hardBlocks);
+  const readAvatar = createProfileAvatarReader(https);
+  const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
+  const publishedSource = loadNativePublishedArtifactSource();
+  const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
+  return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
+}
+
 async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage): Promise<{ cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
   const database = await openShellDatabase(SQLite, platform).catch(() => { throw new WorkspaceStartupError(); });
   let relaySettings: NativeRelaySettings | null = null;
@@ -157,11 +185,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     try { delivery = await openOwnerDelivery(SQLite, platform, database, transition, shellUser); }
     catch { delivery = null; }
     const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox, delivery ?? undefined);
-    const bookmarkCryptography = vault.bookmarkCryptography();
-    const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
-    const directCryptography = vault.directMessageCryptography();
-    const direct = createDirectPublications(directCryptography, outbox);
-    const directReceiver = createDirectReceiver(directCryptography, listAccess ?? undefined);
+    const {bookmarkCryptography, bookmarks, direct, directReceiver} = createPrivateServices(vault, queries, outbox, listAccess);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -179,17 +203,8 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const https = requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost');
-    const hardBlocks = createHardBlocks(blockStorage, () => {
-      const state = transition.getSnapshot();
-      return state.phase === 'ready' ? state.session : null;
-    });
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined, shellUser.publicKey,
-      createBookmarkSource(queries, bookmarkCryptography), createZapReceiptReader(queries, createNativePublishedHttpsFetch(https)), hardBlocks);
-    const readAvatar = createProfileAvatarReader(https);
-    const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
-    const publishedSource = loadNativePublishedArtifactSource();
-    const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
+    const {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia} = createIdentityReaders(
+      blockStorage, transition, identityCache, queries, listAccess, shellUser, bookmarkCryptography);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, bookmarks, direct, directReceiver, ...(delivery ? {delivery} : {}), destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },

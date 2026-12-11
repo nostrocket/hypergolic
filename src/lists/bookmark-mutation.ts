@@ -35,6 +35,31 @@ export function editPrivateBookmarks(tags: readonly (readonly string[])[], mutat
   return {tags: output, changed, counts: Object.freeze({added, removed, skipped: mutation.items.length - changed.length})};
 }
 
+function createTicket(fields: Omit<Prepared,'guard'>, user: string, mutation: BookmarkMutation, changed: readonly string[],
+  counts: Counts, revision: Revision, source: ReturnType<typeof createBookmarkSource>, prepared: Map<string,Prepared>,
+  checkRelayProfile: (revision: Revision, check: () => void) => void): Prepared {
+  const verifyRevision = async (expected: string | null, signal: AbortSignal, assertActive: () => void) => {
+    const active = () => {
+      if (signal.aborted || prepared.get(user) !== ticket) throw new BookmarkMutationError('list-conflict');
+      checkRelayProfile(revision, assertActive);
+    };
+    active();
+    const latest = await source.latest(user, signal, active);
+    active();
+    if ((latest?.id ?? null) !== expected) throw new BookmarkMutationError('list-conflict');
+  };
+  const ticket: Prepared = {
+    ...fields,
+    guard: Object.freeze({
+      action: mutation.action, items: changed, counts,
+      revalidate: (signal: AbortSignal, check: () => void) => verifyRevision(revision.id, signal, check),
+      confirm: verifyRevision,
+      release() { if (prepared.get(user) === ticket) prepared.delete(user); },
+    }),
+  };
+  return ticket;
+}
+
 /** The host prepares one account-scoped, replaceable list mutation at a time. */
 export function createBookmarkMutations(queries: RelayQueryService, cryptography: BookmarkCryptography, now = Date.now) {
   const source = createBookmarkSource(queries, cryptography);
@@ -82,25 +107,8 @@ export function createBookmarkMutations(queries: RelayQueryService, cryptography
         checkRelayProfile(revision, active);
         const event = captureEventSnapshot(template, user, relays);
         assertOutboxEventFrameFits(event.event, user);
-        const verifyRevision = async (expected: string | null, signal: AbortSignal, assertActive: () => void) => {
-          const active = () => {
-            if (signal.aborted || prepared.get(user) !== ticket) throw new BookmarkMutationError('list-conflict');
-            checkRelayProfile(revision, assertActive);
-          };
-          active();
-          const latest = await source.latest(user, signal, active);
-          active();
-          if ((latest?.id ?? null) !== expected) throw new BookmarkMutationError('list-conflict');
-        };
-        const ticket: Prepared = {
-          id, generation, event, expires: now() + 30_000,
-          guard: Object.freeze({
-            action: mutation.action, items: changed, counts,
-            revalidate: (signal: AbortSignal, check: () => void) => verifyRevision(revision.id, signal, check),
-            confirm: verifyRevision,
-            release() { if (prepared.get(user) === ticket) prepared.delete(user); },
-          }),
-        };
+        const ticket = createTicket({id, generation, event, expires: now() + 30_000}, user, mutation, changed, counts,
+          revision, source, prepared, checkRelayProfile);
         prepared.set(user, ticket);
         // The private runtime receives only the encrypted unsigned event and an opaque request ID.
         return Object.freeze({status: 'prepared' as const, event: event.event, account: user});

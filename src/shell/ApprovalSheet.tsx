@@ -106,14 +106,21 @@ function NewFollowListConsent({confirmed, busy, onChange}: {confirmed: boolean; 
 
 function RecommendationDetails({item}: {item: ApprovalItem}) {
   const {styles} = useShellStyles(createStyles);
-  return <><Text style={styles.value}>{item.recommendationAction==='remove' ? 'Remove from your public recommendations' : 'Add to your public recommendations'} on {item.recommendationExcludedRelays ? 'the reachable Network relays for this request only.' : 'the selected Network relays.'}</Text>
-            <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
-            {item.recommendationExcludedRelays && <View testID="approval-recommendation-limited" style={styles.record}>
-              <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
-              <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
-              <Text style={styles.label}>Excluded from this publication</Text>
-              <Text testID="approval-recommendation-excluded" selectable style={styles.destination}>{item.recommendationExcludedRelays.join('\n')}</Text>
-            </View>}</>;
+  const action = item.recommendationAction === 'remove' ? 'Remove from your public recommendations' : 'Add to your public recommendations';
+  const relays = item.recommendationExcludedRelays;
+  const destination = relays ? 'the reachable Network relays for this request only.' : 'the selected Network relays.';
+  return (
+    <>
+      <Text style={styles.value}>{action} on {destination}</Text>
+      <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
+      {relays && <View testID="approval-recommendation-limited" style={styles.record}>
+        <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
+        <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
+        <Text style={styles.label}>Excluded from this publication</Text>
+        <Text testID="approval-recommendation-excluded" selectable style={styles.destination}>{relays.join('\n')}</Text>
+      </View>}
+    </>
+  );
 }
 
 function SecondaryActions({busy, reject, rejectItem, dismiss}: {
