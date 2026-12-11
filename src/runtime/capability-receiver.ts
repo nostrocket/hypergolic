@@ -1,4 +1,3 @@
-import type {DurableDelivery} from '../outbox/durable-delivery.ts';
 import type {createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {type ReadCatalog} from '../routing/catalog-read.ts';
 import {type NappletDiagnostics} from './napplet-diagnostics.ts';
@@ -37,7 +36,6 @@ export type ApprovalPorts = Readonly<{
   direct?: ReturnType<typeof createDirectPublications>;
   directReceiver?: ReturnType<typeof createDirectReceiver>;
   bookmarks?: ReturnType<typeof createBookmarkMutations>;
-  delivery?: DurableDelivery;
   closeReview?(sessionId: string): void;
 }>;
 
@@ -70,7 +68,7 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);
           if(configuration.domains.includes('relay')&&native.subscriptions&&subscriptions)streams=createRelaySubscriptionBroker(native.subscriptions,subscriptions,owner,approvals?.directReceiver);
           if(configuration.domains.includes('outbox')&&native.subscriptions&&outboxStreams)outboxSubscriptions=createOutboxSubscriptionBroker(native.subscriptions,outboxStreams,owner);
-          broker = createCapabilityBroker(database, native, owner, queries, request=>streams?.close(request), resources, identityData, outbox,request=>outboxSubscriptions?.close(request), recommendations, approvals?.bookmarks, approvals?.delivery);
+          broker = createCapabilityBroker(database, native, owner, queries, request=>streams?.close(request), resources, identityData, outbox,request=>outboxSubscriptions?.close(request), recommendations, approvals?.bookmarks);
         }
         if (event.generation !== generation) return;
         if(event.lane==='legacy-image')void legacyImages?.dispatch(event.token);

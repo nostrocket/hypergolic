@@ -49,6 +49,25 @@ async function cancelApplication(io: Access, owner: readonly [string, string, st
   const saved = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries WHERE ${selection}`, ...owner, ...ids);
   if (saved.length !== pending.size || saved.some(row => pending.get(row.delivery) !== row.payload)) return fail('STORAGE_FAILURE');
 }
+async function makeRoomForDelivery(io: Access, created: number): Promise<void> {
+  const stored = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries LIMIT 129`);
+  if (stored.length > LIMIT) return fail('CORRUPT_STORAGE');
+  let count = stored.length;
+  let oldestFinished: DeliveryRecord | undefined;
+  for (const row of stored) {
+    const prior = decode(row);
+    if (prior.created + RETAIN_MS > created) {
+      if (prior.next === null && (!oldestFinished || prior.created < oldestFinished.created)) oldestFinished = prior;
+      continue;
+    }
+    if (await io.run(`DELETE FROM deliveries WHERE ${MATCH}`, ...deliveryKey(prior.owner)) !== 1) return fail('STORAGE_FAILURE');
+    count--;
+  }
+  if (count >= LIMIT) {
+    if (!oldestFinished) return fail('QUOTA_EXCEEDED');
+    if (await io.run(`DELETE FROM deliveries WHERE ${MATCH}`, ...deliveryKey(oldestFinished.owner)) !== 1) return fail('STORAGE_FAILURE');
+  }
+}
 export type DeliveryStore = Awaited<ReturnType<typeof openDeliveryStore>>;
 
 /** App-only journal. Durable commit and exact readback must succeed before an approved send. */
@@ -103,16 +122,7 @@ export async function openDeliveryStore(sqlite: SQLiteModule, platform: 'android
         const current = await read(io, captured.owner);
         if (previous === null) {
           if (current || captured.revision !== 0) return fail('CONFLICT');
-          const stored = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries LIMIT 129`);
-          if (stored.length > LIMIT) return fail('CORRUPT_STORAGE');
-          let count = stored.length;
-          for (const row of stored) {
-            const prior = decode(row);
-            if (prior.created + RETAIN_MS > captured.created) continue;
-            if (await io.run(`DELETE FROM deliveries WHERE ${MATCH}`, ...deliveryKey(prior.owner)) !== 1) return fail('STORAGE_FAILURE');
-            count--;
-          }
-          if (count >= LIMIT) return fail('QUOTA_EXCEEDED');
+          await makeRoomForDelivery(io,captured.created);
           if (await io.run('INSERT INTO deliveries (user, publisher, app, delivery, payload) VALUES (?, ?, ?, ?, ?)',
             ...deliveryKey(captured.owner), wire) !== 1) return fail('STORAGE_FAILURE');
         } else {

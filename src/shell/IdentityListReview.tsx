@@ -33,8 +33,6 @@ function PermissionSheet({service,review,disabled,error}: {
   const control = useReviewControl(String(review.id));
   const decline = useRef<ViewInstance>(null);
   const copy = {
-    'private-bookmarks': {title:'Allow private bookmark access?',label:'private bookmarks',
-      detail:'This napplet wants to read your private bookmarks. Allowing access shares your saved references with this napplet.'},
     'zaps': {title:'Allow zap receipt access?',label:'zap receipts',
       detail:'This napplet wants to read the amounts, senders and messages from zap receipts published by your Lightning address provider.'},
     'blocks': {title:'Allow blocked account access?',label:'blocked accounts',

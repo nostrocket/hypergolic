@@ -20,12 +20,11 @@ extension IdentityListAccess {
     guard request["type"] as? String == "routing.call" || UploadWire.boundedJSON(raw, limit: CapabilityLeaseRegistry.maxBytes) else {throw Failure.invalid}
     let scope: String?
     switch request["type"] as? String {
-    case "identity.getMutes": scope = nil
+    case "identity.getMutes", "identity.getList": scope = nil
     case "identity.getZaps": scope = "zaps"
     case "identity.getBlocked": scope = "blocks"
     case "relay.queryDirect": scope = "relay-direct"
     case "relay.subscribe" where request["direct"] as? Bool == true: scope = "relay-direct"
-    case "identity.getList": scope = request["visibility"] as? String == "private" || request["listType"] as? String == "bookmarks.private.v1" ? "private-bookmarks" : nil
     default: return nil
     }
     guard let owner = data["registration"] as? [String: Any], let user = owner["user"] as? String,

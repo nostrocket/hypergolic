@@ -18,7 +18,9 @@ test('published admission filters capabilities independently of catalogue status
   assert.equal(supportForDomain('gamepad').status, 'available');
   assert.match(supportForDomain('outbox').detail, /Raw Relay operations require a separate grant/);
   assert.match(supportForDomain('relay').detail, /encrypt NIP-04 and NIP-44/);
-  assert.match(supportForDomain('identity').detail, /Private bookmarks, hard blocks and received zap receipts need separate approval/);
+  assert.match(supportForDomain('identity').detail, /hard blocks and received zap receipts need separate approval/i);
+  assert.doesNotMatch(supportForDomain('identity').detail, /private bookmarks/i);
+  assert.match(supportForDomain('lists').detail, /private event bookmarks also need Identity access/i);
   assert.match(supportForDomain('lists').detail, /add or remove batches of public napplet recommendations/);
   assert.match(supportForDomain('outbox').detail, /retry the same signed event/);
   assert.equal(new Set(NAP_CATALOGUE.map(row => row.domain)).size, NAP_CATALOGUE.length);

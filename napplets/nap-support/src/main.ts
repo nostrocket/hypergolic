@@ -4,7 +4,7 @@ import type { SupportAvailability } from '../../../src/runtime/support-report.ts
 
 type Report = {schemaVersion: 2; scope: 'published-napplets'; shell: string; profile: string; domains: readonly {domain: string; status: SupportAvailability; detail: string}[]};
 type Shell = {ready(): Promise<unknown>; supports(domain: string): boolean};
-const surface = window as Window & {hypergolicSupportReport?: Report; napplet?: {shell?: Shell; link?: {open(url: string): Promise<unknown>}}};
+const surface = window as Window & {napplet?: {shell?: Shell; link?: {open(url: string): Promise<unknown>}}};
 const labels: Record<SupportAvailability, string> = {available: 'Available', unavailable: 'Unavailable', unknown: 'Unknown'};
 const symbols: Record<SupportAvailability, string> = {available: '✓', unavailable: '✕', unknown: '?'};
 function element<T extends HTMLElement>(id: string): T {
@@ -45,7 +45,7 @@ function text(tag: string, value: string, className = ''): HTMLElement {
 function support(domain: string) {
   const row = report?.domains.find(value => value.domain === domain);
   if (row && ['available', 'unavailable', 'unknown'].includes(row.status) && typeof row.detail === 'string') return {...row, label: labels[row.status],
-    scope: 'Published napplets', source: 'Shell-reported availability and reviewed limits'};
+    scope: 'Published napplets', source: 'Packaged availability and reviewed limits'};
   if (discoveryReady) {
     try {
       const available = domain === 'shell' ? true : surface.napplet?.shell?.supports(domain);
@@ -110,9 +110,9 @@ async function start(): Promise<void> {
   try {
     await shell.ready();
     discoveryReady = true;
-    const supplied = surface.hypergolicSupportReport;
-    if (supplied?.schemaVersion === 2 && supplied.scope === 'published-napplets' && Array.isArray(supplied.domains)) report = supplied;
-    host.textContent = report ? `${report.shell} · shell-reported availability for published napplets`
+    const profile = document.querySelector('script[type="application/json"][data-support-profile]')?.textContent;
+    if (profile) report = JSON.parse(profile) as Report;
+    host.textContent = report ? `${report.shell} · packaged profile for published napplets`
       : 'Availability for this napplet · standard shell discovery';
     element('unavailable-filter').textContent = report ? 'Unavailable' : 'Not offered';
   } catch { host.textContent = 'Shell discovery failed. Availability is unknown.'; }

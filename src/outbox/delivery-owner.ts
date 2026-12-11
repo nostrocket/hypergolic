@@ -1,5 +1,6 @@
 import {hasReviewedDataFingerprint} from '../runtime/reviewed-data-access.ts';
 import {AppState} from 'react-native';
+import {randomUUID} from 'expo-crypto';
 import type {createShellUserIdentity} from '../identity/shell-user';
 import type {IdentityTransition} from '../security/identity-transition';
 import type {ShellDatabase} from '../storage/database';
@@ -35,7 +36,7 @@ export async function openOwnerDelivery(sqlite: SQLiteModule, platform: 'android
         return (version === null || version === owner.version) && grant?.domains.includes('outbox') && hasReviewedDataFingerprint(grant.supportReview, 'outbox') ? {grantRevision:grant.revision} : null;
       } finally {binding.revoke();}
     },
-  }, send);
+  }, send, randomUUID);
   const release = transition.subscribe(delivery.accountChanged);
   const releaseAuthority = database.observeAppAuthority?.(delivery.grantChanging);
   const foreground = AppState.addEventListener('change', value => delivery.setForeground(value === 'active'));

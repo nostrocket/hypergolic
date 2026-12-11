@@ -1,7 +1,6 @@
 import type {HardBlocks} from './hard-blocks.ts';
 import type {createZapReceiptReader} from './zap-receipts.ts';
 import type {IdentityPermissionScope} from './identity-permissions.ts';
-import type {createBookmarkSource} from '../lists/bookmarks.ts';
 import {acceptedBadges, BADGE_BUNDLE_FILTERS, fetchAcceptedBadges} from './identity-badges.ts';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import { RelayQueryDataError, RelayQueryError } from '../network/relay-query-contract.ts';
@@ -77,7 +76,6 @@ type IdentitySources = Readonly<{
   cache: IdentityCache;
   queries: RelayQueryService;
   now: () => number;
-  bookmarks: ReturnType<typeof createBookmarkSource> | undefined;
   zaps: ReturnType<typeof createZapReceiptReader> | undefined;
   blocks: HardBlocks | undefined;
 }>;
@@ -87,16 +85,8 @@ type IdentityRead = Readonly<{
   scope?: IdentityPermissionScope;
   read(signal: AbortSignal, active: () => void): Promise<CapabilityReply>;
 }>;
-function identityRead(request: IdentityRequest, user: string, {cache, queries, now, bookmarks, zaps, blocks}: IdentitySources): IdentityRead {
+function identityRead(request: IdentityRequest, user: string, {cache, queries, now, zaps, blocks}: IdentitySources): IdentityRead {
   const reply = (field: string, value: unknown) => Object.freeze({type:`${request.type}.result`,id:request.id,[field]:value});
-  if (request.type === 'identity.getList' && request.visibility === 'private') {
-    if (!bookmarks) throw new IdentityDataError('private bookmarks unavailable');
-    return {key:'private-bookmarks', sensitive:true, scope:'private-bookmarks', async read(signal, active) {
-      const entries = await bookmarks.read(user, signal, active);
-      active();
-      return reply('entries', entries);
-    }};
-  }
   if (request.type === 'identity.getZaps' && zaps) {
     return {key:'zaps', sensitive:true, scope:'zaps', async read(signal, active) {
       const receipts = await zaps(user, signal, active);
@@ -124,11 +114,11 @@ function identityRead(request: IdentityRequest, user: string, {cache, queries, n
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
 export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
   connectedKey?: (user:string,epoch:number)=>string,
-  bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>, blocks?: HardBlocks): TrustedIdentityDataPort {
+  zaps?: ReturnType<typeof createZapReceiptReader>, blocks?: HardBlocks): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
-  const publicSources = {cache, queries, now, bookmarks:undefined, zaps:undefined, blocks:undefined};
-  const sources = {...publicSources, bookmarks, zaps, blocks};
+  const publicSources = {cache, queries, now, zaps:undefined, blocks:undefined};
+  const sources = {...publicSources, zaps, blocks};
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();

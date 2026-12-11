@@ -2,7 +2,7 @@ import {isRecord} from './napplet-recommendations.ts';
 
 export const BOOKMARK_SUPPORT = Object.freeze({
   kind: 10003, type: 'bookmarks', addressable: false,
-  supportedItemTypes: ['event'], privateItems: true, privateReadSelector: 'bookmarks.private.v1',
+  supportedItemTypes: ['event'], privateItems: true,
 });
 export const BOOKMARK_PREPARE = 'lists.prepareBookmarks';
 export const BOOKMARK_PUBLISH = 'lists.publishBookmarks';

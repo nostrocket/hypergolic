@@ -69,7 +69,7 @@ test('requires the dedicated block-list approval before returning locally entere
       if (!allow) throw Error('Denied');
       return () => {};
     },
-  }, () => user, undefined, undefined, blocks);
+  }, () => user, undefined, blocks);
   const request = {type: 'identity.getBlocked', id: 'read'} as const;
   const read = () => identity.read(request, registration, new AbortController().signal, () => {});
   assert.ok((await read()).error);

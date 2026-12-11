@@ -1,7 +1,7 @@
 import type {EffectAuthority} from '../security/approval-service.ts';
 import {captureRelayOutcomes} from '../security/relay-outcomes.ts';
 import type {VerifiedSignedEvent} from '../security/signed-event.ts';
-import {DELIVERY_LIFETIME_MS, DELIVERY_MAX_ATTEMPTS, DELIVERY_PROFILE, deliveryKey, deliveryScope, deliveryStatus, requestFingerprint,
+import {DELIVERY_LIFETIME_MS, DELIVERY_MAX_ATTEMPTS, deliveryKey, deliveryScope, requestFingerprint,
   type DeliveryOwner, type DeliveryRecord, type DeliveryScope} from './delivery-contract.ts';
 import type {DeliveryStore} from './delivery-store.ts';
 import type {OutboxPublicationPlan} from './publication-plan.ts';
@@ -38,11 +38,10 @@ function assess(record: DeliveryRecord, relays: readonly string[], results: unkn
 type DeliveryLocks = Readonly<{
   reserved: Map<string, {scope: DeliveryScope; cancel(): void}>;
   changing: Map<string, number>;
-  stopping: Set<string>;
 }>;
 
 function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now: () => number,
-  {reserved, changing, stopping}: DeliveryLocks) {
+  {reserved, changing}: DeliveryLocks) {
   let foreground = false;
   let closed = false;
   let running = false;
@@ -92,7 +91,7 @@ function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority
     try {
       const rows = await store.forAccount(account.user, active);
       active();
-      const pending = rows.filter(row => row.next !== null && !reserved.has(key(row.owner)) && !stopping.has(key(row.owner)) && !changing.has(appKey(row.owner)))
+      const pending = rows.filter(row => row.next !== null && !reserved.has(key(row.owner)) && !changing.has(appKey(row.owner)))
         .sort((a,b) => a.next! - b.next!);
       const record = pending[0];
       if (record && record.next! <= now()) {
@@ -100,7 +99,7 @@ function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority
         job = {scope:record.owner,controller};
         await retryRow(record,account,() => {
           active();
-          if (stopping.has(key(record.owner)) || changing.has(appKey(record.owner))) throw new DurableDeliveryError('delivery cancelled');
+          if (changing.has(appKey(record.owner))) throw new DurableDeliveryError('delivery cancelled');
         },controller.signal);
       } else if (record) due = Math.min(due, record.next! - now());
     } catch {due = 30_000;}
@@ -125,23 +124,21 @@ type ReservationContext = Readonly<{
   store: DeliveryStore;
   authority: DeliveryAuthority;
   now: () => number;
+  newId: () => string;
   locks: DeliveryLocks;
   worker: ReturnType<typeof createDeliveryWorker>;
 }>;
-async function reserveDelivery({store, authority, now, locks: {reserved, stopping, changing}, worker}: ReservationContext,
+async function reserveDelivery({store, authority, now, newId, locks: {reserved, changing}, worker}: ReservationContext,
   request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
-  const id = request.options.deliveryId;
-  if (!id) throw new DurableDeliveryError('delivery id required');
-  const scope = deliveryScope({...origin,deliveryId:id}), scopeKey = key(scope);
-  if (reserved.has(scopeKey) || stopping.has(scopeKey) || changing.has(appKey(scope))) throw new DurableDeliveryError('delivery already pending');
+  const scope = deliveryScope({...origin,deliveryId:newId()}), scopeKey = key(scope);
+  if (reserved.has(scopeKey) || changing.has(appKey(scope))) throw new DurableDeliveryError('delivery unavailable');
   const entry = {scope,cancel};
   reserved.set(scopeKey,entry);
   const release = () => {if (reserved.get(scopeKey) === entry) reserved.delete(scopeKey);worker.schedule();};
   try {
     worker.assertOpen(); active();
     const fingerprint = requestFingerprint(request,scope);
-    const existing = await store.read(scope,active);
-    if (existing) throw new DurableDeliveryError(existing.requestHash === fingerprint ? 'delivery already recorded' : 'delivery id conflict');
+    if (await store.read(scope,active)) throw new DurableDeliveryError('delivery unavailable');
     const account = authority.current();
     if (!account || account.user !== scope.user) throw new DurableDeliveryError('delivery unavailable');
     const grant = await authority.grant(scope,account,active);
@@ -154,7 +151,7 @@ async function reserveDelivery({store, authority, now, locks: {reserved, stoppin
         // Recheck the durable grant at the final pre-dispatch decision.
         const checked = () => {
           worker.assertOpen();account.assertActive();execution.assertActive();
-          if (reserved.get(scopeKey) !== entry || stopping.has(scopeKey) || changing.has(appKey(scope))) {
+          if (reserved.get(scopeKey) !== entry || changing.has(appKey(scope))) {
             throw new DurableDeliveryError('delivery cancelled');
           }
         };
@@ -170,11 +167,11 @@ async function reserveDelivery({store, authority, now, locks: {reserved, stoppin
   } catch (error) {release();throw error;}
 }
 
-export function createDurableDelivery(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now = Date.now) {
-  const locks: DeliveryLocks = {reserved: new Map(), changing: new Map(), stopping: new Set()};
-  const {reserved, changing, stopping} = locks;
+export function createDurableDelivery(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, newId: () => string, now = Date.now) {
+  const locks: DeliveryLocks = {reserved: new Map(), changing: new Map()};
+  const {reserved, changing} = locks;
   const worker = createDeliveryWorker(store, authority, send, now, locks);
-  const reservation = {store, authority, now, locks, worker};
+  const reservation = {store, authority, now, newId, locks, worker};
   return Object.freeze({
     setForeground: worker.setForeground,
     accountChanged: worker.accountChanged,
@@ -197,25 +194,6 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
       try {await store.save(assess(record,record.destinations,results,now()),record.revision,worker.assertOpen);}
       catch { /* The original persisted event remains eligible for recovery. */ }
       worker.schedule();
-    },
-    async control(owner: DeliveryOwner, deliveryId: string, cancel: boolean, active: () => void) {
-      const scope = deliveryScope({...owner,deliveryId}), ownerKey = key(scope);
-      if (!cancel) {
-        const record = await store.read(scope,active);
-        return record ? deliveryStatus(record) : null;
-      }
-      if (stopping.has(ownerKey) || changing.has(appKey(scope))) throw new DurableDeliveryError('delivery busy');
-      stopping.add(ownerKey);
-      try {
-        const pending = reserved.get(ownerKey);
-        pending?.cancel();
-        worker.abortIf(scope => key(scope) === ownerKey);
-        const record = await store.read(scope,active);
-        if (!record) return pending ? {profile:DELIVERY_PROFILE,deliveryId,eventId:undefined,state:'cancelled' as const,relays:{}} : null;
-        const ended = record.next === null ? record
-          : await store.save({...record,cancelled:true,next:null,revision:record.revision+1},record.revision,active);
-        return deliveryStatus(ended);
-      } finally {stopping.delete(ownerKey);worker.schedule();}
     },
     async close() {
       worker.close();

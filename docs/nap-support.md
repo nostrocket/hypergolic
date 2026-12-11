@@ -56,8 +56,8 @@ grant. Expanded details state concrete limits. Focused Keys and [foreground fini
 Media](media-playback.md) have bounded profiles. FS provides scoped documents and a shared device file picker. Gamepad provides focus-scoped controller input under the [pinned draft](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md). Selected
 Outbox operations use the reviewed Outbox grant. Raw Relay uses its own grant.
 
-The advisory schema-v2 report names its scope and is separate from standard
-permission discovery and native enforcement. Without that report, standard
+The bundled diagnostic packages the reviewed profile as JSON in its verified HTML.
+It reads per-napplet permissions through standard discovery. Without that report, standard
 discovery means Available/Not offered **for this napplet**. Incomplete or failed
 discovery remains Unknown; late readiness refreshes the display. A timeout or
 withheld permission is not proof that the shell lacks an implementation.

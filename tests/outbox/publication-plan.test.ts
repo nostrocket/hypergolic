@@ -6,6 +6,8 @@ import {RelayQueryBusyError} from '../../src/network/relay-query-contract.ts';
 import {test} from 'node:test';
 import {finalizeEvent,getPublicKey} from 'nostr-tools/pure';
 import {parseOutboxPublish,outboxPublishFailure} from '../../src/outbox/publication-contract.ts';
+import {parseOutboxEvent,parseOutboxQuery} from '../../src/outbox/query-contract.ts';
+import {parseOutboxSubscribe} from '../../src/outbox/subscription-contract.ts';
 import {createOutboxPublicationPlanner} from '../../src/outbox/publication-plan.ts';
 import {parseOutboxRelayList} from '../../src/outbox/relay-list.ts';
 import type {OutboxAuthorResolver,OutboxAuthorResolution} from '../../src/outbox/author-resolver.ts';
@@ -26,6 +28,17 @@ test('publication parser freezes exact template/options and never infers p-tag i
  const parsed=parseOutboxPublish(input,user);input.event.tags[0]![1]='f'.repeat(64);input.event.content='changed';input.options.relays[0]='wss://changed.nostr.net';
  assert.deepEqual(parsed.options.toInboxes,[recipient]);assert.equal(parsed.event.content,event.content);assert.equal(parsed.event.tags[0]?.[1],recipient);assert.deepEqual(parsed.options.relays,['wss://explicit.nostr.net']);
  assert.ok(Object.isFrozen(parsed.event.tags[0]));assert.deepEqual(parseOutboxPublish(request,user).options.toInboxes,[]);
+});
+test('standard publish options remain separate from read timeouts',()=>{
+ const options = {toOutbox:false,toInboxes:[recipient],relays:['wss://explicit.nostr.net']};
+ assert.deepEqual(parseOutboxPublish({...request,options},user).options,options);
+ assert.throws(()=>parseOutboxPublish({...request,options:{...options,timeoutMs:321}},user));
+ assert.throws(()=>parseOutboxPublish({...request,options:{...options,deliveryId:'obsolete-guest-id'}},user));
+ const timed = {timeoutMs:321};
+ const filters = [{kinds:[1]}];
+ assert.equal(parseOutboxEvent({type:'outbox.getEvent',id:'read',eventId:'b'.repeat(64),options:timed}).options.timeoutMs,321);
+ assert.equal(parseOutboxQuery({type:'outbox.query',id:'query',filters,options:timed}).options.timeoutMs,321);
+ assert.equal(parseOutboxSubscribe({type:'outbox.subscribe',id:'subscribe',subId:'live',filters,options:timed}).options.timeoutMs,321);
 });
 test('malformed publication options, guest authority, auth events and accessors fail before resolution',async()=>{
  const h=setup();let invoked=false;

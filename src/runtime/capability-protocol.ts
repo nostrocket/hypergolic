@@ -28,7 +28,6 @@ export function canDeferCapability(type: string): boolean {
     type === 'outbox.query' || type === 'outbox.getEvent' || type === 'outbox.resolveRelays' ||
     STORAGE_OPERATIONS.some(operation => operation === type);
 }
-export const PRIVATE_BOOKMARK_LIST = 'bookmarks.private.v1';
 export type IdentityOperation = typeof IDENTITY_OPERATIONS[number];
 export type StorageOperation = typeof STORAGE_OPERATIONS[number];
 export type CapabilityOperation = IdentityOperation | StorageOperation | CommonOperation | 'count.query' | 'relay.query' | 'outbox.query' | 'outbox.getEvent' | 'outbox.resolveRelays';
@@ -40,7 +39,7 @@ export interface NativeRegistration {
   readonly dataAccessProfile?: typeof REVIEWED_DATA_ACCESS;
   readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: CvmProfile; readonly mediaProfile?: 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'; readonly fsProfile?: 'documents-tree-v1'; readonly resourceProfile?: 'hashtree-read-v1';
 }
-export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string; visibility?: "private" }>
+export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
 export type CapabilityReply = Readonly<Record<string, unknown> & { type: string; id: string }>;
 export class CapabilityRequestError extends Error {
@@ -103,13 +102,8 @@ export function parseCapabilityRequest(value: unknown): CapabilityRequest {
   const type = data.type;
   if (IDENTITY_OPERATIONS.includes(type as IdentityOperation)) {
     if (type === 'identity.getList') {
-      fields(data, ['type', 'id', 'listType'], ['visibility']);
-      const listType = text(data.listType, 256, true);
-      if (Object.hasOwn(data, 'visibility') && (listType !== 'bookmarks' || data.visibility !== 'private')) invalid();
-      if (listType === PRIVATE_BOOKMARK_LIST || data.visibility === 'private') {
-        return Object.freeze({type, id, listType: 'bookmarks', visibility: 'private' as const});
-      }
-      return Object.freeze({type, id, listType});
+      fields(data, ['type', 'id', 'listType']);
+      return Object.freeze({type, id, listType: text(data.listType, 256, true)});
     }
     fields(data, ['type', 'id']);
     return Object.freeze({type: type as IdentityOperation, id});

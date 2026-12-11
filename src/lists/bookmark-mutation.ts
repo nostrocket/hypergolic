@@ -2,7 +2,7 @@ import {normalizeRelayUrl, MAX_RELAYS_PER_ROLE} from '../network/relay-settings.
 import type {RelayQueryService} from '../network/native-relay-query.ts';
 import {captureEventSnapshot, type EventSnapshot} from '../security/event-snapshot.ts';
 import {assertOutboxEventFrameFits} from '../outbox/publication-contract.ts';
-import {BOOKMARK_KIND, bookmarkEntries, createBookmarkSource, type BookmarkCryptography} from './bookmarks.ts';
+import {BOOKMARK_KIND, validateBookmarkReferences, createBookmarkSource, type BookmarkCryptography} from './bookmarks.ts';
 import type {BookmarkMutation} from './bookmarks-contract.ts';
 
 type Counts = Readonly<{added: number; removed: number; skipped: number}>;
@@ -20,7 +20,7 @@ type Prepared = Readonly<{id: string; generation: string; expires: number; event
 export class BookmarkMutationError extends Error {}
 
 export function editPrivateBookmarks(tags: readonly (readonly string[])[], mutation: BookmarkMutation) {
-  bookmarkEntries(tags); // Reject a partially malformed bookmark set before mutating it.
+  validateBookmarkReferences(tags); // Reject a partially malformed bookmark set before mutating it.
   const present = new Set<string>();
   for (const tag of tags) if (tag[0] === 'e') present.add(tag[1]!);
   const requested = [...new Set(mutation.items)];

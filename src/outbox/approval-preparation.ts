@@ -37,13 +37,6 @@ export class OutboxApprovalPreparation {
     try {
       this.active(row);
       const request = taken.outboxRequest!;
-      if (request.options.deliveryId) {
-        if (!this.delivery || !taken.outboxRegistration || !allowsReviewedData(taken.outboxRegistration, 'outbox')) throw new DurableDeliveryError('durable delivery unavailable');
-        reservation = await this.delivery.reserve(request,taken.origin,()=>this.active(row),() => {
-          controller.abort();
-          try {this.native.cancel(taken.lease);} catch { /* Native lifecycle also revokes the lease. */ }
-        });
-      }
       const address = request.options.relays[0];
       // Private routing never enters public relay discovery. Native approval validates the live, scoped address.
       const privateOnly = isNeighborhoodAddress(address) && request.options.relays.length === 1 &&
@@ -61,6 +54,14 @@ export class OutboxApprovalPreparation {
         requestId:request.id, event:captureEventSnapshot(request.event,taken.origin.user,[address],true),
         destinations:[{relay:address,sources:[{kind:'explicit'}]}], requiredInboxes:[], ownSource:'skipped', ancillary:null,
       } : await this.planner!.plan(request,taken.origin.user,controller.signal,()=>this.active(row));
+      this.active(row);
+      if (!privateOnly && !JSON.stringify(plan.event.event).toLowerCase().includes('neighborhood:') &&
+          this.delivery && taken.outboxRegistration && allowsReviewedData(taken.outboxRegistration, 'outbox')) {
+        reservation = await this.delivery.reserve(request,taken.origin,()=>this.active(row),() => {
+          controller.abort();
+          try {this.native.cancel(taken.lease);} catch { /* Native lifecycle also revokes the lease. */ }
+        });
+      }
       this.active(row);
       if(!this.native.prepareOutbox!(taken.lease,plan))throw new Error('APPROVAL_DENIED');this.active(row);
       this.ready(taken,plan,room && isConversationText(plan.event.event) ? room : undefined,reservation);

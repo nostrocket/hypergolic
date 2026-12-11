@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {browserChecks} from './browser-cases.mjs';
+import {bootstrapBrowserCases, bootstrapFixture} from './bootstrap.mjs';
 import {browserCases, neighborFixture} from './neighbor.mjs';
 import {mediaBrowserCases, mediaFixture} from './media.mjs';
 import {relayBrowserCases, relayFixture} from './relay.mjs';
@@ -18,6 +19,7 @@ const {values} = parseArgs({options:{'runtime-browser-report':{type:'string'}, '
 const checks = {...observations, ...browserChecks(values['runtime-browser-report'] ?? values['neighbor-browser-report'],neighborFixture,browserCases),
   ...browserChecks(values['runtime-browser-report'],mediaFixture,mediaBrowserCases),
   ...browserChecks(values['runtime-browser-report'],relayFixture,relayBrowserCases),
+  ...browserChecks(values['runtime-browser-report'],bootstrapFixture,bootstrapBrowserCases),
   'cleartext-publication':() => runComponent('security/approval', 'Relay and Outbox refuse encrypted guest content before review')};
 for (const engine of ['chromium', 'webkit']) {
   checks[engine + '-gamepad-trace'] = () => observeGamepadTrace(engine);

@@ -6,7 +6,7 @@ export const LEGACY_MANIFEST_NOTICE = 'This release uses an older publication fo
 const capabilityCopy = new Map<string, readonly [string, string]>([
   ['shell', ['Shell connection', 'Connect to Hypergolic and check which capabilities are available.']],
   ['lists', ['List changes', 'With Relay access, add or remove public app recommendations in batches. Private event bookmarks also need Identity access and a compatible signer. You review each change before publishing.']],
-  ['identity', ['Identity data', 'Read your public account information. Some public lists, private bookmarks, hard blocks and received zap receipts each need separate approval. Private bookmarks require a compatible signer.']],
+  ['identity', ['Identity data', 'Read your public account information. Some public lists, hard blocks and received zap receipts each need separate approval.']],
   ['neighbor', ['Nearby phones', 'Use the nearby channel shared with your paired phone. You review each outgoing event.']],
   ['catalog', ['Local app catalog', 'See verified named apps available on this device for your account, their supported actions, and your selected handlers.']],
   ['system', ['Runtime status', 'Read this napplet’s granted capabilities and limited service status. Separate approvals still apply to individual reads and publications.']],
@@ -23,7 +23,7 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
   ['inc', ['Messages between napplets', 'Exchange messages with approved peers while Hypergolic is in the foreground.']],
   ['notify', ['Notifications', 'Show notifications inside Hypergolic.']],
   ['config', ['Settings', 'Use and request changes to this napplet’s settings in Hypergolic.']],
-  ['outbox', ['Outbox routing', 'Read Nostr events or ask to publish using the relays associated with the accounts involved. Approved public deliveries can retry the same signed event at the selected destinations while Hypergolic is open. The napplet can check or cancel delivery.']],
+  ['outbox', ['Outbox routing', 'Read Nostr events or ask to publish using the relays associated with the accounts involved. When an approved public relay does not confirm delivery, Hypergolic can retry the same signed event at that destination while the app is open.']],
   ['keys', ['Keyboard shortcuts', 'Use hardware shortcuts while this napplet has focus.']],
   ['media', ['Media playback', MEDIA_ACCESS_DETAIL]],
   ['cvm', ['External tools', 'Find public providers and tools through your configured relays. Each encrypted request to free tools asks you to review the provider and what is sent.']],

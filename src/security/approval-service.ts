@@ -1,6 +1,6 @@
 import {DIRECT_PUBLISH} from '../relay/direct-contract.ts';
 import type {DirectReview} from '../relay/direct-publication.ts';
-import {DELIVERY_PROFILE, type DeliveryRecord} from '../outbox/delivery-contract.ts';
+import type {DeliveryRecord} from '../outbox/delivery-contract.ts';
 import {DurableDeliveryError, type DurableDelivery, type DeliveryReservation} from '../outbox/durable-delivery.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
@@ -142,7 +142,7 @@ export class ApprovalService {
       const type = entry.bookmarks ? BOOKMARK_PUBLISH : entry.direct ? DIRECT_PUBLISH : entry.common ? entry.common.request.type : entry.outbox ? 'outbox.publish' : 'relay.publish';
       const error = entry.appData ? 'app-data-publication-unknown' : entry.common ? 'publication-result-unknown' : 'publication result unknown';
       response = JSON.stringify({type:type + '.result', id:entry.requestId, ok:false, error,
-        ...(entry.deliveryRecord ? {eventId:entry.deliveryRecord.event.id, deliveryId:entry.deliveryRecord.owner.deliveryId} : {})});
+        ...(entry.deliveryRecord ? {eventId:entry.deliveryRecord.event.id} : {})});
     }
     this.entries = this.entries.filter(item => item !== entry);
     entry.revalidateRecommendation?.release(!entry.publicationStarted);
@@ -177,10 +177,7 @@ export class ApprovalService {
       const origins=[...this.entries.map(entry=>entry.origin),...this.preparing.origins(),...this.commonPreparing.origins(),...this.appDataPreparing.origins()];
       if(origins.length>=GLOBAL||origins.filter(origin=>origin.sessionId===taken!.origin.sessionId).length>=PER_SESSION)denied();
       if(!taken.privateBookmarks && !taken.direct && claimsAppDataTemplate(taken.event)){
-        if(taken.outboxRequest?.options.deliveryId) {
-          this.native.failOutbox?.(taken.lease,'durable delivery unavailable for coordinated app data');
-          return false;
-        }if(!this.appDataPreparing.start(taken))denied();return true;}
+        if(!this.appDataPreparing.start(taken))denied();return true;}
       if(taken.commonRequest){if(!this.commonPreparing.start(taken))denied();return true;}
       if(taken.outboxRequest){if(!this.preparing.start(taken))denied();return true;}
       const direct = taken.direct ? bindDirect?.(taken.direct, taken.requestId, taken.event) ?? denied() : undefined;
@@ -383,8 +380,7 @@ export class ApprovalService {
         const durable = entry.deliveryRecord;
         if (durable) await this.delivery?.recordInitial(durable,receipt.primary.outcomes);
         execution.assertActive();
-        response=JSON.stringify({...receipt.response,
-          ...(durable ? {profile:DELIVERY_PROFILE,deliveryId:durable.owner.deliveryId,eventId:verified.id} : {})});
+        response=JSON.stringify(receipt.response);
         if (receipt.primary.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
         this.receipts.set(receipt.primary.outcomes,receipt);return receipt.primary.outcomes;
       }

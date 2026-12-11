@@ -2,6 +2,8 @@
 
 Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures. The runtime browser report supplies separate Chromium and WebKit results for Media ownership, retirement, long-form seek and Neighbor operations. Physical playback and Bluetooth have separate acceptance checks.
 
+The published-bootstrap regression compares the first script of a verified napplet with a plain browser frame in Chromium and WebKit. It checks the guest’s global properties, the domains offered under `window.napplet`, and the pinned Outbox methods with and without an Outbox grant. A shell API injected under another global name fails the PR check. [Pinned NIP-5D namespace rule](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#security-considerations) · [Published bootstrap cases](../runtime/tests/published-bootstrap.spec.ts)
+
 ## Run locally
 
 Use the Node and pnpm versions in the [development guide](development.md). Install the root and runtime dependencies and the two browser engines once.

@@ -15,7 +15,7 @@ const identity = {
   publisher: '1'.repeat(64), appId: 'published-test', eventId: '2'.repeat(64), version, htmlHash,
 };
 
-type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'count-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
+type Mode = 'bookmark-lists' | 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'count-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
   | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery'
   | 'root-handler' | 'root-mismatch' | 'root-publisher-mismatch' | 'root-missing-format';
 
@@ -27,7 +27,7 @@ function artifactFor(mode: Mode): Buffer {
     return bytes;
   }
   if (mode.startsWith('file-documents')) return Buffer.from('<!doctype html><html><head><title>Documents</title></head><body>Documents</body></html>');
-  if (mode === 'modern-services') return Buffer.from('<!doctype html><html><head><title>Services</title></head><body>Services</body></html>');
+  if (mode === 'modern-services' || mode === 'bookmark-lists') return Buffer.from('<!doctype html><html><head><title>Services</title></head><body>Services</body></html>');
   if (mode === 'early-theme') return Buffer.from('<!doctype html><html><head><script>window.napplet.theme.get().then(theme => document.body.textContent = theme.colors.primary)</script></head><body>Waiting</body></html>');
   if (mode === 'published-approval') return approvalHtml;
   if (mode === 'intent-only' || mode === 'modern-intent') return Buffer.from('<!doctype html><html><head><title>Intent</title></head><body><output id="deliveries"></output></body></html>');
@@ -137,9 +137,9 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
         type: 'artifact.chunk', sessionId: generation,
         sequence: mode === 'replayed-sequence' ? sequence + 1 : sequence,
         ...part, byteLength: mode === 'wrong-byte-length' ? part.byteLength + 1 : part.byteLength,
-        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'count-domain' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
+        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'bookmark-lists' || mode === 'early-theme' || mode === 'count-domain' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
           mode === 'invalid-format' ? {manifestFormat:'unknown'} : {}), ...((mode==='soy-policy'||mode==='soy-policy-change')?{appData:{sourceKind:35129,policy:{profile:'soy.app-data/1',scope:mode==='soy-policy-change'&&sequence>0?'f'.repeat(64):'b7890c0793a7fa9c2570c56500f403724b1a4c0e453a9194ec7200132c634f8b',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']}}}:{}),
-        domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'count-domain' ? ['count'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
+        domains: mode === 'bookmark-lists' ? ['identity','lists','relay'] : mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'count-domain' ? ['count'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
       };
       if (mode.startsWith('root-')) envelope.domains = ['intent'];
       const wire = window.nativeMessage(envelope);
@@ -180,9 +180,16 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
           }
           else if (wire.type === 'storage.get') response = {type:'storage.get.result', id:wire.id, value:'saved setting'};
           else if (wire.type === 'resource.info') response = {type:'resource.info.result', id:wire.id, info:{schemes:['data']}};
+          else if (mode === 'bookmark-lists' && wire.type === 'lists.bookmarksAvailable') {
+            response = {type:wire.type + '.result', id:wire.id, supported:true};
+          }
+          else if (mode === 'bookmark-lists' && wire.type === 'identity.getList') {
+            response = {type:wire.type + '.result', id:wire.id, ...(wire.listType === 'bookmarks'
+              ? {entries:['a'.repeat(64)]} : {entries:[], error:'identity list type unsupported'})};
+          }
           else if (wire.type === 'identity.getPublicKey') response = {type: 'identity.getPublicKey.result', id: wire.id, pubkey: '1'.repeat(64)};
           else if (wire.type === 'outbox.query') response = {type: 'outbox.query.result', id: wire.id, events: []};
-          else if (wire.type === 'outbox.publish' && wire.options?.deliveryId === undefined) response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
+          else if (wire.type === 'outbox.publish' && wire.event?.content !== 'Reviewed ordinary publication') response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
           if (response) for (const listener of listenerSet) listener({data: JSON.stringify({type: 'capability.result', sessionId: generation, sequence: request.sequence, response: JSON.stringify(response)})});
         }
       },
@@ -374,6 +381,42 @@ test('a Count-only guest gets scoped, correlated exact, approximate and unavaila
   expect(calls.map((row: any) => row.filters)).toEqual([filters, filters,
     [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['closed']}]]);
   expect(new Set(calls.map((row: any) => row.id)).size).toBe(5);
+});
+
+test('published bookmarks expose public reads and standard private writes', async ({page}) => {
+  await tracePort(page, ['identity.getList', 'identity.getList.result']);
+  await page.addInitScript(() => {
+    if (window === top) return;
+    window.MessageChannel = class extends MessageChannel {
+      constructor() {
+        super();
+        (window as any).sendListRequest = (message: object) => this.port1.postMessage(message);
+      }
+    };
+  });
+  await openPublished(page, 'bookmark-lists');
+  const guest = page.frameLocator('#napplet').locator('body');
+  await expect(guest).toBeVisible();
+  const result = await guest.evaluate(async () => {
+    const {shell, identity, lists} = (window as any).napplet;
+    await shell.ready();
+    const supported = await lists.supported();
+    const publicEntries = await identity.getList('bookmarks');
+    const formerCategoryError = await identity.getList('bookmarks.private.v1').then(
+      () => null, (error: Error) => error.message);
+    (window as any).sendListRequest({type:'identity.getList', id:'obsolete-visibility', listType:'bookmarks', visibility:'private'});
+    return {bookmarks:supported.find((list: {kind: number}) => list.kind === 10003), publicEntries, formerCategoryError};
+  });
+  expect(result).toEqual({
+    bookmarks:{kind:10003, type:'bookmarks', addressable:false, supportedItemTypes:['event'], privateItems:true},
+    publicEntries:['a'.repeat(64)], formerCategoryError:'identity list type unsupported',
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).portTrace.replies.find((reply: any) => reply.id === 'obsolete-visibility')))
+    .toEqual({type:'identity.getList.result', id:'obsolete-visibility', entries:[], error:'invalid-request'});
+  const reads = await page.evaluate(() => (window as any).__publishedTest.requests
+    .filter((row: any) => row.type === 'capability').map((row: any) => JSON.parse(row.message))
+    .filter((row: any) => row.type === 'identity.getList').map(({listType, visibility}: any) => ({listType, visibility})));
+  expect(reads).toEqual([{listType:'bookmarks'}, {listType:'bookmarks.private.v1'}]);
 });
 
 test('a modern guest can answer a close check and retires on later window traffic', async ({page}) => {
@@ -1351,32 +1394,38 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
   expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
 });
 
-test('modern Outbox uses its existing publish method and resolves delivery status on the bound port',async({page})=>{
+test('modern Outbox accepts the standard publish result and exposes no delivery extension',async({page})=>{
   await openPublished(page,'modern-services');
   await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Services');
   const guest=(await (await page.locator('#napplet').elementHandle())?.contentFrame())!;
-  const deliveryId='sdk-correlated-delivery';
-  await guest.evaluate(id=>{
-    const state=window as any;
-    void state.napplet.outbox.publish({kind:1,created_at:1791158400,tags:[],content:'Reviewed retry fixture'},{deliveryId:id})
-      .then((result:unknown)=>{state.delivered=result;});
-    void state.hypergolicOutboxDelivery.status(id).then((result:unknown)=>{state.recovered=result;});
-  },deliveryId);
+  const result = await guest.evaluate(async()=>{
+    const guest = window as any;
+    const event = {kind:1,created_at:1791158400,tags:[],content:'Unsupported publish options'};
+    return {global:typeof guest.hypergolicOutboxDelivery, publish:await guest.napplet.outbox.publish(event,{deliveryId:'unsupported-id'})};
+  });
+  expect(result).toMatchObject({global:'undefined',publish:{ok:false}});
+  await guest.evaluate(()=>{
+    const guest = window as any;
+    void guest.napplet.outbox.publish({kind:1,created_at:1791158400,tags:[],content:'Reviewed ordinary publication'},{toOutbox:true})
+      .then((receipt:unknown)=>{guest.publishReceipt=receipt;});
+  });
   const calls=()=>page.evaluate(()=>(window as any).__publishedTest.requests
     .filter((row:any)=>row.type==='capability')
     .map((row:any)=>({sequence:row.sequence,request:JSON.parse(row.message)}))
-    .filter((row:any)=>row.request.type==='outbox.publish'||row.request.type==='outbox.deliveryStatus'));
-  await expect.poll(async()=> (await calls()).length).toBe(2);
-  const [publish,status]=(await calls()).sort((left:any,right:any)=>right.request.type.localeCompare(left.request.type));
-  expect(publish.request).toMatchObject({type:'outbox.publish',options:{deliveryId}});
-  expect(status.request).toMatchObject({type:'outbox.deliveryStatus',deliveryId});
-  await page.evaluate(({publish,status,deliveryId})=>{
+    .filter((row:any)=>row.request.type.startsWith('outbox.')));
+  await expect.poll(async()=> (await calls()).length).toBe(1);
+  const [publish] = await calls();
+  expect(publish.request).toMatchObject({type:'outbox.publish',options:{toOutbox:true}});
+  expect(publish.request.options).not.toHaveProperty('deliveryId');
+  await page.evaluate(({sequence,request})=>{
     const reply=(window as any).__publishedTest.reply;
-    const eventId='a'.repeat(64);
-    reply(publish.sequence,{type:'outbox.publish.result',id:publish.request.id,ok:false,error:'publication result unknown',eventId});
-    reply(status.sequence,{type:'outbox.deliveryStatus.result',id:status.request.id,
-      result:{profile:'hypergolic.outbox-delivery/1',deliveryId,eventId,state:'pending',relays:{}}});
-  },{publish,status,deliveryId});
-  await expect.poll(()=>guest.evaluate(()=>(window as any).recovered)).toMatchObject({deliveryId,state:'pending',eventId:'a'.repeat(64)});
-  await expect.poll(()=>guest.evaluate(()=>(window as any).delivered)).toMatchObject({ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
+    reply(sequence,{type:'outbox.publish.result',id:request.id,ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
+  },publish);
+  await expect.poll(()=>guest.evaluate(()=>(window as any).publishReceipt)).toMatchObject({ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
+  await guest.evaluate(()=>{
+    parent.postMessage({type:'outbox.deliveryStatus',id:'obsolete-status',deliveryId:'unsupported-id'},'*');
+    parent.postMessage({type:'outbox.cancelDelivery',id:'obsolete-cancellation',deliveryId:'unsupported-id'},'*');
+  });
+  await expect(page.getByRole('alert')).toHaveText('The napplet could not be loaded.');
+  expect(await calls()).toHaveLength(1);
 });

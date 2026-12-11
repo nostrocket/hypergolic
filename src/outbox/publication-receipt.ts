@@ -15,5 +15,5 @@ export function captureOutboxPublicationReceipt(plan:OutboxPublicationPlan,signe
   const relays=Object.freeze(Object.fromEntries(relayEntries));
   const error=unknown ? 'publication result unknown' : accepted.size ? 'required inbox relay did not accept the event' : 'no relay accepted the event';
   return Object.freeze({primary:Object.freeze({event,outcomes,ok}),response:Object.freeze({type:'outbox.publish.result',id:plan.requestId,ok,relays,
-    ...(ok ? {event,eventId:event.id} : {error})})});
+    ...(ok ? {event,eventId:event.id} : unknown ? {eventId:event.id,error} : {error})})});
 }

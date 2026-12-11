@@ -20,6 +20,7 @@ import Foundation
     rejects {try policy.replace(try (0..<65).map {try owner("app-\($0)")})}
     try policy.replace([a]); let raced = policy.capture(a); let group = DispatchGroup(); group.enter()
     DispatchQueue.global().async {policy.clear(); group.leave()}; group.wait(); check(!policy.permits(raced))
+    rejects {_ = try IdentityListAccess.Owner(user: a.user, publisher: a.publisher, appId: a.appId, scope: "private-bookmarks")}
     let direct = try IdentityListAccess.Owner(user:a.user,publisher:a.publisher,appId:a.appId,scope:"relay-direct")
     let directPending = policy.capture(direct)
     try policy.replace([a])

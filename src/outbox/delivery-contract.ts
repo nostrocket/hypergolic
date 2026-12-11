@@ -5,11 +5,8 @@ import {captureEventSnapshot} from '../security/event-snapshot.ts';
 import {deniedNappletPublication} from '../security/publication-policy.ts';
 import {validateSignedEvent, type VerifiedSignedEvent} from '../security/signed-event.ts';
 import {publicKey, revision, text} from '../storage/codec.ts';
-import {assertOutboxEventFrameFits, checkedDeliveryId, type OutboxPublishRequest} from './publication-contract.ts';
+import {assertOutboxEventFrameFits, type OutboxPublishRequest} from './publication-contract.ts';
 
-export const DELIVERY_STATUS = 'outbox.deliveryStatus';
-export const DELIVERY_CANCEL = 'outbox.cancelDelivery';
-export const DELIVERY_PROFILE = 'hypergolic.outbox-delivery/1';
 export const DELIVERY_LIFETIME_MS = 24 * 60 * 60_000;
 export const DELIVERY_MAX_ATTEMPTS = 6;
 type DestinationOutcome = 'accepted' | 'rejected' | 'unknown' | 'cancelled-before-send';
@@ -32,23 +29,18 @@ export type DeliveryRecord = Readonly<{
   required: readonly string[];
   outcomes: Readonly<Record<string, DestinationOutcome>>;
 }>;
-export type DeliveryState = 'pending' | 'delivered' | 'rejected' | 'unconfirmed' | 'cancelled';
-export type DeliveryControl = Readonly<{type: typeof DELIVERY_STATUS | typeof DELIVERY_CANCEL; id: string; deliveryId: string}>;
-
-export function parseDeliveryControl(value: Record<string, unknown>): DeliveryControl {
-  if (![DELIVERY_STATUS, DELIVERY_CANCEL].includes(String(value.type)) || Object.keys(value).length !== 3) throw Error('invalid delivery request');
-  return Object.freeze({type: value.type as DeliveryControl['type'], id: text(value.id, 128), deliveryId: checkedDeliveryId(value.deliveryId)});
-}
 export function deliveryScope(value: DeliveryScope): DeliveryScope {
+  const {deliveryId} = value;
+  if (typeof deliveryId !== 'string' || !/^[A-Za-z0-9_-]{16,96}$/u.test(deliveryId)) throw Error('invalid journal id');
   return Object.freeze({user: publicKey(value.user), publisher: publicKey(value.publisher), appId: text(value.appId, 1024),
-    version: publicKey(value.version), deliveryId: checkedDeliveryId(value.deliveryId)});
+    version: publicKey(value.version), deliveryId});
 }
 export function deliveryKey(scope: DeliveryScope): readonly [string, string, string, string] {
   return [scope.user, scope.publisher, scope.appId, scope.deliveryId];
 }
 export function requestFingerprint(request: OutboxPublishRequest, owner: DeliveryOwner): string {
   const {event,options} = request;
-  // The time, text, tags, and normalized routing intent all participate in idempotency.
+  // Preserve a fingerprint of the reviewed template and normalized routing intent in the journal.
   const key = JSON.stringify([event.kind,event.created_at,event.content,event.tags,options.toOutbox,options.toInboxes,options.relays]);
   return bytesToHex(sha256Digest(utf8ToBytes(JSON.stringify([owner.user, owner.publisher, owner.appId, key]))));
 }
@@ -78,17 +70,4 @@ export function captureDeliveryRecord(value: DeliveryRecord): DeliveryRecord {
     vaultId: text(value.vaultId,128), vaultRevision: revision(value.vaultRevision), created: revision(value.created),
     next: value.next, attempt:value.attempt, revision:revision(value.revision), cancelled:value.cancelled,
     event:signed, destinations, required, outcomes:Object.freeze(Object.fromEntries(outcomes))});
-}
-export function deliveryState(row: DeliveryRecord): DeliveryState {
-  const anyAccepted = row.destinations.some(relay => row.outcomes[relay] === 'accepted');
-  if (anyAccepted && row.required.every(relay => row.outcomes[relay] === 'accepted')) return 'delivered';
-  if (row.cancelled) return 'cancelled';
-  if (row.required.some(relay => row.outcomes[relay] === 'rejected')) return 'rejected';
-  if (row.next !== null) return 'pending';
-  if (row.destinations.every(relay => row.outcomes[relay] === 'rejected')) return 'rejected';
-  return 'unconfirmed';
-}
-export function deliveryStatus(row: DeliveryRecord) {
-  return Object.freeze({profile:DELIVERY_PROFILE, deliveryId:row.owner.deliveryId, eventId:row.event.id,
-    state:deliveryState(row), relays:row.outcomes});
 }

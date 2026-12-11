@@ -17,8 +17,6 @@ import {journalBinding} from './reviewed-workspace-journal';
 import {injectEmojiImages} from './reviewed-emoji-images';
 import {reviewedPresentationApp} from './reviewed-presentation-pin';
 import {supportsMappletsTouchSelection} from './reviewed-mapplets-touch';
-import {PRIVATE_BOOKMARK_LIST} from '../../src/runtime/capability-protocol';
-import {installOutboxDelivery} from './outbox-delivery-guest';
 import {createGuestPort} from './guest-port';
 import {installPortLiveness} from './port-lifetime';
 import {validEnvelope, rejectEnvelope} from './guest-envelope';
@@ -38,7 +36,6 @@ import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiv
 import {routeDirectRelay} from './direct-relay';
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
 import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
-import { injectSupportReport } from './support-report';
 import { createGuestRouting } from './intent-delivery';
 import {createIntentAddressReceiver} from './intent-address';
 import { bindResourceMedia, injectResourceMediaGate, isRuntimeGamepadFocused, isRuntimeInputActive } from './resource-media';
@@ -226,11 +223,6 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
       return;
     }
     // This lane uses window replies. Owner-only data requires the bound private MessagePort.
-    if (event.data?.type === 'identity.getList' &&
-        (event.data.listType === PRIVATE_BOOKMARK_LIST || event.data.visibility === 'private')) {
-      source.postMessage({type:'identity.getList.result',id:event.data.id,entries:[],error:'private bookmarks require a private channel'}, '*');
-      return;
-    }
     if (event.data?.type === 'identity.getBlocked') {
       source.postMessage({type:'identity.getBlocked.result',id:event.data.id,pubkeys:[],error:'block list requires a private channel'}, '*');
       return;
@@ -239,29 +231,10 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
       source.postMessage({type:'identity.getZaps.result',id:event.data.id,zaps:[],error:'zap receipts require a private channel'}, '*');
       return;
     }
-    if (event.data?.type === 'outbox.publish' && event.data.options?.deliveryId !== undefined) {
-      source.postMessage({type:'outbox.publish.result',id:event.data.id,ok:false,error:'durable delivery requires a private channel'}, '*');
-      return;
-    }
     // Kehto enforces the session and its frozen capabilities before dispatch.
     dispatchWindow?.(event.data);
   }
   return {prepare, dispatch};
-}
-
-function routeDeliveryRequest(value: unknown, native: ReturnType<typeof createNativeClient>, send: (value: unknown) => void) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const request = value as Record<string,unknown>;
-  if (request.type !== 'outbox.deliveryStatus' && request.type !== 'outbox.cancelDelivery') return false;
-  const {id,deliveryId,type} = request;
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) return true;
-  const denial = () => send({type:type+'.result',id,error:'delivery unavailable'});
-  if (Object.keys(request).length !== 3 || typeof deliveryId !== 'string' || !/^[A-Za-z0-9_-]{16,96}$/u.test(deliveryId)) {
-    denial();
-    return true;
-  }
-  void native.request({type,id,deliveryId} as Parameters<typeof native.request>[0]).then(send,denial);
-  return true;
 }
 
 function mount(artifact: RuntimeMetadata) {
@@ -319,7 +292,7 @@ function mount(artifact: RuntimeMetadata) {
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
     {enforcePrivateChannel, direct: artifact.published && artifact.domains.includes('relay') ?
-      value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, delivery: artifact.published && artifact.domains.includes('outbox') ? value => routeDeliveryRequest(value,native,sendGuest) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+      value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
     domains: artifact.domains, routing, keys, intentAddress, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
@@ -365,13 +338,11 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
   }
   const presentation = injectReviewedPresentation(injectEmojiImages(withCsp, artifact), artifact);
   const guest = injectAndroidGuestHelpers(injectResourceMediaGate(presentation, supportsMappletsTouchSelection(artifact)));
-  const withDiagnostics = !artifact.published && fixtureName === 'nap-support' ? injectSupportReport(guest) : guest;
   const hasMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
-  const injected = injectNappletNamespacePrelude(injectCreatorUpload(withDiagnostics, artifact), {
+  const injected = injectNappletNamespacePrelude(injectCreatorUpload(guest, artifact), {
     ...environment.capabilities, privatePort,
     guestBindings: [
       [installPortLiveness],
-      ...(artifact.published && artifact.domains.includes('outbox') ? [[installOutboxDelivery, secureUuidV4] as const] : []),
       [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
       ...(artifact.domains.includes('neighbor') ? [[installNeighborFacade, secureUuidV4] as const] : []),
       ...(artifact.domains.includes('catalog') ? [[catalogBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),

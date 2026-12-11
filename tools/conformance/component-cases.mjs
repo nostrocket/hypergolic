@@ -34,7 +34,7 @@ export const componentCases = [
   ['lists-private-add','LISTS','network/identity-bookmark-mutations','private add appends one reference and preserves all public and private entries exactly'],
   ['lists-private-remove','LISTS','network/identity-bookmark-mutations','private remove preserves public visibility, removes matching duplicates and detects no change'],
   ['lists-conflict','LISTS','network/identity-bookmark-mutations','a concurrent replacement is caught both before signing/dispatch and during confirmation'],
-  ['identity-private-bookmarks','IDENTITY','network/identity-bookmarks','consent and current identity are required before bookmark access and rechecked before delivery'],
+  ['identity-public-bookmarks','IDENTITY','network/identity-bookmarks','approved bookmarks expose only public tags and the former private category acquires no read authority'],
   ['outbox-delivery','OUTBOX','outbox/durable-delivery','cold retry keeps approved signed bytes, sends only the unconfirmed inbox, and exposes one correlated outcome'],
   ['relay-direct-nip04','RELAY','outbox/direct-relay','nip04 retains a single reviewed recipient and a verifiable original event'],
   ['relay-direct-nip44','RELAY','outbox/direct-relay','nip44 retains a single reviewed recipient and a verifiable original event'],

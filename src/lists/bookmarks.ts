@@ -29,19 +29,15 @@ export function parsePrivateTags(raw: string): Tags {
   return Object.freeze(tags.map(tag => Object.freeze(tag)));
 }
 
-export function bookmarkEntries(tags: Tags): readonly string[] {
-  const entries: string[] = [];
+export function validateBookmarkReferences(tags: Tags): void {
   for (const [type, value] of tags) {
     if (type === 'e') {
       if (!value || !HEX.test(value)) throw new IdentityDataError('invalid private bookmarks');
-      entries.push(value);
     } else if (type === 'a') {
       if (value === undefined) throw new IdentityDataError('invalid private bookmarks');
       identityAddress(value);
-      entries.push(value);
     }
   }
-  return Object.freeze([...new Set(entries)]);
 }
 
 /** One bounded, authoritative read of the selected owner's verified replaceable list. */
@@ -55,11 +51,6 @@ export function createBookmarkSource(queries: RelayQueryService, cryptography: B
     if (result.incomplete) throw new IdentityDataError('private bookmarks unavailable');
     return latestIdentityEvent(verifiedIdentityEvents(result.events.map(row => row.event), filters));
   }
-  async function canOpen(user: string, active: () => void): Promise<void> {
-    active();
-    if (!await cryptography.supported(user)) throw new IdentityDataError('private bookmarks unsupported by the selected signer');
-    active();
-  }
   async function open(user: string, event: NostrEvent | null, active: () => void): Promise<Tags> {
     if (!event?.content) return [];
     if (event.content.includes('?iv=')) throw new IdentityDataError('legacy private bookmarks cannot be decrypted');
@@ -72,11 +63,5 @@ export function createBookmarkSource(queries: RelayQueryService, cryptography: B
       throw new IdentityDataError('private bookmarks could not be decrypted');
     }
   }
-  return Object.freeze({ latest, canOpen, open, async read(user: string, signal: AbortSignal, active: () => void) {
-    await canOpen(user, active);
-    const event = await latest(user, signal, active);
-    const entries = bookmarkEntries(await open(user, event, active));
-    active();
-    return entries;
-  } });
+  return Object.freeze({latest, open});
 }

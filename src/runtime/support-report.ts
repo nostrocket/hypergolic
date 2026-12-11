@@ -31,7 +31,7 @@ const legacyDomains = Object.freeze(['identity', 'storage', 'theme', 'relay', 'r
 const notes: Readonly<Record<string, string>> = Object.freeze({
   shell: 'Handshake and scoped discovery are implemented. Availability is not a full conformance assessment.',
   theme: 'Shell colours are delivered; the selected theme profile is bounded.',
-  identity: 'Read public profile information and requested lists. Private bookmarks, hard blocks and received zap receipts need separate approval. Private bookmarks require a signer that can decrypt them.',
+  identity: 'Read public profile information and requested lists. Public list data, hard blocks and received zap receipts need separate approval.',
   neighbor: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
   system: 'Read the napplet’s scoped grant, service status and resource use. The presence of a capability does not grant separately reviewed operations.',
   catalog: 'Read verified named napplets available locally for this account, including their roles and current handlers.',
@@ -48,7 +48,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   inc: 'Selected session-bound messages and channels; no background delivery.',
   notify: 'Foreground shell notifications. OS push is unavailable.',
   config: 'Register a configuration schema and edit retained settings in the shell. Schemas support four object levels within a 32 KiB JSON envelope.',
-  outbox: 'Query up to 200 public events, subscribe and review individual publications. For an eligible public delivery with a stable delivery ID, Hypergolic can retry the same signed event at approved destinations while open. The napplet can check or cancel delivery over its verified private channel. Raw Relay operations require a separate grant.',
+  outbox: 'Query up to 200 public events, subscribe and review individual publications. For an eligible public delivery, Hypergolic can retry the same signed event at the approved destinations while open. Raw Relay operations require a separate grant.',
   keys: 'Hardware keyboard actions for the focused napplet. Ordinary suggested shortcuts can work outside text entry.',
   media: 'Foreground napplet-owned playback and shell-owned HTTPS MP4, progressive MP3 and AAC, and bounded MP3 radio. Shell-owned sources require native Play for their first fetch. Finite audio supports system media controls and playback while locked. Radio is limited to 15 minutes and 32 MiB.',
   cvm: 'Discover public providers and tool schemas through your configured relays. Each encrypted request to a free tool needs foreground review of the provider and arguments. Requests can run for up to 2 minutes.',

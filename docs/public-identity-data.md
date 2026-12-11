@@ -2,7 +2,8 @@
 
 This selected read-only profile binds every request to the native-captured selected
 identity. The guest cannot choose a user, relay, cache, signer or decryption key.
-The selected profile implements public identity reads, with separate approval for private bookmarks, hard blocks and zap receipts.
+The profile requires separate approval for public list reads, hard blocks
+and zap receipts.
 
 ## Owning contracts
 
@@ -19,7 +20,7 @@ The selected installed SDK uses these canonical result fields:
 | Relay preferences | Latest signed kind 10002 | `relays` map with read/write directions |
 | Follows | Latest signed kind 3, public p tags | `pubkeys` array |
 | Mutes | Latest signed kind 10000, public p tags | `pubkeys` array; separate remembered permission |
-| Bookmarks | Latest signed kind 10003, e/a tags | `entries` array; separate remembered permissions for public and private references |
+| Bookmarks | Latest signed kind 10003, e/a tags | `entries` array of public references; separate remembered permission |
 | Pins | Latest signed kind 10001, e tags | `entries` array; separate remembered permission |
 | Interests | Latest signed kind 10015, t/a tags | `entries` array; separate remembered permission |
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
@@ -47,31 +48,10 @@ Profile fields are allowlisted strings: name, displayName, about, picture, banne
 nip05, lud16 and website. Relay hints, URLs, badge images and metadata are returned
 as literal data: they do not change routing, open sockets, load images, verify
 NIP-05 or initiate payments. List order is retained with duplicate values removed.
-Public reads project public tags only. Address references are
-returned without expanding named collections.
-
-## Private bookmark reads
-
-With both grants available, the bookmark entry in `lists.supported()` advertises `privateReadSelector: 'bookmarks.private.v1'`. Pass that selector to the existing SDK method `identity.getList`. The equivalent
-opt-in wire request uses `identity.getList` with `listType: "bookmarks"` and
-`visibility: "private"`. Both return the existing correlated `entries` shape
-and use a distinct read approval for the selected account, publisher and app.
-The private read requires the verified guest’s bound private message port. This versioned selector is a Hypergolic extension to the pinned IDENTITY draft.
-The normal `getList('bookmarks')` continues to return the public entries.
-
-The private read requires an active local signer, complete responses from the
-configured Network relays, and the latest verified kind 10003 event by the
-selected account. The native vault checks the selected account and vault
-revision, verifies the event signature and opens its NIP-44 content with the
-owner's key. Only bookmark event IDs and address references are projected to
-the approved app. Plaintext is held in memory for the request, without a cache.
-A complete read with no event or an empty private tag array returns an empty
-list. Remote signers, incomplete reads, invalid ciphertext and legacy NIP-04
-content return errors. A caller can retain its previous view and show the
-failure.
-
-[NAP-IDENTITY draft](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md) ·
-[NIP-51](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/51.md)
+`identity.getList("bookmarks")` returns public `e` and `a` tags from the
+latest signed kind 10003 event. Encrypted bookmark content stays in the
+signed event and outside the guest result. Address references are returned
+without expanding named collections.
 
 ## Private bookmark changes
 

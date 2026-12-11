@@ -11,7 +11,6 @@ export function IdentityListSettings({service, user}: {service: IdentityListAcce
 }
 function label(grant: IdentityListOwner): string {
   switch (grant.scope) {
-    case 'private-bookmarks': return 'Private bookmarks';
     case 'zaps': return 'Zap receipts';
     case 'blocks': return 'Blocked accounts';
     case 'relay-direct': return 'Encrypted relay messages';

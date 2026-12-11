@@ -17,8 +17,6 @@ import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
-import {DELIVERY_CANCEL, DELIVERY_STATUS, parseDeliveryControl} from '../outbox/delivery-contract.ts';
-import {DurableDeliveryError, type DurableDelivery} from '../outbox/durable-delivery.ts';
 import {BOOKMARK_PREPARE, BOOKMARK_SUPPORT_REQUEST, parseBookmarkMutation} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {LIST_PREPARE,recommendationMutation,isRecord as listRecord} from '../lists/napplet-recommendations.ts';
@@ -112,7 +110,7 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
 }
 async function readIdentity(request: IdentityRequest, service: IdentityDataPort | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
   if (request.type === 'identity.getPublicKey') return identityResult(request,service?.publicKey?.(registration.user,registration.epoch) ?? '');
-  if (!service) return request.visibility === 'private' ? identityFailure(request, 'private bookmarks unavailable') : identityResult(request,registration.user);
+  if (!service) return identityResult(request,registration.user);
   const deferred = DEFERRED_IDENTITY_OPERATIONS.includes(request.type);
   if (!deferred && pending.size >= 2) return identityFailure(request, 'identity data busy');
   const read = (signal: AbortSignal) => service.read(request, registration, signal, active);
@@ -259,22 +257,6 @@ async function directPrepareReply(row: Record<string, unknown>, registration: Na
   }
 }
 
-async function durableDeliveryReply(payload: Record<string, unknown>, type: typeof DELIVERY_STATUS | typeof DELIVERY_CANCEL,
-  registration: NativeRegistration, seen: RequestHistory, live: () => void, delivery: DurableDelivery | undefined) {
-  if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return null;
-  const control = parseDeliveryControl(payload);
-  const base = {type:type + '.result',id:control.id};
-  try {
-    if (!allowsReviewedData(registration, 'outbox') || !delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
-    const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,live);
-    live();
-    return JSON.stringify({...base,result});
-  } catch (error) {
-    live();
-    return JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
-  }
-}
-
 interface ReadServices {
   database: ShellDatabase;
   queries?: RelayQueryService | undefined;
@@ -282,15 +264,11 @@ interface ReadServices {
   outbox?: OutboxReadService | undefined;
   direct?: ReturnType<typeof createDirectPublications> | undefined;
   directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
-  delivery?: DurableDelivery | undefined;
 }
 
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
-  {database, queries, identityData, outbox, direct, directReceiver, delivery}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  {database, queries, identityData, outbox, direct, directReceiver}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
-  if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
-    return durableDeliveryReply(payload as Record<string, unknown>, type, registration, seen, active, delivery);
-  }
   if (type === DIRECT_QUERY) {
     return directQueryReply(payload as Record<string, unknown>, registration, seen, pending, active, queries, directReceiver, identityData);
   }
@@ -330,7 +308,7 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
 }
 
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
@@ -386,7 +364,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
       return prepareList(row, seen, pending, recommendations, active, allowsReviewedData(registration, 'lists'));
     }
-    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, directReceiver:owner.directReceiver, delivery}, seen, pending,
+    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, directReceiver:owner.directReceiver}, seen, pending,
       token, active, trace);
     if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
     return response;

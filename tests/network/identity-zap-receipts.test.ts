@@ -83,7 +83,7 @@ test('requires separate zap consent before any lookup and checks consent again b
       if (!approved) throw Error('Denied');
       return () => { checks++; };
     },
-  }, () => user, undefined, zaps);
+  }, () => user, zaps);
   assert.ok((await service.read(request, registration, signal, () => {})).error);
   assert.deepEqual(calls, []);
   approved = true;

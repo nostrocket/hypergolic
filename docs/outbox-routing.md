@@ -83,15 +83,15 @@ Raw Relay and subscriptions use structured filters only.
 
 ## Review, publication and receipts
 
-Before trusted review, freeze the exact unsigned primary template and the full unique union of own write, explicitly requested inbox read and explicit relay destinations. Bounds are 64 authors and 16 unique relay destinations; required fanout is never silently truncated. No automatic p-tag recipient inference is selected. toOutbox:false skips own discovery and own-list redistribution while explicit and required inbox destinations still apply.
+Before trusted review, freeze the exact unsigned primary template and the full unique union of own write, explicitly requested inbox read and explicit relay destinations. Bounds are 64 authors and 16 unique relay destinations; required fanout is never silently truncated. No automatic p-tag recipient inference is selected. `toOutbox: false` skips own write relay discovery. Explicit relays and required inbox destinations still apply.
 
 Each new primary event needs exact approval. The native owner binds reviewed event/hash/identity/source/targets, freezes the signed primary bytes once, consumes each approved destination once and checks revocation at final emission. Fanout uses at most four concurrent connections and a shared 15-second deadline. The complete signed EVENT frame must fit 8192 bytes, including UTF-8, escaping and signature overhead.
 
 A publish request sends only the reviewed signed event. The shell uses verified kind 10002 relay lists to resolve routes.
 
-On a development build, use a disposable identity with a signed relay list and a controlled write relay. In Feed Lab, prepare a draft under **Publish your draft through Outbox**. Inspect the review for the primary event, the existing signed list and each destination. Decline to finish without dispatch. Repeat with `{"toOutbox":false,"relays":["wss://YOUR-CONTROLLED-RELAY"]}` to review an explicit destination without own-list redistribution. Approval Lab exercises the ordinary Relay publication review for a single unsigned template. The per-relay acknowledgements and separate list outcome belong to the Outbox review in the shell.
+On a development build, use a disposable identity with a signed relay list and a controlled write relay. In Feed Lab, prepare a draft under **Publish your draft through Outbox**. Inspect the reviewed event and each destination. Decline to finish without dispatch. Repeat with `{"toOutbox":false,"relays":["wss://YOUR-CONTROLLED-RELAY"]}` to review an explicit destination. The separate Approval Lab exercises the ordinary Relay publication review.
 
-Primary success requires every required inbox relay to accept; without required inboxes, at least one primary ACK is needed. An unrelated ACK cannot compensate for a rejected, unknown or cancelled required inbox. The existing-list receipt group has independent outcomes and cannot reverse primary acceptance. Native trusted UI distinguishes accepted, rejected, unknown and cancelled-before-send. ACK means relay acceptance, not recipient consumption. Original SDK failures retain their selected canonical error shape. No automatic retry occurs; a retry requires a new review.
+Primary success requires every required inbox relay to accept. Without required inboxes, at least one ACK is needed. An unrelated ACK cannot compensate for a rejected, unknown or cancelled required inbox. Trusted review distinguishes accepted, rejected, unknown and cancelled-before-send. An ACK confirms relay acceptance. An unconfirmed result can include the optional standard `eventId` once the shell has verified the signed event.
 
 Read/stream connections stay live across loaded foreground switches. Background closes them and foreground refreshes routing before reconnecting. Close, update and identity changes revoke old authority. Publication uses the focused approval lifecycle; switching invalidates approved publication. Upload's separate permission to continue across switches does not extend to publication. Pending reviews are distinct: background pauses them until explicit native resume, retaining the unchanged reviewed event within the bounded pending lifetime.
 
@@ -104,52 +104,33 @@ WSS upgrade permits repeated unconsumed metadata after syntax/size checks; criti
 
 ## Published admission
 
-Declaration sets containing Outbox use a revised support identity that also reflects other capabilities declared in that set. A fresh open or update requires renewed review before adding independent Outbox authority. An exact old grant that already included Relay can be reused if all effective access is unchanged. An exact saved pin can reopen under its earlier grant. It retains Outbox only when that grant also included Relay. Declining renewal preserves the prior grant and pin. Exact operation-specific native review remains mandatory. Injected URL authority parameters, stale source/generation and wrong publisher/app/version/account epoch fail closed. Existing signed-list redistribution remains the documented draft extension.
+Declaration sets containing Outbox use a revised support identity that also reflects other capabilities declared in that set. A fresh open or update requires renewed review before adding independent Outbox authority. An exact old grant that already included Relay can be reused if all effective access is unchanged. An exact saved pin can reopen under its earlier grant. It retains Outbox only when that grant also included Relay. Declining renewal preserves the prior grant and pin. Exact operation-specific native review remains mandatory. Injected URL authority parameters, stale source or generation, and wrong publisher, app, version or account epoch fail closed.
 
 Local and selected external methods use the same exact approval binding; [external signing](external-signing.md) defines method choice, explicit Resume, cancellation and uncertain outcomes. Production protected iOS identity is unavailable on Simulator; never substitute a fixture signer and call that production proof.
 
-## Durable delivery for reviewed Outbox events
+## Internal delivery journal
 
-A verified napplet on the private message port can pass a stable
-`deliveryId` in the normal `outbox.publish(event, options)` call. Generate
-and save the ID before submitting the draft. Use 16–96 ASCII letters, digits,
-underscores or hyphens. The ID and exact event template and destination options
-identify one submission for this account, publisher and app. A repeated ID
-returns a conflict when the submission differs, or an already-recorded result
-if the host has the original. The original request's routing and review still
-apply.
+A verified published napplet uses the standard `outbox.publish(event, options)`
+request. With a current reviewed Outbox grant and journal support, the shell
+reviews retry alongside the event and its destinations. This applies to public
+relay destinations. Earlier grants keep their original delivery behavior.
 
-The shell injects `window.hypergolicOutboxDelivery` with `version: 1`,
-`status(deliveryId)` and `cancel(deliveryId)`. They use the correlated
-`outbox.deliveryStatus` and `outbox.cancelDelivery` wires. Each request
-has `id` and `deliveryId`; each result has the original `id`,
-`result` or `error`. A recorded result contains
-`profile: "hypergolic.outbox-delivery/1"`, `deliveryId`, `eventId`,
-`state` and per-relay `relays`. Status returns null for an unknown ID.
-Cancel can return a cancelled result without an event ID if it stopped
-an approval before signing.
+The shell commits the exact signed event, reviewed destinations and required
+inboxes before sending. If the commit fails, the initial send is blocked.
+When an acknowledgement is missing, the shell can resend the same event to an
+eligible destination that has yet to confirm. A definite rejection ends retry
+for that destination. The worker never asks the signer to sign again.
 
-- `pending` indicates delivery is still unconfirmed and the shell may retry.
-- `delivered` requires an affirmative acknowledgement and acceptance by
-  every required inbox. Optional destinations may still have pending retries.
-- `rejected` records a failed required inbox or final rejection.
-- `unconfirmed` indicates the shell could not establish delivery within its budget.
-- `cancelled` ends retries. The returned relay outcomes retain prior acknowledgements.
+Recovery resumes while Hypergolic is in the foreground with the same account,
+verified app version and grant. The journal allows up to six total attempts
+over 24 hours. A grant change cancels the app’s pending entries across versions.
+Completed entries become eligible for routine removal after seven days. A full
+journal can reclaim a completed entry to admit a new event.
 
-Before the first send, the shell durably records the exact signed event,
-reviewed destinations, required inboxes and account and app grant. Recovery
-resends the same signed event only to its eligible targets. Retrying never
-returns to the signer. Definitive rejections are terminal per destination.
-The journal allows up to six total attempts over 24 hours while the app is
-active. It resumes when the app reopens with the same authority. The oldest
-records become eligible for removal after seven days. Revoking or replacing
-the app grant cancels its pending deliveries, and the selected account and
-vault revision are checked before each attempt. The journal is scoped to
-public WSS routes for ordinary Outbox events. Coordinated App Data and
-Neighbor addresses have their own policies.
-
-Hypergolic exposes this profile as an additive extension to
-[NAP-OUTBOX](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md).
+Guests receive the standard publish result with optional signed event, event ID
+and per-relay booleans. An acknowledged public copy alone cannot confirm a
+required inbox. A lost initial acknowledgement can leave the guest’s delivery
+status uncertain while the shell continues its internal retry.
 
 ## Testing
 
