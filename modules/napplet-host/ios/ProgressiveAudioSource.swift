@@ -34,9 +34,10 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
   }
 
   func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest) {
-    let current = requests.first === request
     requests.removeAll { $0 === request }
-    if current { revision += 1; operation?.cancel(); operation = nil; pump() }
+    // AVFoundation replaces overlapping reads while probing or seeking. Let the
+    // bounded window already in flight finish before admitting another lookup.
+    pump()
   }
 
   func close() {
