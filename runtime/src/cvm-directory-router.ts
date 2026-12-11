@@ -140,9 +140,10 @@ export function createCvmDirectoryRouter(
     const description = await directory(describe, deadline);
     if ('error' in description) return {...base, error: description.error};
     const entry = captureEntry(description.entry);
+    const schemaHashes = new Set(entry.schemaHashes);
     if (!entry.tools.some(tool => {
           const candidate = cvmRecord(tool, ['name', 'schemaHash', 'inputSchema'], ['description', 'outputSchema']);
-          return candidate.name === row.tool && entry.schemaHashes.includes(candidate.schemaHash) &&
+          return candidate.name === row.tool && schemaHashes.has(candidate.schemaHash) &&
             (selector.schemaHash === undefined || candidate.schemaHash === selector.schemaHash);
         }) || selector.schemaHash !== undefined && (entry.tools.length !== 1 || entry.schemaHashes.length !== 1) ||
         selector.schemaHash === undefined && entry.family !== selector.family) {

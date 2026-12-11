@@ -21,13 +21,14 @@ function latest(events: readonly NostrEvent[]) {
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value.slice(0,1024) : undefined;
 function operationalRelays(events: readonly NostrEvent[], allowed: readonly string[]) {
   const result = new Map<string,string[]>();
+  const approved = new Set(allowed);
   for (const event of latest(events.filter(e => e.kind === 10002))) {
     const directions = new Map<string, Set<string>>();
     for (const [key,raw,marker] of event.tags) {
       if (key !== 'r' || !raw || (marker && marker !== 'read' && marker !== 'write')) continue;
       try {
         const url = normalizeRelayUrl(raw);
-        if (!allowed.includes(url)) continue;
+        if (!approved.has(url)) continue;
         const usable = directions.get(url) ?? new Set<string>();
         if (!marker || marker === 'read') usable.add('read');
         if (!marker || marker === 'write') usable.add('write');
@@ -35,7 +36,12 @@ function operationalRelays(events: readonly NostrEvent[], allowed: readonly stri
       } catch { /* Ignore an invalid advertised relay. */ }
     }
     // The native free transport publishes and receives on one reviewed connection.
-    result.set(event.pubkey,[...directions].filter(([,v]) => v.size === 2).map(([url])=>url).slice(0,4));
+    const bidirectional: string[] = [];
+    for (const [url, direction] of directions) {
+      if (direction.size === 2) bidirectional.push(url);
+      if (bidirectional.length === 4) break;
+    }
+    result.set(event.pubkey, bidirectional);
   }
   return result;
 }
@@ -112,13 +118,18 @@ export function directoryReply(operation: DirectoryOperation, events: readonly N
     return {...result,servers:[...servers.values()].filter(s=>matches([s.name,s.description,s.pubkey,...(s.capabilities??[])].join(' '))).slice(0,query.limit ?? 32)};
   }
   // Each portable hash forms a singleton family. Include a digest in its local label so same-name variants never collide.
-  const candidates = [...entries.values()].map(e=>({...e,family:e.tool.name.slice(0,96) + '/' + e.tool.schemaHash.slice(0,24)}))
-    .filter(e=>query.schemaHash ? e.tool.schemaHash === query.schemaHash : !query.family || e.family === query.family)
-    .filter(e=>(!query.category || e.categories.has(query.category)) && matches([e.family,e.tool.name,e.tool.description].join(' ')))
-    .sort((a,b)=>a.family.localeCompare(b.family));
+  const candidates = [...entries.values()].flatMap(({tool, providers, categories}) => {
+    const family = tool.name.slice(0,96) + '/' + tool.schemaHash.slice(0,24);
+    const identityMatches = query.schemaHash ? tool.schemaHash === query.schemaHash : !query.family || family === query.family;
+    if (!identityMatches || query.category && !categories.has(query.category) ||
+        !matches([family, tool.name, tool.description].join(' '))) return [];
+    return [{tool, providers, family}];
+  }).sort((a,b) => a.family.localeCompare(b.family));
   const pin = operation.options?.server?.pubkey;
-  const results = candidates.map(({tool,providers,family})=>({family,schemaHashes:[tool.schemaHash],tools:[tool],
-    providers:pin ? providers.filter(p=>p.pubkey === pin) : providers})).filter(e=>e.providers.length);
+  const results = candidates.flatMap(({tool, providers, family}) => {
+    const eligible = pin ? providers.filter(provider => provider.pubkey === pin) : providers;
+    return eligible.length ? [{family, schemaHashes:[tool.schemaHash], tools:[tool], providers:eligible}] : [];
+  });
   if (operation.type === 'cvm.registry.list') return {...result,entries:results.slice(0,query.limit ?? 32)};
   if (operation.type === 'cvm.registry.has') return {...result,providers:results[0]?.providers ?? []};
   if (!results.length) throw new CvmError(pin && candidates.length ? 'provider unavailable' : query.schemaHash ? 'schema mismatch' : 'family not found');

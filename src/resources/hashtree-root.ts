@@ -16,10 +16,13 @@ export async function resolveHashtreeRoot(root: MutableHashtreeRoot, query: Rela
   const rows = await query.query(filters, signal, active, true);
   active();
   if (rows.length > 16) throw new ResourceError('decode-failed');
-  const events = rows.map(({event}) => {
-    try { return verifyQueryEvent(event, filters); }
-    catch { throw new ResourceError('decode-failed'); }
-  }).filter(event => event.tags.some(tag => tag[0] === 'l' && tag[1] === 'hashtree'));
+  const events = [];
+  for (const row of rows) {
+    try {
+      const event = verifyQueryEvent(row.event, filters);
+      if (event.tags.some(([name, label]) => name === 'l' && label === 'hashtree')) events.push(event);
+    } catch { throw new ResourceError('decode-failed'); }
+  }
   const event = selectQueryEvents(events, filters)[0]?.event;
   if (!event) throw new ResourceError('not-found');
   const field = (name: string): string | undefined => {

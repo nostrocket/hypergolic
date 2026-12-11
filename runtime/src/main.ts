@@ -321,19 +321,9 @@ function mount(artifact: RuntimeMetadata) {
     receive(event);
   }, loaded, failed);
   cleanup = (): void => {
-    files?.close();
-    directory?.close();
-    neighbor.close();
-    gamepad?.close();
-    guestPort?.close();
-    shellTheme.close();
-    closeCheck.close();
-    routing.close();
-    mesh?.close();
-    legacyImages?.close();
-    legacyMount?.close();
-    keys?.close();
-    media.close();
+    const services = [files, directory, neighbor, gamepad, guestPort, shellTheme, closeCheck, routing,
+      mesh, legacyImages, legacyMount, keys, media];
+    for (const service of services) service?.close();
     startup.cancel();
     unbind();
     destroyFrame(() => native.destroy());

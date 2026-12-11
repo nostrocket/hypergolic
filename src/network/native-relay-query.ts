@@ -224,7 +224,8 @@ export function createNativeRelayQuery(port: NativeQueryPort,
     const budget = detailed?.timeoutMs ?? timeoutMs;
     if (!Number.isSafeInteger(budget) || budget < 1 || budget > timeoutMs) throw new RelayQueryError();
     const configured = configuredRelays();
-    const relays = detailed?.onlyRelays ? configured.filter(url => detailed.onlyRelays!.includes(url)) : configured;
+    const approved = detailed?.onlyRelays && new Set(detailed.onlyRelays);
+    const relays = approved ? configured.filter(url => approved.has(url)) : configured;
     if (!relays.length) throw new RelayQueryError('no approved relay available');
     if (ranked && relays.length !== 1) throw new RelayQueryError();
     return {wireFilters,filters,ranked,budget,relays};

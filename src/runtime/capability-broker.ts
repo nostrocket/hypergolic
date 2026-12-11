@@ -140,6 +140,27 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
   try { native.finish(token, bounded); } catch { /* Native expiry retains the final denial boundary. */ }
 }
 
+function capabilityDispatcher(native: NativeCapabilityPort, expected: string, assertActive: (token: string) => void,
+  route: (payload: unknown, token: string, active: () => void) => Promise<string | null>) {
+  return async (token: string): Promise<void> => {
+    let response: string | null = null;
+    let claimed = false;
+    const active = () => assertActive(token);
+    try {
+      const raw = native.take(token);
+      if (raw === null) return;
+      claimed = true;
+      const captured = decodeNativeRequest(raw);
+      if (JSON.stringify(captured.registration) !== expected) return;
+      active();
+      response = await route(captured.request, token, active);
+    } catch { response = null; }
+    finally {
+      if (claimed) finishCapability(native, token, response, active);
+    }
+  };
+}
+
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
   type: string, seen: RequestHistory, watches: ReturnType<typeof createFileWatches>, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
   const id = request.id;
@@ -327,90 +348,64 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     if (disposed || !native.isActive(token)) throw new ShellStorageError('REVOKED');
     owner.assertActive();
   };
+  const dispatch = capabilityDispatcher(native, expected, assertActive, async (payload, token, active) => {
+    const trace = owner.diagnostics;
+    const row = payload as Record<string, unknown>;
+    const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+    if (type === CVM_DIRECTORY_READ) {
+      return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
+        !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;
+    }
+    if (typeof type === 'string' && type.startsWith('system.')) {
+      const result = await systemSnapshot(row, registration, database, seen, active, probes);
+      if (result && 'error' in result) trace?.requestFailed(type);
+      return result ? JSON.stringify(result) : null;
+    }
+    if (typeof type === 'string' && type.startsWith('neighbor.')) return neighbor.dispatch(row, type, active);
+    if (type === 'catalog.get') {
+      return catalogReply(row, registration.domains.includes('catalog'), registration.user,
+        seen, pending, active, owner.readCatalog, trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
+    }
+    if (typeof type === 'string' && type.startsWith('fs.')) {
+      return fileReply(database, registration, row, type, seen, watches, active, owner.title, trace,
+        native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
+    }
+    if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
+      if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return null;
+      const control = parseDeliveryControl(row);
+      const base = {type:type + '.result',id:control.id};
+      try {
+        if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
+        const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,active);
+        active();
+        return JSON.stringify({...base,result});
+      } catch (error) {
+        active();
+        return JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
+      }
+    }
+    if (type === 'outbox.close' || type === 'relay.close') {
+      if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
+      if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
+      return null;
+    }
+    if (typeof type === 'string' && type.startsWith('resource.')) {
+      return (await resource?.dispatch(payload, {nativeToken: token, assertActive: active})) ?? null;
+    }
+    if (bookmarks && (type === BOOKMARK_PREPARE || type === BOOKMARK_SUPPORT_REQUEST) &&
+        ['lists','identity','relay'].every(domain => registration.domains.includes(domain))) {
+      return bookmarkReply(row, type, registration, seen, pending, bookmarks, active);
+    }
+    if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
+      return prepareList(row, seen, pending, recommendations, active);
+    }
+    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
+      token, active, trace);
+    if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
+    return response;
+  });
   return Object.freeze({
     revoke() { disposed = true; watches.revoke(); resource?.revoke(); pending.revoke(); neighbor.revoke(); },
-    async dispatch(token: string): Promise<void> {
-      let response: string | null = null;
-      let claimed = false;
-      try {
-        const raw = native.take(token);
-        if (raw === null) return;
-        claimed = true;
-        const captured = decodeNativeRequest(raw);
-        if (JSON.stringify(captured.registration) !== expected) return;
-        assertActive(token);
-        const trace = owner.diagnostics;
-        const payload = captured.request;
-        const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
-        if (type === CVM_DIRECTORY_READ) {
-          if (registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
-              !registration.legacyReadOnly && queries) {
-            response = await cvmDirectoryReply(payload, queries, seen, pending, () => assertActive(token));
-          }
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('system.')) {
-          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token), probes);
-          if (result && 'error' in result) trace?.requestFailed(type);
-          response = result ? JSON.stringify(result) : null;
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('neighbor.')) {
-          response = await neighbor.dispatch(payload as Record<string,unknown>,type,()=>assertActive(token));
-          return;
-        }
-        if (type === 'catalog.get') {
-          response = await catalogReply(payload as Record<string,unknown>, registration.domains.includes('catalog'), registration.user,
-            seen, pending, () => assertActive(token), owner.readCatalog,
-            trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, watches, () => assertActive(token), owner.title, trace,
-            native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
-          return;
-        }
-        if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
-          if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return;
-          const control = parseDeliveryControl(payload as Record<string,unknown>);
-          const base = {type:type + '.result',id:control.id};
-          const live = () => assertActive(token);
-          try {
-            if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
-            const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,live);
-            live();
-            response = JSON.stringify({...base,result});
-          } catch (error) {
-            live();
-            response = JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
-          }
-          return;
-        }
-        if (type === 'outbox.close' || type === 'relay.close') {
-          if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
-          if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('resource.')) {
-          response = await resource?.dispatch(payload, {nativeToken: token, assertActive: () => assertActive(token)}) ?? null;
-          return;
-        }
-        if (bookmarks && (type === BOOKMARK_PREPARE || type === BOOKMARK_SUPPORT_REQUEST) &&
-            ['lists','identity','relay'].every(domain => registration.domains.includes(domain))) {
-          response = await bookmarkReply(payload as Record<string,unknown>, type, registration, seen, pending, bookmarks, () => assertActive(token));
-          return;
-        }
-        if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
-          response = await prepareList(payload as Record<string,unknown>, seen, pending, recommendations, () => assertActive(token));
-          return;
-        }
-        response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
-          token, () => assertActive(token), trace);
-        if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
-      } catch { response = null; }
-      finally {
-        if (claimed) finishCapability(native, token, response, () => assertActive(token));
-      }
-    },
+    dispatch,
   });
 }

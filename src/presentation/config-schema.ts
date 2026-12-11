@@ -158,7 +158,7 @@ function resolve(schema: ConfigSchema, persisted: unknown, inherited: readonly u
   const defaults = useDefaults ? [schema.default, ...inherited].filter(record) : [];
   const result: Record<string, ConfigValue> = {};
   for (const [key, child] of Object.entries(schema.properties!)) {
-    const ancestorValues = defaults.filter(candidate => own(candidate, key)).map(candidate => candidate[key]);
+    const ancestorValues = defaults.flatMap(candidate => own(candidate, key) ? [candidate[key]] : []);
     const value = resolve(child, own(saved, key) ? saved[key] : undefined, ancestorValues, useDefaults);
     if (value !== undefined) Object.defineProperty(result, key, {value, enumerable: true});
   }
