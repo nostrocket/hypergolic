@@ -9,6 +9,7 @@ final class NativeFiniteVideo {
     let id = "media-" + UUID().uuidString.lowercased()
     let url: String, host: String
     let push: ([String: Any]) -> Void
+    var metadata: NativeMediaMetadata
     var reserved = false,networkActive = false,retired = false
     var consent: String?
     var volume: Float = 1
@@ -27,8 +28,8 @@ final class NativeFiniteVideo {
     var finished = false
     var prepared = false
     var prepareDeadline: Task<Void, Never>?
-    init(url: String, host: String, push: @escaping ([String: Any]) -> Void) {
-      self.url = url; self.host = host; self.push = push
+    init(url: String, host: String, metadata: NativeMediaMetadata, push: @escaping ([String: Any]) -> Void) {
+      self.url = url; self.host = host; self.metadata = metadata; self.push = push
     }
   }
   private final class Fetch: @unchecked Sendable {
@@ -54,7 +55,7 @@ final class NativeFiniteVideo {
   private let generation: String
   private let permit: @Sendable () -> String?
   private var session: Session?
-  private var panel: UIView?, picture: UIView?, heading: UILabel?, play: UIButton?, stop: UIButton?
+  private var panel: UIView?, picture: UIView?, heading: UILabel?, mediaTitle: UILabel?, play: UIButton?, stop: UIButton?
   private var created = 0
   private static weak var active: NativeFiniteVideo?
   private static var download: Fetch?
@@ -70,10 +71,15 @@ final class NativeFiniteVideo {
   func receive(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
     if request["type"] as? String == "media.session.create" { create(request, push: push); return }
     guard let row = session, request["sessionId"] as? String == row.id else { return }
+    if request["type"] as? String == "media.session.update", permit() != nil {
+      row.metadata.merge(request["metadata"])
+      mediaTitle?.text = row.metadata.displayText; mediaTitle?.isHidden = row.metadata.displayText.isEmpty
+      layout(); return
+    }
     let fields = Set(request.keys)
     if request["type"] as? String == "media.session.destroy", fields == ["type", "sessionId"] { retire("destroyed"); return }
     guard allowed(), permit() != nil, request["type"] as? String == "media.command",
-      fields.isSubset(of: ["type", "sessionId", "action", "value"]), let action = request["action"] as? String,
+      fields.isSubset(of: ["type", "sessionId", "action", "value", "reason"]), let action = request["action"] as? String,
       (request["value"] != nil) == (action == "seek" || action == "volume") else { return }
     let value = (request["value"] as? NSNumber).flatMap { CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite ? $0.doubleValue : nil }
     switch action {
@@ -94,18 +100,20 @@ final class NativeFiniteVideo {
     guard let id = request["id"] as? String, id.range(of: "^[!-~]{1,128}$", options: .regularExpression) != nil else { return }
     let result = ["type": "media.session.create.result", "id": id]
     guard allowed(), permit() != nil, created < 64 else { push(result.merging(["error":"Media unavailable."]) { _, b in b }); return }
-    guard Set(request.keys) == ["type", "id", "url"], let raw = request["url"] as? String,
+    guard request["owner"] as? String == "shell",
+      Set(request.keys).subtracting(["metadata"]) == ["type", "id", "owner", "url"], let raw = request["url"] as? String,
       let target = try? PublishedPinnedHTTPS.Request(raw, resourceProfile: true),
       let url = URL(string: raw), !url.path.lowercased().hasSuffix(".m3u8") else {
       push(result.merging(["error":"Unsupported media source."]) { _, b in b }); return
     }
     Self.active?.retire("preempted")
-    let row = Session(url: raw, host: target.host, push: push)
+    let row = Session(url: raw, host: target.host, metadata: NativeMediaMetadata(request["metadata"]), push: push)
     session = row; Self.active = self; created += 1
     show(row)
     push(result.merging(["sessionId":row.id, "owner":"shell"]) { _, b in b })
     publishState(row)
     publishCapabilities(row)
+    row.push(["type":"media.controls", "sessionId":row.id, "controls":["play", "pause", "stop"]])
   }
 
   private func show(_ row: Session) {
@@ -119,14 +127,19 @@ final class NativeFiniteVideo {
     let close = UIButton(type: .system); close.setTitle("Close video", for: .normal)
     close.addAction(UIAction { [weak self, weak row] _ in if self?.session === row { self?.retire("user") } }, for: .touchUpInside)
     let buttons = UIStackView(arrangedSubviews: [play, close]); buttons.axis = .horizontal; buttons.distribution = .fillEqually
-    let content = UIStackView(arrangedSubviews: [title, picture, buttons]); content.axis = .vertical; content.spacing = 4
+    let details = UILabel()
+    details.text = row.metadata.displayText; details.isHidden = row.metadata.displayText.isEmpty
+    details.textColor = UIColor(named: "ShellText") ?? .label
+    details.font = .preferredFont(forTextStyle: .subheadline); details.adjustsFontForContentSizeCategory = true
+    details.numberOfLines = 1
+    let content = UIStackView(arrangedSubviews: [title, details, picture, buttons]); content.axis = .vertical; content.spacing = 4
     content.translatesAutoresizingMaskIntoConstraints = false; picture.isHidden = true
     card.addSubview(content); host?.addSubview(card)
     NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
       content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
       content.topAnchor.constraint(equalTo: card.topAnchor, constant: 8), content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
       buttons.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
-    panel = card; self.picture = picture; heading = title; self.play = play; stop = close
+    panel = card; self.picture = picture; heading = title; mediaTitle = details; self.play = play; stop = close
     play.isEnabled = false
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self, weak row, weak play] in
       guard let self, let row, self.session === row else { return }
@@ -138,7 +151,8 @@ final class NativeFiniteVideo {
   func layout() {
     guard let host, let panel else { return }
     let playing = session?.prepared == true
-    let height = 106 + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
+    let detailsHeight = mediaTitle?.isHidden == false ? (mediaTitle?.font.lineHeight ?? 20) + 4 : 0
+    let height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
     panel.frame = CGRect(x:0, y:max(0, host.bounds.height - height), width:host.bounds.width, height:min(height, host.bounds.height))
     panel.layoutIfNeeded()
     if let picture { session?.layer?.frame = picture.bounds }
@@ -280,7 +294,7 @@ final class NativeFiniteVideo {
     else if row.fetch != nil || row.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate { status = "buffering" }
     else { status = row.player?.timeControlStatus == .playing ? "playing" : "paused" }
     var state: [String: Any] = ["type":"media.state", "sessionId":row.id, "status":status, "volume":row.volume]
-    if let reason = reason ?? (row.finished ? "ended" : nil) { state["reason"] = reason }
+    if let reason { state["reason"] = reason }
     if let duration = duration(row) { state["duration"] = duration }
     if let current = row.player?.currentTime().seconds, current.isFinite, current >= 0 { state["position"] = min(current, 3600) }
     row.push(state)
@@ -307,7 +321,7 @@ final class NativeFiniteVideo {
     if let clock = row.clock { row.player?.removeTimeObserver(clock) }
     row.player?.pause(); row.player?.replaceCurrentItem(with:nil); row.layer?.player = nil;row.player = nil;Self.releaseReservation(row)
     if let file = row.file { try? FileManager.default.removeItem(at:file) }
-    panel?.removeFromSuperview(); panel = nil; picture = nil; heading = nil; play = nil; stop = nil
+    panel?.removeFromSuperview(); panel = nil; picture = nil; heading = nil; mediaTitle = nil; play = nil; stop = nil
     if let reason { row.push(["type":"media.session.ended", "sessionId":row.id, "reason":reason]) }
   }
   private static func releaseReservation(_ row: Session) {

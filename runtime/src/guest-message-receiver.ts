@@ -38,7 +38,7 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
     if (routes.closed() || !event.isTrusted || event.source !== source || frame.contentWindow !== source) return;
     if (performance.now() - windowStart > 1000) { operations = 0; windowStart = performance.now(); }
     const type = event.data?.type;
-    const cleanup = type === 'gamepad.unsubscribe' || type === 'hypergolic.gamepad.unsubscribe' || type === 'relay.close' || type === 'outbox.close' || type === 'resource.cancel';
+    const cleanup = type === 'gamepad.unsubscribe' || type === 'hypergolic.gamepad.unsubscribe' || type === 'relay.close' || type === 'outbox.close' || type === 'resource.cancel' || type === 'media.session.destroy';
     if (++operations > 64 && (!cleanup || event.ports.length)) {
       for (const port of event.ports) port.close();
       const reply = routes.live() && !event.ports.length && quotaReply(event.data, routes.domains, 'quota-exceeded', routes.account?.());
@@ -51,7 +51,7 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
       return;
     }
     if (!event.ports.length && (routes.snapshots?.(event.data) || routes.neighbor?.(event.data) || routes.gamepad?.(event.data))) return;
-    if (routes.live() && handleMediaRequest(event.data, routes.sendMedia, value => source.postMessage(value, '*'))) return;
+    if (!event.ports.length && routes.live() && handleMediaRequest(event.data, routes.sendMedia, value => source.postMessage(value, '*'))) return;
     if(typeof event.data?.type==='string'&&event.data.type.startsWith('fs.')){routes.files?.(event.data);return;}
     if(typeof event.data?.type==='string'&&event.data.type.startsWith('cvm.')){routes.cvm?.(event.data);return;}
     routes.dispatch(event);

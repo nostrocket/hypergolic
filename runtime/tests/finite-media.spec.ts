@@ -47,12 +47,16 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         requests.push(row.message);
         acceptedWire.push(row.message.type);
         if (row.message.type === 'media.session.create') {
+          if (row.message.owner !== 'shell') {
+            push({type:'media.session.create.result',id:row.message.id,error:'Unsupported media owner.'});return;
+          }
           if (row.message.live === true && !liveProfile) {
             push({type:'media.session.create.result',id:row.message.id,error:'Live radio needs renewed Media access.'});return;
           }
           push({type:'media.session.create.result',id:row.message.id,sessionId:media,owner:'shell'});
           push({type:'media.state',sessionId:media,status:'paused',volume:1});
           push({type:'media.capabilities',sessionId:media,actions:['stop','volume']});
+          push({type:'media.controls',sessionId:media,controls:['play','pause','stop']});
         }
       },
     }});
@@ -94,7 +98,7 @@ test('finite Media projects the signed Videos call shape and preserves late stat
   }));
   expect(result).toEqual({sessionId:media,owner:'shell'});
   const projected = await page.evaluate(() => (window as any).__mediaProof.requests);
-  expect(projected).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://video.example.org/clip.mp4'}]);
+  expect(projected).toEqual([{type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://video.example.org/clip.mp4',metadata:{mediaType:'video',artwork:{url:'https://other.example.org/art.png'}}}]);
   const snapshots = await guest.evaluate(async media => {
     const api = (window as any).napplet.media;
     const state = await new Promise(resolve => api.onState(media,resolve));
@@ -129,8 +133,9 @@ test('Media grant and exact-frame checks reject raw synthetic requests and unsup
       api.createSession({owner:'shell',source:{url:'https://public.example.org/hls',mimeType:'application/vnd.apple.mpegurl'}}),
     ]);
   });
-  expect(errors).toEqual([{error:'Unsupported media request.'},{error:'Live radio needs renewed Media access.'},{error:'Unsupported media request.'}]);
-  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://public.example.org/live',live:true}]);
+  expect(errors).toEqual([{error:'Unsupported media owner.'},{error:'Live radio needs renewed Media access.'},{error:'Unsupported media request.'}]);
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),owner:'napplet'},
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://public.example.org/live',live:true}]);
   expect(await page.evaluate(() => (window as any).__mediaProof.effects.transfers)).toBe(0);
 });
 
@@ -201,7 +206,7 @@ test('live Media projects the signed Funclet shape and publisher play cannot sub
   const guest=await open(page,true,false,true);
   const created=await guest.evaluate(()=> (window as any).napplet.media.createSession({owner:'shell',source:{url:'https://radio.example.org/stream'},metadata:{title:'Synthetic station',mediaType:'audio'},live:true,autoplay:false}));
   expect(created).toEqual({sessionId:media,owner:'shell'});
-  expect(await page.evaluate(()=>(window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://radio.example.org/stream',live:true}]);
+  expect(await page.evaluate(()=>(window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://radio.example.org/stream',live:true,metadata:{title:'Synthetic station',mediaType:'audio'}}]);
   await guest.evaluate(media=>(window as any).napplet.media.sendCommand(media,'play'),media);
   expect(await page.evaluate(()=>(window as any).__mediaProof.effects.transfers)).toBe(0);
   await page.evaluate(()=>(window as any).__mediaProof.nativePlay());
@@ -304,4 +309,43 @@ test('trusted review input occlusion preserves live media but blocks pointer, ed
   await expect.poll(()=>guest.evaluate(()=>(window as any).inputBlockedSeen)).toBe(true);
   await page.keyboard.press('s');
   expect(await guest.evaluate(()=>(window as any).reviewProof.actions)).toBe(2);
+});
+
+
+test('Media keeps terminal delivery and uses canonical IDs with late controls and unknown causes', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const initial = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const session = await api.createSession({owner:'shell',sessionId:'episode',source:{url:'https://video.example.org/clip.mp4'}});
+    const controls = await new Promise(resolve => api.onControls(session.sessionId, resolve));
+    api.updateSession('episode', {title:'Wrong ID'});
+    api.updateSession(session.sessionId, {title:'Updated', artist:'Guest'});
+    api.updateSession(session.sessionId, {title:'Changed'});
+    api.reportState(session.sessionId, {status:'playing'});
+    api.command(session.sessionId, {action:'pause', reason:'new-guest-reason'});
+    (window as any).mediaStates = [];
+    api.onState(session.sessionId, (state:unknown) => (window as any).mediaStates.push(state));
+    return {session, controls};
+  });
+  expect(initial).toEqual({session:{sessionId:media,owner:'shell'},controls:['play','pause','stop']});
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.slice(1))).toEqual([
+    {type:'media.session.update',sessionId:media,metadata:{title:'Updated',artist:'Guest'}},
+    {type:'media.session.update',sessionId:media,metadata:{title:'Changed'}},
+    {type:'media.command',sessionId:media,action:'pause'},
+  ]);
+  await page.evaluate(media => {
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.state',sessionId:media,status:'stopped',position:4200,reason:'future-reason'});
+    push({type:'media.session.ended',sessionId:media,reason:'future-retirement'});
+    push({type:'media.session.ended',sessionId:media,reason:'ended'});
+    push({type:'media.state',sessionId:media,status:'playing'});
+  }, media);
+  const events = await guest.evaluate(async media => {
+    const api = (window as any).napplet.media;
+    const terminal = await new Promise(resolve => api.onEnded(media, resolve));
+    api.command(media, {action:'play'});
+    return {terminal, states:(window as any).mediaStates};
+  }, media);
+  expect(events).toEqual({terminal:{sessionId:media},states:[{status:'paused',volume:1},{status:'stopped',position:4200}]});
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(4);
 });

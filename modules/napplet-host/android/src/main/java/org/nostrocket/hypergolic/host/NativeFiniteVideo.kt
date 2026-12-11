@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Main-thread player owner. A publisher can request a card; only the card can start its fetch. */
 internal class NativeFiniteVideo(private val host: LinearLayout, private val generation: String,
   private val permit: () -> String?, private val allowed: () -> Boolean) {
-  private class Session(val id: String, val url: String, val hostName: String, val push: (JSONObject) -> Unit) {
+  private class Session(val id: String, val url: String, val hostName: String, val metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     var consent: String? = null
     var networkActive = false
     var retired = false
@@ -54,6 +54,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private var created = 0
   private var panel: LinearLayout? = null
   private var label: TextView? = null
+  private var mediaTitle: TextView? = null
   private var playButton: Button? = null
   private var stopButton: Button? = null
   private val main = Handler(Looper.getMainLooper())
@@ -67,6 +68,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (request.opt("type") == "media.session.create") { create(request, push); return }
     val row = session ?: return
     if (request.opt("sessionId") != row.id) return
+    if (request.opt("type") == "media.session.update" && permit() != null) {
+      row.metadata.merge(request.optJSONObject("metadata")); mediaTitle?.text = row.metadata.displayText
+      mediaTitle?.visibility = if (row.metadata.displayText.isEmpty()) View.GONE else View.VISIBLE
+      layout(); return
+    }
     val fields = request.keys().asSequence().toSet()
     if (request.opt("type") == "media.session.destroy" && fields == setOf("type", "sessionId")) {
       retire("destroyed"); return
@@ -97,15 +103,17 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val url = (request.opt("url") as? String)?.takeIf { it.toByteArray(Charsets.UTF_8).size in 1..8192 }
     val target = try { url?.let { PublishedHttpsTransport.validateRequest(it, PublishedHttpsRequestOwner.addressPolicy()) } }
       catch (_: Exception) { null }
-    if (request.keys().asSequence().toSet() != createFields || target == null || url == null ||
+    if (request.opt("owner") != "shell" || request.keys().asSequence().toSet().minus("metadata") != createFields ||
+        target == null || url == null ||
         target.path.endsWith(".m3u8", ignoreCase = true)) { reject("Unsupported media source."); return }
     active?.retire("preempted")
-    val row = Session("media-" + UUID.randomUUID(), url, target.host, push)
+    val row = Session("media-" + UUID.randomUUID(), url, target.host, NativeMediaMetadata(request.optJSONObject("metadata")), push)
     session = row; active = this; created++
     show(row)
     push(result.put("sessionId", row.id).put("owner", "shell"))
     state(row, "paused")
     capabilities(row)
+    row.push(JSONObject().put("type", "media.controls").put("sessionId", row.id).put("controls", JSONArray(listOf("play", "pause", "stop"))))
   }
 
   private fun show(row: Session) {
@@ -119,7 +127,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     play.setTextColor(host.context.getColor(R.color.hg_shell_on_accent))
     stop.isAllCaps = false
     actions.addView(play); actions.addView(stop)
-    controls.addView(heading); controls.addView(actions)
+    val title = TextView(host.context).apply {
+      text = row.metadata.displayText
+      setTextColor(context.getColor(R.color.hg_shell_text)); maxLines = 2
+      visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+    controls.addView(heading); controls.addView(title); controls.addView(actions)
+    mediaTitle = title
     host.addView(controls, LinearLayout.LayoutParams(-1, -2))
     panel = controls; label = heading; playButton = play; stopButton = stop
     layout()
@@ -383,7 +397,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.fetching?.cancelled = true; row.fetching = null
     main.removeCallbacksAndMessages(row)
     releasePlayer(row); releaseReservation(row); row.file?.delete()
-    panel?.let(host::removeView); panel = null; label = null; playButton = null; stopButton = null
+    panel?.let(host::removeView); panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
   }
   private fun releaseReservation(row: Session) {
@@ -393,8 +407,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
   companion object {
     private val requestId = Regex("[!-~]{1,128}")
-    private val createFields = setOf("type", "id", "url")
-    private val commandFields = setOf("type", "sessionId", "action", "value")
+    private val createFields = setOf("type", "id", "owner", "url")
+    private val commandFields = setOf("type", "sessionId", "action", "value", "reason")
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "hypergolic-finite-video").apply { isDaemon = true } }
     private var active: NativeFiniteVideo? = null
     private var downloading = false
