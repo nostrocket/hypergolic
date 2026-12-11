@@ -1,3 +1,4 @@
+import type {HardBlocks} from './hard-blocks.ts';
 import type {createZapReceiptReader} from './zap-receipts.ts';
 import type {IdentityPermissionScope} from './identity-permissions.ts';
 import type {createBookmarkSource} from '../lists/bookmarks.ts';
@@ -16,6 +17,7 @@ export interface IdentityPermissionPort {
 }
 export interface IdentityDataPort {
   profileCacheUsage?(owner:NativeRegistration, assertActive:() => void):Promise<number | null>;
+  readonly allowsRelayAuthor?: ((user: string, author: string) => boolean) | undefined;
   readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
   read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply>;
 }
@@ -41,7 +43,7 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
 export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
   connectedKey?: (user:string,epoch:number)=>string,
-  bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>): TrustedIdentityDataPort {
+  bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>, blocks?: HardBlocks): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
@@ -52,7 +54,8 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     const privateRead = request.type === 'identity.getList' && request.visibility === 'private';
     const zapRead = request.type === 'identity.getZaps' && zaps !== undefined;
     if (privateRead && !bookmarks) return identityFailure(request, 'private bookmarks unavailable');
-    const scope = privateRead ? 'private-bookmarks' : zapRead ? 'zaps' : undefined;
+    const blockRead = request.type === 'identity.getBlocked' && blocks !== undefined;
+    const scope = privateRead ? 'private-bookmarks' : zapRead ? 'zaps' : blockRead ? 'blocks' : undefined;
     let projection: IdentityProjection | undefined;
     if (!scope) {
       try {
@@ -90,6 +93,11 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
         const receipts = await zaps(user,controller.signal,live);
         live();
         return Object.freeze({type:'identity.getZaps.result',id:request.id,zaps:receipts});
+      }
+      if (blockRead) {
+        const pubkeys = blocks.read(user);
+        live();
+        return Object.freeze({type: 'identity.getBlocked.result', id: request.id, pubkeys});
       }
       if (!projection) throw new IdentityDataError();
       const timestamp = now();
@@ -130,7 +138,7 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       activeKeys.delete(key); clearTimeout(timer); signal.removeEventListener('abort', stop); controller.abort(); pending--; if (registration) guestPending--;
     }
   }
-  return Object.freeze({ publicKey:connectedKey,
+  return Object.freeze({ publicKey:connectedKey,allowsRelayAuthor:blocks?.allows,
     async profileCacheUsage(owner:NativeRegistration, assertActive:() => void) {
       if (!cache.profileUsage || !owner.domains.includes('identity') || !connectedKey?.(owner.user,owner.epoch)) return null;
       const bytes = await cache.profileUsage(owner.user,assertActive);

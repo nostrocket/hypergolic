@@ -2,7 +2,7 @@
 
 This selected read-only profile binds every request to the native-captured selected
 identity. The guest cannot choose a user, relay, cache, signer or decryption key.
-The selected profile implements public identity reads, with separate approval for private bookmarks and zap receipts.
+The selected profile implements public identity reads, with separate approval for private bookmarks, hard blocks and zap receipts.
 
 ## Owning contracts
 
@@ -23,10 +23,8 @@ The selected installed SDK uses these canonical result fields:
 | Pins | Latest signed kind 10001, e tags | `entries` array; separate remembered permission |
 | Interests | Latest signed kind 10015, t/a tags | `entries` array; separate remembered permission |
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
-| Blocks | No selected source mapping | Empty `pubkeys` plus explicit unsupported error |
+| Blocks | Selected account's device-local hard blocks | `pubkeys` array after separate approval |
 | Zaps | Latest profile Lightning address and that wallet's NIP-57 receipts | Up to 16 recent verified public receipts in `zaps` after separate approval |
-
-The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
 
 The selected account remains the workspace and storage owner. Choosing a public-only account or disconnecting its selected signer clears the NAP-IDENTITY key. State Lab keeps workspace Storage available. Disconnecting an unused signing method preserves the current signer key. A transient failure reading the native snapshot retains the last attested key for that live generation.
 
@@ -90,6 +88,23 @@ win after that verification. An unconfirmed send reports
 `publication-result-unknown`.
 
 [NAP-LISTS draft](https://github.com/napplet/naps/blob/7cf00cdb7bca6bb59dc5ef082e9fe8ac9278fa46/naps/NAP-LISTS.md)
+
+## Hard blocks
+
+Add or remove an account under **Settings → Identity → Blocked accounts** using
+its npub or hexadecimal public key. Hypergolic keeps up to 256 entries per
+saved account in app-owned storage on the device. The independent
+`identity.getBlocked` approval applies to the selected account, publisher and
+app, and requires the verified guest's private message port. The read
+returns public keys in `pubkeys`.
+
+The shell applies these blocks when it delivers new public RELAY and OUTBOX
+query results and subscription events to napplets. An exact OUTBOX lookup for
+a blocked author responds as if the event were absent. Napplet data already
+received can remain in the napplet. Hard blocks use a device setting separate
+from the account's public NIP-51 mutes.
+
+[NAP-IDENTITY](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md)
 
 ## Zap receipt reads
 

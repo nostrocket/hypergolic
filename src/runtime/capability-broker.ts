@@ -77,21 +77,24 @@ async function operateStorage(database: ShellDatabase, registration: NativeRegis
   catch (error) { return storageFailure(request, storageError(error))!; }
   finally { binding.revoke(); }
 }
-async function readQuery(request: Extract<CapabilityRequest, {type: 'relay.query'}>, queries: RelayQueryService | undefined, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
+async function readQuery(request: Extract<CapabilityRequest, {type: 'relay.query'}>, queries: RelayQueryService | undefined, pending: CapabilityReadAdmission, active: () => void, allowAuthor: (author: string) => boolean): Promise<CapabilityReply> {
   if (!queries) return queryFailure(request, 'relay query unavailable or busy')!;
   try {
     const events = await pending.schedule(active, signal => queries.query(request.filters, signal, active, true));
-    return {type: 'relay.query.result', id: request.id, events: events.filter(({event}) => !encryptedEvent(event.kind, event.content))};
+    return {type: 'relay.query.result', id: request.id, events: events.filter(({event}) => !encryptedEvent(event.kind, event.content) && (allowAuthor(event.pubkey)))};
   }
   catch (error) { return queryFailure(request, error instanceof CapabilityReadBusy ? 'relay query unavailable or busy' : 'relay query failed')!; }
 }
-async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadService | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void, nativeToken: string): Promise<CapabilityReply> {
+async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadService | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void, nativeToken: string, allowAuthor: (author: string) => boolean): Promise<CapabilityReply> {
   if (!service) return outboxReadFailure(request, 'policy denied')!;
   const options = {appData:registration.appData,partialAuthorRoutes:true as const};
   try {
     if (request.type === 'outbox.getEvent') {
       if (!service.getEvent) return outboxReadFailure(request,'policy denied')!;
       const result = await pending.schedule(active,signal => service.getEvent!(request,registration.user,signal,active,nativeToken,options));
+      if (result.result && !allowAuthor(result.result.event.pubkey)) {
+        return outboxReadFailure(request, 'not found')!;
+      }
       return {type:'outbox.getEvent.result',id:request.id,...result};
     }
     if (request.type === 'outbox.resolveRelays') {
@@ -101,7 +104,7 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
       return {type:'outbox.resolveRelays.result',id:request.id,plan:{relays,source,...(missingAuthors.length ? {missingAuthors} : {})}};
     }
     const result = await pending.schedule(active, signal => service.query(request, registration.user, signal, active, nativeToken,options));
-    return {type: 'outbox.query.result', id: request.id, events: result.events, ...(result.incomplete ? {incomplete: true} : {})};
+    return {type: 'outbox.query.result', id: request.id, events: result.events.filter(({event}) => allowAuthor(event.pubkey)), ...(result.incomplete ? {incomplete: true} : {})};
   } catch (error) {
     const allowed = ['invalid filter', 'relay timeout', 'relay list unavailable', 'policy denied', 'no authors', 'not found'];
     return outboxReadFailure(request, error instanceof CapabilityReadBusy ? 'policy denied' :
@@ -289,13 +292,14 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
     const reply = failure ? JSON.stringify(failure) : null;
     return reply;
   }
+  const allowAuthor = (author: string) => identityData?.allowsRelayAuthor?.(registration.user, author) ?? true;
   let result: CapabilityReply;
   if (domain === 'common') {
     result = await readCommonReply(request as CommonRequest,registration,pending,active,{queries,identity:identityData,outbox,token});
   } else if (request.type === 'count.query') {
     result = await readCountReply(request, queries?.count, pending, token, active);
-  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token);
-  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active);
+  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token, allowAuthor);
+  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active, allowAuthor);
   else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
   else result = await operateStorage(database, registration, request, active);
   active();

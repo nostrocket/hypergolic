@@ -13,26 +13,38 @@ export interface NativeRelaySubscriptionPort {
   send(token:string,response:string):boolean|'paused';
   close(token:string):void;
 }
+export interface RelayEventOwner {
+  readonly registration: NativeRegistration;
+  readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
+  assertActive(): void;
+  allowAuthor?(author: string): boolean;
+}
 export function createStreamDeliveryQueue(native:NativeRelaySubscriptionPort, token:string, subId:string,
-  domain:'relay'|'outbox', active:()=>void, stopProducer:()=>void, terminalSent:()=>void) {
-  const messages:{wire:string;bytes:number;terminal:boolean}[]=[];
+  domain:'relay'|'outbox', active:()=>void, stopProducer:()=>void, terminalSent:()=>void, allowAuthor?: RelayEventOwner['allowAuthor']) {
+  const messages:{wire:string;bytes:number;terminal:boolean;author?:string}[]=[];
   let queuedBytes=0,closing=false;
   function drain() {
     while(messages.length && native.mayDeliver(token) && (native.canSend?.(token) ?? true)) {
       active();
       if(!native.isActive(token))throw new Error('Native stream revoked');
-      const row=messages[0]!, sent=native.send(token,row.wire);
+      const row=messages[0]!;
+      if (row.author && allowAuthor?.(row.author) === false) {
+        messages.shift(); queuedBytes -= row.bytes; continue;
+      }
+      const sent=native.send(token,row.wire);
       if(sent==='paused')return;
       if(!sent)throw new Error('Native stream unavailable');
       messages.shift();queuedBytes-=row.bytes;
       if(row.terminal){terminalSent();return;}
     }
   }
-  return {drain,send(message:{type:string;subId:string}):boolean|'paused' {
+  return {drain,send(message:{type:string;subId:string;result?:{event:{pubkey:string}}}):boolean|'paused' {
     active();
     if(!native.isActive(token))throw new Error('Native stream revoked');
     if(!native.mayDeliver(token))return 'paused';
     if(closing)return false;
+    const author = message.result?.event.pubkey;
+    if (author && allowAuthor?.(author) === false) return true;
     let wire=JSON.stringify(message),bytes=utf8Bytes(wire);
     closing=message.type===domain+'.closed';
     if(bytes>66*1024 || messages.length>=32 || queuedBytes+bytes>512*1024) {
@@ -40,11 +52,11 @@ export function createStreamDeliveryQueue(native:NativeRelaySubscriptionPort, to
       wire=JSON.stringify({type:domain+'.closed',subId,reason:domain+' delivery limit'});bytes=utf8Bytes(wire);
       stopProducer();
     }
-    messages.push({wire,bytes,terminal:closing});queuedBytes+=bytes;drain();return true;
+    messages.push({wire,bytes,terminal:closing,...(!closing && author ? {author} : {})});queuedBytes+=bytes;drain();return true;
   }};
 }
 export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort,
-  manager:ReturnType<typeof createRelaySubscriptions>,owner:Readonly<{diagnostics?:import('./napplet-diagnostics.ts').NappletDiagnostics;registration:NativeRegistration;assertActive():void}>) {
+  manager:ReturnType<typeof createRelaySubscriptions>,owner: RelayEventOwner) {
   const registration=decodeNativeRegistration(owner.registration),expected=JSON.stringify(registration);
   const session=manager.session({registration,assertActive:owner.assertActive});
   const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();
@@ -80,10 +92,11 @@ export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort
         if(tokens.has(selected.subId)||!native.accept(token))throw new Error('Native stream unavailable');
         active();tokens.set(selected.subId,token);
         const queue=createStreamDeliveryQueue(native,token,selected.subId,'relay',active,
-          ()=>session.close({type:'relay.close',id:'relay-delivery-limit',subId:selected.subId}),()=>forget(selected.subId));
+          ()=>session.close({type:'relay.close',id:'relay-delivery-limit',subId:selected.subId}),()=>forget(selected.subId),owner.allowAuthor);
         queues.set(selected.subId,queue);
         trace = owner.diagnostics?.relay(selected, captured.request);
         session.subscribe(selected,message=> {
+          if (message.type === 'relay.event' && owner.allowAuthor?.(message.result.event.pubkey) === false) return true;
           trace?.observe(message);
           try {
             return queue.send(message);

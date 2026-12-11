@@ -1,14 +1,14 @@
 import type {NativeCapabilityPort} from './capability-broker.ts';
 import {captureLegacyReadOnly} from '../napplets/legacy-read-only.ts';
-import {decodeNativeRegistration,decodeNativeRequest,type NativeRegistration} from './capability-protocol.ts';
+import {decodeNativeRegistration,decodeNativeRequest} from './capability-protocol.ts';
 import {parseRelaySubscribe,parseRelayClose,type RelaySubscribeRequest} from '../network/relay-subscription-contract.ts';
 import {createRelaySubscriptions} from '../network/relay-subscriptions.ts';
 
-import type {NativeRelaySubscriptionPort} from './relay-subscription-broker.ts';
+import type {NativeRelaySubscriptionPort, RelayEventOwner} from './relay-subscription-broker.ts';
 
 /** A native-attested read recipient never becomes an ordinary Relay grant. */
 export function createLegacySubscriptionBroker(native:NativeRelaySubscriptionPort, capability:NativeCapabilityPort,
-  manager:ReturnType<typeof createRelaySubscriptions>,owner:Readonly<{diagnostics?:import('./napplet-diagnostics.ts').NappletDiagnostics;registration:NativeRegistration;assertActive():void}>) {
+  manager:ReturnType<typeof createRelaySubscriptions>,owner: RelayEventOwner) {
   const registration=decodeNativeRegistration(owner.registration),expected=JSON.stringify(registration);
   const context=registration.legacyReadOnly;
   if(!context)throw new Error('Legacy consent required');
@@ -61,6 +61,7 @@ export function createLegacySubscriptionBroker(native:NativeRelaySubscriptionPor
         active();tokens.set(selected.subId,token);
         trace = owner.diagnostics?.relay(selected, captured.request);
         session.subscribe(selected,message=> {
+          if (message.type === 'relay.event' && owner.allowAuthor?.(message.result.event.pubkey) === false) return true;
           trace?.observe(message);
           try {
             active();if(!native.isActive(token))throw new Error('Native stream revoked');

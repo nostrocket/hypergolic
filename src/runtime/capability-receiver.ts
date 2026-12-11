@@ -60,7 +60,8 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
         identifier(event.token); identifier(event.generation);
         if (generation === null) {
           generation = event.generation;
-          const owner={title:session.title,readCatalog,relayStatus:() => streams?.relayStatus(),get diagnostics() { return readDiagnostics?.(); },registration:{...configuration,generation},assertActive};
+          const owner={title:session.title,readCatalog,relayStatus:() => streams?.relayStatus(),get diagnostics() { return readDiagnostics?.(); },registration:{...configuration,generation},assertActive,
+            allowAuthor:(author: string) => identityData?.allowsRelayAuthor?.(configuration.user, author) ?? true};
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && resources) legacyImages=createLegacyImageBroker(native,resources,owner);
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);
           if(configuration.domains.includes('relay')&&native.subscriptions&&subscriptions)streams=createRelaySubscriptionBroker(native.subscriptions,subscriptions,owner);
