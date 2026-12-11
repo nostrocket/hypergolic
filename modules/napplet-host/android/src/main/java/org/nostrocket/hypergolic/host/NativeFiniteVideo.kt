@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Main-thread player owner. A publisher can request a card; only the card can start its fetch. */
 internal class NativeFiniteVideo(private val host: LinearLayout, private val generation: String,
-  private val permit: () -> String?, private val allowProgressive: () -> Boolean, private val allowed: () -> Boolean) {
+  private val permit: () -> String?, private val allowProgressive: () -> Boolean, private val backgroundPermit: () -> Boolean, private val allowed: () -> Boolean) {
   private class Session(val id: String, val url: String, val hostName: String, val format: String?, val metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     @Volatile var consent: String? = null
     var progressive: ProgressiveAudioSource? = null
@@ -46,7 +46,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var prepared = false
     var decoderReady = false
     var finished = false
-    var player: MediaPlayer? = null
+    var systemAudio: NativeSystemAudio? = null
+    private var foregroundPlayer: MediaPlayer? = null
+    var player: MediaPlayer?
+      get() = systemAudio?.player ?: foregroundPlayer
+      set(value) {
+        val system = systemAudio
+        if (system == null) foregroundPlayer = value else system.player = value
+      }
     var fetching: Fetch? = null
     var focus: AudioManager.OnAudioFocusChangeListener? = null
     var focusRevision = 0
@@ -77,6 +84,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (request.opt("type") == "media.session.update" && permit() != null) {
       row.metadata.merge(request.optJSONObject("metadata")); mediaTitle?.text = row.metadata.displayText
       mediaTitle?.visibility = if (row.metadata.displayText.isEmpty()) View.GONE else View.VISIBLE
+      if (row.systemAudio != null) state(row, status(row))
       layout(); return
     }
     val fields = request.keys().asSequence().toSet()
@@ -116,6 +124,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (request.opt("owner") != "shell" || request.keys().asSequence().toSet().minus(setOf("metadata", "format")) != createFields ||
         target == null || url == null ||
         target.path.endsWith(".m3u8", ignoreCase = true)) { reject("Unsupported media source."); return }
+    val prior = active?.session
+    if (active !== this && prior?.systemAudio != null && !prior.finished) {
+      reject("Stop the current audio player before changing sources."); return
+    }
     active?.retire("preempted")
     val row = Session("media-" + UUID.randomUUID(), url, target.host, format, NativeMediaMetadata(request.optJSONObject("metadata")), push)
     session = row; active = this; created++
@@ -131,7 +143,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val heading = TextView(host.context).apply { text = offer(row); setTextColor(context.getColor(R.color.hg_shell_text)); maxLines = 3 }
     val actions = LinearLayout(host.context).apply { orientation = if (resources.configuration.fontScale > 1.25f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
     val play = Button(host.context).apply { text = "Play ${row.kind}"; filterTouchesWhenObscured = true; setOnClickListener { trustedPlay(row) } }
-    val stop = Button(host.context).apply { text = "Close ${row.kind}"; filterTouchesWhenObscured = true; setOnClickListener { if (session === row) retire("user") } }
+    val stop = Button(host.context).apply { text = closeTitle(row); filterTouchesWhenObscured = true; setOnClickListener { if (session === row) retire("user") } }
     play.isAllCaps = false
     play.backgroundTintList = android.content.res.ColorStateList.valueOf(host.context.getColor(R.color.hg_shell_accent))
     play.setTextColor(host.context.getColor(R.color.hg_shell_on_accent))
@@ -169,13 +181,22 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun trustedPlay(row: Session) {
     if (session !== row || !allowed() || panel?.isShown != true) return
-    if (row.started) { row.consent = null; pause(row, "user"); return }
+    if (row.started) {
+      if (row.systemAudio == null) row.consent = null
+      pause(row, "user"); return
+    }
     if (row.fetching != null) return
     val receipt = permit() ?: return
     if (!MediaPlaybackReservation.acquire(row)) { label?.text = MediaPlaybackReservation.hint(); return }
     row.reserved = true
     row.consent = receipt
-    if (row.format != null) { startAudio(row, receipt); return }
+    if (row.format != null) {
+      if (row.systemAudio == null && backgroundPermit()) {
+        row.systemAudio = NativeSystemAudio.start(host.context, row.id) { action, position -> systemCommand(row, action, position) }
+        if (row.systemAudio == null) { failed(row); return }
+      }
+      startAudio(row, receipt); return
+    }
     row.file?.let { file ->
       if (row.prepared) resume(row)
       else row.view?.holder?.takeIf { it.surface.isValid }?.let { prepare(row, it, file) }
@@ -195,8 +216,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
   }
 
-  private fun offer(row: Session) = if (row.format == null) "${row.hostName} · Play downloads up to 256 MiB"
-    else "${row.hostName} · Play streams finite audio up to 256 MiB"
+  private fun closeTitle(row: Session) = if (row.format != null && backgroundPermit()) "Stop audio" else "Close ${row.kind}"
+
+  private fun offer(row: Session) = when {
+    row.format == null -> "${row.hostName} · Play downloads up to 256 MiB"
+    backgroundPermit() -> "${row.hostName} · Plays while locked · up to 256 MiB"
+    else -> "${row.hostName} · Play streams finite audio up to 256 MiB"
+  }
 
   private fun startAudio(row: Session, receipt: String) {
     val format = row.format ?: return
@@ -206,12 +232,15 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.fetching = attempt; row.networkActive = true
     playButton?.isEnabled = false; label?.text = "${row.hostName} · Connecting"
     state(row, "buffering")
+    val retained = row.systemAudio != null
     worker.execute {
-      val cancelled = PublishedHttpsTransport.Cancellation { attempt.cancelled || row.consent != receipt || permit() != receipt }
+      val cancelled = PublishedHttpsTransport.Cancellation {
+        attempt.cancelled || if (retained) !backgroundPermit() else row.consent != receipt || permit() != receipt
+      }
       val source = runCatching { ProgressiveAudioSource.open(row.url, format, cancelled) }.getOrNull()
       main.post {
         row.networkActive = false; releaseReservation(row)
-        if (session !== row || row.fetching !== attempt || !allowed() || !authorized(row)) { source?.close(); return@post }
+        if (session !== row || row.fetching !== attempt || !canOutput(row)) { source?.close(); return@post }
         row.fetching = null
         if (source == null) { failed(row); return@post }
         row.progressive = source; label?.text = row.hostName
@@ -261,7 +290,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun complete(row: Session, fetch: Fetch, file: File?) {
     downloading = false
     if (session !== row || row.fetching !== fetch || fetch.cancelled || !allowed() || !authorized(row)) { file?.delete(); return }
-    row.fetching = null; stopButton?.text = "Close ${row.kind}"; label?.text = row.hostName
+    row.fetching = null; stopButton?.text = closeTitle(row); label?.text = row.hostName
     if (file == null) { failed(row); return }
     row.file = file
     val video = SurfaceView(host.context)
@@ -284,7 +313,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun prepare(row: Session, holder: SurfaceHolder?, file: File?) {
-    if (session !== row || row.file !== file || row.player != null || !allowed() || !authorized(row)) return
+    if (session !== row || row.file !== file || row.player != null || !canOutput(row)) return
     val player = MediaPlayer()
     row.player = player
     main.postAtTime({
@@ -335,7 +364,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     player.setVolume(row.volume, row.volume)
     if (row.resumeMs > 0 && row.seekable) player.seekTo(row.resumeMs.coerceAtMost(player.duration).toLong(), MediaPlayer.SEEK_CLOSEST)
     playButton?.isEnabled = true
-    if (authorized(row) && allowed()) resume(row) else capabilities(row)
+    if (canOutput(row)) resume(row) else capabilities(row)
   }
 
   private fun checkPlayer(row: Session, holder: SurfaceHolder, player: MediaPlayer, width: Int, height: Int) {
@@ -352,7 +381,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       row.prepared = true
       player.setVolume(row.volume, row.volume)
       playButton?.isEnabled = true
-      if (authorized(row) && allowed()) resume(row) else capabilities(row)
+      if (canOutput(row)) resume(row) else capabilities(row)
     } catch (_: Exception) { failed(row) }
   }
 
@@ -362,7 +391,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val revision = ++row.focusRevision
     val listener = AudioManager.OnAudioFocusChangeListener { change ->
       if (change < 0) main.post {
-        if (session === row && row.focus != null && row.focusRevision == revision) { row.consent = null; pause(row, "focus-lost") }
+        if (session === row && row.focus != null && row.focusRevision == revision) {
+          if (row.systemAudio == null) row.consent = null
+          pause(row, "focus-lost")
+        }
       }
     }
     if (audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
@@ -377,9 +409,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun resume(row: Session) {
-    if (session !== row || !allowed() || !authorized(row) || !row.prepared) return
+    if (session !== row || !canOutput(row) || !row.prepared) return
     val player = row.player ?: return
-    if (!requestAudioFocus(row)) { row.consent = null; pause(row, "focus-lost"); return }
+    if (!requestAudioFocus(row)) {
+      if (row.systemAudio == null) row.consent = null
+      pause(row, "focus-lost"); return
+    }
     if (row.finished) { row.finished = false; player.seekTo(0) }
     player.start(); row.started = true
     playButton?.isEnabled = true; playButton?.text = "Pause ${row.kind}"
@@ -389,7 +424,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun poll(row: Session) {
     main.removeCallbacksAndMessages(row)
     if (session !== row || !row.started) return
-    if (!allowed() || !authorized(row)) { row.consent = null; pause(row, "focus-lost"); return }
+    if (!canOutput(row)) {
+      if (row.systemAudio != null) retire("policy")
+      else { row.consent = null; pause(row, "focus-lost") }
+      return
+    }
     if (row.player?.duration?.let { it !in 1..row.limitMs } == true) { failed(row); return }
     state(row, status(row))
     main.postAtTime({ poll(row) }, row, android.os.SystemClock.uptimeMillis() + 500)
@@ -398,7 +437,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.started = false
     main.removeCallbacksAndMessages(row)
     row.fetching?.cancelled = true; row.fetching = null
-    if (row.format != null) {
+    if (row.format != null && row.systemAudio == null) {
       if (row.prepared) row.resumeMs = row.player?.currentPosition?.coerceIn(0, row.limitMs) ?: row.resumeMs
       releasePlayer(row)
     } else if (row.prepared) {
@@ -408,7 +447,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       releasePlayer(row)
     }
     playButton?.isEnabled = true; playButton?.text = "Play ${row.kind}"
-    stopButton?.text = "Close ${row.kind}"; label?.text = if (row.file == null) offer(row) else row.hostName
+    stopButton?.text = closeTitle(row); label?.text = if (row.file == null) offer(row) else row.hostName
     state(row, "paused", reason)
     capabilities(row)
   }
@@ -431,19 +470,47 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       value.put("position", it.currentPosition.coerceIn(0, row.limitMs) / 1000.0)
       if (it.duration >= 0) value.put("duration", it.duration.coerceAtMost(row.limitMs) / 1000.0)
     }
+    row.systemAudio?.let { system ->
+      val title = row.metadata.displayText.ifEmpty { row.hostName }
+      system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
+        (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && row.seekable))
+    }
     row.push(value)
+  }
+
+  private fun systemCommand(row: Session, action: String, position: Long) {
+    if (session !== row || row.systemAudio == null) return
+    if (!backgroundPermit()) { retire("policy"); return }
+    when (action) {
+      "play" -> if (!row.started) {
+        if (row.prepared) resume(row)
+        else if (row.fetching == null && !row.networkActive) row.consent?.let { startAudio(row, it) }
+      }
+      "pause" -> pause(row, "user")
+      "stop" -> retire("user")
+      "focus-lost" -> pause(row, "focus-lost")
+      "backend-exited" -> retire("backend-exited")
+      "seek" -> if (row.prepared && row.seekable && position >= 0) row.player?.let {
+        it.seekTo(position.coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
+      }
+    }
   }
 
   fun focusChanged() {
     val row = session ?: return
     val focused = allowed()
     panel?.visibility = if (focused) View.VISIBLE else View.INVISIBLE
+    if (row.systemAudio != null) {
+      if (!backgroundPermit()) retire("policy")
+      return
+    }
     if (!focused) {
       row.consent = null
       pause(row, "focus-lost")
     }
   }
-  private fun authorized(row: Session) = row.consent?.let { permit() == it } == true
+  private fun authorized(row: Session) = if (row.systemAudio != null) backgroundPermit() else row.consent?.let { permit() == it } == true
+  private fun canOutput(row: Session) = authorized(row) && (row.systemAudio != null || allowed())
   private fun failed(row: Session) { state(row, "stopped", "error"); retire("error") }
   private fun releasePlayer(row: Session) {
     row.progressive?.close(); row.progressive = null
@@ -461,7 +528,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     session = null; row.retired = true; MediaPlaybackReservation.draining(row); if (active === this) active = null
     row.fetching?.cancelled = true; row.fetching = null
     main.removeCallbacksAndMessages(row)
-    releasePlayer(row); releaseReservation(row); row.file?.delete()
+    releasePlayer(row)
+    row.systemAudio?.close(); row.systemAudio = null
+    releaseReservation(row); row.file?.delete()
     panel?.let(host::removeView); panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
   }

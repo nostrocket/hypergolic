@@ -25,6 +25,7 @@ module.exports = ({ config }) => {
       },
       infoPlist: {
         ...config.ios.infoPlist,
+        UIBackgroundModes: [...new Set([...(config.ios.infoPlist?.UIBackgroundModes ?? []), 'audio'])],
         ...(development ? { NSLocalNetworkUsageDescription: 'Connect directly to the nearby phone you pair with Hypergolic.' } : {}),
         NSCameraUsageDescription: 'Scan a nearby phone’s neighborhood invitation.',
         NFCReaderUsageDescription: 'Read a neighborhood invitation from the phone you tap.',

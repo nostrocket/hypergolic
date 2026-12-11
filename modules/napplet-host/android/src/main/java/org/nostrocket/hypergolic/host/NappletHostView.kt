@@ -52,11 +52,13 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private var closeCheckId: String? = null
   private var closeCheckDeadline = 0L
   private val pendingNativeReplies = mutableMapOf<String, Long>()
+  private val deferredMedia = linkedMapOf<Pair<String, String>, () -> Unit>()
   private var closeUnsafeUntil = 0L
   private var pickerFaultProof: String? = null
   private val webView = WebView(context)
   private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) },
-    { configuration?.mediaProfile == "owners-progressive-audio-v1" }) {
+    { configuration?.mediaProfile in setOf("owners-progressive-audio-v1", "owners-background-audio-v1") },
+    { RoutingTransport.backgroundMediaAllowed(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
@@ -69,7 +71,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private var guestOutputManaged = false
   private val guestMedia = NativeGuestMedia(this, generation, { RoutingTransport.mediaRevision(generation) }, {
     live && ready && loaded && !disposed && active && mediaForeground && published != null &&
-      configuration?.mediaProfile in setOf("owners-foreground-v1", "owners-progressive-audio-v1") && webView.url == expectedUrl &&
+      configuration?.mediaProfile in setOf("owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1") && webView.url == expectedUrl &&
       WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
   }, ::setGuestMediaOutput)
   private val imeLocation = IntArray(2)
@@ -255,9 +257,17 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             if (!UploadJsonBounds.accepts(text, 32 * 1024)) return@addWebMessageListener
             val request = data.optJSONObject("message") ?: return@addWebMessageListener
             val deliver: (JSONObject) -> Unit = { event ->
-              if (live && !disposed && view === webView && view.url == expectedUrl) {
-                reply.postMessage(JSONObject().put("type", "media.event").put("sessionId", generation).put("message", event).toString())
+              val output = {
+                if (live && !disposed && view === webView && view.url == expectedUrl) {
+                  reply.postMessage(JSONObject().put("type", "media.event").put("sessionId", generation).put("message", event).toString())
+                }
               }
+              val type = event.optString("type")
+              val id = event.optString("sessionId")
+              if (!mediaForeground && id.isNotEmpty() && type in deferredMediaTypes) {
+                val key = id to type
+                deferredMedia.remove(key); deferredMedia[key] = output
+              } else output()
             }
             val creating = request.opt("type") == "media.session.create"
             val radio = request.opt("live") == true
@@ -508,7 +518,11 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (loaded) webView.evaluateJavascript("window.__hypergolicMediaActive?.($playingAllowed)", null)
     // Loaded foreground views also render the live overview. Focus gates media and
     // privileged actions separately; pausing an unfocused renderer blanks its card.
-    if (mediaForeground) webView.onResume() else webView.onPause()
+    if (mediaForeground) {
+      webView.onResume()
+      val deliveries = deferredMedia.values.toList(); deferredMedia.clear()
+      deliveries.forEach { it() }
+    } else webView.onPause()
   }
 
   private fun setGuestMediaOutput(allowed: Boolean) {
@@ -885,6 +899,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     finiteVideo.retire(); liveRadio.dispose(); guestMedia.dispose()
     closeCheckId = null
     pendingNativeReplies.clear()
+    deferredMedia.clear()
     live = false
     publishedReader?.clear()
     publishedReader = null
@@ -910,6 +925,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     private val keyName = Regex("[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down)")
     private val keyLease = Regex("[0-9a-f-]{36}")
     private var mediaForeground = true
+    private val deferredMediaTypes = setOf("media.state", "media.capabilities", "media.session.ended")
     fun setMediaForeground(foreground: Boolean) {
       mediaForeground = foreground
       val views = synchronized(publishedViews) { publishedViews.toList() }
