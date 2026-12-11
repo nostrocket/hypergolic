@@ -48,7 +48,7 @@ returned without expanding named collections.
 
 ## Private bookmark reads
 
-Call the existing SDK method as `getList('bookmarks.private.v1')`. The equivalent
+With both grants available, the bookmark entry in `lists.supported()` advertises `privateReadSelector: 'bookmarks.private.v1'`. Pass that selector to the existing SDK method `identity.getList`. The equivalent
 opt-in wire request uses `identity.getList` with `listType: "bookmarks"` and
 `visibility: "private"`. Both return the existing correlated `entries` shape
 and use a distinct read approval for the selected account, publisher and app.
