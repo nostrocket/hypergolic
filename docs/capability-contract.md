@@ -12,7 +12,7 @@ revision before changing wire behavior:
 
 | Surface | Selected authority | Profile |
 | --- | --- | --- |
-| SYSTEM | [b896ed2](https://github.com/napplet/naps/blob/b896ed2d49e432211d2851633162b5c3071cb9d4/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
+| SYSTEM | [43a112d](https://github.com/napplet/naps/blob/43a112db9d1c22aaa644939a673d126d31fca8a6/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
 | SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Modern guests can call granted domains before `shell.ready`. |
 | THEME, IDENTITY | [NAPs 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps) | Theme and read-only identity |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |

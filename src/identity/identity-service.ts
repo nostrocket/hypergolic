@@ -14,6 +14,7 @@ export interface IdentityPermissionPort {
   authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void, scope?: IdentityPermissionScope): Promise<() => void>;
 }
 export interface IdentityDataPort {
+  profileCacheUsage?(owner:NativeRegistration, assertActive:() => void):Promise<number | null>;
   readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
   read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply>;
 }
@@ -115,6 +116,12 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     }
   }
   return Object.freeze({ publicKey:connectedKey,
+    async profileCacheUsage(owner:NativeRegistration, assertActive:() => void) {
+      if (!cache.profileUsage || !owner.domains.includes('identity') || !connectedKey?.(owner.user,owner.epoch)) return null;
+      const bytes = await cache.profileUsage(owner.user,assertActive);
+      assertActive();
+      return connectedKey(owner.user,owner.epoch) ? bytes : null;
+    },
     read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void) {
       return resolve(request, publicKey(registration.user), registration, signal, assertActive);
     },

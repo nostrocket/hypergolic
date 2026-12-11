@@ -19,7 +19,7 @@ export interface NativeRelayStreamPort {
 export interface RelaySubscriptionOwner {readonly registration:NativeRegistration;assertActive():void;}
 type Emit=(message:RelaySubscriptionMessage)=>boolean|'paused';
 type Connection={id:string;sub:string;relay:string;stop:(()=>void)|null;retry:ReturnType<typeof setTimeout>|null;
-  revision:number;attempts:number;state:'opening'|'eose'|'failed';windowStart:number;frames:number};
+  received:boolean;revision:number;attempts:number;state:'opening'|'eose'|'failed';windowStart:number;frames:number};
 type Subscription={request:RelaySubscribeRequest;emit:Emit;connections:Connection[];ids:Set<string>;ended:boolean;eose:boolean;epoch:number;authorityToken:string|undefined;planned:boolean;legacy:boolean;backfillLimit:number;backfill:number;initialTimeoutMs:number;initialTimer:ReturnType<typeof setTimeout>|null};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -53,6 +53,7 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
 }
 type LegacyAuthority=Readonly<{relays:readonly string[];isTokenActive(token:string):boolean}>;
 function stopConnection(connection:Connection) {
+  connection.received = false;
   connection.revision++;
   if(connection.retry!==null){clearTimeout(connection.retry);connection.retry=null;}
   const stop=connection.stop;connection.stop=null;
@@ -123,6 +124,7 @@ function createSession(owner:RelaySubscriptionOwner,registration:NativeRegistrat
           const handle=port.open(connection.id,connection.relay,JSON.stringify(['REQ',connection.sub,...subscription.request.filters]),connection.sub,text=> {
             if(!live())return;
             try {
+              connection.received = true;
               receiveFrame(process,{active,emit,eose},subscription,connection,text);
             }catch{quarantine(subscription,connection);}
           },fail,subscription.authorityToken);
@@ -153,7 +155,7 @@ type CommandScope={legacy?:LegacyAuthority;process:SessionProcess;subscriptions:
 function sessionCommands(scope:CommandScope) {
   const {process,subscriptions,callerIds,active,connect,deadline,finish,revoke,stopConnection}=scope;
   const destinations=process.destinations;
-      function connections(relays:readonly string[]):Connection[] {return relays.map(relay=>({id:'',sub:'',relay,stop:null,retry:null,revision:0,attempts:0,state:'opening',windowStart:0,frames:0}));}
+      function connections(relays:readonly string[]):Connection[] {return relays.map(relay=>({id:'',sub:'',relay,stop:null,retry:null,received:false,revision:0,attempts:0,state:'opening',windowStart:0,frames:0}));}
       function plannedRelays(input:readonly string[]):readonly string[] {
         if(!Array.isArray(input)||input.length<1||input.length>OUTBOX_LIST_LIMITS.relays)throw new RelaySubscriptionError('relay plan limit');
         const selected=input.map(normalizeRelayUrl);
@@ -187,6 +189,21 @@ function sessionCommands(scope:CommandScope) {
       }
       return Object.freeze({
         subscribe,
+        relayStatus() {
+          active();
+          const rows = new Map<string,{url:string; read:boolean; write:boolean; connected:boolean; health:'ok'|'unknown'|'degraded'}>();
+          for (const sub of subscriptions.values()) {
+            if (!sub.request.relay || sub.legacy || sub.planned) continue;
+            for (const link of sub.connections) {
+              const connected = process.foreground && link.received;
+              const previous = rows.get(link.relay);
+              if (previous?.connected) continue;
+              rows.set(link.relay,{url:link.relay,read:true,write:false,connected,
+                health:connected ? 'ok' : link.state === 'failed' ? 'degraded' : 'unknown'});
+            }
+          }
+          return [...rows.values()];
+        },
         /** App-only immutable Outbox routes. Legacy relay.subscribe retains its two-relay profile. */
         subscribePlanned(input:unknown,send:Emit,authorityToken:string,relays:readonly string[],limit:number,timeoutMs=15000) {subscribe(input,send,authorityToken,{relays,limit,timeoutMs});},
         replan(subId:string,relays:readonly string[]) {

@@ -66,6 +66,7 @@ export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort
   }
   return Object.freeze({
     revoke,
+    relayStatus() { active(); return session.relayStatus(); },
     close(input:unknown){active();const request=parseRelayClose(input);stop(request.subId);},
     dispatch(token:string) {
       let trace: ReturnType<NonNullable<typeof owner.diagnostics>['relay']> | undefined;

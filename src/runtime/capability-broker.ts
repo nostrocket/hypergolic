@@ -1,5 +1,6 @@
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
+import type {SystemProbes} from './system-snapshot.ts';
 import {createFileWatches} from '../files/file-watches.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
@@ -28,6 +29,7 @@ import { CAPABILITY_LIMITS, DEFERRED_IDENTITY_OPERATIONS, decodeNativeRegistrati
  * finish independently rechecks native view/generation before delivering the original reply. */
 export interface NativeCapabilityPort {
   newInstanceId?(): string;
+  getMediaSessionCount?(sessionId:string,generation:string):Promise<0|1|null>;
   pickDeviceFile?(token: string): Promise<DeviceFile>;
   take(token: string): string | null;
   isActive(token: string): boolean;
@@ -36,6 +38,7 @@ export interface NativeCapabilityPort {
 export interface CapabilityOwner {
   readonly title?: string;
   readonly readCatalog?: ReadCatalog;
+  readonly relayStatus?: SystemProbes['relays'];
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
   readonly registration: NativeRegistration;
   /** Must also check the selected identity epoch/revision and workspace session membership. */
@@ -245,6 +248,12 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
   const seen = new RequestHistory(CAPABILITY_LIMITS.sessionRequests);
+  let profileRead = false;
+  const probes: SystemProbes = {
+    relays:() => owner.relayStatus?.(),
+    media:async () => native.getMediaSessionCount?.(registration.sessionId,registration.generation) ?? null,
+    cache:async active => profileRead ? identityData?.profileCacheUsage?.(registration,active) ?? null : null,
+  };
   const watches = createFileWatches(database,registration,() => native.newInstanceId?.() ?? crypto.randomUUID());
   const neighbor = createNeighborCapability(registration,owner,seen);
   let disposed = false;
@@ -269,7 +278,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
         if (typeof type === 'string' && type.startsWith('system.')) {
-          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token));
+          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token), probes);
           if (result && 'error' in result) trace?.requestFailed(type);
           response = result ? JSON.stringify(result) : null;
           return;
@@ -304,6 +313,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         }
         response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
           token, () => assertActive(token), trace);
+        if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
       } catch { response = null; }
       finally {
         if (claimed) finishCapability(native, token, response, () => assertActive(token));
