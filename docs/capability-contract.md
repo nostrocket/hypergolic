@@ -21,7 +21,7 @@ revision before changing wire behavior:
 | RESOURCE | [8c0645d](https://github.com/napplet/naps/blob/8c0645d32ceb159bc3e8bcec1107a92862b7e86a/naps/NAP-RESOURCE.md) | Bounded info/bytes/bytesMany/cancel; [limits](resource-access.md) |
 | UPLOAD | [a7cc174](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md), [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990) | Per-file approval and metadata-only recovery; [profile](upload-access.md) |
 | OUTBOX | [8865f73](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md) | Selected reads, subscriptions and approved publication; [routing](outbox-routing.md) |
-| KEYS | [8869a4c](https://github.com/napplet/naps/blob/8869a4cf77b023f4b049f47c546910a0280dc1a6/naps/NAP-KEYS.md) | Focused ordinary shortcuts for a verified frame |
+| KEYS | [f3292a1](https://github.com/napplet/naps/blob/f3292a15479a5a99520e89176abba51d6d9a9cef/naps/NAP-KEYS.md) | Focused ordinary shortcuts with shell-wide collision handling |
 | MEDIA | [7806f43](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) | [Foreground HTTPS MP4 and bounded live MP3](media-playback.md) after native Play |
 | Relay authentication | [NIP-42 a2494f4](https://github.com/nostr-protocol/nips/blob/a2494f4f81d46684e5814a9bf35e2b1df978f955/42.md) | Separate exact approval or auth-required denial |
 
@@ -44,7 +44,10 @@ guest, including editors inside closed shadow roots. Text editing, composition,
 repeated events and reserved controls remain excluded. On eligible surfaces an
 unbound modifier chord is forwarded to the shell. The mobile shell currently has
 no global shortcut actions and leaves browser-reserved shortcuts to the platform.
-Bindings are local to that frame and expire with it.
+Each live frame receives its own complete binding snapshot. The native host
+reserves an assigned shortcut across all live frames. A colliding action
+registers without a binding. Unregistering or retiring the owning frame
+releases the shortcut for a subsequent registration.
 
 The selected SDK/core exports accept an unsigned `EventTemplate`. The NAP 0.31.1
 `RelayPublishMessage` signed-event type disagrees with that owning draft/API;

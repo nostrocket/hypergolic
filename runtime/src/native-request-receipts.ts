@@ -12,7 +12,7 @@ export function usesNativeApproval(type: string): boolean {
 // All receipts still share generation, sequence, timeout and teardown checks.
 export function ordinaryReceiptCount(pending: ReadonlyMap<number, PendingRequest>): number {
   let ordinary = 0;
-  for (const request of pending.values()) if (!usesNativeApproval(request.type)) ordinary++;
+  for (const request of pending.values()) if (!usesNativeApproval(request.type) && request.type !== 'keys.binding') ordinary++;
   return ordinary;
 }
 

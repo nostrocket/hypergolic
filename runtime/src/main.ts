@@ -234,7 +234,7 @@ function mount(artifact: RuntimeMetadata) {
   const mesh = artifact.published && isNativeMeshContext(artifact.mesh, sessionId) && artifact.domains.includes('mesh')
     ? createMeshGuestReceiver(frame, source, native.mesh, live, sendGuest) : null;
   const keys = artifact.domains.includes('keys') ? createKeysSession(sendGuest, () =>
-    live() && isRuntimeInputActive() && document.hasFocus() && document.activeElement === frame) : null;
+    live() && isRuntimeInputActive() && document.hasFocus() && document.activeElement === frame, native.keys) : null;
   const closeCheck = installCloseCheck(source, live,
     (id, state) => hostWindow.HypergolicHost?.postMessage(JSON.stringify({type: 'close-check.result', sessionId, id, state})),
     artifact.journalCheckpoint ? {idle: () => frame.inert && native.idleForCheckpoint(), send:sendGuest} : undefined);

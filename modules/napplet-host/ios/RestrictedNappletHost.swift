@@ -747,6 +747,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       receiveCapability(value, reply: reply)
       return
     }
+    if value["type"] as? String == "keys.binding" {
+      let response = text.utf8.count <= 512 ? receiveKeyBinding(value) : nil
+      reply(response, nil)
+      return
+    }
     if value["type"] as? String == "routing-ack" {
       guard ready, Set(value.keys) == ["type", "sessionId", "sequence", "delivery"],
         let sequence = streamInteger(value["sequence"]), CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
@@ -909,6 +914,30 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  private func receiveKeyBinding(_ value: [String: Any]) -> String? {
+    guard ready, configuration?.domains.contains("keys") == true,
+      Set(value.keys) == ["type", "sessionId", "sequence", "message"],
+      let sequence = streamInteger(value["sequence"]),
+      CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
+      let message = value["message"] as? [String: Any], Set(message.keys) == ["key", "lease", "claim"],
+      let key = message["key"] as? String,
+      key.range(of: #"\A(?:[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down))\z"#, options: .regularExpression) != nil,
+      let lease = message["lease"] as? String,
+      lease.range(of: #"\A[0-9a-f-]{36}\z"#, options: .regularExpression) != nil,
+      let claim = message["claim"] as? NSNumber, CFGetTypeID(claim) == CFBooleanGetTypeID() else { return nil }
+    if !claim.boolValue {
+      KeyboardBindings.release(key, generation: generation, lease: lease)
+      return nil
+    }
+    let bound = KeyboardBindings.claim(key, generation: generation, lease: lease)
+    let result: [String: Any] = ["type": "keys.binding.result", "id": lease, "bound": bound]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: result) else { return nil }
+    let envelope: [String: Any] = ["type": "capability.result", "sessionId": generation,
+      "sequence": sequence, "response": String(decoding: bytes, as: UTF8.self)]
+    guard let encoded = try? JSONSerialization.data(withJSONObject: envelope) else { return nil }
+    return String(decoding: encoded, as: UTF8.self)
+  }
+
   private func receiveCapability(_ value: [String: Any],
       reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
     let marker = value["deferred"] as? NSNumber
@@ -1055,6 +1084,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     guard !disposed else { return }
     disposed = true
     NativeGamepad.shared.stop(generation)
+    KeyboardBindings.retire(generation)
     finiteVideo.retire();liveRadio.dispose()
     closeCheckId = nil
     guestFrame = nil

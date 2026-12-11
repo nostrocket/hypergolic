@@ -7,6 +7,7 @@ import {RequestHistory} from '../../src/runtime/request-history';
 import {createMeshNative, type NativeMeshContext} from './mesh-native.ts';
 import {createCvmNative} from './cvm-native';
 import {createResourceAdmission} from './native-resource-admission';
+import {createKeysAuthority} from './keys-native';
 import {mediaEvent, type MediaEvent, type MediaRequest} from './media-wire';
 import {canDeferCapability, parseCapabilityRequest} from '../../src/runtime/capability-protocol';
 import {parseOutboxSubscribe,parseOutboxClose} from '../../src/outbox/subscription-contract';
@@ -161,7 +162,8 @@ function createCapabilityRequester(native: NativeHost, generation: string, pendi
   return (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> => {
     const deferred = deferredRequest(message);
     const ordinary = ordinaryReceiptCount(pending);
-    const approvalFull = usesNativeApproval(message.type) && pending.size - ordinary >= 4;
+    const approvalFull = usesNativeApproval(message.type) &&
+      [...pending.values()].filter(row => usesNativeApproval(row.type)).length >= 4;
     if (!state.active() || approvalFull || ordinary >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
     if (upload && (message.type !== 'upload.__seal' || uploads.size >= 2 || typeof upload.uploadId !== 'string' ||
       upload.uploadId.length === 0 || upload.uploadId.length > 128)) return Promise.reject(new Error('Native upload unavailable'));
@@ -327,6 +329,10 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const request = (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> =>
     !upload && ['resource.bytes', 'resource.bytesMany', 'resource.info', 'resource.__chunk', 'resource.cancel'].includes(message.type) && 'id' in message && typeof message.id === 'string'
       ? resourceRequest(message, message.id, undefined, timeoutMs) : postRequest(message, upload, timeoutMs);
+  const keys = createKeysAuthority(native, generation, pending, () => {
+    if (disposed || sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native session closed');
+    return ++sequence;
+  });
   const routing = createRoutingReceiver(generation, options.onRouting, delivery => {
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native sequence exhausted');
     native.postMessage(JSON.stringify({type: 'routing-ack', sessionId: generation, sequence: ++sequence, delivery}));
@@ -354,7 +360,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
       for(const [counter,stream] of streams)if(stream.subId===request.subId&&stream.domain===(outbox?'outbox':'relay')){stopStream(counter,false,request.id);return;}
     },
     sendMedia: createMediaSender(native, generation, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, () => sequence + 1, () => {sequence++;}),
-    request, resourceRequest, mesh,
+    request, resourceRequest, mesh, keys,
     ...createPresentationRequests(request),
     destroy(): void {
       disposed = true;

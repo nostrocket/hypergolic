@@ -2,9 +2,20 @@ import {test, expect} from '@playwright/test';
 
 test('Keyboard Lab routes K from a focused link while preserving browser activation and editing', async ({page}) => {
   await page.addInitScript(() => {
-    if (window === window.top) Object.defineProperty(window, 'HypergolicHost', {
-      value: {postMessage() {}, addEventListener() {}, removeEventListener() {}},
-    });
+    if (window !== window.top) return;
+    const listeners = new Set<(event: {data: string}) => void>();
+    Object.defineProperty(window, 'HypergolicHost', {value: {
+      addEventListener: (_: string, listener: (event: {data: string}) => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: (event: {data: string}) => void) => listeners.delete(listener),
+      postMessage(raw: string) {
+        const request = JSON.parse(raw);
+        if (request.type !== 'keys.binding' || !request.message.claim) return;
+        const response = JSON.stringify({type:'keys.binding.result', id:request.message.lease, bound:true});
+        for (const listener of listeners) listener({data:JSON.stringify({
+          type:'capability.result', sessionId:request.sessionId, sequence:request.sequence, response,
+        })});
+      },
+    }});
   });
   await page.goto('/assets/runtime/index.html?sessionId=keyboard-lab-check&fixture=keyboard-lab');
   const lab = page.frameLocator('#napplet');

@@ -61,7 +61,11 @@ function artifactFor(mode: Mode): Buffer {
   return html;
 }
 
-async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '') {
+type KeyBindingCall = {sequence: number; sessionId: string; message: {lease: string; key: string; claim: boolean}};
+
+async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
+  ownerSession = generation, reserveKey?: (request: KeyBindingCall) => boolean) {
+  if (reserveKey) await page.exposeFunction('reserveNativeKey', reserveKey);
   const artifact = artifactFor(mode);
   const artifactHash = digest(artifact);
   const artifactIdentity = {...identity,...(mode.startsWith('root-') ? {publisher:SIGNED_ROUTING_ROOT.event.pubkey,eventId:SIGNED_ROUTING_ROOT.event.id} : {}),
@@ -69,6 +73,20 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
   await page.addInitScript(({ generation, htmlBase64, htmlLength, identity, badHashVersion, mode }) => {
     if (window !== window.top) return;
     let delivery = 0;
+    const reserved = new Map<string, string>();
+    function binding({sessionId, sequence, message}: KeyBindingCall) {
+      const {key, lease, claim} = message;
+      const local = () => {
+        if (claim && !reserved.has(key)) {reserved.set(key, lease); return true;}
+        if (!claim && reserved.get(key) === lease) reserved.delete(key);
+        return false;
+      };
+      const reserveNativeKey = (window as any).reserveNativeKey;
+      const result = reserveNativeKey ? reserveNativeKey({sessionId, sequence, message}) : local();
+      void Promise.resolve(result).then(bound => {
+        if (claim) state.reply(sequence, {type:'keys.binding.result', id:lease, bound});
+      });
+    }
     const held = new Set<number>();
     const state = { requests: [] as unknown[], diagnostics: [] as unknown[],
       accountSnapshot(pubkey: string) {
@@ -134,6 +152,7 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
         state.requests.push(request);
         if (request.type === 'routing-ack') held.delete(request.delivery);
         if (request.type === 'artifact.read') { emit(request.sequence); return; }
+        if (request.type === 'keys.binding') { binding(request); return; }
         if (request.type === 'ready' || request.type === 'error') state.diagnostics.push(request);
         if (request.type === 'capability') {
           const wire = JSON.parse(request.message);
@@ -161,9 +180,9 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
     } });
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
     Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
-  }, { generation, htmlBase64: artifact.toString('base64'), htmlLength: artifact.length, identity:artifactIdentity,
+  }, { generation: ownerSession, htmlBase64: artifact.toString('base64'), htmlLength: artifact.length, identity:artifactIdentity,
     badHashVersion: awaitHashVersionPlaceholder, mode });
-  await page.goto(`/assets/runtime/index.html?sessionId=${generation}&source=published${extraQuery}`);
+  await page.goto(`/assets/runtime/index.html?sessionId=${ownerSession}&source=published${extraQuery}`);
 }
 
 // Navigation can finish before verified artifact bytes mount the guest.
@@ -837,6 +856,49 @@ test('Keys dispatches real focused hardware shortcuts and scopes its action list
 
   await guest.evaluate(() => location.replace('about:blank'));
   await expect(page.locator('#napplet')).toHaveCount(0);
+});
+
+test('Keys leaves a competing guest unbound and releases its full snapshot for a new registration', async ({context}) => {
+  const first = await context.newPage();
+  const second = await context.newPage();
+  const held = new Map<string, string>();
+  const reserve = ({sessionId, message:{key, lease, claim}}: KeyBindingCall) => {
+    const owner = sessionId + ':' + lease;
+    if (!claim) {
+      if (held.get(key) === owner) held.delete(key);
+      return false;
+    }
+    if (held.has(key)) return false;
+    held.set(key, owner);
+    return true;
+  };
+  await openPublished(first, 'keys-domain', '', generation, reserve);
+  await openPublished(second, 'keys-domain', '', '12345678-1234-1234-1234-123456789abd', reserve);
+  const a = (await publishedGuest(first)).locator('body');
+  const b = (await publishedGuest(second)).locator('body');
+  await a.evaluate(() => {
+    window.addEventListener('message', event => {
+      if (event.isTrusted && event.source === parent && event.data?.type === 'keys.bindings') {
+        document.body.dataset.bindings = JSON.stringify(event.data.bindings);
+      }
+    });
+  });
+  const register = (body: typeof a, id: string, key: string) => body.evaluate(async (_, {id, key}) => {
+    const {actionId, binding} = await (window as any).napplet.keys.registerAction({id, label:id, defaultKey:key});
+    return {actionId, ...(binding === undefined ? {} : {binding})};
+  }, {id, key});
+  expect(await register(a, 'first', 'p')).toEqual({actionId:'first', binding:'P'});
+  expect(await register(a, 'other', 'q')).toEqual({actionId:'other', binding:'Q'});
+  expect(await register(b, 'second', 'P')).toEqual({actionId:'second'});
+  await b.evaluate(() => (window as any).napplet.keys.unregisterAction('second'));
+  expect(await register(b, 'second', 'p')).toEqual({actionId:'second'});
+  await a.evaluate(() => (window as any).napplet.keys.unregisterAction('first'));
+  await expect.poll(() => held.has('P')).toBe(false);
+  expect(held.has('Q')).toBe(true);
+  await expect(a).toHaveAttribute('data-bindings', JSON.stringify([{actionId:'other', key:'Q'}]));
+  await b.evaluate(() => (window as any).napplet.keys.unregisterAction('second'));
+  expect(await register(b, 'second', 'p')).toEqual({actionId:'second', binding:'P'});
+  expect(await register(b, 'other', 'q')).toEqual({actionId:'other'});
 });
 
 test('Keys preserves typing in closed shadow editors and captures ordinary body fallback', async ({page}) => {

@@ -205,6 +205,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             return@addWebMessageListener
           }
           if (data.optString("type") != "close-check.result" && !RoutingTransport.allowGuestWork(generation)) return@addWebMessageListener
+          if (data.optString("type") == "keys.binding") {
+            if (text.length <= 512) receiveKeyBinding(data)?.let { reply.postMessage(it) }
+            return@addWebMessageListener
+          }
           if (data.optString("type") == "routing-ack") {
             if (data.keys().asSequence().toSet() != setOf("type", "sessionId", "sequence", "delivery")) return@addWebMessageListener
             if (!ready || consumeTransportSequence(data) == null) return@addWebMessageListener
@@ -652,6 +656,24 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     onHostEvent(mapOf("type" to "capability", "lane" to (if (legacy) "legacy-subscription" else if (outbox) "outbox-subscription" else "subscription"), "sessionId" to config.sessionId, "generation" to generation, "token" to token))
   }
 
+  private fun receiveKeyBinding(data: JSONObject): String? {
+    if (configuration?.grantedDomains?.contains("keys") != true) return null
+    val sequence = consumeMessageSequence(data) ?: return null
+    val message = data.optJSONObject("message") ?: return null
+    if (message.keys().asSequence().toSet() != setOf("key", "lease", "claim")) return null
+    val key = (message.opt("key") as? String)?.takeIf { keyName.matches(it) } ?: return null
+    val lease = (message.opt("lease") as? String)?.takeIf { keyLease.matches(it) } ?: return null
+    val claim = message.opt("claim") as? Boolean ?: return null
+    if (!claim) {
+      KeyboardBindings.release(key, generation, lease)
+      return null
+    }
+    val bound = KeyboardBindings.claim(key, generation, lease)
+    val result = JSONObject().put("type", "keys.binding.result").put("id", lease).put("bound", bound)
+    return JSONObject().put("type", "capability.result").put("sessionId", generation)
+      .put("sequence", sequence).put("response", result.toString()).toString()
+  }
+
   private fun consumeMessageSequence(data: JSONObject): Long? {
     if (!ready || data.keys().asSequence().toSet() != setOf("type", "sessionId", "sequence", "message")) return null
     return consumeTransportSequence(data)
@@ -833,6 +855,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (disposed) return
     disposed = true
     AndroidGamepads.remove(this)
+    KeyboardBindings.retire(generation)
     restoreEditorFocus = false
     finiteVideo.retire(); liveRadio.dispose()
     closeCheckId = null
@@ -859,6 +882,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   companion object {
     const val HOST = "appassets.androidplatform.net"
     const val ORIGIN = "https://appassets.androidplatform.net"
+    private val keyName = Regex("[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down)")
+    private val keyLease = Regex("[0-9a-f-]{36}")
     private var mediaForeground = true
     fun setMediaForeground(foreground: Boolean) {
       mediaForeground = foreground
