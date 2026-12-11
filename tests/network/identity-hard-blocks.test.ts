@@ -7,10 +7,11 @@ import {createStreamDeliveryQueue, type NativeRelaySubscriptionPort} from '../..
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
 
 const user = 'ab'.repeat(32), other = 'cd'.repeat(32), author = 'ef'.repeat(32);
-const first = {epoch: 1, vault: {vaultId: 'fixture-vault', selectedPubkey: user, identities: [
-  {pubkey: user, addedAt: 1, status: 'active'}, {pubkey: other, addedAt: 2, status: 'active'},
-]}} as IdentitySession;
-const alternate = {epoch: 2, vault: {...first.vault, selectedPubkey: other}} as IdentitySession;
+type BlockOwner = Pick<IdentitySession,'epoch'|'vault'>;
+const first:BlockOwner = {epoch: 1, vault: {revision:1,pendingDeletion:null,vaultId: 'fixture-vault', selectedPubkey: user, identities: [
+  {pubkey: user, addedAt: 1, origin:'public', status:'active'}, {pubkey: other, addedAt: 2, origin:'public', status:'active'},
+]}};
+const alternate:BlockOwner = {epoch: 2, vault: {...first.vault, selectedPubkey: other}};
 const registration: NativeRegistration = {
   user, publisher: 'a'.repeat(64), version: 'b'.repeat(64), appId: 'fixture',
   generation: 'generation', sessionId: 'session', instanceId: 'instance',
@@ -23,7 +24,7 @@ const cachePort = {
 };
 
 function fixture() {
-  let chosen: IdentitySession | null = first;
+  let chosen: BlockOwner | null = first;
   const rows = new Map<string, string>();
   const store = {
     getItemSync(key: string) { return rows.get(key) ?? null; },
@@ -32,7 +33,7 @@ function fixture() {
     removeItemSync(key: string) { return rows.delete(key); },
   };
   function reopen() { return createHardBlocks(store, () => chosen); }
-  return {store, blocks: reopen(), reopen, select(session: IdentitySession | null) { chosen = session; }};
+  return {store, blocks: reopen(), reopen, select(session: BlockOwner | null) { chosen = session; }};
 }
 
 test('persists hard blocks for one saved identity and erases its row when that identity is removed', () => {

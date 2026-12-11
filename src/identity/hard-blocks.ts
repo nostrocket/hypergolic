@@ -19,14 +19,16 @@ export function reconcileHardBlocks(storage: {getAllKeysSync(): string[]; remove
   for (const key of storage.getAllKeysSync()) if (!live.has(key)) storage.removeItemSync(key);
 }
 
-function accountKey(session: IdentitySession) {
+type BlockOwner = Pick<IdentitySession, 'vault' | 'epoch'>;
+
+function accountKey(session: BlockOwner) {
   const {vault} = session;
   const identity = vault.identities.find(row => row.pubkey === vault.selectedPubkey && row.status === 'active');
   if (!identity) throw Error('Identity unavailable');
   return record(vault, identity);
 }
 
-export function createHardBlocks(storage: Storage, selected: () => IdentitySession | null) {
+export function createHardBlocks(storage: Storage, selected: () => BlockOwner | null) {
   const listeners = new Set<() => void>();
   let loaded: {key: string; pubkeys: readonly string[]; blocked: ReadonlySet<string>} | null = null;
 
@@ -63,7 +65,7 @@ export function createHardBlocks(storage: Storage, selected: () => IdentitySessi
       try { return !forAccount(accountKey(assertSelected(user))).blocked.has(author); }
       catch { return false; }
     },
-    update(expected: IdentitySession, authorKey: string, block: boolean) {
+    update(expected: BlockOwner, authorKey: string, block: boolean) {
       if (selected() !== expected) throw Error('Identity changed');
       const author = publicKey(authorKey);
       if (author === expected.vault.selectedPubkey) throw Error('Choose a different identity');
