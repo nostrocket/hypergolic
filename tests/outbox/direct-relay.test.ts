@@ -73,14 +73,15 @@ for (const scheme of ['nip04','nip44'] as const) test(`${scheme} retains a singl
   assert.equal(result.encryption,scheme);
   assert.equal(result.event.content,message);
   assert.notEqual(getEventHash(result.event),result.event.id);
+  const revokeRecipient = retire;
   const wrongRecipient = await receive(owner,signal,()=>{},()=>{});
   assert.equal(await wrongRecipient.open(ciphertext),null);
   assert.equal(drafts,1);
   assert.ok(verifyEvent(result.signedEvent));
   allowed=false;
-  retire();
   await assert.rejects(receiver.open(ciphertext),/revoked/);
-  controller.abort();
+  revokeRecipient();
+  assert.equal(controller.signal.aborted,true);
   await assert.rejects(receiver.open(ciphertext),/closed/);
 });
 
@@ -101,4 +102,28 @@ test('binding rejects a changed template and this discards its one-use review', 
   const sealed = await publications.prepare(owner,captureDirectPublish(raw,first),signal,()=>{});
   assert.equal(publications.bind(owner,raw.id,{...sealed,created_at:13}),null);
   assert.equal(publications.bind(owner,raw.id,sealed),null);
+});
+
+test('revoking the direct-message grant during decryption discards the result', async () => {
+  const event = finalizeEvent({kind:4,created_at:12,content:nip44.encrypt(message,nip44.getConversationKey(firstKey,second)),
+    tags:[['p',second]]},firstKey);
+  let finish!: (value: string) => void;
+  const plaintext = new Promise<string>(resolve => { finish = resolve; });
+  const controller = new AbortController();
+  let retraction = () => {};
+  const receive = createDirectReceiver({
+    async supported() { return true; },
+    decrypt() { return plaintext; },
+  }, {
+    async authorize(_owner,_signal,_active,revoke) {
+      retraction = revoke!;
+      return () => {};
+    },
+  });
+  const receiver = await receive(recipient,controller.signal,()=>{},()=>controller.abort());
+  const opening = receiver.open(event);
+  const discarded = assert.rejects(opening,/closed/);
+  retraction();
+  finish(message);
+  await discarded;
 });

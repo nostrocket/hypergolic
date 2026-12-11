@@ -46,6 +46,7 @@ export interface NativeCapabilityPort {
 }
 export interface CapabilityOwner {
   readonly title?: string;
+  readonly direct?: ReturnType<typeof createDirectPublications> | undefined;
   readonly readCatalog?: ReadCatalog;
   readonly relayStatus?: SystemProbes['relays'];
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
@@ -288,16 +289,61 @@ async function readCommonReply(request:CommonRequest, registration:NativeRegistr
   } catch { active(); return commonFailure(request,'relay-timeout')!; }
 }
 
+async function directPrepareReply(row: Record<string, unknown>, registration: NativeRegistration,
+  seen: RequestHistory, pending: CapabilityReadAdmission, active: () => void, direct: ReturnType<typeof createDirectPublications> | undefined) {
+  const {id} = row;
+  if (registration.fixture !== 'published' || !registration.domains.includes('relay') ||
+      typeof id !== 'string' || !id || id.length > 128) return null;
+  const base = {type: DIRECT_PREPARE + '.result', id};
+  try {
+    if (!direct || Object.keys(row).length !== 3 || seen.claim(id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
+    const request = captureDirectPublish(row.request, registration.user);
+    if (request.id !== id) throw Error('invalid direct-message request');
+    const event = await pending.run(active, signal => direct.prepare(registration, request, signal, active));
+    active();
+    return JSON.stringify({...base, event});
+  } catch (error) {
+    active();
+    const message = error instanceof Error && ['selected signer cannot encrypt','recipient relays unavailable'].includes(error.message)
+      ? error.message : 'encrypted publication unavailable';
+    return JSON.stringify({...base, error: message});
+  }
+}
+
+async function durableDeliveryReply(payload: Record<string, unknown>, type: typeof DELIVERY_STATUS | typeof DELIVERY_CANCEL,
+  registration: NativeRegistration, seen: RequestHistory, live: () => void, delivery: DurableDelivery | undefined) {
+  if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return null;
+  const control = parseDeliveryControl(payload);
+  const base = {type:type + '.result',id:control.id};
+  try {
+    if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
+    const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,live);
+    live();
+    return JSON.stringify({...base,result});
+  } catch (error) {
+    live();
+    return JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
+  }
+}
+
 interface ReadServices {
   database: ShellDatabase;
   queries?: RelayQueryService | undefined;
   identityData?: IdentityDataPort | undefined;
   outbox?: OutboxReadService | undefined;
+  direct?: ReturnType<typeof createDirectPublications> | undefined;
+  delivery?: DurableDelivery | undefined;
 }
 
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
-  {database, queries, identityData, outbox}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  {database, queries, identityData, outbox, direct, delivery}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
+  if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
+    return durableDeliveryReply(payload as Record<string, unknown>, type, registration, seen, active, delivery);
+  }
+  if (type === DIRECT_PREPARE) {
+    return directPrepareReply(payload as Record<string, unknown>, registration, seen, pending, active, direct);
+  }
   const keyForReply = () => type === 'identity.getPublicKey' && registration.domains.includes('identity')
     ? identityData?.publicKey?.(registration.user,registration.epoch) ?? '' : '';
   let request: CapabilityRequest;
@@ -330,27 +376,8 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
   return JSON.stringify(result);
 }
 
-async function directReply(row: Record<string,unknown>, registration: NativeRegistration, seen: RequestHistory,
-  pending: CapabilityReadAdmission, direct: ReturnType<typeof createDirectPublications> | undefined, active: () => void) {
-  if (typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
-  const base = {type: DIRECT_PREPARE + '.result', id: row.id};
-  try {
-    if (!direct || Object.keys(row).length !== 3 || seen.claim(row.id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
-    const request = captureDirectPublish(row.request, registration.user);
-    if (request.id !== row.id) throw Error('invalid direct-message request');
-    const event = await pending.run(active, signal => direct.prepare(registration, request, signal, active));
-    active();
-    return JSON.stringify({...base,event});
-  } catch (error) {
-    active();
-    const message = error instanceof Error && ['selected signer cannot encrypt','recipient relays unavailable'].includes(error.message)
-      ? error.message : 'encrypted publication unavailable';
-    return JSON.stringify({...base,error:message});
-  }
-}
-
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery, direct?: ReturnType<typeof createDirectPublications>) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
@@ -373,8 +400,6 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     const trace = owner.diagnostics;
     const row = payload as Record<string, unknown>;
     const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
-    if (type === DIRECT_PREPARE) return registration.fixture === 'published' && registration.domains.includes('relay')
-      ? directReply(row, registration, seen, pending, direct, active) : null;
     if (type === CVM_DIRECTORY_READ) {
       return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
         !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;
@@ -393,20 +418,6 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
       return fileReply(database, registration, row, type, seen, watches, active, owner.title, trace,
         native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
     }
-    if (type === DELIVERY_STATUS || type === DELIVERY_CANCEL) {
-      if (!registration.domains.includes('outbox') || registration.fixture !== 'published') return null;
-      const control = parseDeliveryControl(row);
-      const base = {type:type + '.result',id:control.id};
-      try {
-        if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
-        const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,active);
-        active();
-        return JSON.stringify({...base,result});
-      } catch (error) {
-        active();
-        return JSON.stringify({...base,error:error instanceof DurableDeliveryError ? error.message : 'delivery unavailable'});
-      }
-    }
     if (type === 'outbox.close' || type === 'relay.close') {
       if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
       if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
@@ -422,7 +433,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
       return prepareList(row, seen, pending, recommendations, active);
     }
-    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
+    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, delivery}, seen, pending,
       token, active, trace);
     if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
     return response;

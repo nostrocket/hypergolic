@@ -6,7 +6,7 @@ The selected profile implements public identity reads, with separate approval fo
 
 ## Owning contracts
 
-NAP-IDENTITY is selected at [napplet/naps 5ac0490](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md).
+NAP-IDENTITY is selected at [napplet/naps 005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md).
 Nostr source events follow [NIPs 0046368](https://github.com/nostr-protocol/nips/tree/0046368a747c5c25ae2bec28bae0e537744c8f10):
 NIP-01 signatures and replaceable ordering, NIP-02 follows, NIP-24 profile fields,
 NIP-51 public lists, NIP-58 accepted profile badges and NIP-65 relay metadata.
@@ -36,6 +36,12 @@ request type plus `.result` and correlation id. A verified empty EOSE with no
 previous source returns the canonical empty/null result. An empty EOSE cannot erase
 a previously observed signed replaceable event. A newer signed empty list can.
 Newest creation time wins; timestamp ties use the lowest lexical event id.
+
+The NIP-5D runtime supplies the verified app, publisher and artifact binding.
+The injected `window.napplet.identity` signals the granted domain.
+`identity.changed` reports the connected shell user without changing that
+napplet binding. A napplet that wants to load profile picture or banner bytes
+must use RESOURCE when granted and can show a local placeholder otherwise.
 
 Profile fields are allowlisted strings: name, displayName, about, picture, banner,
 nip05, lud16 and website. Relay hints, URLs, badge images and metadata are returned
@@ -104,7 +110,7 @@ a blocked author responds as if the event were absent. Napplet data already
 received can remain in the napplet. Hard blocks use a device setting separate
 from the account's public NIP-51 mutes.
 
-[NAP-IDENTITY](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md)
+[NAP-IDENTITY](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md)
 
 ## Zap receipt reads
 

@@ -1,7 +1,9 @@
 # Live relay subscriptions
 
-The selected [NAP-RELAY draft](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) profile uses PR #2 revision
-`0be8abce18beb46ca37bd4ddd042f58d30b4eedc`. NIP-01 comparison uses
+The selected [NAP-RELAY draft](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) profile uses PR #2 revision
+`9f30b3505335a52c574ff570576687d6467021ff`. The injected
+`window.napplet.relay` signals the granted domain. Each request still requires
+its own operation policy and any applicable review. NIP-01 comparison uses
 `0046368a747c5c25ae2bec28bae0e537744c8f10`. This is a selected draft contract,
 not an interoperability claim across every SDK release or future draft.
 
@@ -96,7 +98,7 @@ Run `pnpm run test:subscriptions` and the [native subscription guide](../tests/n
 
 A verified published napplet with the RELAY grant and a private message port
 can use `relay.publishEncrypted(template, recipient, encryption)`. The template
-uses kind 4 and an optional `p` tag matching the one recipient. Hypergolic adds
+uses kind 4 and an optional `p` tag matching one recipient other than the sending account. Hypergolic adds
 that tag if absent. The content limit is 4,096 UTF-8 bytes. The selected local
 signer supports NIP-44 by default and NIP-04 when the app explicitly selects it.
 Other signers return an error if they cannot encrypt. The shell uses the
@@ -130,4 +132,9 @@ keep their existing public-only event results. This profile covers kind 4
 and uses the configured Network relays for subscriptions. Kind 13 and
 kind 1059 gift wraps require a different envelope model.
 
-[NAP-RELAY](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) · [NIP-04](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/04.md) · [NIP-44](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/44.md)
+Run `python3 tests/native/outbox/publication/direct_owning_tls_run.py --output /tmp/hypergolic-direct-relay-proof`
+for the controlled macOS relay write, exact acknowledgement and recipient
+readback. The browser runtime tests cover the published SDK projection and
+close behavior separately.
+
+[NAP-RELAY](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) · [NIP-04](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/04.md) · [NIP-44](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/44.md)

@@ -19,6 +19,12 @@ public final class IdentityListAccessProof {
     rejects(()->new IdentityListAccessRegistry.Owner("A".repeat(64),a.publisher,"app"));rejects(()->owner("\ud800"));
     List<IdentityListAccessRegistry.Owner> excess=new ArrayList<>();for(int i=0;i<65;i++)excess.add(owner("app-"+i));rejects(()->policy.replace(excess));
     policy.replace(List.of(a));long raced=policy.capture();Thread removal=new Thread(policy::clear);removal.start();removal.join();check(!policy.permits(a,raced));
+    var direct = new IdentityListAccessRegistry.Owner(a.user,a.publisher,a.appId,"relay-direct");
+    long directPending = policy.capture();
+    policy.replace(List.of(a)); check(!policy.permits(direct,directPending));
+    policy.replace(List.of(a,direct)); check(policy.permits(direct,directPending));
+    policy.replace(List.of(a)); check(!policy.permits(direct,directPending));
+    policy.replace(List.of(a,direct)); check(!policy.permits(direct,directPending)); check(policy.permits(direct,policy.capture()));
     System.out.println("PASS native identity-list Java "+checks+" checks");
   }
 }

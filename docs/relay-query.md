@@ -7,8 +7,8 @@ embedded fixture; it requests `relay` and has optional theme access.
 
 ## Selected contracts and limits
 
-The owning [NAP-RELAY draft](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md)
-remains selected at PR 2 revision `0be8abce18beb46ca37bd4ddd042f58d30b4eedc`.
+The owning [NAP-RELAY draft](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md)
+remains selected at PR 2 revision `9f30b3505335a52c574ff570576687d6467021ff`.
 [NIP-01](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/01.md)
 was checked at `0046368a747c5c25ae2bec28bae0e537744c8f10` on 30 September 2026.
 Successful replies contain `{type:"relay.query.result",id,events:[{event}]}`;

@@ -110,3 +110,24 @@ test('a remembered public grant stays separate from private bookmarks across sch
   assert.equal(cold.getSnapshot().grants.length, 1);
   await cold.close();
 });
+
+test('version 2 sensitive grants migrate without authorizing encrypted relay delivery', async t => {
+  const {access, sqlite, native, current} = await setup(t);
+  await access.close();
+  const raw = sqlite.raw(IDENTITY_PERMISSION_DATABASE);
+  raw.exec('DROP TABLE identity_sensitive_access');
+  raw.exec("CREATE TABLE identity_sensitive_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('private-bookmarks', 'zaps', 'blocks')), PRIMARY KEY (user, publisher, app, scope)) WITHOUT ROWID");
+  raw.exec('PRAGMA user_version = 2');
+  const insert = raw.prepare('INSERT INTO identity_sensitive_access VALUES (?, ?, ?, ?)');
+  for (const scope of ['private-bookmarks','zaps','blocks']) {
+    insert.run(registration.user,registration.publisher,registration.appId,scope);
+  }
+  const migrated = await openIdentityListAccess(sqlite,'android',native,()=>current.user);
+  assert.deepEqual(migrated.getSnapshot().grants.map(grant=>grant.scope), ['blocks','private-bookmarks','zaps']);
+  const direct = migrated.authorize({...registration,domains:['relay']},signal(),empty,undefined,'relay-direct');
+  const denial = assert.rejects(direct,/denied/);
+  assert.equal(migrated.getSnapshot().review?.owner.scope,'relay-direct');
+  await migrated.decide(migrated.getSnapshot().review!.id,false);
+  await denial;
+  await migrated.close();
+});

@@ -1,8 +1,7 @@
 import type {createDirectReceiver} from '../relay/direct-receive.ts';
-import type {RelaySubscriptionMessage} from '../network/relay-subscription-contract.ts';
 import {utf8Bytes} from '../storage/codec.ts';
 import {decodeNativeRegistration,decodeNativeRequest,type NativeRegistration} from './capability-protocol.ts';
-import {parseRelaySubscribe,parseRelayClose,type RelaySubscribeRequest} from '../network/relay-subscription-contract.ts';
+import {parseRelaySubscribe,parseRelayClose,type RelaySubscribeRequest,type RelaySubscriptionMessage} from '../network/relay-subscription-contract.ts';
 import {createRelaySubscriptions} from '../network/relay-subscriptions.ts';
 
 /** Immutable native admission and final native delivery authority remain app-only. */
