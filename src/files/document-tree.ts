@@ -17,7 +17,7 @@ export async function readTree(io: Access, scope: string[]) {
 // The database wraps each operation in BEGIN IMMEDIATE and checks the account
 // lease before each statement and before commit. Names use literal comparisons.
 export async function mkdir(io: Access, scope: string[], tree: Map<string, Entry>, name: string, recursive: boolean) {
-  if (tree.has(name)) return {error:'already-exists'};
+  if (tree.has(name)) return {error:'conflict'};
   const missing: string[] = [];
   for (let current = name; current; current = parentName(current)) {
     const entry = tree.get(current);
@@ -41,7 +41,7 @@ export async function changeTree(io: Access, scope: string[], tree: Map<string, 
   if (destination === undefined) {
     if (subtree.length > 1 && !recursive) return {error:'conflict'};
   } else {
-    if (tree.has(destination)) return {error:'already-exists'};
+    if (tree.has(destination)) return {error:'conflict'};
     if (destination.startsWith(name + '/')) return {error:'conflict'};
     const parent = parentName(destination);
     if (parent && !tree.has(parent)) return {error:'not-found'};

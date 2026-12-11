@@ -36,7 +36,7 @@ export async function dispatchFile(database: ShellDatabase, registration: Native
   if (Object.keys(request).some(key => !['type','id','options'].includes(key)) ||
       (request.options !== undefined && (!request.options || typeof request.options !== 'object' || Array.isArray(request.options)))) return {error:'invalid-data'};
   const options = request.options as {suggestedName?: unknown; permissions?: unknown} | undefined;
-  const permissions = options?.permissions ?? (directory ? ['list'] : save ? ['write','create'] : ['read']);
+  const permissions = options?.permissions ?? (directory ? ['read','list'] : save ? ['write','create'] : ['read']);
   const offered = new Set(directory ? ['list','read','write','create','delete','watch'] : save ? ['write','create'] : ['read']);
   if (!Array.isArray(permissions) || !permissions.every(p => offered.has(p))) return {error:'permission-denied'};
   const {entries} = await database.document(owner,{type:tree ? 'fs.__pickerEntries' : 'fs.list',path:DIRECTORY});

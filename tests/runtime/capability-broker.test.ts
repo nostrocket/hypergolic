@@ -508,8 +508,9 @@ test('reviewed private document watches and pickers follow the registered endpoi
   const files = (await owner('pickFiles')).result as {entries:{path:string}[]};
   assert.deepEqual(files.entries.map(row => row.path),paths);
   mode = 'directory';
-  const directory = (await owner('pickDirectory')).result as {entries:{path:string}[]};
+  const directory = (await owner('pickDirectory')).result as {entries:{path:string;permissions:string[]}[]};
   assert.deepEqual(directory.entries.map(row => row.path),[folder]);
+  assert.deepEqual(directory.entries[0]!.permissions,['read','list']);
   await owner('unwatch',{watchId});
   await peer('remove',{path:folder,recursive:true});
   assert.deepEqual((await owner('__changes')).changes,[]);

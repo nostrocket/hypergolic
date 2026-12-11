@@ -81,7 +81,10 @@ export async function documentOperation(io: Access, owner: DocumentOwner, input:
   const entry = tree.get(name);
   if (entry?.kind === 'directory' && !expanded) return {error:'not-found'};
   if (!name || entry?.kind === 'directory') {
-    if (type === 'fs.stat') return {metadata:{path:name ? DIRECTORY + '/' + name : input.path,kind:'directory',permissions:grants}};
+    if (type === 'fs.stat') {
+      const permissions = input.path === '/' ? (expanded ? ['list','watch'] : ['list']) : grants;
+      return {metadata:{path:name ? DIRECTORY + '/' + name : input.path,kind:'directory',permissions}};
+    }
     if (type !== 'fs.list') return {error:'not-a-file'};
     const entries = [...tree.values()].filter(row => parentName(row.name) === name && (expanded || row.kind === 'file'));
     return {entries:entries.map(metadata)};

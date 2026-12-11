@@ -44,6 +44,7 @@ test('reviewed trees move and remove atomically across restart and preserve flat
   const op = (type:string, fields:Record<string,unknown>) => db.document!(owner,{type:'fs.'+type,...fields});
   const nested = '/Documents/🎧a%/b_';
   const file = nested + '/text';
+  assert.deepEqual((await op('stat',{path:'/'})).metadata,{path:'/',kind:'directory',permissions:['list','watch']});
   assert.deepEqual(await op('mkdir',{path:nested}),{error:'not-found'});
   assert.deepEqual(await op('mkdir',{path:nested,options:{recursive:true}}),{});
   assert.deepEqual(await db.document!(flat,{type:'fs.stat',path:nested}),{error:'not-found'});
@@ -52,7 +53,10 @@ test('reviewed trees move and remove atomically across restart and preserve flat
   await op('write',{path:file,data:btoa('retained')});
   assert.deepEqual(await op('remove',{path:nested}),{error:'conflict'});
   await op('mkdir',{path:'/Documents/ax'});
-  assert.deepEqual(await op('move',{fromPath:'/Documents/🎧a%',toPath:'/Documents/ax'}),{error:'already-exists'});
+  await op('mkdir',{path:'/Documents/café'});
+  assert.deepEqual(await op('mkdir',{path:'/Documents/cafe\u0301'}),{error:'conflict'});
+  assert.deepEqual(await op('move',{fromPath:nested,toPath:'/Documents/cafe\u0301'}),{error:'conflict'});
+  assert.deepEqual(await op('move',{fromPath:'/Documents/🎧a%',toPath:'/Documents/ax'}),{error:'conflict'});
   assert.deepEqual(await op('move',{fromPath:'/Documents/🎧a%',toPath:nested+'/new'}),{error:'conflict'});
   assert.deepEqual(await op('move',{fromPath:'/Documents/🎧a%',toPath:'/Documents/moved'}),{});
   await db.close(); db = await openShellDatabase(disk,'ios');
