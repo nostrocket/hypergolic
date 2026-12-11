@@ -38,6 +38,8 @@ export const componentCases = [
   ['outbox-delivery','OUTBOX','outbox/durable-delivery','cold retry keeps approved signed bytes, sends only the unconfirmed inbox, and exposes one correlated outcome'],
   ['relay-direct-nip04','RELAY','outbox/direct-relay','nip04 retains a single reviewed recipient and a verifiable original event'],
   ['relay-direct-nip44','RELAY','outbox/direct-relay','nip44 retains a single reviewed recipient and a verifiable original event'],
+  ['relay-direct-query','RELAY','outbox/direct-relay','kind 4 query requires the reviewed grant and separate consent, then constrains the native relay filters to the selected recipient'],
+  ['relay-direct-revocation','RELAY','outbox/direct-relay','revocation during an encrypted query stops it before decrypting or returning any result'],
   ['system-accessors','SYSTEM','runtime/system-snapshot','all eight System accessors return correlated, scoped snapshots through the capability broker','wire-protocol'],
   ['system-scope','SYSTEM','runtime/system-snapshot','System requires the current native grant and drops a read revoked while measuring','wire-protocol'],
   ['system-owner-probes','SYSTEM','runtime/system-snapshot','System probes count this endpoint and expose profile cache usage only after its successful read','wire-protocol'],
