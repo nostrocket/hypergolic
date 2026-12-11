@@ -32,7 +32,9 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
   const routing = createRoutingAdapter(native, captureRecipient);
   const notify = createNotifyAdapter(native, captureRecipient);
   const config = createConfigAdapter(native, captureRecipient);
-  const resource = createResourceAdapter(native, captureRecipient, Boolean(artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource')));
+  const resource = createResourceAdapter(native, captureRecipient, {
+    neighborGranted: artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource'),
+  });
   const upload = createUploadAdapter(native, captureRecipient);
   const capability = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
   const relayPublish = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
