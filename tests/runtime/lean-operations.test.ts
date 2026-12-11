@@ -9,7 +9,10 @@ import {loadTrace, sends} from '../reference-shell/trace.mts';
 test('Lean keys preserves registration and duplicate-action replies with an unbound shortcut', () => {
   const {steps} = loadTrace('keys');
   const messages: object[] = [];
-  const host = createKeysSession(message => messages.push(message), () => true);
+  const host = createKeysSession(message => messages.push(message), () => true, {
+    async claim() { throw new Error('The unbound shortcut must not reach the native registry'); },
+    release() {},
+  });
   try {
     const first = steps[3];
     host.receive(first.input.msg);
