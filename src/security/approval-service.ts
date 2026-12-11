@@ -52,7 +52,7 @@ export interface ApprovalEffects extends SigningHandoffReader {
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ durableDelivery?: true; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
+export type ApprovalItem = Readonly<{ durableDelivery?: true; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
 export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
   return item.common?.request.type === 'common.follow' && item.common.basis === null;
 }
@@ -83,7 +83,7 @@ function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationG
 function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
   if (paused || focus === null) return null;
   const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
+  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation,recommendationAction:entry.recommendationAction} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
 }
 
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
@@ -187,10 +187,12 @@ export class ApprovalService {
       } else if (deniedNappletPublication(event.event.kind, event.event.content)) denied();
       if (nextPresentationId >= Number.MAX_SAFE_INTEGER) denied();
       let recommendation: string | undefined;
+      let recommendationAction: 'add'|'remove'|undefined;
       let recommendationExcludedRelays: readonly string[] | undefined;
       if (bindRecommendation && taken.requestId.startsWith(LIST_PUBLICATION_PREFIX) && event.event.kind === 30267 && event.event.tags.some(tag => tag[0] === 'd' && tag[1] === 'napplets')) {
         revalidateRecommendation = bindRecommendation(event) ?? denied();
-        recommendation = event.event.tags.at(-1)?.[1];
+        recommendationAction = revalidateRecommendation.mutation?.action ?? 'add';
+        recommendation = revalidateRecommendation.mutation?.coordinates.join('\n') ?? event.event.tags.at(-1)?.[1];
         ({event, recommendationExcludedRelays} = recommendationScope(event, revalidateRecommendation));
       }
       if (bookmarks || !this.effects.publishEvent) {
@@ -200,7 +202,7 @@ export class ApprovalService {
           ownSource:'skipped', requiredInboxes:[], ancillary:null};
         if (!this.native.prepareOutbox?.(taken.lease, plan)) denied();
       }
-      this.entries.push({ ...(bookmarks ? {bookmarks} : {}), recommendation, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
+      this.entries.push({ ...(bookmarks ? {bookmarks} : {}), recommendation, recommendationAction, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
       this.publish(); return true;
     } catch {
       bookmarks?.release();

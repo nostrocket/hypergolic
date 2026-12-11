@@ -51,7 +51,7 @@ function commonTargets(common:NonNullable<ApprovalItem['common']>):string{
 
 function requestedAction(item: ApprovalItem): string {
   if (item.bookmarks) return item.bookmarks.action === 'add' ? 'Save private bookmarks' : 'Remove private bookmarks';
-  if (item.recommendation) return 'Recommend publicly';
+  if (item.recommendation) return item.recommendationAction==='remove' ? 'Remove recommendations' : 'Recommend publicly';
   if (item.appData) {
     const body = item.appData.record.body;
     if (body.deleted) return 'Unpublish public record';
@@ -106,9 +106,7 @@ function NewFollowListConsent({confirmed, busy, onChange}: {confirmed: boolean; 
 
 function RecommendationDetails({item}: {item: ApprovalItem}) {
   const {styles} = useShellStyles(createStyles);
-  return <><Text style={styles.value}>{item.recommendationExcludedRelays
-            ? 'Add this napplet to your public list on the reachable Network relays for this request only.'
-            : 'Add this napplet to your public list on the selected Network relays.'}</Text>
+  return <><Text style={styles.value}>{item.recommendationAction==='remove' ? 'Remove from your public recommendations' : 'Add to your public recommendations'} on {item.recommendationExcludedRelays ? 'the reachable Network relays for this request only.' : 'the selected Network relays.'}</Text>
             <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
             {item.recommendationExcludedRelays && <View testID="approval-recommendation-limited" style={styles.record}>
               <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>

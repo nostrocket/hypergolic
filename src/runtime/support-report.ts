@@ -41,7 +41,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   relay: 'Bounded query, subscriptions and approved publication. Encrypted publication is unavailable.',
   resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
-  lists: 'With Relay access, add one named napplet to your public recommendations after reviewing the publication.',
+  lists: 'With Relay access, review changes to public napplet recommendations. Private bookmark changes also need Identity access and the account owner’s approval.',
   link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
   intent: 'Reviewed dispatch to installed napplets, including NIP-5D intent delivery. Uninstalled handler discovery is unavailable.',
   inc: 'Selected session-bound messages and channels; no background delivery.',

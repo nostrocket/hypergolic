@@ -67,6 +67,8 @@ publications loaded so far. [Relay query](relay-query.md) · [Outbox routing](ou
 
 ## Details and public recommendations
 
+NAP-LISTS accepts up to 16 public napplet addresses per add or remove request. The shell reports changed and skipped items, preserves unrelated tags and encrypted content, and reviews one signed replacement against the current relay revision. A removal from a list with encrypted content requires explicit public visibility. The shell can set a title, description and image when creating the list.
+
 The list and details screen retrieve artwork by its signed hash. Discover can try up to four publisher-declared HTTPS mirrors through the Resource service, then the configured Blossom servers. It checks the image format, size, dimensions and hash before displaying it. Open passes the publication address to the shell with NAP-LINK. Native review names the verified app and publisher, the resolved revision, and requested access. After opening, use the shell menu to pin or unpin the napplet on Home. Pinning is local to the account.
 
 Discover requests a public recommendation through the standard Lists API. Hypergolic offers the same operation to other napplets with Lists and Relay access. The selected profile adds one public named napplet address to the current account’s app curation set (kind 30267, identifier `napplets`). The shell can create a missing list when requested, skips existing members, and declines other operations, lists, private items, and custom metadata. [NAP-LISTS draft](https://github.com/napplet/naps/blob/7cf00cdb7bca6bb59dc5ef082e9fe8ac9278fa46/naps/NAP-LISTS.md)

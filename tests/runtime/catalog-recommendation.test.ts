@@ -285,3 +285,31 @@ test('scoped recommendation keeps excluded relays attached to the native review'
   assert.deepEqual(guard?.excludedRelays,['wss://offline.example.org/']);
   assert.deepEqual(guard?.destinations,result.relays);
 });
+
+test('batch removal preserves unrelated public tags and private content, pins the exact change for review, and counts duplicate inputs once',async()=>{
+  const old=signed([['d','napplets'],['title','Friends'],['a',coordinate,'wss://relay.example.org'],['a',previous]],'private content');
+  const f=fixture([old]), item={coordinate,publicOnly:true};
+  const result=await f.service.prepareMutation({action:'remove',items:[item,item],create:false,metadata:[]},f.controller.signal,f.active);
+  assert.deepEqual(result.counts,{removed:1,skipped:1});
+  const event=result.event as UnsignedEventTemplate;
+  assert.deepEqual(event.tags,[['d','napplets'],['title','Friends'],['a',previous]]);
+  assert.equal(event.content,'private content');
+  const guard=f.bind(result);
+  assert.deepEqual(guard?.mutation,{action:'remove',coordinates:[coordinate]});
+  await guard!(f.controller.signal,f.active);
+  guard!.release();
+});
+test('batch creation preserves item order, metadata and relay hints, including skipped duplicates',async()=>{
+  const f=fixture(), item={coordinate,publicOnly:true,label:'First',relay:'wss://relay.example.org'};
+  const change={action:'add' as const,items:[item,{coordinate:previous,publicOnly:true},item],create:true,metadata:[['title','Our apps']]};
+  const result=await f.service.prepareMutation(change,f.controller.signal,f.active);
+  assert.deepEqual(result.counts,{added:2,skipped:1});
+  assert.deepEqual((result.event as UnsignedEventTemplate).tags,[['d','napplets'],['title','Our apps'],['a',coordinate,item.relay,item.label],['a',previous]]);
+  assert.deepEqual(f.bind(result)?.mutation,{action:'add',coordinates:[coordinate,previous]});
+});
+test('a public-only profile refuses ambiguous encrypted removal, accepts explicit public removes, and does not publish no-ops',async()=>{
+  const f=fixture([signed([['d','napplets']],'ciphertext')]);
+  const request={action:'remove' as const,items:[{coordinate,publicOnly:false}],create:false,metadata:[]};
+  assert.deepEqual(await f.service.prepareMutation(request,f.controller.signal,f.active),{status:'private-items-unsupported'});
+  assert.deepEqual(await f.service.prepareMutation({...request,items:[{coordinate,publicOnly:true}]},f.controller.signal,f.active),{status:'unchanged',counts:{removed:0,skipped:1}});
+});

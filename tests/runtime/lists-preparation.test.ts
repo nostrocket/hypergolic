@@ -12,7 +12,7 @@ test('standard list preparation accepts an ordinary published caller with both g
   const coordinate='35129:'+hex(2)+':example';
   const input={type:'lists.prepareRecommendation',id:'list-1',coordinate,create:true};
   const calls:unknown[]=[];
-  const service={async prepareAddition(target:string,create:boolean){calls.push([target,create]);return {status:'missing'};},bind(){return null;}};
+  const service={async prepareMutation(){throw Error("Unexpected batch mutation");},async prepareAddition(target:string,create:boolean){calls.push([target,create]);return {status:'missing'};},bind(){return null;}};
   for(const [grants,epoch,works] of [[['lists','relay'],1,true],[['relay'],1,false],[[],1,false],[['lists','relay'],2,false]] as const){
     const registration={...caller,domains:grants};
     const broker=createCapabilityBroker(database,native,{registration,assertActive(){}},undefined,undefined,undefined,undefined,undefined,undefined,service);

@@ -13,7 +13,7 @@ import {DELIVERY_CANCEL, DELIVERY_STATUS, parseDeliveryControl} from '../outbox/
 import {DurableDeliveryError, type DurableDelivery} from '../outbox/durable-delivery.ts';
 import {BOOKMARK_PREPARE, BOOKMARK_SUPPORT_REQUEST, parseBookmarkMutation} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type createBookmarkMutations} from '../lists/bookmark-mutation.ts';
-import {LIST_PREPARE} from '../lists/napplet-recommendations.ts';
+import {LIST_PREPARE,recommendationMutation,isRecord as listRecord} from '../lists/napplet-recommendations.ts';
 import type { createCatalogRecommendations } from '../napplets/catalog-recommendation.ts';
 import type { OutboxReadService } from '../outbox/read-service.ts';
 import { outboxReadFailure, OutboxQueryError, type OutboxReadRequest } from '../outbox/query-contract.ts';
@@ -151,10 +151,17 @@ async function fileReply(database: ShellDatabase, registration: NativeRegistrati
 
 async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pending: CapabilityReadAdmission,
   recommendations: ReturnType<typeof createCatalogRecommendations>, active: () => void) {
-  if (Object.keys(row).length !== 4 || typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id) ||
-      typeof row.coordinate !== 'string' || row.coordinate.length > 512 || typeof row.create !== 'boolean' || seen.claim(row.id, LIST_PREPARE)) return null;
-  const {coordinate,create} = row;
-  const result = await pending.schedule(active, signal => recommendations.prepareAddition(coordinate, create, signal, active));
+  if (typeof row.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id) || seen.claim(row.id, LIST_PREPARE)) return null;
+  let result:object;
+  if (Object.keys(row).length===3 && listRecord(row.mutation)) {
+    const mutation=recommendationMutation(row.mutation);
+    if ('error' in mutation) return null;
+    result=await pending.schedule(active, signal=>recommendations.prepareMutation(mutation,signal,active));
+  } else {
+    const {coordinate,create}=row;
+    if (Object.keys(row).length!==4 || typeof coordinate!=='string' || coordinate.length>512 || typeof create!=='boolean') return null;
+    result=await pending.schedule(active, signal=>recommendations.prepareAddition(coordinate,create,signal,active));
+  }
   return JSON.stringify({type:LIST_PREPARE + '.result',id:row.id,result});
 }
 
