@@ -2,6 +2,7 @@ import {commonFailure} from '../../src/common/common-contract';
 import {parseOutboxClose} from '../../src/outbox/subscription-contract';
 import {parseRelayClose} from '../../src/network/relay-subscription-contract';
 import {createConfigAdapter} from './config-adapter';
+import {createCountAdapter} from './count-adapter';
 import {createNotifyAdapter} from './notify-adapter';
 import { createRoutingAdapter } from './routing-adapter';
 import {createListsAdapter} from './lists-adapter';
@@ -79,14 +80,7 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
       ...(supported.has('upload') ? { upload: { descriptor: { name: 'upload', version: '1.0.0' }, handleMessage: unavailable } } : {}), ...(supported.has('identity') ? { identity } : {}),
       ...(supported.has('resource') ? { resource: { descriptor: { name: 'resource', version: '1.0.0' }, handleMessage: unavailable } } : {}),
       ...(supported.has('common') ? {common} : {}),
-      ...(supported.has('count') ? {count:{descriptor:{name:'count',version:'1.0.0'},
-        handleMessage(_windowId:string,message:NappletMessage,send:(value:NappletMessage)=>void) {
-          if (message.type !== 'count.query' || !('id' in message) || typeof message.id !== 'string') return;
-          const live = captureRecipient();
-          void native.request(message).then(result => {if (live()) send(result);}, () => {
-            if (live()) send({type:'count.query.result',id:message.id,ok:false,error:'count-unavailable'} as NappletMessage);
-          });
-        }}} : {}),
+      ...(supported.has('count') ? {count:createCountAdapter(native.request, captureRecipient)} : {}),
       ...(supported.has('cvm')?{cvm:{descriptor:{name:'cvm',version:'1.0.0'},handleMessage:unavailable}}:{}),
       ...(supported.has('outbox') ? {outbox: {descriptor: {name: 'outbox', version: '1.0.0'}, handleMessage: unavailable}} : {}),
       ...(supported.has('relay') ? { relay: { descriptor: { name: 'relay', version: '1.0.0' }, handleMessage: unavailable } } : {}) },

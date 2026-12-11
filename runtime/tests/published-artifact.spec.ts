@@ -14,7 +14,7 @@ const identity = {
   publisher: '1'.repeat(64), appId: 'published-test', eventId: '2'.repeat(64), version, htmlHash,
 };
 
-type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
+type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'count-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
   | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery'
   | 'root-handler' | 'root-mismatch' | 'root-publisher-mismatch' | 'root-missing-format';
 
@@ -136,9 +136,9 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
         type: 'artifact.chunk', sessionId: generation,
         sequence: mode === 'replayed-sequence' ? sequence + 1 : sequence,
         ...part, byteLength: mode === 'wrong-byte-length' ? part.byteLength + 1 : part.byteLength,
-        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
+        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'count-domain' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
           mode === 'invalid-format' ? {manifestFormat:'unknown'} : {}), ...((mode==='soy-policy'||mode==='soy-policy-change')?{appData:{sourceKind:35129,policy:{profile:'soy.app-data/1',scope:mode==='soy-policy-change'&&sequence>0?'f'.repeat(64):'b7890c0793a7fa9c2570c56500f403724b1a4c0e453a9194ec7200132c634f8b',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']}}}:{}),
-        domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
+        domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'count-domain' ? ['count'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
       };
       if (mode.startsWith('root-')) envelope.domains = ['intent'];
       const wire = window.nativeMessage(envelope);
@@ -168,6 +168,14 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
             void (window as any).fileOperation(wire).then((fields: object) =>
               state.reply(request.sequence,{type:wire.type + '.result',id:wire.id,...fields}));
             return;
+          }
+          else if (wire.type === 'count.query') {
+            const receipt = {type:'count.query.result', id:wire.id};
+            if (wire.filters[0]['#t']?.includes('no-accuracy')) {state.reply(request.sequence, null); return;}
+            if (wire.filters[0]['#t']?.includes('closed')) response = {...receipt, ok:false, error:'relay-refused', count:99};
+            else response = {...receipt, ok:true, count:wire.options?.approximate ? 23 : 0,
+              ...(wire.options?.approximate ? {approximate:true} : {}), hll:'ab'.repeat(256),
+              relays:['wss://private-settings.example'], events:['never returned']};
           }
           else if (wire.type === 'storage.get') response = {type:'storage.get.result', id:wire.id, value:'saved setting'};
           else if (wire.type === 'resource.info') response = {type:'resource.info.result', id:wire.id, info:{schemes:['data']}};
@@ -241,6 +249,38 @@ test('a modern Theme guest receives its first reply over the private port withou
   expect(await page.evaluate(() => (window as any).themeTransport)).toEqual({
     windowTypes:['napplet.hello'], transferred:1, portTypes:['shell.ready', 'theme.get'],
   });
+});
+
+test('a Count-only guest gets scoped, correlated exact, approximate and unavailable results', async ({page}) => {
+  await openPublished(page, 'count-domain');
+  const guest = page.frameLocator('#napplet').locator('body');
+  await expect(guest).toBeVisible();
+  const filters = [{kinds:[1111], '#A':['30023:' + 'a'.repeat(64) + ':example']},
+    {kinds:[1111], '#E':['b'.repeat(64)]}];
+  const observed = await guest.evaluate(async (_, filters) => {
+    const api = (window as any).napplet;
+    const count = (tag: string, options?: {approximate: boolean}) =>
+      api.count.query([{kinds:[1], '#t':[tag]}], options);
+    return {
+      available: Boolean(api.count), relay: Boolean(api.relay), zero: await api.count.query(filters),
+      approximate: await api.count.query(filters, {approximate:true, hll:true}),
+      unavailable: await count('no-accuracy'), estimateUnavailable: await count('no-accuracy', {approximate:true}),
+      refused: await count('closed'),
+      private: await api.count.query([{kinds:[4], authors:['a'.repeat(64)]}]),
+      bounded: await api.count.query([{kinds:[1], '#t':['test'], limit:1}]),
+    };
+  }, filters);
+  expect(observed).toEqual({
+    available:true, relay:false, zero:{ok:true, count:0},
+    approximate:{ok:true, count:23, approximate:true, hll:'ab'.repeat(256)},
+    unavailable:{ok:false, error:'exact-count-unavailable'}, estimateUnavailable:{ok:false, error:'count-unavailable'},
+    refused:{ok:false, error:'relay-refused'}, private:{ok:false, error:'policy-denied'}, bounded:{ok:false, error:'unsupported-filter'},
+  });
+  const calls = await page.evaluate(() => (window as any).__publishedTest.requests
+    .filter((row: any) => row.type === 'capability').map((row: any) => JSON.parse(row.message)));
+  expect(calls.map((row: any) => row.filters)).toEqual([filters, filters,
+    [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['closed']}]]);
+  expect(new Set(calls.map((row: any) => row.id)).size).toBe(5);
 });
 
 test('a modern guest can answer a close check and retires on later window traffic', async ({page}) => {
