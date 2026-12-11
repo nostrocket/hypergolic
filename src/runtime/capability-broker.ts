@@ -1,6 +1,7 @@
-import {captureCvmDirectoryRead, CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
+import {createNeighborCapability} from '../neighbor/capability.ts';
+import {cvmDirectoryReply} from '../cvm/cvm-directory-broker.ts';
+import {CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
 import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
-import {CvmError} from '../cvm/cvm-contract.ts';
 import {captureDirectPublish, DIRECT_PREPARE} from '../relay/direct-contract.ts';
 import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
@@ -217,57 +218,6 @@ async function bookmarkReply(row: Record<string, unknown>, type: string, registr
     return JSON.stringify({...base, error: error instanceof BookmarkMutationError ? error.message : 'list-unavailable'});
   }
 }
-function createNeighborCapability(registration:NativeRegistration, owner:CapabilityOwner, seen:RequestHistory) {
-  let revoked = false;
-  const registered = () => { if (revoked) throw Error('revoked'); owner.assertActive(); };
-  let module: Promise<typeof import('../neighbor/broker.ts')> | undefined;
-  return {
-    revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
-    async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
-      const trace = owner.diagnostics;
-      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) {
-        trace?.requestFailed(type, true);
-        return null;
-      }
-      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) {
-        trace?.requestFailed(type, false, 'denied');
-        return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
-      }
-      module ??= import('../neighbor/broker.ts');
-      const service = await module;
-      active();
-      const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
-      if ('error' in fields) trace?.requestFailed(type, false, fields.error);
-      return JSON.stringify({...fields,type:type + '.result',id:row.id});
-    },
-  };
-}
-
-async function cvmDirectoryReply(payload: unknown, queries: RelayQueryService, seen: RequestHistory,
-  pending: CapabilityReadAdmission, active: () => void): Promise<string | null> {
-  const {id, operation, timeoutMs} = captureCvmDirectoryRead(payload);
-  if (seen.claim(id, CVM_DIRECTORY_READ)) return null;
-  const base = {type: CVM_DIRECTORY_READ + '.result', id};
-  const deadline = performance.now() + timeoutMs;
-  const assertBeforeDeadline = () => {
-    active();
-    if (performance.now() >= deadline) throw new CvmError('relay timeout');
-  };
-  try {
-    const response = await pending.schedule(assertBeforeDeadline, async signal => {
-      const {readCvmDirectory} = await import('../cvm/cvm-directory-read.ts');
-      assertBeforeDeadline();
-      return readCvmDirectory(queries, operation, signal, assertBeforeDeadline);
-    });
-    assertBeforeDeadline();
-    return JSON.stringify({...base, response});
-  } catch (error) {
-    active();
-    return JSON.stringify({...base, error: performance.now() >= deadline ? 'relay timeout' :
-      error instanceof CvmError ? error.code : 'policy denied'});
-  }
-}
-
 async function readCountReply(request: CountRequest, count: RelayQueryService['count'], pending: CapabilityReadAdmission,
   token: string, active: () => void): Promise<CapabilityReply> {
   let answer: CountResult;
