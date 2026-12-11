@@ -112,7 +112,7 @@ test('public URL preflight rejects private spellings, credentials, fragments and
     'https://a.example.com/a#secret','https://a.example.com/\\evil','https://a.example.com/\n']) assert.throws(() => publicResourceHttps(url));
   assert.equal(publicResourceHttps('https://assets.example.com/a?b=1'),'https://assets.example.com/a?b=1');
   assert.throws(() => parseResourceURL('http://assets.example.com/a'),error('unsupported-scheme'));
-  assert.throws(() => parseResourceURL('htree://root'),error('unsupported-scheme'));
+  assert.throws(() => parseResourceURL('htree://root'),error('invalid-request'));
   assert.throws(() => parseResourceURL('blossom:sha256:' + 'A'.repeat(64)), error('invalid-request'));
 });
 test('classification ignores headers and rejects active, malformed and oversized bytes', () => {
@@ -164,7 +164,7 @@ test('bulk keeps order and siblings while local data is classified by bytes', as
   const result=await session.execute(parseResourceRequest({type:'resource.bytesMany',id:'bulk',urls:[
     'data:application/false,%7B%22a%22%3A1%7D','htree://root','https://assets.example.com/a','data:text/plain,%3Csvg%2F%3E','','data:,tail']})) as {items:{url:string;ok:boolean;error?:string;value?:{mime:string}}[]};
   assert.deepEqual(result.items.map(x=>x.ok),[true,false,true,false,false,true]);
-  assert.equal(result.items[0]!.value!.mime,'application/json');assert.equal(result.items[1]!.error,'unsupported-scheme');
+  assert.equal(result.items[0]!.value!.mime,'application/json');assert.equal(result.items[1]!.error,'invalid-request');
   assert.equal(result.items[4]!.error,'invalid-request');
   assert.equal(result.items[3]!.error,'decode-failed');
   const hints = await session.execute(parseResourceRequest({type:'resource.bytesMany',id:'hints',requests:[
@@ -245,7 +245,7 @@ test('advisory Blossom hints prefer an exact configured origin and preserve conf
 
     attempts.length = 0;
     const result = await h.bind().execute(parseResourceRequest({type: 'resource.bytesMany', id: 'modern', requests: [
-      {url: 'htree://unsupported'}, {url, servers: ['https://one.example.com.evil.org']}, {url: 'data:,verified'},
+      {url: 'arbitrary:unsupported'}, {url, servers: ['https://one.example.com.evil.org']}, {url: 'data:,verified'},
     ]})) as {items: {url: string; ok: boolean}[]};
     assert.deepEqual(result.items.map(item => item.ok), [false, true, true]);
     assert.deepEqual(attempts, [`https://one.example.com/${digest}`]);

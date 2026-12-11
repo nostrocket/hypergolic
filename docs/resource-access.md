@@ -24,18 +24,29 @@ The [default Resource policy](https://github.com/napplet/naps/blob/ae5b9c64ab8a4
 | `blossom:sha256:<hash>`, `blossom:<hash>[.<extension>]` | Fetch by lowercase SHA-256 from configured HTTPS origins and verify the complete bytes. Advisory `servers` and URI `xs` hints move exact matching configured origins earlier in the search. Unmatched hints confer no destination authority. The extension has no effect on the verified MIME type. |
 | `nostr:note…`, `nostr:nevent…`, `nostr:naddr…` | One query through the configured shell relays; strictly verify the signed event/filter and return UTF-8 JSON. Do not follow content URLs, relay hints, decrypt or recursively resolve. Kinds 4 and 1059 are denied. This is a selected public-event representation, not generic encrypted-resource support. |
 | `data:` | Decode through the trusted broker, then apply the same byte/MIME limits. MIME labels are untrusted. |
-| `htree://nhash…[/path]`, `nhash…` | Read an immutable raw file or a path through a directory to a blob or chunked file. Each stored object is fetched by SHA-256 from the configured Blossom origins. |
+| `hashtree:nhash…`, `nhash…`, `htree://nhash…[/path]` | Read an immutable raw or chunked file, or traverse a directory path to a file. Each stored object is fetched by SHA-256 from the configured Blossom origins. |
+| `htree://<publisher>/<tree>[/path][#k=<secret>]` | Resolve a signed mutable root using configured Network relays, then read its verified objects from those Blossom origins. Supports an npub or 64-hex publisher and optionally a link-visible key. |
 
-### Immutable Hashtree reads
+### Hashtree reads
 
 A newly reviewed Resource grant enables this profile. A saved older grant keeps
 its previous schemes. An empty path requests a raw file. A path supplies directory
 context for traversal. Each link supplies the type of its child. File manifests
 are assembled in order, and the final plaintext must match the declared size.
 The reader accepts plaintext, CHK and randomized AES-GCM objects. It verifies
-the stored digest before decryption and the plaintext hash for CHK. Keys stay
-inside the shell. Mutable Nostr roots and directory fanout are outside this
-profile. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
+the stored digest before decryption and the plaintext hash for CHK. Keys stay inside the shell. Directories and directory fanout remain unavailable. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
+
+Mutable reads select the newest verified kind 30064 or labelled legacy
+kind 30078 event for the exact publisher and tree name. Equal timestamps
+use the lowest event ID. An encoded slash stays part of its tree name when
+segments are decoded. The shell queries the root afresh for every mutable
+read. It supports public CHK keys and link-visible XOR-masked keys.
+The share fragment and recovered key stay local. Storage sees only
+verified content hashes, and relays receive the author, root kinds and tree
+name. Owner-only `#private` roots require a separate decryption permission
+and return `blocked-by-policy` in this profile. Read requests reject
+query strings and creation-only `#link-visible`. The report advertises
+both `htree` and `hashtree`. [HTS-01](https://github.com/mmalmi/hashtree/blob/06cf2af1929b58caea2b39012043fb21e6b75444/docs/HTS-01.md#7-mutable-roots-via-nostr) · [URL encoding](https://github.com/mmalmi/hashtree/blob/06cf2af1929b58caea2b39012043fb21e6b75444/docs/URL-ENCODING.md)
 
 The existing file size, MIME, lifetime and cancellation limits apply. Each item
 allows up to 64 storage GET attempts. Each native GET retains at most 10 MiB.

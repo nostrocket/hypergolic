@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import {createDecipheriv, createHash} from 'node:crypto';
+import {createCipheriv, createDecipheriv, createHash, hkdfSync} from 'node:crypto';
+import {finalizeEvent, getPublicKey, type NostrEvent} from 'nostr-tools/pure';
+import {npubEncode} from 'nostr-tools/nip19';
 import test from 'node:test';
 import {bech32, hex} from '@scure/base';
 import {encode} from '@msgpack/msgpack';
-import {createResourceService} from '../../src/resources/resource-service.ts';
+import {createResourceService, type ResourceResolvers} from '../../src/resources/resource-service.ts';
 import {checkManifestShape} from '../../src/resources/hashtree-bounds.ts';
 import {createNativeResourceHttps} from '../../src/resources/native-resource-https.ts';
 import {readHashtreeManifest} from '../../src/resources/hashtree-manifest.ts';
-import {ResourceError} from '../../src/resources/resource-contract.ts';
+import {parseResourceURL, ResourceError} from '../../src/resources/resource-contract.ts';
 import type {NativeRegistration} from '../../src/runtime/capability-protocol.ts';
 
 const hash = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -19,7 +21,7 @@ function nhash(digest: string, key?: string) {
   const payload = bytes('0020' + digest + (key ? '0521' + key : ''));
   return 'htree://' + bech32.encode('nhash', bech32.toWords(payload), 256);
 }
-function environment() {
+function environment(overrides: Partial<ResourceResolvers> = {}) {
   const objects = new Map<string, Uint8Array<ArrayBuffer>>();
   const requests: string[] = [];
   const store = (data: Uint8Array) => {
@@ -42,8 +44,9 @@ function environment() {
       cipher.setAuthTag(data.subarray(-16));
       return Uint8Array.from(Buffer.concat([cipher.update(data.subarray(0,-16)), cipher.final()]));
     },
+    ...overrides,
   });
-  return {objects, requests, store, bind(reg: NativeRegistration = registration) {
+  return {objects, requests, store, service, bind(reg: NativeRegistration = registration) {
     const session = service.bind(reg, () => {});
     return (url: string, id = 'read') => session.execute({type:'resource.bytes', id, url},
       {nativeToken:'lease',assertActive() {}});
@@ -106,4 +109,122 @@ test('remaining item allowance is checked before a native body is copied', async
   assert.equal(chunks, 0);
   assert.equal(cancelled, 1);
   assert.equal(new TextDecoder().decode(await read('https://public.example.org/file', signal, () => {}, id, 3)), 'abc');
+});
+
+const publisherKey = new Uint8Array(32).fill(17);
+const publisher = getPublicKey(publisherKey);
+const tree = 'releases/Codec';
+const mutable = `htree://${npubEncode(publisher)}/${encodeURIComponent(tree)}/a%20b.txt`;
+const signRoot = (root: string, created_at: number, visibility: string[][] = [], kind = 30064): NostrEvent =>
+  JSON.parse(JSON.stringify(finalizeEvent({
+    kind, created_at, content:'', tags:[['d',tree], ['l','hashtree'], ['hash',root], ...visibility],
+  }, publisherKey)));
+const directory = (child: string, size: number) => encode({l:[{h:bytes(child),n:'a b.txt',s:size,t:0}],t:2});
+const decoded = (result: Readonly<Record<string,unknown>> | null) =>
+  new TextDecoder().decode((result?.value as {bytes:Uint8Array}).bytes);
+
+test('Hashtree aliases open immutable files and chunked roots while directories never yield bytes', async () => {
+  const h = environment();
+  const file = h.store(new TextEncoder().encode('hello'));
+  const manifest = h.store(encode({l:[{h:bytes(file),s:5,t:0}],t:1}));
+  const folder = h.store(directory(file,5));
+  const read = h.bind();
+  assert.equal(decoded(await read('hashtree:' + nhash(file).slice(8), 'alias')), 'hello');
+  assert.equal(decoded(await read(nhash(manifest).slice(8), 'chunks')), 'hello');
+  await assert.rejects(read(nhash(folder), 'directory'), {code:'invalid-request'});
+  await assert.rejects(read(nhash(file).slice(0,-1)+'x', 'checksum'), {code:'decode-failed'});
+});
+
+test('mutable roots select the latest verified coordinate and refresh on each read', async () => {
+  let roots: ReturnType<typeof signRoot>[] = [];
+  let lookups = 0;
+  const h = environment({query:{async query(filters,_signal,active,publicOnly) {
+    active(); lookups++;
+    assert.equal(publicOnly,true);
+    assert.deepEqual(filters,[{kinds:[30064,30078],authors:[publisher],'#d':[tree],limit:16}]);
+    return roots.map(event => ({event}));
+  }}});
+  const old = h.store(directory(h.store(new TextEncoder().encode('old')),3));
+  const next = h.store(directory(h.store(new TextEncoder().encode('new')),3));
+  const first = signRoot(old,10,[],30078);
+  const second = signRoot(next,10);
+  const chosen = first.id < second.id ? 'old' : 'new';
+  roots = [second,first];
+  const read = h.bind();
+  assert.equal(decoded(await read(mutable, 'first')),chosen);
+  const replacement = h.store(directory(h.store(new TextEncoder().encode('after')),5));
+  roots.push(signRoot(replacement,11));
+  assert.equal(decoded(await read(mutable, 'refreshed')),'after');
+  assert.equal(decoded(await read(mutable.replace(npubEncode(publisher),publisher.toUpperCase()), 'hex')),'after');
+  assert.equal(lookups,3);
+  await assert.rejects(read(mutable.slice(0,mutable.lastIndexOf('/')), 'directory'), {code:'invalid-request'});
+  assert.equal(h.requests.every(value => /^https:\/\/blobs\.public\.org\/[a-f0-9]{64}$/.test(value)),true);
+});
+
+test('mutable root syntax, grant and private-mode refusal stay on the authorized path', async () => {
+  let lookups = 0;
+  const h = environment({query:{async query() {lookups++; return [];}}});
+  for (const url of [mutable+'?q=1',mutable+'#link-visible',mutable+'#k=0',mutable+'#',
+    mutable.replace('releases%2FCodec','bad%ZZ'), mutable.replace('a%20b.txt','%2F'),
+    'htree://self/Tree/file', `htree://${publisher}:Tree/file`]) {
+    assert.throws(() => parseResourceURL(url), {code:'invalid-request'});
+  }
+  const read = h.bind();
+  await assert.rejects(read(mutable+'#private','private'), {code:'blocked-by-policy'});
+  const {resourceProfile: _old, ...older} = registration;
+  await assert.rejects(h.bind(older)(mutable, 'no-grant'), {code:'unsupported-scheme'});
+  assert.equal(lookups,0);
+  assert.deepEqual(h.requests,[]);
+  await assert.rejects(read(mutable,'absent'), {code:'not-found'});
+  assert.equal(lookups,1);
+});
+
+test('link-visible mutable roots keep the fragment and decryption key out of relay and storage requests', async () => {
+  let event: ReturnType<typeof signRoot>;
+  const relayInputs: unknown[] = [];
+  const h = environment({query:{async query(filters,_signal,active) {
+    active(); relayInputs.push(filters); return [{event}];
+  }}});
+  const plaintext = directory(h.store(new TextEncoder().encode('hello')),5);
+  const rootKey = createHash('sha256').update(plaintext).digest();
+  const derived = new Uint8Array(hkdfSync('sha256',rootKey,'hashtree-chk','encryption-key',32));
+  const cipher = createCipheriv('aes-256-gcm',derived,new Uint8Array(12));
+  const ciphertext = Buffer.concat([cipher.update(plaintext),cipher.final(),cipher.getAuthTag()]);
+  const rootHash = h.store(ciphertext);
+  const secret = new Uint8Array(32).fill(66);
+  const maskedKey = rootKey.map((byte,index) => byte ^ secret[index]!);
+  event = signRoot(rootHash,20,[['encryptedKey',hex.encode(maskedKey)]]);
+  const read = h.bind();
+  await assert.rejects(read(mutable,'missing-key'), {code:'blocked-by-policy'});
+  assert.deepEqual(h.requests,[]);
+  assert.equal(decoded(await read(mutable+'#k='+hex.encode(secret),'key')),'hello');
+  assert.equal(h.requests.length,2);
+  const outbound = JSON.stringify([relayInputs,h.requests]);
+  for (const value of [hex.encode(secret),hex.encode(rootKey),hex.encode(maskedKey),'#k=','encryptedKey']) {
+    assert.equal(outbound.includes(value),false);
+  }
+  await assert.rejects(read(mutable+'#k='+'11'.repeat(32),'bad-key'), {code:'decode-failed'});
+  assert.equal(h.requests.length,3);
+  event = {...event, sig:'0'.repeat(128)};
+  await assert.rejects(read(mutable+'#k='+hex.encode(secret),'unverified-root'));
+  assert.equal(h.requests.length,3);
+});
+
+test('cancelling a mutable-root lookup stops transfer even if the relay read returns late', async () => {
+  const start = Promise.withResolvers<AbortSignal>();
+  const end = Promise.withResolvers<readonly {event:ReturnType<typeof signRoot>}[]>();
+  const h = environment({query:{async query(_filters,signal) {start.resolve(signal);return end.promise;}}});
+  const root = h.store(new TextEncoder().encode('hello'));
+  const session = h.service.bind(registration, () => {});
+  const authority = {nativeToken:'lease', assertActive() {}};
+  try {
+    const pending = session.execute({type:'resource.bytes',id:'root',url:mutable},authority);
+    const rejected = assert.rejects(pending,{code:'timeout'});
+    const signal = await start.promise;
+    await session.execute({type:'resource.cancel',id:'root'},authority);
+    assert.equal(signal.aborted,true);
+    end.resolve([{event:signRoot(root,20)}]);
+    await rejected;
+    assert.deepEqual(h.requests,[]);
+  } finally {session.revoke();end.resolve([]);}
 });
