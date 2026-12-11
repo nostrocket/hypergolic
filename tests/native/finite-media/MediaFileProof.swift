@@ -25,7 +25,28 @@ struct MediaFileProof {
       try fallback.append(response(sequential) + Data([1, 2, 3]))
       preconditionFailure("Sequential origin must select the file fallback")
     } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(fallback.response == nil) }
-    let invalid = [sequential, head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+    let unquoted = head + "ETag: episode-v1\r\n"
+    let noValidator = [head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
+                       head + "ETag: W/\"episode-v1\"\r\n", unquoted]
+    for probe in noValidator {
+      let sink = MediaHTTPRange.Sink(range: range, previous: nil)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Initial range without a strong validator must restart as one whole file")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(sink.response == nil) }
+    }
+    for probe in [unquoted.replacingOccurrences(of: "0-2/3", with: "1-2/3"),
+                  unquoted.replacingOccurrences(of: "Length: 3", with: "Length: 2"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-3/4").replacingOccurrences(of: "Length: 3", with: "Length: 4"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-1/2").replacingOccurrences(of: "Length: 3", with: "Length: 2")] {
+      let sink = MediaHTTPRange.Sink(range: range, previous: nil)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid initial range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Malformed probe selected fallback") }
+      catch { precondition(sink.response == nil) }
+    }
+    let invalid = [sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
       matching.replacingOccurrences(of: "0-2/3", with: "1-2/3"), matching.replacingOccurrences(of: "0-2/3", with: "0-2/*"),
       matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n", matching.replacingOccurrences(of: "Upgrade, close", with: "keep-alive, close")]
     for invalid in invalid {
@@ -33,7 +54,8 @@ struct MediaFileProof {
       do {
         try sink.append(response(invalid) + Data([1, 2, 3])); try sink.finish()
         preconditionFailure("Invalid range accepted")
-      } catch { precondition(sink.response == nil) }
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Later range selected fallback") }
+      catch { precondition(sink.response == nil) }
     }
   }
 

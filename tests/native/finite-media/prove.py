@@ -1,4 +1,5 @@
 """Prove both native parsers and file sinks with synthetic, network-free inputs."""
+import argparse
 from pathlib import Path
 import os
 import struct
@@ -20,6 +21,10 @@ def media(ref, codec=b"avc1", extra=b"", misplaced=False, dims=(1920, 1080), tic
         b"mvhd", b"\1" + bytes(19) + struct.pack(">IQ", 1000, ticks))
     return box(b"ftyp", b"isom\0\0\0\0isom") + box(b"moov", movie, track, extra) + box(b"mdat", b"sample")
 
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--platform", choices=["android", "ios"])
+platform = parser.parse_args().platform
 
 root = Path(__file__).resolve().parents[3]
 android = root / "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host"
@@ -68,15 +73,17 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
     with (target / "reject-too-large").open("wb") as f:
         f.truncate(256 * 1024 * 1024 + 1)
     inputs = [str(target / name) for name in [*cases, large.name, "reject-too-large"]]
-    subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-        android / name for name in ["FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
-            "PublishedHttpsMediaReader.java",
-            "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
-    ], Path(__file__).with_name("MediaFileProof.java")], check=True)
-    subprocess.run([java_bin / "java", "-Xmx24m", "-cp", target,
-        "org.nostrocket.hypergolic.host.MediaFileProof", str(target), *inputs], check=True)
-    subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
-        ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
-        Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
-    subprocess.run([target / "proof", target, *inputs], check=True)
-    print(f"Both native MP4 validators passed {len(inputs)} local cases, including a 161 MiB sparse file.")
+    if platform in (None, "android"):
+        subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
+            android / name for name in ["FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+                "PublishedHttpsMediaReader.java",
+                "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
+        ], Path(__file__).with_name("MediaFileProof.java")], check=True)
+        subprocess.run([java_bin / "java", "-Xmx24m", "-cp", target,
+            "org.nostrocket.hypergolic.host.MediaFileProof", str(target), *inputs], check=True)
+    if platform in (None, "ios"):
+        subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
+            ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
+            Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
+        subprocess.run([target / "proof", target, *inputs], check=True)
+    print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

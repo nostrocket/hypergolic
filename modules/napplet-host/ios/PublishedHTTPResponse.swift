@@ -249,8 +249,10 @@ struct MediaHTTPRange: Sendable {
               let rawLength = headers["content-length"], let length = decimal(rawLength) else { throw PublishedHTTPResponse.Failure.invalidResponse }
         if status == 200, previous == nil, range.start == 0, headers["content-range"] == nil,
           (1...MediaHTTPRange.maximumLength).contains(length) { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
-        guard status == 206, let tag = headers["etag"], tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil,
-              let field = headers["content-range"], field.hasPrefix("bytes ") else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        guard status == 206, let field = headers["content-range"], field.hasPrefix("bytes ") else {
+          throw PublishedHTTPResponse.Failure.invalidResponse
+        }
+        let tag = headers["etag"] ?? ""
         let parts = field.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
         guard parts.count == 3, let start = decimal(parts[0]), let end = decimal(parts[1]), let total = decimal(parts[2]),
               field == "bytes \(parts[0])-\(parts[1])/\(parts[2])", start == range.start,
@@ -269,6 +271,10 @@ struct MediaHTTPRange: Sendable {
 
     func finish() throws {
       guard payload.count == expected else { throw PublishedHTTPResponse.Failure.invalidResponse }
+      guard tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil else {
+        if range.start == 0, previous == nil { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
+        throw PublishedHTTPResponse.Failure.invalidResponse
+      }
       response = Response(total: total, tag: tag, bytes: payload)
       payload.removeAll()
     }

@@ -161,6 +161,8 @@ jobs:
           curl --fail --location --retry 3 -o "$jar" https://repo.maven.apache.org/maven2/org/json/json/20180813/json-20180813.jar
           echo "518080049ba83181914419d11a25d9bc9833a2d729b6a6e7469fa52851356da8  $jar" | sha256sum --check
           python3 -B tools/conformance/neighbor/check.py --wire-only --platform android --json-jar "$jar"
+      - name: Verify finite Media range and file handling on Android
+        run: python3 -B tests/native/finite-media/prove.py --platform android
       - name: Verify delayed neighborhood publication acknowledgements on Android
         run: python3 -B tests/native/outbox/publication/android_neighbor_receipt.py --json-jar "$RUNNER_TEMP/neighbor-json.jar"
       - name: Verify revoked neighborhood Upload results on Android
@@ -377,6 +379,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Replay Nearby invitations through the iOS Bluetooth codec
         run: python3 -B tools/conformance/neighbor/check.py --wire-only --platform ios
+      - name: Verify finite Media range and file handling on iOS
+        run: python3 -B tests/native/finite-media/prove.py --platform ios
       - name: Verify delayed neighborhood publication acknowledgements on iOS
         run: python3 -B tests/native/outbox/publication/neighbor_receipt_run.py --output "$RUNNER_TEMP/ios-neighbor-outbox"
       - name: Verify revoked neighborhood Upload results on iOS

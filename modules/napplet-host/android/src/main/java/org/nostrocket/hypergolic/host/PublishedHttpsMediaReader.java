@@ -52,7 +52,7 @@ final class PublishedHttpsMediaReader {
   static final class MediaHttpRange {
     static final class Unavailable extends IOException {
       private static final long serialVersionUID = 1L;
-      Unavailable() { super("Origin returned a bounded sequential Media response"); }
+      Unavailable() { super("Origin requires a sequential Media download"); }
     }
     static final int WINDOW = 256 * 1024;
     static final long MAX_LENGTH = 256L * 1024 * 1024;
@@ -70,9 +70,9 @@ final class PublishedHttpsMediaReader {
 
     String header() { return "Range: bytes=" + start + "-" + end + "\r\n"; }
 
-    long validate(String contentRange, String tag, long length) throws IOException {
+    long validateLength(String contentRange, long length) throws IOException {
       Matcher match = CONTENT_RANGE.matcher(contentRange == null ? "" : contentRange);
-      if (!match.matches() || tag == null || !STRONG_ETAG.matcher(tag).matches()) throw new IOException("Media requires bounded ranges and a strong ETag");
+      if (!match.matches()) throw new IOException("Invalid Media Content-Range");
       long start = Long.parseLong(match.group(1));
       long end = Long.parseLong(match.group(2));
       long total = Long.parseLong(match.group(3));
@@ -109,12 +109,16 @@ final class PublishedHttpsMediaReader {
     if (status == 200 && representation == null && range.start == 0 && !headers.containsKey("content-range") &&
         length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable();
     if (status != 206) throw new IOException("Origin does not offer bounded Media ranges");
-    long total = range.validate(uniqueHeader(headers, "content-range"), tag, length);
+    long total = range.validateLength(uniqueHeader(headers, "content-range"), length);
     if (representation != null && (representation.total() != total || !representation.tag().equals(tag))) {
       throw new IOException("Media representation changed during playback");
     }
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
+    if (tag == null || !MediaHttpRange.STRONG_ETAG.matcher(tag).matches()) {
+      if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable();
+      throw new IOException("Media range requires a strong ETag");
+    }
     return new MediaHttpRange.Response(total, tag, bytes);
   }
 

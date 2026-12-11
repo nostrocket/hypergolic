@@ -108,13 +108,32 @@ final class MediaFileProof {
       PublishedHttpsMediaReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false);
       throw new AssertionError("Sequential origin must select the file fallback");
     } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
-    for (String invalid : new String[] {sequential, head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+    String unquoted = head + "ETag: episode-v1\r\n";
+    String[] noValidator = {head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
+        head + "ETag: W/\"episode-v1\"\r\n", unquoted};
+    for (String probe : noValidator) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false);
+        throw new AssertionError("Initial range without a strong validator must restart as one whole file");
+      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable expected) { /* Discard the range. */ }
+    }
+    for (String probe : new String[] {unquoted.replace("0-2/3", "1-2/3"), unquoted.replace("Length: 3", "Length: 2"),
+        unquoted.replace("0-2/3", "0-3/4").replace("Length: 3", "Length: 4"),
+        unquoted.replace("0-2/3", "0-1/2").replace("Length: 3", "Length: 2")}) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false);
+        throw new AssertionError("Invalid initial range accepted");
+      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* Only a correctly framed initial range can select the fallback. */ }
+    }
+    for (String invalid : new String[] {sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
         matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
         matching + "ETag: \"episode-v1\"\r\n", matching.replace("Upgrade, close", "keep-alive, close")}) {
       try {
         PublishedHttpsMediaReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
         throw new AssertionError("Invalid range accepted");
-      } catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
+      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
     }
   }
 
