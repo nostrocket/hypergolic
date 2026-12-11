@@ -18,8 +18,14 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
   await expect(frame.locator('li[data-domain="outbox"] .support')).toHaveText('✓Available');
   await expect(frame.locator('.legend')).toContainText('not full conformance');
   await frame.locator('li[data-domain="relay"] summary').click();
-  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('Encrypted publication is unavailable');
+  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('encrypt NIP-04 and NIP-44 kind 4 messages');
   await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('Shell-reported');
+  for (const [domain, detail] of [['identity', 'received zap receipts need separate approval'],
+      ['lists', 'add or remove batches of public napplet recommendations'], ['outbox', 'retry the same signed event']] as const) {
+    const row = frame.locator(`li[data-domain="${domain}"]`);
+    await row.locator('summary').click();
+    await expect(row.locator('.detail')).toContainText(detail);
+  }
   await frame.getByLabel('Find a NAP').fill('fs');
   await expect(frame.locator('#naps > li')).toHaveCount(1);
   await frame.locator('summary').click();
