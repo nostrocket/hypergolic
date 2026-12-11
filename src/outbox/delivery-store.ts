@@ -36,8 +36,10 @@ export async function openDeliveryStore(sqlite: SQLiteModule, platform: 'android
   try {
     await configure(db, platform);
     await conn.transaction(conn.assertOpen, async io => {
-      const versions = await io.all<{user_version: number}>('PRAGMA user_version');
-      const objects = await io.all<{type: string; name: string; sql: string}>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
+      const [versions, objects] = await Promise.all([
+        io.all<{user_version: number}>('PRAGMA user_version'),
+        io.all<{type: string; name: string; sql: string}>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"),
+      ]);
       if (versions.length !== 1) return fail('CORRUPT_STORAGE');
       if (versions[0]!.user_version === 0 && objects.length === 0) {
         await db.execAsync(TABLE);

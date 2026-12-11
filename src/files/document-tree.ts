@@ -27,9 +27,10 @@ export async function mkdir(io: Access, scope: string[], tree: Map<string, Entry
     missing.push(current);
   }
   if (tree.size + missing.length > MAX_ENTRIES) return {error:'quota-exceeded'};
-  for (const directory of missing.reverse()) {
-    await io.run('INSERT INTO document_directories (user,publisher,app,name,modified) VALUES (?,?,?,?,?)', ...scope, directory, Date.now());
-  }
+  const modified = Date.now();
+  const values = missing.map(() => '(?,?,?,?,?)').join(',');
+  await io.run('INSERT INTO document_directories (user,publisher,app,name,modified) VALUES ' + values,
+    ...missing.flatMap(directory => [...scope, directory, modified]));
   return {};
 }
 
@@ -47,11 +48,15 @@ export async function changeTree(io: Access, scope: string[], tree: Map<string, 
     if (parent && tree.get(parent)?.kind !== 'directory') return {error:'not-a-directory'};
     if (subtree.some(row => '/Documents/'.length + destination.length + row.name.length - name.length > 300)) return {error:'invalid-path'};
   }
-  for (const row of subtree) {
-    const table = row.kind === 'directory' ? 'document_directories' : 'documents';
-    const filter = ' WHERE ' + OWNER + ' AND name = ?';
-    if (destination === undefined) await io.run('DELETE FROM ' + table + filter, ...scope, row.name);
-    else await io.run('UPDATE ' + table + ' SET name = ?' + filter, destination + row.name.slice(name.length), ...scope, row.name);
+  const names = subtree.map(row => row.name);
+  const filter = ' WHERE ' + OWNER + ' AND name IN (' + names.map(() => '?').join(',') + ')';
+  function changeTable(table: 'documents' | 'document_directories') {
+    if (destination === undefined) return io.run('DELETE FROM ' + table + filter, ...scope, ...names);
+    return io.run('UPDATE ' + table + ' SET name = ? || substr(name,length(?) + 1)' + filter,
+      destination, name, ...scope, ...names);
   }
+  // Both statements share the same write transaction and account lease.
+  await changeTable('documents');
+  await changeTable('document_directories');
   return {};
 }

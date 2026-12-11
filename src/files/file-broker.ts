@@ -41,7 +41,7 @@ export async function dispatchFile(database: ShellDatabase, registration: Native
   if (!Array.isArray(permissions) || !permissions.every(p => offered.has(p))) return {error:'permission-denied'};
   const {entries} = await database.document(owner,{type:tree ? 'fs.__pickerEntries' : 'fs.list',path:DIRECTORY});
   if (!Array.isArray(entries)) return {error:'io-error'};
-  const names: string[] = entries.filter(entry => entry.kind === (directory ? 'directory' : 'file')).map(entry => entry.path.slice(DIRECTORY.length + 1));
+  const names: string[] = entries.flatMap(entry => entry.kind === (directory ? 'directory' : 'file') ? [entry.path.slice(DIRECTORY.length + 1)] : []);
   if (directory) names.unshift('/');
   const hint = options?.suggestedName;
   const suggestedName = typeof hint === 'string' && !hint.includes('/') && validName(hint) ? hint : 'Untitled.txt';
@@ -61,9 +61,10 @@ export async function dispatchFile(database: ShellDatabase, registration: Native
   }
   const chosen = Array.isArray(selection) ? selection : [selection];
   if (!chosen.length || chosen.length > (multiple ? 128 : 1) || new Set(chosen).size !== chosen.length) return {error:'invalid-data'};
+  const allowedNames = new Set(names);
   const results = [];
   for (const name of chosen) {
-    if (!save && !names.includes(name)) return {error:'not-found'};
+    if (!save && !allowedNames.has(name)) return {error:'not-found'};
     const root = directory && name === '/';
     if (!root && (!validName(name) || (!tree && name.includes('/')))) return {error:'invalid-path'};
     const path = root ? DIRECTORY : DIRECTORY + '/' + name;

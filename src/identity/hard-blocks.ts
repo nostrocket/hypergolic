@@ -15,7 +15,8 @@ function record(vault: VaultSnapshot, identity: Identity) {
 }
 
 export function reconcileHardBlocks(storage: {getAllKeysSync(): string[]; removeItemSync(key: string): boolean}, vault: VaultSnapshot) {
-  const live = new Set(vault.identities.filter(identity => identity.status === 'active').map(identity => record(vault, identity)));
+  const live = new Set<string>();
+  for (const identity of vault.identities) if (identity.status === 'active') live.add(record(vault, identity));
   for (const key of storage.getAllKeysSync()) if (!live.has(key)) storage.removeItemSync(key);
 }
 

@@ -108,7 +108,8 @@ export function createListsAdapter(native: ReturnType<typeof createNativeClient>
       const simpleAdd=request.action==='add' && request.items.length===1 && !request.metadata.length &&
         request.items[0]!.relay===undefined && request.items[0]!.label===undefined;
       const fields=simpleAdd?{coordinate:request.items[0]!.coordinate,create:request.create}:{mutation:message};
-      const work = await native.request({type:LIST_PREPARE,id:crypto.randomUUID(),...fields} as unknown as NappletMessage,undefined,26_000);
+      const preparation = {type:LIST_PREPARE as string,id:crypto.randomUUID(),...fields};
+      const work = await native.request(preparation as NappletMessage,undefined,26_000);
       if (!live()) return;
       const result = isRecord(work) ? work.result : undefined;
       if (!isRecord(result)) throw Error('Missing list preparation');

@@ -62,7 +62,8 @@ function publicRelays(value: unknown): readonly string[] {
 export function captureDeliveryRecord(value: DeliveryRecord): DeliveryRecord {
   const owner = deliveryScope(value.owner);
   const destinations = publicRelays(value.destinations), required = publicRelays(value.required);
-  if (required.some(relay => !destinations.includes(relay))) throw Error('invalid required delivery destination');
+  const allowed = new Set(destinations);
+  if (required.some(relay => !allowed.has(relay))) throw Error('invalid required delivery destination');
   const event = value.event;
   const unsigned = {kind: event.kind, created_at: event.created_at, content: event.content, tags: event.tags};
   if (deniedNappletPublication(unsigned.kind, unsigned.content) || JSON.stringify(unsigned).includes('neighborhood:')) throw Error('invalid durable event');
@@ -70,7 +71,7 @@ export function captureDeliveryRecord(value: DeliveryRecord): DeliveryRecord {
   assertOutboxEventFrameFits(snapshot.event, owner.user);
   const signed = validateSignedEvent(snapshot, event);
   const outcomes = Object.entries(value.outcomes);
-  if (outcomes.some(([relay, result]) => !destinations.includes(relay) || !['accepted','rejected','unknown','cancelled-before-send'].includes(result))) throw Error('invalid delivery outcome');
+  if (outcomes.some(([relay, result]) => !allowed.has(relay) || !['accepted','rejected','unknown','cancelled-before-send'].includes(result))) throw Error('invalid delivery outcome');
   if (typeof value.cancelled !== 'boolean' || revision(value.attempt) > DELIVERY_MAX_ATTEMPTS ||
     value.next !== null && revision(value.next) < revision(value.created) || value.cancelled && value.next !== null) throw Error('invalid delivery lifecycle');
   return Object.freeze({owner, requestHash: publicKey(value.requestHash), grantRevision: revision(value.grantRevision),

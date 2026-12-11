@@ -26,7 +26,7 @@ export function installFileFacade(wire: GuestBindingTransport | undefined, newId
     if (!raw || typeof raw !== 'object') return;
     const result = raw as Record<string,unknown>;
     if (result.type === 'fs.changed' && result.change && typeof result.change === 'object') {
-      for (const listener of [...listeners]) { try { listener(result.change); } catch { /* Isolate subscribers. */ } }
+      for (const listener of Array.from(listeners)) { try { listener(result.change); } catch { /* Isolate subscribers. */ } }
       return;
     }
     if (typeof result.id !== 'string') return;
@@ -78,9 +78,10 @@ export function fileReceiver(request:ReturnType<typeof createNativeClient>['requ
     timer = undefined;
     if (closed || !live() || !watched.size) return;
     try {
-      const result = await request({type:'fs.__changes',id:secureUuidV4()} as unknown as NappletMessage) as unknown as {changes?:Array<{watchId:string}>};
-      if (!closed && live()) for (const change of result.changes ?? []) {
-        if (watched.has(change.watchId)) send({type:'fs.changed',change});
+      const message = {type:'fs.__changes',id:secureUuidV4()};
+      const result = await request(message as NappletMessage);
+      if (!closed && live() && 'changes' in result && Array.isArray(result.changes)) for (const change of result.changes) {
+        if (change && typeof change.watchId === 'string' && watched.has(change.watchId)) send({type:'fs.changed',change});
       }
     } catch { /* Advisory invalidations resume while this endpoint remains live. */ }
     schedule();
@@ -102,9 +103,8 @@ export function fileReceiver(request:ReturnType<typeof createNativeClient>['requ
     if (type.startsWith('fs.pick') && !hasFocus()) { error('policy-denied'); return; }
     void request({...value,type,id} as NappletMessage).then(result => {
       if (closed || !live()) return;
-      const reply = result as unknown as {error?:string;watchId?:string};
-      if (type === 'fs.watch' && typeof reply.watchId === 'string') { watched.add(reply.watchId); schedule(); }
-      if (type === 'fs.unwatch' && !reply.error && typeof value.watchId === 'string') watched.delete(value.watchId);
+      if (type === 'fs.watch' && 'watchId' in result && typeof result.watchId === 'string') { watched.add(result.watchId); schedule(); }
+      if (type === 'fs.unwatch' && !('error' in result && result.error) && typeof value.watchId === 'string') watched.delete(value.watchId);
       send(result);
     }, () => error('io-error'));
   }

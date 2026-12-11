@@ -21,7 +21,8 @@ export class BookmarkMutationError extends Error {}
 
 export function editPrivateBookmarks(tags: readonly (readonly string[])[], mutation: BookmarkMutation) {
   bookmarkEntries(tags); // Reject a partially malformed bookmark set before mutating it.
-  const present = new Set(tags.filter(tag => tag[0] === 'e').map(tag => tag[1]));
+  const present = new Set<string>();
+  for (const tag of tags) if (tag[0] === 'e') present.add(tag[1]!);
   const requested = [...new Set(mutation.items)];
   const changed = Object.freeze(requested.filter(id => mutation.action === 'add' ? !present.has(id) : present.has(id)));
   const selected = new Set(changed);
@@ -81,30 +82,22 @@ export function createBookmarkMutations(queries: RelayQueryService, cryptography
         checkRelayProfile(revision, active);
         const event = captureEventSnapshot(template, user, relays);
         assertOutboxEventFrameFits(event.event, user);
+        const verifyRevision = async (expected: string | null, signal: AbortSignal, assertActive: () => void) => {
+          const active = () => {
+            if (signal.aborted || prepared.get(user) !== ticket) throw new BookmarkMutationError('list-conflict');
+            checkRelayProfile(revision, assertActive);
+          };
+          active();
+          const latest = await source.latest(user, signal, active);
+          active();
+          if ((latest?.id ?? null) !== expected) throw new BookmarkMutationError('list-conflict');
+        };
         const ticket: Prepared = {
           id, generation, event, expires: now() + 30_000,
           guard: Object.freeze({
             action: mutation.action, items: changed, counts,
-            async revalidate(signal: AbortSignal, assertActive: () => void) {
-              const active = () => {
-                if (signal.aborted || prepared.get(user) !== ticket) throw new BookmarkMutationError('list-conflict');
-                checkRelayProfile(revision, assertActive);
-              };
-              active();
-              const latest = await source.latest(user, signal, active);
-              active();
-              if ((latest?.id ?? null) !== revision.id) throw new BookmarkMutationError('list-conflict');
-            },
-            async confirm(eventId: string, signal: AbortSignal, assertActive: () => void) {
-              const active = () => {
-                if (signal.aborted || prepared.get(user) !== ticket) throw new BookmarkMutationError('list-conflict');
-                checkRelayProfile(revision, assertActive);
-              };
-              active();
-              const latest = await source.latest(user, signal, active);
-              active();
-              if (latest?.id !== eventId) throw new BookmarkMutationError('list-conflict');
-            },
+            revalidate: (signal: AbortSignal, check: () => void) => verifyRevision(revision.id, signal, check),
+            confirm: verifyRevision,
             release() { if (prepared.get(user) === ticket) prepared.delete(user); },
           }),
         };
