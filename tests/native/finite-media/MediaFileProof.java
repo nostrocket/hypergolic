@@ -98,21 +98,21 @@ final class MediaFileProof {
   }
 
   private static void proveRanges() throws IOException {
-    var range = new PublishedHttpsResponseReader.MediaHttpRange(0);
+    var range = new PublishedHttpsMediaReader.MediaHttpRange(0);
     String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
     String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";
-    var first = PublishedHttpsResponseReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false);
+    var first = PublishedHttpsMediaReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false);
     require(first.total() == 3 && first.bytes().length == 3, "bounded range body mismatch");
     String sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n";
     try {
-      PublishedHttpsResponseReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false);
+      PublishedHttpsMediaReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false);
       throw new AssertionError("Sequential origin must select the file fallback");
-    } catch (PublishedHttpsResponseReader.MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
+    } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
     for (String invalid : new String[] {sequential, head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
         matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
         matching + "ETag: \"episode-v1\"\r\n", matching.replace("Upgrade, close", "keep-alive, close")}) {
       try {
-        PublishedHttpsResponseReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
+        PublishedHttpsMediaReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
         throw new AssertionError("Invalid range accepted");
       } catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
     }

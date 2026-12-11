@@ -30,7 +30,7 @@ final class MediaHttpsFile {
   }
 
   static void readResponse(InputStream input, File destination, Check check, Progress progress) throws IOException {
-    int length = PublishedHttpsResponseReader.readMediaLength(input, MAX_BYTES);
+    int length = PublishedHttpsMediaReader.readMediaLength(input, MAX_BYTES);
     copy(input, length, destination, check, progress);
   }
 

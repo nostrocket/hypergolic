@@ -1,7 +1,7 @@
 package org.nostrocket.hypergolic.host
 
 import android.media.MediaDataSource
-import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.MediaHttpRange
+import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange
 import java.io.IOException
 import java.net.SocketException
 import java.net.SocketTimeoutException

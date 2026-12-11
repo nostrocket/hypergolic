@@ -241,7 +241,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       var staged: File? = null
       val source = try {
         ProgressiveAudioSource.open(row.url, format, cancelled)
-      } catch (_: PublishedHttpsResponseReader.MediaHttpRange.Unavailable) {
+      } catch (_: PublishedHttpsMediaReader.MediaHttpRange.Unavailable) {
         val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
         staged = stage(row, attempt, directory, cancelled)
         null

@@ -33,7 +33,7 @@ import {createCvmDirectoryRouter} from './cvm-directory-router';
 import {CVM_DIRECTORY_PROFILE} from '../../src/cvm/cvm-profile';
 import {injectCvmFacade, installCvmFacade} from './cvm-guest';
 import './legacy-webview';
-import { injectMediaFacade, installMediaFacade } from './media-guest';
+import { deliverMediaEvent, injectMediaFacade, installMediaFacade } from './media-guest';
 import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiver';
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
 import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
@@ -374,7 +374,7 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
-      ...(artifact.domains.includes('media') ? [[installMediaFacade] as const] : []),
+      ...(artifact.domains.includes('media') ? [[installMediaFacade, deliverMediaEvent] as const] : []),
       ...(artifact.domains.includes('cvm') ? [[installCvmFacade, secureUuidV4] as const] : []),
     ],
     requestTimeoutsMs: approvalTimeouts(artifact),

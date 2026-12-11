@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.DeadlineInputStream;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.TransferIdle;
-import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.MediaHttpRange;
+import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
@@ -128,7 +128,7 @@ public final class PublishedHttpsTransport {
     return fetchWithTransport(rawUrl, policy, active, InetAddress::getAllByName, DNS,
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
         Deadline.afterMillis(10_000), 5_000, idle, range,
-        (input, abort) -> PublishedHttpsResponseReader.readMediaRange(input, range, representation, abort::isCancelled));
+        (input, abort) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled));
   }
 
   interface ResponseReader<T> {
