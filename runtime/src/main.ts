@@ -268,6 +268,7 @@ function mount(artifact: RuntimeMetadata) {
     receive(event);
   }, loaded, failed);
   cleanup = (): void => {
+    files?.close();
     neighbor.close();
     gamepad?.close();
     guestPort?.close();

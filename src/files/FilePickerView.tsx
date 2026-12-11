@@ -16,33 +16,41 @@ const pageOutline = 'M5 2.5h9l5 5V21H5z M14 3v5h5';
 function DocumentSelection({choice}: {choice: NonNullable<ReturnType<typeof filePicker.snapshot>>}) {
   const list = useRef<FlatList<string>>(null);
   const [editedName,setName] = useState<string | null>(null);
+  const [selected,setSelected] = useState<string[]>([]);
   const name = editedName ?? choice.suggestedName;
   const {styles,colors} = useShellStyles(createStyles);
   const fileIcon = outlineIconUri(pageOutline,colors.text);
   const dismiss = useCallback(() => choice.finish(null),[choice]);
   const renderDocument = useCallback(({item}: {item:string}) => (
-    <ShellPressable accessibilityRole="button" accessibilityLabel={item} style={styles.row}
+    <ShellPressable accessibilityRole={choice.multiple ? 'checkbox' : 'button'} accessibilityState={choice.multiple ? {checked:selected.includes(item)} : {}}
+      accessibilityLabel={item === '/' ? 'Documents' : item} style={styles.row}
       onPress={() => {
+        if (choice.multiple) {
+          setSelected(previous => previous.includes(item) ? previous.filter(name => name !== item) : [...previous,item]);
+          return;
+        }
         if (!choice.save) { choice.finish(item); return; }
         setName(item);
         list.current?.scrollToOffset({offset: 0, animated: false});
       }}>
       <Image accessible={false} source={{uri:fileIcon}} style={styles.icon} />
-      <Text style={styles.rowText}>{item}</Text>
+      <Text style={styles.rowText}>{item === '/' ? 'Documents' : item}</Text>
+      {choice.multiple && selected.includes(item) && <Text accessibilityElementsHidden style={styles.chevron}>✓</Text>}
     </ShellPressable>
-  ),[choice,fileIcon,styles]);
+  ),[choice,fileIcon,styles,selected]);
   useEffect(() => {
     const listener = AppState.addEventListener('change',state => { if (state !== 'active') dismiss(); });
     return () => listener.remove();
   },[dismiss]);
   return <ShellModal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={dismiss}>
     <SafeAreaView style={styles.screen} onAccessibilityEscape={dismiss}>
-      <SettingsRoomHeader title={choice.save ? 'Choose a save location' : 'Open a document'} onBack={dismiss} />
+      <SettingsRoomHeader title={choice.directory ? 'Choose a folder' : choice.multiple ? 'Choose documents' : choice.save ? 'Choose a save location' : 'Open a document'} onBack={dismiss} />
       <SettingsKeyboardViewport>
         <FlatList ref={list} data={choice.names} renderItem={renderDocument} keyExtractor={rowKey}
           contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
           ListHeaderComponent={<View style={styles.header}>
             <Text style={styles.label}>Documents for {choice.app}</Text>
+            {choice.multiple && <SettingsPrimary testID="document-open-selected" label="Open selected documents" disabled={!selected.length} onPress={() => choice.finish(selected)} />}
             {choice.save && <>
               <Text style={styles.fieldLabel}>File name</Text>
               <SettingsField accessibilityLabel="File name" value={name} onChangeText={setName} maxLength={255} />

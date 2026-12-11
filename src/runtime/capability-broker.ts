@@ -1,5 +1,6 @@
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
+import {createFileWatches} from '../files/file-watches.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
@@ -26,6 +27,7 @@ import { CAPABILITY_LIMITS, DEFERRED_IDENTITY_OPERATIONS, decodeNativeRegistrati
  * isActive is synchronous and checks native revocation and monotonic expiry, not an RN event mirror.
  * finish independently rechecks native view/generation before delivering the original reply. */
 export interface NativeCapabilityPort {
+  newInstanceId?(): string;
   pickDeviceFile?(token: string): Promise<DeviceFile>;
   take(token: string): string | null;
   isActive(token: string): boolean;
@@ -126,13 +128,15 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
 }
 
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
+  type: string, seen: RequestHistory, watches: ReturnType<typeof createFileWatches>, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
   const id = request.id;
   if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) {
     trace?.requestFailed(type, true);
     return null;
   }
-  const fields = seen.claim(id,type) ? {error:'conflict'} :
+  const watch = type === 'fs.watch' || type === 'fs.unwatch' || type === 'fs.__changes';
+  const fields = type !== 'fs.__changes' && seen.claim(id,type) ? {error:'conflict'} :
+    watch ? await watches.dispatch(request,active) :
     await dispatchFile(database, registration, request, active,browse,title).catch(() => ({error:'io-error'}));
   if ('error' in fields) trace?.requestFailed(type, false, fields.error);
   return JSON.stringify({type:type + '.result',id,...fields});
@@ -241,6 +245,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
   const seen = new RequestHistory(CAPABILITY_LIMITS.sessionRequests);
+  const watches = createFileWatches(database,registration,() => native.newInstanceId?.() ?? crypto.randomUUID());
   const neighbor = createNeighborCapability(registration,owner,seen);
   let disposed = false;
   const pending = new CapabilityReadAdmission();
@@ -249,7 +254,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     owner.assertActive();
   };
   return Object.freeze({
-    revoke() { disposed = true; resource?.revoke(); pending.revoke(); neighbor.revoke(); },
+    revoke() { disposed = true; watches.revoke(); resource?.revoke(); pending.revoke(); neighbor.revoke(); },
     async dispatch(token: string): Promise<void> {
       let response: string | null = null;
       let claimed = false;
@@ -280,7 +285,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
           return;
         }
         if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title, trace,
+          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, watches, () => assertActive(token), owner.title, trace,
             native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
           return;
         }

@@ -34,7 +34,7 @@ export interface NativeRegistration {
   readonly user: string; readonly publisher: string; readonly appId: string;
   readonly version: string; readonly instanceId: string;
   readonly root?: RootIdentity; readonly snapshot?: SnapshotIdentity;
-  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1'; readonly resourceProfile?: 'hashtree-read-v1';
+  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1'; readonly fsProfile?: 'documents-tree-v1'; readonly resourceProfile?: 'hashtree-read-v1';
 }
 export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string; visibility?: "private" }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
@@ -56,7 +56,7 @@ function fields(value: Record<string, unknown>, required: readonly string[], opt
 }
 export function decodeNativeRegistration(value: unknown): NativeRegistration {
   const data = record(value);
-  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],['root','snapshot','commonProfile','cvmProfile','mediaProfile','resourceProfile','appData','legacyReadOnly']);
+  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],['fsProfile','root','snapshot','commonProfile','cvmProfile','mediaProfile','resourceProfile','appData','legacyReadOnly']);
   const appId=text(data.appId,1024), snapshot=captureSnapshotIdentity(data.snapshot,appId);
   const root = captureRootIdentity(data.root,appId,data.publisher);
   if ((snapshot || root) && (data.fixture !== 'published' || Object.prototype.hasOwnProperty.call(data,'appData') || Object.prototype.hasOwnProperty.call(data,'legacyReadOnly'))) return invalid();
@@ -73,11 +73,13 @@ export function decodeNativeRegistration(value: unknown): NativeRegistration {
     publisher: publicKey(data.publisher), appId: text(data.appId, 1024), version: publicKey(data.version),
     eventId: publicKey(record(legacy).eventId), htmlHash: publicKey(record(legacy).htmlHash),
   }, data.domains as string[]);
+  const tree = Object.prototype.hasOwnProperty.call(data,'fsProfile');
+  if (tree && (data.fsProfile !== 'documents-tree-v1' || data.fixture !== 'published' || !data.domains.includes('fs'))) return invalid();
   const hashtree=Object.prototype.hasOwnProperty.call(data,'resourceProfile');
   if(hashtree && (data.resourceProfile !== 'hashtree-read-v1' || !['published','resource-lab'].includes(String(data.fixture)) || !data.domains.includes('resource'))) return invalid();
   const liveMedia=Object.prototype.hasOwnProperty.call(data,'mediaProfile');
   if(liveMedia&&(data.mediaProfile!=='finite-live-mp3-v1'||data.fixture!=='published'||!data.domains.includes('media')))return invalid();
-  return Object.freeze({ ...(hashtree?{resourceProfile:'hashtree-read-v1' as const}:{}),...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:'finite-live-mp3-v1' as const}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
+  return Object.freeze({ ...(tree ? {fsProfile:'documents-tree-v1' as const} : {}), ...(hashtree?{resourceProfile:'hashtree-read-v1' as const}:{}),...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:'finite-live-mp3-v1' as const}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
     epoch: revision(data.epoch), user: publicKey(data.user), publisher: publicKey(data.publisher),
     appId, version: publicKey(data.version), instanceId: identifier(data.instanceId),
     fixture: identifier(data.fixture), ...(data.cvmProfile==='free-foreground-v1'?{cvmProfile:'free-foreground-v1' as const}:{}), ...(data.commonProfile==='social-v1'?{commonProfile:'social-v1' as const}:{}), domains: Object.freeze([...data.domains].sort()) });

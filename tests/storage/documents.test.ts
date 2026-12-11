@@ -34,3 +34,35 @@ test('documents survive reopen and reject concurrent stale writes while isolatin
     disk.cleanup();
   }
 });
+
+test('reviewed trees move and remove atomically across restart and preserve flat grants', async t => {
+  const disk = new DiskSQLite();
+  let db = await openShellDatabase(disk,'android');
+  t.after(async () => { await db.close(); disk.cleanup(); });
+  const flat = registration();
+  const owner = {...flat,fsProfile:'documents-tree-v1' as const};
+  const op = (type:string, fields:Record<string,unknown>) => db.document!(owner,{type:'fs.'+type,...fields});
+  const nested = '/Documents/a%/b_';
+  const file = nested + '/text';
+  assert.deepEqual(await op('mkdir',{path:nested}),{error:'not-found'});
+  assert.deepEqual(await op('mkdir',{path:nested,options:{recursive:true}}),{});
+  assert.deepEqual(await db.document!(flat,{type:'fs.stat',path:nested}),{error:'not-found'});
+  assert.deepEqual(await db.document!(flat,{type:'fs.list',path:'/Documents'}),{entries:[]});
+  assert.deepEqual(await db.document!(flat,{type:'fs.remove',path:'/Documents/a%',recursive:true}),{error:'unsupported'});
+  await op('write',{path:file,data:btoa('retained')});
+  assert.deepEqual(await op('remove',{path:nested}),{error:'conflict'});
+  await op('mkdir',{path:'/Documents/ax'});
+  assert.deepEqual(await op('move',{fromPath:'/Documents/a%',toPath:'/Documents/ax'}),{error:'already-exists'});
+  assert.deepEqual(await op('move',{fromPath:'/Documents/a%',toPath:nested+'/new'}),{error:'conflict'});
+  assert.deepEqual(await op('move',{fromPath:'/Documents/a%',toPath:'/Documents/moved'}),{});
+  await db.close(); db = await openShellDatabase(disk,'ios');
+  const relocated = '/Documents/moved/b_/text';
+  const metadata = (await op('stat',{path:relocated})).metadata as {revision:string};
+  assert.equal((await op('read',{path:relocated})).result instanceof Object,true);
+  assert.deepEqual(await op('remove',{path:'/Documents/moved',recursive:true}),{});
+  assert.deepEqual(await op('stat',{path:relocated}),{error:'not-found'});
+  assert.ok((await op('stat',{path:'/Documents/ax'})).metadata);
+  await op('mkdir',{path:nested,options:{recursive:true}});
+  await op('write',{path:file,data:btoa('new')});
+  assert.deepEqual(await op('write',{path:file,data:'',options:{ifRevision:metadata.revision}}),{error:'conflict'});
+});

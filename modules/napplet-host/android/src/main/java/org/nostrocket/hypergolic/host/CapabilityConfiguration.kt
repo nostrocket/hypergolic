@@ -28,11 +28,12 @@ internal class CapabilityConfiguration(
     val names = setOf("sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains")
     val common = value.has("commonProfile")
     val cvm = value.has("cvmProfile")
+    val tree = value.has("fsProfile")
     val hashtree=value.has("resourceProfile")
     val media=value.has("mediaProfile")
     val data=value.has("appData")
     val legacy=value.has("legacyReadOnly")
-    require(value.keys().asSequence().toSet() == names + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(hashtree)setOf("resourceProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()) + (if(expectedRoot != null)setOf("root") else emptySet()))
+    require(value.keys().asSequence().toSet() == names + (if (tree) setOf("fsProfile") else emptySet()) + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(hashtree)setOf("resourceProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()) + (if(expectedRoot != null)setOf("root") else emptySet()))
     fun string(name: String): String = (value.get(name) as? String) ?: error("Invalid configuration")
     for (name in listOf("sessionId", "instanceId", "fixture")) require(string(name).matches(Regex("[A-Za-z0-9_-]{1,80}")))
     for (name in listOf("user", "publisher", "version")) require(string(name).matches(Regex("[0-9a-f]{64}")))
@@ -70,6 +71,7 @@ internal class CapabilityConfiguration(
     allowsUpload = "upload" in granted
     allowsRelay = "relay" in granted
     grantedDomains = granted.sorted()
+    if (tree) require(string("fsProfile") == "documents-tree-v1" && fixture == "published" && "fs" in granted)
     if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
     mediaProfile = if(media) string("mediaProfile").also { require(it=="finite-live-mp3-v1"&&fixture=="published"&&"media" in granted) } else null
     commonProfile = if(common) string("commonProfile").also { require(it=="social-v1"&&fixture=="published"&&granted.containsAll(listOf("common","identity"))&&granted.any { domain->domain=="relay"||domain=="outbox" }) } else null

@@ -43,7 +43,7 @@ struct CapabilityConfiguration {
     enum Invalid: Error { case configuration }
     guard raw.utf8.count <= 8192, let bytes = raw.data(using: .utf8),
       var value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-      Set(value.keys).subtracting(["commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
+      Set(value.keys).subtracting(["fsProfile","commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
       else { throw Invalid.configuration }
     for name in ["sessionId", "instanceId", "fixture"] {
       guard let text = value[name] as? String, text.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { throw Invalid.configuration }
@@ -104,6 +104,9 @@ struct CapabilityConfiguration {
     default: throw Invalid.configuration
     }
     if fixture != "published" && Set(domains) != expected { throw Invalid.configuration }
+    if let profile = value["fsProfile"] {
+      guard profile as? String == "documents-tree-v1", fixture == "published", domains.contains("fs") else { throw Invalid.configuration }
+    }
     if let profile = value["resourceProfile"] {
       guard profile as? String == "hashtree-read-v1", ["published", "resource-lab"].contains(fixture), domains.contains("resource") else { throw Invalid.configuration }
     }

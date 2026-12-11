@@ -1102,7 +1102,13 @@ test(`published documents persist through ${mode} and preserve revision precondi
   const disk = new DiskSQLite();
   const database = await openShellDatabase(disk,'android');
   try {
-    await page.exposeFunction('fileOperation',(request:Record<string,unknown>) => database.document!(registration(),request));
+    const {dispatchFile} = await import('../../src/files/file-broker.ts');
+    const {createFileWatches} = await import('../../src/files/file-watches.ts');
+    const owner = {...registration(),fixture:'published',domains:['fs'],generation:'files',epoch:1,sessionId:'files',fsProfile:'documents-tree-v1' as const};
+    const watches = createFileWatches(database,owner,() => crypto.randomUUID());
+    await page.exposeFunction('fileOperation',(request:Record<string,unknown>) =>
+      ['fs.watch','fs.unwatch','fs.__changes'].includes(String(request.type))
+        ? watches.dispatch(request,() => {}) : dispatchFile(database,owner,request,() => {}));
     await openPublished(page,mode);
     const ui = page.frameLocator('#napplet');
     if (mode === 'file-documents' && process.env.HYPERGOLIC_NOTEPAD_ARTIFACT) {
@@ -1141,6 +1147,21 @@ test(`published documents persist through ${mode} and preserve revision precondi
         files:(await api.fs.list('/Documents')).map((entry:any) => entry.name),text:atob((await api.fs.read(path)).data),stale};
     });
     expect(result).toEqual({supported:true,roots:['/Documents'],files:['Example.txt'],text:'edited',stale:'conflict'});
+    const changed = await guest.evaluate(async () => {
+      const fs = (window as any).napplet.fs;
+      const root = '/Documents/projects', changes: {watchId:string;path:string}[] = [];
+      const listener = fs.onChanged((change:{watchId:string;path:string}) => changes.push(change));
+      const watchId = await fs.watch('/Documents',{recursive:true});
+      await fs.mkdir(root + '/one',{recursive:true});
+      await fs.move(root + '/one',root + '/two');
+      await fs.remove(root,true);
+      const deadline = Date.now() + 5000;
+      while (!changes.length && Date.now() < deadline) await new Promise(r => setTimeout(r,50));
+      await fs.unwatch(watchId);
+      listener.close();
+      return changes.some(event => event.watchId === watchId && event.path.startsWith('/Documents'));
+    });
+    expect(changed).toBe(true);
   } finally { await database.close();disk.cleanup(); }
 });
 }

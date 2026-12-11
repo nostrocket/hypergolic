@@ -1,4 +1,4 @@
-import {documentOperation,importDocument} from '../files/documents.ts';
+import {documentOperation,importDocument,type DocumentOwner} from '../files/documents.ts';
 import { APP_OWNER_PREDICATE as OWNER, configure, schema, SHELL_DATABASE } from './schema.ts';
 import {bindAccessGrants} from './access-grants.ts';
 import { decodeSnapshot, encodeSnapshot, identifier, publicKey, revision, text, utf8Bytes, version } from './codec.ts';
@@ -39,7 +39,7 @@ export interface AppStorageControl {
 export interface ShellDatabase {
   sharedStorageUsage?(owner: TrustedRegistration): Promise<number>;
   importDocument?(owner: TrustedApp, name: string, bytes: Uint8Array): Promise<Record<string,unknown>>;
-  document?(owner: TrustedApp, input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  document?(owner: DocumentOwner, input: Record<string, unknown>): Promise<Record<string, unknown>>;
   bindWorkspace(owner: TrustedUser): Binding<WorkspaceStorage>;
   bindStorage(registration: TrustedRegistration): Binding<StringStorage>;
   bindApp(owner: TrustedApp): Binding<AppStorageControl>;
@@ -370,7 +370,7 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
       const binding = connection.lease(owner.assertActive);
       return binding.submit(undefined, check => connection.transaction(check, io => importDocument(io,owner,name,bytes))).finally(binding.revoke);
     },
-    document: (owner: TrustedApp, input: Record<string, unknown>) => {
+    document: (owner: DocumentOwner, input: Record<string, unknown>) => {
       appParams(owner);
       const binding = connection.lease(owner.assertActive);
       return binding.submit(undefined, check => connection.transaction(check, io => documentOperation(io,owner,input))).finally(binding.revoke);

@@ -1,14 +1,15 @@
 import {base64} from '@scure/base';
 import type {Access} from '../storage/connection.ts';
 import type {TrustedApp} from '../storage/ports.ts';
+import {changeTree, leafName, MAX_ENTRIES, mkdir, OWNER, parentName, readTree, type Entry} from './document-tree.ts';
 
+export type DocumentOwner = TrustedApp & {readonly fsProfile?: 'documents-tree-v1'};
 export const DIRECTORY = '/Documents';
 const CHUNK = 128 * 1024;
 export const MAX_FILE = 2 * 1024 * 1024;
-const WHERE_OWNER = 'user = ? AND publisher = ? AND app = ?';
-export const FILE_OPERATIONS = ['info', 'list', 'stat', 'read', 'write', 'pickFile', 'pickSaveFile'] as const;
+export const FILE_OPERATIONS = ['info', 'list', 'stat', 'read', 'write', 'pickFile', 'pickSaveFile','pickFiles','pickDirectory','mkdir','move','remove','watch','unwatch'] as const;
 const permissions = ['read', 'list', 'write', 'create'];
-type Row = {name: string; bytes: Uint8Array; revision: number; modified: number};
+type Row = {name: string; bytes: Uint8Array; revision: number | string; modified: number};
 type Failure = {error: string};
 type Fields = Record<string, unknown>;
 const record = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -22,8 +23,8 @@ export function virtualName(path: unknown): string | Failure {
   if (path === '/') return '';
   const parts = path.normalize('NFC').split('/').slice(1);
   if (parts.some(part => !part || part === '.' || part === '..' || /^[a-z]:/i.test(part))) return {error:'invalid-path'};
-  if (parts[0] !== 'Documents' || parts.length > 2) return {error:'not-found'};
-  return parts[1] ?? '';
+  if (parts[0] !== 'Documents') return {error:'not-found'};
+  return parts.slice(1).join('/');
 }
 function decode(data: unknown): Uint8Array | Failure {
   if (typeof data !== 'string') return {error:'invalid-data'};
@@ -35,38 +36,70 @@ function decode(data: unknown): Uint8Array | Failure {
     return binary;
   } catch { return {error:'invalid-data'}; }
 }
-const metadata = (name: string, size: number, modified: number) =>
-  ({path: DIRECTORY + '/' + name, name, kind:'file', size, modifiedAt:modified});
-export async function documentOperation(io: Access, owner: TrustedApp, input: Fields): Promise<Fields> {
+function metadata(entry: Entry) {
+  return {path:DIRECTORY + '/' + entry.name, name:leafName(entry.name), kind:entry.kind, modifiedAt:entry.modified,
+    ...(entry.kind === 'file' ? {size:entry.size} : {})};
+}
+
+export async function documentOperation(io: Access, owner: DocumentOwner, input: Fields): Promise<Fields> {
   const scope = [owner.user, owner.publisher, owner.appId];
-  const root = {path:DIRECTORY, name:'Documents', permissions};
-  if (input.type === 'fs.info') return {info:{roots:[root], limits:{maxReadBytes:CHUNK, maxWriteBytes:CHUNK, maxWatchCount:0}}};
-  if (!['fs.read','fs.write','fs.list','fs.stat'].includes(String(input.type))) return {error:'unsupported'};
-  const allowed = ['id','type','path'];
-  if (input.type === 'fs.read' || input.type === 'fs.write') allowed.push('options');
-  if (input.type === 'fs.write') allowed.push('data');
+  const expanded = owner.fsProfile === 'documents-tree-v1';
+  const grants = expanded ? [...permissions,'delete','watch'] : permissions;
+  const root = {path:DIRECTORY, name:'Documents', permissions:grants};
+  if (input.type === 'fs.info') return {info:{roots:[root], limits:{maxReadBytes:CHUNK, maxWriteBytes:CHUNK, maxWatchCount:expanded ? 8 : 0}}};
+  const type = String(input.type);
+  const treeMethod = ['fs.__pickerEntries','fs.mkdir','fs.move','fs.remove'].includes(type);
+  if ((!expanded || !treeMethod) && !['fs.read','fs.write','fs.list','fs.stat'].includes(type)) return {error:'unsupported'};
+  const allowed = type === 'fs.move' ? ['id','type','fromPath','toPath'] : ['id','type','path'];
+  if (['fs.read','fs.write','fs.mkdir'].includes(type)) allowed.push('options');
+  if (type === 'fs.write') allowed.push('data');
+  if (type === 'fs.remove') allowed.push('recursive');
   if (!keys(input,allowed)) return {error:'invalid-data'};
-  const name = virtualName(input.path);
-  if (typeof name !== 'string') return name;
-  if (input.type === 'fs.list' && input.path === '/') return {entries:[{path:DIRECTORY,name:'Documents',kind:'directory'}]};
-  if (!name) {
-    if (input.type === 'fs.stat') return {metadata:{path:input.path,kind:'directory',permissions}};
-    if (input.type !== 'fs.list') return {error:'not-a-file'};
-    const rows = await io.all<{name:string; size:number; modified:number}>(
-      'SELECT name, length(bytes) AS size, modified FROM documents WHERE ' + WHERE_OWNER + ' ORDER BY name', ...scope);
-    return {entries:rows.map(row => metadata(row.name,row.size,row.modified))};
-  }
-  const [row] = await io.all<Row>('SELECT * FROM documents WHERE ' + WHERE_OWNER + ' AND name = ?', ...scope, name);
   const options = input.options === undefined ? {} : input.options;
   if (!record(options)) return {error:'invalid-data'};
-  if (input.type === 'fs.write') return writeDocument(io, scope, name, row, options, input.data);
-  if (!row) return {error:'not-found'};
-  if (input.type === 'fs.stat') {
-    const {name: _name, ...file} = metadata(name,row.bytes.length,row.modified);
-    return {metadata:{...file,revision:String(row.revision),permissions:['read','write']}};
+  const name = virtualName(type === 'fs.move' ? input.fromPath : input.path);
+  if (typeof name !== 'string') return name;
+  if (!expanded && name.includes('/')) return {error:'not-found'};
+  if (!name && treeMethod && type !== 'fs.__pickerEntries') return {error:'policy-denied'};
+  if (type === 'fs.list' && input.path === '/') return {entries:[{path:DIRECTORY,name:'Documents',kind:'directory'}]};
+  const tree = await readTree(io,scope);
+  if (type === 'fs.__pickerEntries') return {entries:[...tree.values()].map(metadata)};
+  if (type === 'fs.mkdir') {
+    if (!keys(options,['recursive']) || (options.recursive !== undefined && typeof options.recursive !== 'boolean')) return {error:'invalid-data'};
+    return mkdir(io,scope,tree,name,options.recursive === true);
   }
-  if (input.type === 'fs.list') return {error:'not-a-directory'};
-  if (input.type !== 'fs.read') return {error:'unsupported'};
+  if (type === 'fs.move') {
+    const target = virtualName(input.toPath);
+    if (typeof target !== 'string') return target;
+    if (!target) return {error:'policy-denied'};
+    return changeTree(io,scope,tree,name,target,false);
+  }
+  if (type === 'fs.remove') {
+    if (input.recursive !== undefined && typeof input.recursive !== 'boolean') return {error:'invalid-data'};
+    return changeTree(io,scope,tree,name,undefined,input.recursive === true);
+  }
+  const entry = tree.get(name);
+  if (entry?.kind === 'directory' && !expanded) return {error:'not-found'};
+  if (!name || entry?.kind === 'directory') {
+    if (type === 'fs.stat') return {metadata:{path:name ? DIRECTORY + '/' + name : input.path,kind:'directory',permissions:grants}};
+    if (type !== 'fs.list') return {error:'not-a-file'};
+    const entries = [...tree.values()].filter(row => parentName(row.name) === name && (expanded || row.kind === 'file'));
+    return {entries:entries.map(metadata)};
+  }
+  const [row] = entry ? await io.all<Row>('SELECT * FROM documents WHERE ' + OWNER + ' AND name = ?', ...scope, name) : [];
+  if (type === 'fs.write') {
+    const parent = parentName(name);
+    if (parent && !tree.has(parent)) return {error:'not-found'};
+    if (parent && tree.get(parent)?.kind !== 'directory') return {error:'not-a-directory'};
+    if (!row && tree.size >= MAX_ENTRIES) return {error:'quota-exceeded'};
+    return writeDocument(io,scope,name,row,options,input.data);
+  }
+  if (!row || !entry) return {error:'not-found'};
+  if (type === 'fs.stat') {
+    const {name: _name, ...file} = metadata(entry);
+    return {metadata:{...file,revision:String(row.revision),permissions:expanded ? ['read','write','delete','watch'] : ['read','write']}};
+  }
+  if (type === 'fs.list') return {error:'not-a-directory'};
   const {offset = 0, length = CHUNK} = options;
   if (!keys(options,['offset','length']) || !uint(offset) || !uint(length)) return {error:'invalid-data'};
   if (length > CHUNK) return {error:'too-large'};
@@ -88,24 +121,23 @@ async function writeDocument(io: Access, scope: string[], name: string, row: Row
   const size = mode === 'replace' ? incoming.length : Math.max(previous,start + incoming.length);
   if (size > MAX_FILE) return {error:'too-large'};
   const [usage] = await io.all<{files:number; total:number}>(
-    'SELECT count(*) AS files, coalesce(sum(length(bytes)),0) AS total FROM documents WHERE ' + WHERE_OWNER, ...scope);
+    'SELECT count(*) AS files, coalesce(sum(length(bytes)),0) AS total FROM documents WHERE ' + OWNER, ...scope);
   if (!usage || (!row && usage.files >= 128) || usage.total - previous + size > MAX_FILE * 4) return {error:'quota-exceeded'};
   const bytes = new Uint8Array(size);
   if (row && mode !== 'replace') bytes.set(row.bytes);
   bytes.set(incoming,start);
-  await io.run('INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,1,?) ON CONFLICT(user,publisher,app,name) DO UPDATE SET bytes=excluded.bytes,revision=documents.revision+1,modified=excluded.modified', ...scope, name, bytes, Date.now());
+  await io.run("INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,('r'||hex(randomblob(16))),?) ON CONFLICT(user,publisher,app,name) DO UPDATE SET bytes=excluded.bytes,revision=excluded.revision,modified=excluded.modified", ...scope, name, bytes, Date.now());
   return {result:{bytesWritten:incoming.length,size}};
 }
 
 /** Called only with bytes selected by the shell-owned platform picker. */
 export async function importDocument(io: Access, owner: TrustedApp, name: string, data: Uint8Array): Promise<Fields> {
-  if (!name || virtualName(DIRECTORY + '/' + name) !== name) return {error:'invalid-path'};
+  if (!name || name.includes('/') || virtualName(DIRECTORY + '/' + name) !== name) return {error:'invalid-path'};
   if (data.length > MAX_FILE) return {error:'too-large'};
   const scope = [owner.user, owner.publisher, owner.appId];
-  const rows = await io.all<{name:string; size:number}>(
-    'SELECT name, length(bytes) AS size FROM documents WHERE ' + WHERE_OWNER, ...scope);
-  if (rows.length >= 128 || rows.reduce((total,row) => total + row.size, data.length) > MAX_FILE * 4) return {error:'quota-exceeded'};
-  const names = new Set(rows.map(row => row.name));
+  const tree = await readTree(io, scope);
+  if (tree.size >= MAX_ENTRIES || [...tree.values()].reduce((total,row) => total + row.size, data.length) > MAX_FILE * 4) return {error:'quota-exceeded'};
+  const names = new Set(tree.keys());
   const dot = name.lastIndexOf('.');
   const base = dot > 0 ? name.slice(0,dot) : name;
   const extension = dot > 0 ? name.slice(dot) : '';
@@ -113,7 +145,7 @@ export async function importDocument(io: Access, owner: TrustedApp, name: string
   for (let index = 2; names.has(available); index++) available = base + ' (' + index + ')' + extension;
   const path = DIRECTORY + '/' + available;
   if (virtualName(path) !== available) return {error:'invalid-path'};
-  await io.run('INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,1,?)',
+  await io.run("INSERT INTO documents (user,publisher,app,name,bytes,revision,modified) VALUES (?,?,?,?,?,('r'||hex(randomblob(16))),?)",
     ...scope,available,data,Date.now());
   return {path,name:available};
 }
