@@ -1,3 +1,4 @@
+import {allowsReviewedData} from '../runtime/reviewed-data-access.ts';
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {OutboxPublicationPlan,createOutboxPublicationPlanner} from './publication-plan.ts';
 import {isConversationText} from '../security/private-message.ts';
@@ -37,7 +38,7 @@ export class OutboxApprovalPreparation {
       this.active(row);
       const request = taken.outboxRequest!;
       if (request.options.deliveryId) {
-        if (!this.delivery || taken.outboxRegistration?.fixture !== 'published') throw new DurableDeliveryError('durable delivery unavailable');
+        if (!this.delivery || !taken.outboxRegistration || !allowsReviewedData(taken.outboxRegistration, 'outbox')) throw new DurableDeliveryError('durable delivery unavailable');
         reservation = await this.delivery.reserve(request,taken.origin,()=>this.active(row),() => {
           controller.abort();
           try {this.native.cancel(taken.lease);} catch { /* Native lifecycle also revokes the lease. */ }

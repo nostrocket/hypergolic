@@ -17,7 +17,7 @@ const request = {type: 'identity.getZaps', id: 'read'} as const;
 const registration: NativeRegistration = {
   user, publisher: 'a'.repeat(64), version: 'b'.repeat(64), appId: 'fixture',
   generation: 'generation', sessionId: 'session', instanceId: 'instance',
-  epoch: 1, fixture: 'published', domains: ['identity'],
+  epoch: 1, fixture: 'published', domains: ['identity'], dataAccessProfile:'reviewed-data-v1',
 };
 
 function receipt(options: {amount?: string; anonymous?: boolean; other?: boolean; invalidHash?: boolean} = {}) {

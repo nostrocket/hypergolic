@@ -15,7 +15,7 @@ const alternate:BlockOwner = {epoch: 2, vault: {...first.vault, selectedPubkey: 
 const registration: NativeRegistration = {
   user, publisher: 'a'.repeat(64), version: 'b'.repeat(64), appId: 'fixture',
   generation: 'generation', sessionId: 'session', instanceId: 'instance',
-  epoch: 1, fixture: 'published', domains: ['identity'],
+  epoch: 1, fixture: 'published', domains: ['identity'], dataAccessProfile:'reviewed-data-v1',
 };
 const cachePort = {
   async read() { throw Error('Hard blocks cannot enter the public profile cache'); },

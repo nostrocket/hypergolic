@@ -11,6 +11,7 @@ import {createFileWatches} from '../files/file-watches.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
+import { allowsReviewedData } from './reviewed-data-access.ts';
 import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
@@ -181,10 +182,11 @@ async function fileReply(database: ShellDatabase, registration: NativeRegistrati
 }
 
 async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pending: CapabilityReadAdmission,
-  recommendations: ReturnType<typeof createCatalogRecommendations>, active: () => void) {
+  recommendations: ReturnType<typeof createCatalogRecommendations>, active: () => void, expanded: boolean) {
   if (typeof row.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id) || seen.claim(row.id, LIST_PREPARE)) return null;
   let result:object;
   if (Object.keys(row).length===3 && listRecord(row.mutation)) {
+    if (!expanded) return JSON.stringify({type: LIST_PREPARE + '.result', id: row.id, error:'unsupported'});
     const mutation=recommendationMutation(row.mutation);
     if ('error' in mutation) return null;
     result=await pending.schedule(active, signal=>recommendations.prepareMutation(mutation,signal,active));
@@ -201,6 +203,9 @@ async function bookmarkReply(row: Record<string, unknown>, type: string, registr
   const {id} = row;
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || seen.claim(id, type)) return null;
   const base = {type: type + '.result', id};
+  if (!allowsReviewedData(registration, 'lists')) {
+    return JSON.stringify({...base, ...(type === BOOKMARK_SUPPORT_REQUEST ? {supported:false} : {error:'private-items-unsupported'})});
+  }
   try {
     if (type === BOOKMARK_SUPPORT_REQUEST && Object.keys(row).length === 2) {
       const supported = await bookmarks.supported(registration.user);
@@ -246,7 +251,7 @@ async function directPrepareReply(row: Record<string, unknown>, registration: Na
       typeof id !== 'string' || !id || id.length > 128) return null;
   const base = {type: DIRECT_PREPARE + '.result', id};
   try {
-    if (!direct || Object.keys(row).length !== 3 || seen.claim(id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
+    if (!allowsReviewedData(registration, 'relay') || !direct || Object.keys(row).length !== 3 || seen.claim(id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
     const request = captureDirectPublish(row.request, registration.user);
     if (request.id !== id) throw Error('invalid direct-message request');
     const event = await pending.run(active, signal => direct.prepare(registration, request, signal, active));
@@ -266,7 +271,7 @@ async function durableDeliveryReply(payload: Record<string, unknown>, type: type
   const control = parseDeliveryControl(payload);
   const base = {type:type + '.result',id:control.id};
   try {
-    if (!delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
+    if (!allowsReviewedData(registration, 'outbox') || !delivery || seen.claim(control.id,type)) throw new DurableDeliveryError('delivery unavailable');
     const result = await delivery.control(registration,control.deliveryId,type === DELIVERY_CANCEL,live);
     live();
     return JSON.stringify({...base,result});
@@ -381,7 +386,7 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
       return bookmarkReply(row, type, registration, seen, pending, bookmarks, active);
     }
     if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
-      return prepareList(row, seen, pending, recommendations, active);
+      return prepareList(row, seen, pending, recommendations, active, allowsReviewedData(registration, 'lists'));
     }
     const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, delivery}, seen, pending,
       token, active, trace);

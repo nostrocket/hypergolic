@@ -1,3 +1,4 @@
+import {REVIEWED_DATA_ACCESS, REVIEWED_DATA_DOMAINS} from '../runtime/reviewed-data-access.ts';
 import {CVM_DIRECT_PROFILE, CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
 import { verifiedLaunchMetadata } from './verified-launch-metadata.ts';
 import {captureLegacyReadOnly, LEGACY_READ_ONLY_PROFILE} from './legacy-read-only.ts';
@@ -58,7 +59,7 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
   const legacyReadOnly = descriptor.legacyReadOnly === true ? captureLegacyReadOnly({
     profile: LEGACY_READ_ONLY_PROFILE, consent: true, eventId: verified.eventId, htmlHash: verified.htmlHash, relays: networkRelays,
   }, verified, domains) : undefined;
-  const support = admission.supportProfile === 'before-cvm-directory' ? 'current' : admission.supportProfile;
+  const support = admission.supportProfile === 'before-cvm-directory' || admission.supportProfile === 'before-reviewed-data' ? 'current' : admission.supportProfile;
   const mediaProfile = domains.includes('media') && ['current','before-background','before-progressive','before-v060','before-catalog',
     'before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(support)
     ? support === 'current' ? 'owners-background-audio-v1'
@@ -79,8 +80,9 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
     ...(['current','before-background','before-progressive'].includes(profile) && domains.includes('fs') ? {fsProfile:'documents-tree-v1'} : {}),
     ...(['current','before-background','before-progressive','before-v060'].includes(profile) && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),
     ...(mediaProfile ? {mediaProfile} : {}),
+    ...(admission.supportProfile === 'current' && REVIEWED_DATA_DOMAINS.some(domain => domains.includes(domain)) ? {dataAccessProfile:REVIEWED_DATA_ACCESS} : {}),
     ...(cvmProfiles.includes(profile) && domains.includes('cvm') ? {
-      cvmProfile: admission.supportProfile === 'current' ? CVM_DIRECTORY_PROFILE : CVM_DIRECT_PROFILE,
+      cvmProfile: admission.supportProfile !== 'before-cvm-directory' && profile === 'current' ? CVM_DIRECTORY_PROFILE : CVM_DIRECT_PROFILE,
     } : {}),
     ...(socialProfiles.includes(profile) && domains.includes('common') && domains.includes('identity') &&
       domains.some(domain => domain === 'relay' || domain === 'outbox') ? {commonProfile:'social-v1'} : {}),

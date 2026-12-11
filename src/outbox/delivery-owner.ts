@@ -1,3 +1,4 @@
+import {hasReviewedDataFingerprint} from '../runtime/reviewed-data-access.ts';
 import {AppState} from 'react-native';
 import type {createShellUserIdentity} from '../identity/shell-user';
 import type {IdentityTransition} from '../security/identity-transition';
@@ -31,7 +32,7 @@ export async function openOwnerDelivery(sqlite: SQLiteModule, platform: 'android
         const version = await binding.port.selectedVersion();
         const grant = await binding.port.readAccessGrant();
         active();
-        return (version === null || version === owner.version) && grant?.domains.includes('outbox') ? {grantRevision:grant.revision} : null;
+        return (version === null || version === owner.version) && grant?.domains.includes('outbox') && hasReviewedDataFingerprint(grant.supportReview, 'outbox') ? {grantRevision:grant.revision} : null;
       } finally {binding.revoke();}
     },
   }, send);

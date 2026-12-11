@@ -15,7 +15,7 @@ const conversation = nip44.getConversationKey(key, user);
 const registration: NativeRegistration = {
   user, publisher: 'a'.repeat(64), version: 'b'.repeat(64), appId: 'fixture',
   generation: 'generation', sessionId: 'session', instanceId: 'instance',
-  epoch: 1, fixture: 'published', domains: ['identity'],
+  epoch: 1, fixture: 'published', domains: ['identity'], dataAccessProfile:'reviewed-data-v1',
 };
 const event = (content: string, created_at = 4) => finalizeEvent({
   kind: 10003, tags: [['e', publicReference], ['client', 'other app']], content, created_at,

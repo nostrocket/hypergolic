@@ -5,6 +5,7 @@ import { naddrEncode } from 'nostr-tools/nip19';
 import { resolveNappletLink } from '../../src/napplets/resolve-link.ts';
 import { verifyArtifact, verifyManifest } from '../../src/napplets/verified-artifact.ts';
 import { assertVerifiedNappletAdmission, FirstOpenConsentError, requestFirstOpenConsent, publishedCapabilityCompatibility } from '../../src/napplets/first-open-consent.ts';
+import {hasReviewedDataFingerprint} from '../../src/runtime/reviewed-data-access.ts';
 import { stageAdmittedPublishedArtifact } from '../../src/napplets/admitted-transfer.ts';
 import { descriptorForPublishedArtifact, publishedHostInput } from '../../src/napplets/published-host-input.ts';
 import type { NativePublishedTransferPort } from '../../src/napplets/native-transfer.ts';
@@ -415,7 +416,7 @@ test('a remembered Outbox and Intent grant without Relay needs consent for indep
 });
 
 
-test('a remembered active Outbox and Relay grant with the same effective access needs no new review', async t => {
+test('a saved Outbox and Relay pin keeps its historical grant until it is reopened for review', async t => {
   const {database} = await setup(t); const {owner, storage} = control(database);
   const required = ['outbox', 'theme'];
   const optional = ['intent', 'relay'];
@@ -426,7 +427,7 @@ test('a remembered active Outbox and Relay grant with the same effective access 
   ]);
   const stored = await storage.replaceAccessGrant([...required, ...optional], null, {}, prior);
   const accepted = await requestFirstOpenConsent(candidate, owner, storage, new AbortController().signal,
-    owner.assertActive, async () => assert.fail('unchanged effective access must reuse the exact old grant'));
+    owner.assertActive, async () => assert.fail('the retained pin must reuse the exact old grant'), 'saved-pin');
   assert.deepEqual(accepted.domains, ['intent', 'outbox', 'relay', 'theme']);
   assert.deepEqual(await storage.readAccessGrant(), stored);
 });
@@ -651,4 +652,43 @@ test('saved direct CVM keeps its grant until public directory access is reviewed
   assert.equal(config(reviewed).cvmProfile, 'directory-free-v2');
   assert.deepEqual(reviewed.domains, saved.domains);
   assert.equal(config(saved).cvmProfile, 'free-foreground-v1');
+});
+
+
+test('a saved pre-expansion profile preserves optional grants until a fresh review accepts the expanded actions', async t => {
+  const {database} = await setup(t); const {owner, storage} = control(database);
+  const required = ['identity', 'relay'];
+  const optional = ['cvm', 'fs', 'lists', 'media', 'outbox'];
+  const candidate = await artifact(required, optional);
+  const previous = publishedCapabilityCompatibility(required, optional, 'before-reviewed-data');
+  const stored = await storage.replaceAccessGrant(previous.domains, null, {}, previous.review);
+  const descriptor = descriptorForPublishedArtifact(candidate, '11ee48b0-a6ee-49d0-8f2d-ec80b7e5f047');
+  const authority = {user, epoch:1, assertActive:owner.assertActive};
+  const configuration = (admission: unknown) => JSON.parse(JSON.parse(publishedHostInput(candidate, admission, descriptor, authority, 'handle')).configuration);
+  const signal = new AbortController().signal;
+  const retained = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => assert.fail('retained pins restore the exact old access'), 'saved-pin');
+  assert.equal(retained.supportProfile, 'before-reviewed-data');
+  assert.deepEqual(configuration(retained).domains, previous.domains);
+  assert.equal(configuration(retained).dataAccessProfile, undefined);
+  assert.equal(configuration(retained).mediaProfile, 'owners-background-audio-v1');
+  assert.equal(configuration(retained).cvmProfile, 'directory-free-v2');
+  assert.equal(configuration(retained).fsProfile, 'documents-tree-v1');
+  assert.equal(hasReviewedDataFingerprint(stored.supportReview, 'outbox'), false);
+  await assert.rejects(requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => false, 'direct-open'), FirstOpenConsentError);
+  assert.deepEqual(await storage.readAccessGrant(), stored);
+  const renewed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async review => {
+    assert.deepEqual(review.domains, required);
+    assert.deepEqual(review.optionalDomains, optional);
+    return true;
+  }, 'direct-open');
+  assert.equal(configuration(renewed).dataAccessProfile, 'reviewed-data-v1');
+  const updated = await storage.readAccessGrant();
+  assert.equal(updated?.revision, stored.revision + 1);
+  assert.equal(hasReviewedDataFingerprint(updated?.supportReview, 'outbox'), true);
+  for (const domain of ['identity', 'lists', 'relay'] as const) assert.equal(hasReviewedDataFingerprint(updated?.supportReview, domain), true);
+  const resumed = await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => assert.fail('a reviewed current grant needs no repeated review'), 'saved-pin');
+  assert.deepEqual(configuration(resumed), configuration(renewed));
 });

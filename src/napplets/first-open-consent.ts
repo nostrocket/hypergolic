@@ -2,6 +2,7 @@ import { ReviewBusyError } from '../shell/review-slot.ts';
 import { assertVerifiedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
 import type { AppStorageControl } from '../storage/database.ts';
 import type { TrustedApp } from '../storage/ports.ts';
+import { REVIEWED_DATA_DOMAINS } from '../runtime/reviewed-data-access.ts';
 import { reviewedCapabilityCompatibility, type ReviewedSupportProfile } from '../runtime/support-report.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
 import { verifiedLaunchMetadata, type VerifiedLaunchMetadata } from './verified-launch-metadata.ts';
@@ -112,8 +113,8 @@ export async function requestFirstOpenConsent(
     accepted = { domains, supportProfile: 'current' };
   } else {
     const grants = new Set(domains);
-    const needsFreshReview = grants.has('cvm') || grants.has('fs') || grants.has('resource') || grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
-    for (const profile of ['before-cvm-directory','before-background','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
+    const needsFreshReview = REVIEWED_DATA_DOMAINS.some(domain => grants.has(domain)) || grants.has('cvm') || grants.has('fs') || grants.has('resource') || grants.has('media') || grants.has('common') && grants.has('identity') && (grants.has('relay') || grants.has('outbox'));
+    for (const profile of ['before-reviewed-data','before-cvm-directory','before-background','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm','before-social','before-common','legacy'] as const) {
       const previous = publishedCapabilityCompatibility(requestedDomains, optionalDomains, profile);
       if (current?.supportReview === previous.review && sameSet(existing, previous.grantedDomains) &&
           (mode === 'saved-pin' || !needsFreshReview && sameSet(previous.domains, domains))) {

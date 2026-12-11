@@ -1,4 +1,5 @@
 import { SUPPORTED_CAPABILITY_DOMAINS } from './capability-protocol.ts';
+import { REVIEWED_DATA_DOMAINS, REVIEWED_DATA_FINGERPRINTS } from './reviewed-data-access.ts';
 
 export type SupportAvailability = 'available' | 'unavailable' | 'unknown';
 // Bump when public availability, operations or limits change: this identifies reviewed support.
@@ -15,11 +16,11 @@ const COMMON_SOCIAL_SUPPORT_PROFILE=`${PROFILE_PREFIX}-common-social-v1`;
 const CVM_SUPPORT_PROFILE=`${PROFILE_PREFIX}-cvm-free-foreground-v1`;
 const CVM_DIRECTORY_SUPPORT_PROFILE = `${PROFILE_PREFIX}-cvm-directory-free-v2`;
 const LISTS_SUPPORT_PROFILE = 'public-napplet-recommendations-v1';
-export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${GUEST_MEDIA_SUPPORT_PROFILE}/${PROGRESSIVE_MEDIA_SUPPORT_PROFILE}/${BACKGROUND_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_DIRECTORY_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1/verified-catalog-v1/scoped-system-v1/resource-hashtree-read-v1/config-bounded-schema-v2/documents-tree-v1/hashtree-mutable-v2`;
+export const REPORTED_SUPPORT_PROFILE = `${PROFILE_PREFIX}-outbox-keys-v1/${MEDIA_SUPPORT_PROFILE}/${LIVE_MEDIA_SUPPORT_PROFILE}/${GUEST_MEDIA_SUPPORT_PROFILE}/${PROGRESSIVE_MEDIA_SUPPORT_PROFILE}/${BACKGROUND_MEDIA_SUPPORT_PROFILE}/${PROFILE_PREFIX}-common-read-v1/${COMMON_SOCIAL_SUPPORT_PROFILE}/${CVM_DIRECTORY_SUPPORT_PROFILE}/${LISTS_SUPPORT_PROFILE}/private-documents-v1/focus-gamepad-v1/neighborhoods-v1/relay-count-v1/verified-catalog-v1/scoped-system-v1/resource-hashtree-read-v1/config-bounded-schema-v2/documents-tree-v1/hashtree-mutable-v2/${Object.values(REVIEWED_DATA_FINGERPRINTS).join('/')}`;
 const beforeCatalogDomains = Object.freeze(SUPPORTED_CAPABILITY_DOMAINS.filter(domain => domain !== 'catalog' && domain !== 'system'));
 const beforeCountDomains = Object.freeze(beforeCatalogDomains.filter(domain => domain !== 'count'));
 const beforeNeighborDomains = Object.freeze(beforeCountDomains.filter(domain => domain !== 'neighbor'));
-export type ReviewedSupportProfile = 'current' | 'before-cvm-directory' | 'before-background' | 'before-progressive' | 'before-v060' | 'before-catalog' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
+export type ReviewedSupportProfile = 'current' | 'before-reviewed-data' | 'before-cvm-directory' | 'before-background' | 'before-progressive' | 'before-v060' | 'before-catalog' | 'before-count' | 'before-neighbor' | 'before-gamepad' | 'before-fs' | 'before-lists' | 'before-live' | 'before-cvm' | 'before-social' | 'before-common' | 'legacy';
 const beforeGamepadDomains = Object.freeze(beforeNeighborDomains.filter(domain => domain !== 'gamepad'));
 const beforeFsDomains = Object.freeze(beforeGamepadDomains.filter(domain => domain !== 'fs'));
 const beforeListsDomains = Object.freeze(beforeFsDomains.filter(domain => domain !== 'lists'));
@@ -30,24 +31,24 @@ const legacyDomains = Object.freeze(['identity', 'storage', 'theme', 'relay', 'r
 const notes: Readonly<Record<string, string>> = Object.freeze({
   shell: 'Handshake and scoped discovery are implemented. Availability is not a full conformance assessment.',
   theme: 'Shell colours are delivered; the selected theme profile is bounded.',
-  identity: 'Read-only public identity data; protected or encrypted data is unavailable.',
+  identity: 'Read public profile information and requested lists. Private bookmarks, hard blocks and received zap receipts need separate approval. Private bookmarks require a signer that can decrypt them.',
   neighbor: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
-  system: 'Read capability and service status visible to this napplet and details about its own resources.',
+  system: 'Read the napplet’s scoped grant, service status and resource use. The presence of a capability does not grant separately reviewed operations.',
   catalog: 'Read verified named napplets available locally for this account, including their roles and current handlers.',
   count: 'Count matching public events on your first network relay. Some relays cannot report an exact count.',
   gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
   fs: 'Read, create, move, delete and watch files and folders private to this napplet and account. Browse device files imports a copy of one file you select.',
   storage: 'Scoped get, set, remove and keys; version and instance isolation apply.',
-  relay: 'Bounded query, subscriptions and approved publication. Encrypted publication is unavailable.',
+  relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Receiving decrypted messages requires separate approval and a verified private guest channel.',
   resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
-  lists: 'With Relay access, review changes to public napplet recommendations. Private bookmark changes also need Identity access and the account owner’s approval.',
+  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Private event bookmarks also need Identity access, a compatible signer and approval for each change.',
   link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
   intent: 'Reviewed dispatch to installed napplets, including NIP-5D intent delivery. Uninstalled handler discovery is unavailable.',
   inc: 'Selected session-bound messages and channels; no background delivery.',
   notify: 'Foreground shell notifications. OS push is unavailable.',
   config: 'Register a configuration schema and edit retained settings in the shell. Schemas support four object levels within a 32 KiB JSON envelope.',
-  outbox: 'Outbox queries return up to 200 events. Bounded subscriptions and approved publication are available. Raw Relay operations require a separate grant.',
+  outbox: 'Query up to 200 public events, subscribe and review individual publications. For an eligible public delivery with a stable delivery ID, Hypergolic can retry the same signed event at approved destinations while open. The napplet can check or cancel delivery over its verified private channel. Raw Relay operations require a separate grant.',
   keys: 'Hardware keyboard actions for the focused napplet. Ordinary suggested shortcuts can work outside text entry.',
   media: 'Foreground napplet-owned playback and shell-owned HTTPS MP4, progressive MP3 and AAC, and bounded MP3 radio. Shell-owned sources require native Play for their first fetch. Finite audio supports system media controls and playback while locked. Radio is limited to 15 minutes and 32 MiB.',
   cvm: 'Discover public providers and tool schemas through your configured relays. Each encrypted request to a free tool needs foreground review of the provider and arguments. Requests can run for up to 2 minutes.',
@@ -61,7 +62,8 @@ export function supportForDomain(domain: string): Readonly<{status: SupportAvail
 }
 
 function supportProfile(requested: readonly string[], policy: ReviewedSupportProfile,granted:readonly string[]): string {
-  const directory = policy === 'current';
+  const directory = policy === 'current' || policy === 'before-reviewed-data';
+  if (policy === 'before-reviewed-data') policy = 'current';
   if (policy === 'before-cvm-directory') policy = 'current';
   const tree = ['current','before-background','before-progressive'].includes(policy) && requested.includes('fs') && granted.includes('fs');
   const backgroundMedia = policy === 'current' && requested.includes('media');
@@ -109,12 +111,15 @@ export function capabilityCompatibility(requested: readonly string[], available:
   if (!combinedRequested.includes('relay')) offered.delete('lists');
   const domains = Object.freeze([...requested].filter(domain => offered.has(domain)).sort());
   const unsupportedDomains = Object.freeze([...requested].filter(domain => domain !== 'shell' && !offered.has(domain)).sort());
-  const profile = supportProfile(requested, policy,combinedRequested.filter(domain=>offered.has(domain)));
+  const granted = combinedRequested.filter(domain => offered.has(domain));
+  const base = supportProfile(requested, policy, granted);
+  const data = policy === 'current' ? REVIEWED_DATA_DOMAINS.filter(domain => domains.includes(domain)) : [];
+  const profile = [base, ...data.map(domain => REVIEWED_DATA_FINGERPRINTS[domain])].join('/');
   return Object.freeze({domains, unsupportedDomains,
     review: JSON.stringify({profile, requested: [...requested].sort(), domains})});
 }
 
 export function reviewedCapabilityCompatibility(requested: readonly string[], policy: ReviewedSupportProfile,combinedRequested:readonly string[]=requested) {
-  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : (policy==='current'||policy==='before-cvm-directory'||policy==='before-v060'||policy==='before-progressive'||policy==='before-background') ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-catalog' ? beforeCatalogDomains : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
+  const available = policy === 'legacy' ? legacyDomains : policy === 'before-common' ? beforeCommonDomains : (policy==='current'||policy==='before-reviewed-data'||policy==='before-cvm-directory'||policy==='before-v060'||policy==='before-progressive'||policy==='before-background') ? SUPPORTED_CAPABILITY_DOMAINS : policy === 'before-catalog' ? beforeCatalogDomains : policy === 'before-count' ? beforeCountDomains : policy === 'before-neighbor' ? beforeNeighborDomains : policy==='before-gamepad'?beforeGamepadDomains:policy==='before-fs'?beforeFsDomains:policy==='before-lists'||policy==='before-live'?beforeListsDomains:beforeListsDomains.filter(domain=>domain!=='cvm');
   return capabilityCompatibility(requested, available, policy,combinedRequested);
 }

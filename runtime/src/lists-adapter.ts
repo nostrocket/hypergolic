@@ -111,6 +111,7 @@ export function createListsAdapter(native: ReturnType<typeof createNativeClient>
       const preparation = {type:LIST_PREPARE as string,id:crypto.randomUUID(),...fields};
       const work = await native.request(preparation as NappletMessage,undefined,26_000);
       if (!live()) return;
+      if (isRecord(work) && work.error === 'unsupported') {reply({ok:false,error:'unsupported'});return;}
       const result = isRecord(work) ? work.result : undefined;
       if (!isRecord(result)) throw Error('Missing list preparation');
       if (result.status === 'already-recommended') {reply({ok:true,added:0,skipped:1});return;}

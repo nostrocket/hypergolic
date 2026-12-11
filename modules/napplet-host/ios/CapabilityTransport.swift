@@ -34,6 +34,7 @@ struct CapabilityConfiguration {
   let appData:String?
   let mediaProfile:String?
   let commonProfile:String?
+  private let reviewedData: Bool
   let cvmProfile:String?
   let legacyReadOnly:LegacyReadOnlyContext?
   let publisher: String
@@ -43,7 +44,7 @@ struct CapabilityConfiguration {
     enum Invalid: Error { case configuration }
     guard raw.utf8.count <= 8192, let bytes = raw.data(using: .utf8),
       var value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-      Set(value.keys).subtracting(["fsProfile","commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
+      Set(value.keys).subtracting(["dataAccessProfile","fsProfile","commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
       else { throw Invalid.configuration }
     for name in ["sessionId", "instanceId", "fixture"] {
       guard let text = value[name] as? String, text.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { throw Invalid.configuration }
@@ -104,6 +105,12 @@ struct CapabilityConfiguration {
     default: throw Invalid.configuration
     }
     if fixture != "published" && Set(domains) != expected { throw Invalid.configuration }
+    let reviewedData = value["dataAccessProfile"]
+    if let reviewedData {
+      guard reviewedData as? String == "reviewed-data-v1", fixture == "published",
+        !expected.isDisjoint(with: ["identity", "lists", "outbox", "relay"]) else { throw Invalid.configuration }
+    }
+    self.reviewedData = reviewedData != nil
     if let profile = value["fsProfile"] {
       guard profile as? String == "documents-tree-v1", fixture == "published", domains.contains("fs") else { throw Invalid.configuration }
     }
@@ -160,8 +167,8 @@ struct CapabilityConfiguration {
     switch type {
     case "relay.subscribe", "relay.publish": domains.contains("relay")
     case "outbox.subscribe", "outbox.publish": domains.contains("outbox")
-    case NativeOutboxPlan.directPublish: fixture == "published" && domains.contains("relay")
-    case NativeOutboxPlan.bookmarkPublish: domains.isSuperset(of: ["identity", "lists", "relay"])
+    case NativeOutboxPlan.directPublish: reviewedData && domains.contains("relay")
+    case NativeOutboxPlan.bookmarkPublish: reviewedData && domains.isSuperset(of: ["identity", "lists", "relay"])
     default: false
     }
   }

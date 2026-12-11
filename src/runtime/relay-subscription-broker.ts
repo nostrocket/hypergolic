@@ -1,3 +1,4 @@
+import {allowsReviewedData} from './reviewed-data-access.ts';
 import type {createDirectReceiver} from '../relay/direct-receive.ts';
 import {utf8Bytes} from '../storage/codec.ts';
 import {decodeNativeRegistration,decodeNativeRequest,type NativeRegistration} from './capability-protocol.ts';
@@ -57,8 +58,9 @@ export function createStreamDeliveryQueue(native:NativeRelaySubscriptionPort, to
   }};
 }
 export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort,
-  manager:ReturnType<typeof createRelaySubscriptions>,owner: RelayEventOwner, direct?: ReturnType<typeof createDirectReceiver>) {
+  manager:ReturnType<typeof createRelaySubscriptions>,owner: RelayEventOwner, receiver?: ReturnType<typeof createDirectReceiver>) {
   const registration=decodeNativeRegistration(owner.registration),expected=JSON.stringify(registration);
+  const direct = allowsReviewedData(registration, 'relay') ? receiver : undefined;
   const session=manager.session({registration,assertActive:owner.assertActive});
   const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();
   const permissions = new Map<string, AbortController>();

@@ -20,11 +20,13 @@ internal class CapabilityConfiguration(
   val appData: String?
   val mediaProfile: String?
   val commonProfile: String?
+  private val reviewedData: Boolean
   val cvmProfile: String?
   val legacyReadOnly: LegacyReadOnlyContext?
   init {
     require(raw.toByteArray(Charsets.UTF_8).size <= 8192)
     val value = JSONObject(raw)
+    val optionalProfiles = setOf("dataAccessProfile", "fsProfile", "legacyReadOnly", "commonProfile", "cvmProfile", "resourceProfile", "mediaProfile", "appData")
     val names = setOf("sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains")
     val common = value.has("commonProfile")
     val cvm = value.has("cvmProfile")
@@ -33,7 +35,8 @@ internal class CapabilityConfiguration(
     val media=value.has("mediaProfile")
     val data=value.has("appData")
     val legacy=value.has("legacyReadOnly")
-    require(value.keys().asSequence().toSet() == names + (if (tree) setOf("fsProfile") else emptySet()) + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(hashtree)setOf("resourceProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()) + (if(expectedRoot != null)setOf("root") else emptySet()))
+    val identityFields = setOfNotNull("snapshot".takeIf { expectedSnapshot != null }, "root".takeIf { expectedRoot != null })
+    require(value.keys().asSequence().toSet() - optionalProfiles == names + identityFields)
     fun string(name: String): String = (value.get(name) as? String) ?: error("Invalid configuration")
     for (name in listOf("sessionId", "instanceId", "fixture")) require(string(name).matches(Regex("[A-Za-z0-9_-]{1,80}")))
     for (name in listOf("user", "publisher", "version")) require(string(name).matches(Regex("[0-9a-f]{64}")))
@@ -71,6 +74,9 @@ internal class CapabilityConfiguration(
     allowsUpload = "upload" in granted
     allowsRelay = "relay" in granted
     grantedDomains = granted.sorted()
+    reviewedData = value.has("dataAccessProfile")
+    if (reviewedData) require(string("dataAccessProfile") == "reviewed-data-v1" && fixture == "published" &&
+      granted.any { it in setOf("identity", "lists", "outbox", "relay") })
     if (tree) require(string("fsProfile") == "documents-tree-v1" && fixture == "published" && "fs" in granted)
     if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
     mediaProfile = if(media) string("mediaProfile").also { require(it in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1")&&fixture=="published"&&"media" in granted) } else null
@@ -108,8 +114,8 @@ internal class CapabilityConfiguration(
   fun allowsRelayOperation(type: String): Boolean = when (type) {
     "relay.subscribe", "relay.publish" -> "relay" in grantedDomains
     "outbox.subscribe", "outbox.publish" -> "outbox" in grantedDomains
-    NativeOutboxPlan.DIRECT_PUBLISH -> fixture == "published" && "relay" in grantedDomains
-    NativeOutboxPlan.BOOKMARK_PUBLISH -> grantedDomains.containsAll(listOf("identity", "lists", "relay"))
+    NativeOutboxPlan.DIRECT_PUBLISH -> reviewedData && "relay" in grantedDomains
+    NativeOutboxPlan.BOOKMARK_PUBLISH -> reviewedData && grantedDomains.containsAll(listOf("identity", "lists", "relay"))
     else -> false
   }
 

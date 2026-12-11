@@ -5,6 +5,7 @@ import type {createBookmarkSource} from '../lists/bookmarks.ts';
 import {acceptedBadges, BADGE_BUNDLE_FILTERS, fetchAcceptedBadges} from './identity-badges.ts';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import { RelayQueryDataError, RelayQueryError } from '../network/relay-query-contract.ts';
+import {allowsReviewedData} from '../runtime/reviewed-data-access.ts';
 import { identityResult, type CapabilityReply, type NativeRegistration } from '../runtime/capability-protocol.ts';
 import {identityProjection, type IdentityProjection} from './identity-projection.ts';
 import { publicKey } from '../storage/codec.ts';
@@ -126,14 +127,15 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
   bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>, blocks?: HardBlocks): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
-  const sources = {cache,queries,now,bookmarks,zaps,blocks};
+  const publicSources = {cache, queries, now, bookmarks:undefined, zaps:undefined, blocks:undefined};
+  const sources = {...publicSources, bookmarks, zaps, blocks};
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();
     if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
     if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
     let read: IdentityRead;
-    try {read = identityRead(request, user, sources);}
+    try {read = identityRead(request, user, registration && !allowsReviewedData(registration, 'identity') ? publicSources : sources);}
     catch (error) {return identityFailure(request,error instanceof IdentityDataError ? error.message : 'identity data unavailable');}
     const key = user + ':' + read.key;
     // Keep one of the bounded slots available to the shell during guest reviews.

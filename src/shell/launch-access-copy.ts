@@ -5,17 +5,17 @@ export const LEGACY_MANIFEST_NOTICE = 'This release uses an older publication fo
 
 const capabilityCopy = new Map<string, readonly [string, string]>([
   ['shell', ['Shell connection', 'Connect to Hypergolic and check which capabilities are available.']],
-  ['lists', ['List changes', 'Request private bookmark changes and public app recommendations. You review each change before publishing.']],
-  ['identity', ['Public profile', 'Read your public account information. Some public lists need separate approval.']],
+  ['lists', ['List changes', 'With Relay access, add or remove public app recommendations in batches. Private event bookmarks also need Identity access and a compatible signer. You review each change before publishing.']],
+  ['identity', ['Identity data', 'Read your public account information. Some public lists, private bookmarks, hard blocks and received zap receipts each need separate approval. Private bookmarks require a compatible signer.']],
   ['neighbor', ['Nearby phones', 'Use the nearby channel shared with your paired phone. You review each outgoing event.']],
   ['catalog', ['Local app catalog', 'See verified named apps available on this device for your account, their supported actions, and your selected handlers.']],
-  ['system', ['Runtime status', 'Read capabilities granted to this app and limited service status. With Storage access it can also check its own storage use.']],
+  ['system', ['Runtime status', 'Read this napplet’s granted capabilities and limited service status. Separate approvals still apply to individual reads and publications.']],
   ['count', ['Event counts', 'Ask your first network relay how many public events match a filter.']],
   ['gamepad', ['Game controller', 'Read controller buttons and sticks while this napplet has focus.']],
   ['fs', ['Documents', 'Read, create and change files in this napplet’s Documents folder for your selected account.']],
   ['storage', ['App storage', 'Save data for this napplet under your selected identity.']],
   ['theme', ['Appearance', 'Follow Hypergolic’s light or dark theme.']],
-  ['relay', ['Nostr relays', 'Read events and ask to publish through your configured relays.']],
+  ['relay', ['Nostr relays', 'Read public events and ask to publish through your configured relays. Sending encrypted messages requires approval of the recipient and contents. Receiving decrypted messages requires separate approval and a compatible signer.']],
   ['resource', ['Resources', 'Download bounded resources through Hypergolic. Verified Hashtree files can be retrieved from your configured Blossom servers and decrypted on this device.']],
   ['upload', ['File uploads', 'Ask to upload files you choose to Blossom. Each upload needs your approval.']],
   ['link', ['Open links', 'Ask to open web pages or review a published napplet.']],
@@ -23,7 +23,7 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
   ['inc', ['Messages between napplets', 'Exchange messages with approved peers while Hypergolic is in the foreground.']],
   ['notify', ['Notifications', 'Show notifications inside Hypergolic.']],
   ['config', ['Settings', 'Use and request changes to this napplet’s settings in Hypergolic.']],
-  ['outbox', ['Outbox routing', 'Read Nostr events or ask to publish using the relays associated with the accounts involved.']],
+  ['outbox', ['Outbox routing', 'Read Nostr events or ask to publish using the relays associated with the accounts involved. Approved public deliveries can retry the same signed event at the selected destinations while Hypergolic is open. The napplet can check or cancel delivery.']],
   ['keys', ['Keyboard shortcuts', 'Use hardware shortcuts while this napplet has focus.']],
   ['media', ['Media playback', MEDIA_ACCESS_DETAIL]],
   ['cvm', ['External tools', 'Find public providers and tools through your configured relays. Each encrypted request to free tools asks you to review the provider and what is sent.']],
@@ -35,7 +35,7 @@ const capabilityCopy = new Map<string, readonly [string, string]>([
 /** Details for compact access sheets that otherwise list only protocol domain names. */
 export function reviewedAccessDetails(required: readonly string[], optional: readonly string[]) {
   const requested = new Set([...required, ...optional]);
-  return ['catalog', 'system', 'resource', 'media', 'cvm'].filter(domain => requested.has(domain))
+  return ['identity', 'lists', 'outbox', 'relay', 'catalog', 'system', 'resource', 'media', 'cvm'].filter(domain => requested.has(domain))
     .map(domain => capabilityCopy.get(domain)![1]);
 }
 
