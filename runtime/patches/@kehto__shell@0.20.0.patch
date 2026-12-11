@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 523bcf1..3f22a9c 100644
+index 523bcf1..35a28f9 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -12,10 +12,17 @@ function hexToBytes(hex) {
@@ -432,12 +432,25 @@ index 523bcf1..3f22a9c 100644
        },
        get schema() {
          return schema;
-@@ -2071,18 +2212,52 @@ function nappletNamespacePrelude(domains) {
+@@ -2071,18 +2212,80 @@ function nappletNamespacePrelude(domains) {
    }
    function makeResource() {
      const objectUrls = /* @__PURE__ */ new Set();
 -    const bytes = (url) => request({ type: "resource.bytes", url }, "resource.bytes.result", (msg) => msg.blob);
 +    let objectUrlEpoch = 0;
++    function resourceBlob(message) {
++      const {blob, mime} = message;
++      const maxBytes = 20 * 1024 * 1024;
++      const invalid = () => new Error("decode-failed");
++      if (typeof blob !== "string" || blob.length > 4 * Math.ceil(maxBytes / 3) || blob.length % 4 ||
++          typeof mime !== "string" || !mime.length || mime.length > 64) throw invalid();
++      let decoded;
++      try { decoded = atob(blob); } catch { throw invalid(); }
++      if (decoded.length > maxBytes || btoa(decoded) !== blob) throw invalid();
++      const bytes = new Uint8Array(decoded.length);
++      for (let index = 0; index < bytes.length; index++) bytes[index] = decoded.charCodeAt(index);
++      return new Blob([bytes], {type:mime});
++    }
 +    function resourceRequest(type, fields, map, options) {
 +      const signal = options?.signal;
 +      if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
@@ -452,7 +465,10 @@ index 523bcf1..3f22a9c 100644
 +      const items = fields.urls ?? fields.requests ?? [fields.url];
 +      const privateBudget = requestTimeoutsMs["resource.neighborUpdate"];
 +      const timeoutMs = privateBudget && Array.isArray(items) && items.length <= 8 && items.some(scoped) ? privateBudget : undefined;
-+      const work = request({ type, id: requestId, ...fields }, `${type}.result`, map, {timeoutMs});
++      const work = request({ type, id: requestId, ...fields }, `${type}.result`, message => {
++        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
++        return map(message);
++      }, {timeoutMs});
 +      if (!signal) return work;
 +      let abort;
 +      const cancelled = new Promise((_, reject) => {
@@ -464,7 +480,7 @@ index 523bcf1..3f22a9c 100644
 +    }
 +    const bytes = (url, options) => {
 +      const fields = options?.servers === void 0 ? { url } : { url, servers: options.servers };
-+      return resourceRequest("resource.bytes", fields, (msg) => msg.blob, options);
++      return resourceRequest("resource.bytes", fields, resourceBlob, options);
 +    };
      return {
        info: () => request({ type: "resource.info" }, "resource.info.result", (msg) => msg.info),
@@ -472,7 +488,19 @@ index 523bcf1..3f22a9c 100644
 -      bytesMany: (urls) => request({ type: "resource.bytesMany", urls }, "resource.bytesMany.result", (msg) => Array.isArray(msg.items) ? msg.items : []),
 +      bytesMany: (items, options) => {
 +        const fields = typeof items?.[0] === "string" ? { urls: items } : { requests: items };
-+        return resourceRequest("resource.bytesMany", fields, (msg) => Array.isArray(msg.items) ? msg.items : [], options);
++        return resourceRequest("resource.bytesMany", fields, (msg) => {
++          if (!Array.isArray(msg.items) || msg.items.length !== items.length) throw new Error("decode-failed");
++          return msg.items.map((entry, index) => {
++            const caller = items[index];
++            const url = typeof caller === "string" ? caller : caller?.url;
++            if (entry?.url !== url) throw new Error("decode-failed");
++            if (entry.ok === false && typeof entry.error === "string" && !("blob" in entry)) return entry;
++            try {
++              if (entry.ok !== true) throw new Error("decode-failed");
++              return {...entry, blob:resourceBlob(entry)};
++            } catch { return {url, ok:false, error:"decode-failed"}; }
++          });
++        }, options);
 +      },
        bytesAsObjectURL(url) {
          let objectUrl = "";
@@ -487,7 +515,7 @@ index 523bcf1..3f22a9c 100644
              if (objectUrl) {
                URL.revokeObjectURL(objectUrl);
                objectUrls.delete(objectUrl);
-@@ -2090,14 +2265,17 @@ function nappletNamespacePrelude(domains) {
+@@ -2090,14 +2293,17 @@ function nappletNamespacePrelude(domains) {
              }
            }
          };
@@ -506,7 +534,7 @@ index 523bcf1..3f22a9c 100644
          for (const url of objectUrls) URL.revokeObjectURL(url);
          objectUrls.clear();
        }
-@@ -2221,6 +2399,19 @@ function nappletNamespacePrelude(domains) {
+@@ -2221,6 +2427,19 @@ function nappletNamespacePrelude(domains) {
    }
    function makeIntent() {
      const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -526,7 +554,7 @@ index 523bcf1..3f22a9c 100644
      const normalizeRequest = (value) => {
        if (!value || typeof value !== "object" || Array.isArray(value)) {
          throw new TypeError("Intent request must be an object");
-@@ -2229,7 +2420,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2229,7 +2448,7 @@ function nappletNamespacePrelude(domains) {
        if (hasOwn(supplied, "sender")) {
          throw new TypeError("Intent callers cannot supply sender");
        }
@@ -535,7 +563,7 @@ index 523bcf1..3f22a9c 100644
        if (Object.keys(supplied).some((field) => !allowed2.includes(field))) {
          throw new TypeError("Intent request contains unsupported fields");
        }
-@@ -2262,28 +2453,110 @@ function nappletNamespacePrelude(domains) {
+@@ -2262,28 +2481,110 @@ function nappletNamespacePrelude(domains) {
          ...typeof supplied.convention === "string" ? { convention: supplied.convention } : {},
          ...hasOwn(supplied, "payload") ? { payload: supplied.payload } : {},
          ...typeof supplied.handler === "string" ? { handler: supplied.handler } : {},
@@ -585,7 +613,7 @@ index 523bcf1..3f22a9c 100644
 +      if (fragment.length > 2500 || !/^naddr1[0-9a-z]+$/.test(fragment)) throw new TypeError("Invalid intent address");
 +      return request({type:"intent.__decodeAddress", fragment}, "intent.__decodeAddress.result",
 +        message => ({...result, handlerHint:handlerHint(message.hint)}), {timeoutMs:3000});
-+    };
+     };
 +    const deliveryHandlers = new Set();
 +    const pendingDeliveries = new Map();
 +    const storeDelivery = pendingDeliveries.set.bind(pendingDeliveries);
@@ -593,7 +621,7 @@ index 523bcf1..3f22a9c 100644
 +    const dropDelivery = pendingDeliveries.delete.bind(pendingDeliveries);
 +    const notify = (handler, delivery) => {
 +      try { handler(delivery); } catch { /* Other subscriptions still receive their delivery. */ }
-     };
++    };
 +    const deliveryChannel = port ? null : new MessageChannel();
 +    const consume = deliveryChannel ? deliveryChannel.port1.postMessage.bind(deliveryChannel.port1)
 +      : receipt => post({type:"hypergolic.intent.consumed", receipt});
@@ -662,7 +690,7 @@ index 523bcf1..3f22a9c 100644
        available: (archetype) => request(
          { type: "intent.available", archetype },
          "intent.available.result",
-@@ -2367,25 +2640,28 @@ function nappletNamespacePrelude(domains) {
+@@ -2367,25 +2668,28 @@ function nappletNamespacePrelude(domains) {
        open: (url, options) => request(
          { type: "link.open", url, ...options ? { options } : {} },
          "link.open.result",
@@ -697,7 +725,7 @@ index 523bcf1..3f22a9c 100644
        add: (list, items, options) => req("lists.add", { list, items, ...options ? { options } : {} }),
        remove: (list, items, options) => req("lists.remove", { list, items, ...options ? { options } : {} })
      };
-@@ -2396,7 +2672,12 @@ function nappletNamespacePrelude(domains) {
+@@ -2396,7 +2700,12 @@ function nappletNamespacePrelude(domains) {
        encodeNip19: (input) => req("common.encodeNip19", { input }),
        decodeNip19: (value) => req("common.decodeNip19", { value }),
        getProfile: (targetValue) => req("common.getProfile", { target: targetValue }),
@@ -711,7 +739,7 @@ index 523bcf1..3f22a9c 100644
        follow: (...pubkeys) => req("common.follow", { pubkeys }),
        unfollow: (...pubkeys) => req("common.unfollow", { pubkeys }),
        react: (targetEventId, reaction, customEmojiHref) => req("common.react", {
-@@ -2479,7 +2760,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2479,7 +2788,7 @@ function nappletNamespacePrelude(domains) {
      return intent;
    }
    function isProtectedDomain(domain) {
@@ -720,7 +748,7 @@ index 523bcf1..3f22a9c 100644
    }
    function makeDomain(domain, existing) {
      if (domain === "shell") return shell;
-@@ -2487,14 +2768,13 @@ function nappletNamespacePrelude(domains) {
+@@ -2487,14 +2796,13 @@ function nappletNamespacePrelude(domains) {
      if (domain === "identity") return makeProtectedIdentity();
      if (domain === "theme") return makeProtectedTheme();
      if (domain === "intent") return makeProtectedIntent();
@@ -736,7 +764,7 @@ index 523bcf1..3f22a9c 100644
        case "media":
          return makeMedia();
        case "notify":
-@@ -2576,6 +2856,10 @@ function nappletNamespacePrelude(domains) {
+@@ -2576,6 +2884,10 @@ function nappletNamespacePrelude(domains) {
      }
      return guardNappletNamespace(next);
    }
@@ -747,7 +775,7 @@ index 523bcf1..3f22a9c 100644
    let root = buildNappletNamespace(target.napplet);
    Object.defineProperty(target, "napplet", {
      get() {
-@@ -2632,7 +2916,7 @@ function createKeysProxy(deps) {
+@@ -2632,7 +2944,7 @@ function createKeysProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -756,7 +784,7 @@ index 523bcf1..3f22a9c 100644
      }
    };
  }
-@@ -2645,7 +2929,7 @@ function createMediaProxy(deps) {
+@@ -2645,7 +2957,7 @@ function createMediaProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -765,7 +793,7 @@ index 523bcf1..3f22a9c 100644
      }
    };
  }
-@@ -2658,7 +2942,7 @@ function createNotifyProxy(deps) {
+@@ -2658,7 +2970,7 @@ function createNotifyProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);

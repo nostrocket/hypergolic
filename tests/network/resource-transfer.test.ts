@@ -45,28 +45,31 @@ test('single and mixed bulk resource failures retain safe codes and omit source 
   assert.doesNotMatch(redactedSummary(diagnostics.snapshot()), /private|example.org|hello/);
 });
 
-test('private carrier delivers a real 3 MiB Blob while every native reply stays below the 2 MiB gate',async () => {
+test('private carrier delivers 3 MiB as canonical wire bytes while every native reply stays below the 2 MiB gate',async () => {
   const h = harness();
   try {
     const replies: Readonly<Record<string,unknown>>[]=[];
     await h.adapter({message:{type:'resource.bytes',id:'large',url:'https://assets.public.org/image'},send:reply=>{replies.push(reply);}});
     assert.equal(replies.length,1); const reply=replies[0]!;
     assert.deepEqual(Object.keys(reply).sort(),['blob','id','mime','type']);
-    assert.ok(reply.blob instanceof Blob);assert.equal(reply.blob.size,3*1024*1024);assert.equal(reply.mime,reply.blob.type);assert.equal(reply.mime,'text/plain');
-    assert.equal(await reply.blob.text(),'a'.repeat(3*1024*1024));
+    assert.equal(reply.mime,'text/plain');
+    assert.equal(reply.blob, Buffer.from('a'.repeat(3*1024*1024)).toString('base64'));
     assert.equal(h.requests.length,13);
     for(const request of h.requests) assert.ok(JSON.stringify(request).length < 2 * 1024 * 1024);
     const last=h.requests.at(-1) as {handle:string;offset:number};
     assert.equal(await h.broker.dispatch({type:'resource.__chunk',id:'replay',handle:last.handle,offset:0},authority),null);
   } finally {h.finish();}
 });
-test('bulk adapter preserves exact order, canonical per-item errors and complete Blobs',async()=>{
+test('bulk adapter preserves exact order, canonical per-item errors and complete encoded bytes',async()=>{
   const h=harness(new TextEncoder().encode('hello'));const replies:Readonly<Record<string,unknown>>[]=[];
   try {
     await h.adapter({message:{type:'resource.bytesMany',id:'many',urls:['https://assets.public.org/a','htree:unsupported','data:,world']},send:reply=>{replies.push(reply);}});
-    const items=replies[0]!.items as {url:string;ok:boolean;blob:Blob;mime:string;error?:string}[];
-    assert.equal(items.length,3);assert.equal(await items[0]!.blob.text(),'hello');assert.equal(items[1]!.error,'unsupported-scheme');assert.equal(await items[2]!.blob.text(),'world');
-    for (const item of items.filter(item=>item.ok)) assert.equal(item.mime,item.blob.type);
+    const items=replies[0]!.items as {url:string;ok:boolean;blob:string;mime:string;error?:string}[];
+    assert.equal(items.length,3);
+    assert.equal(items[0]!.blob,'aGVsbG8=');
+    assert.equal(items[1]!.error,'unsupported-scheme');
+    assert.equal(items[2]!.blob,'d29ybGQ=');
+    for (const item of items.filter(item=>item.ok)) assert.equal(item.mime,'text/plain');
     assert.equal(items.some(item=>'transfer' in item),false);
   } finally {h.finish();}
 });
@@ -141,8 +144,8 @@ test('specific map PBF bytes survive app classification and trusted runtime recl
     const h=harness(body),replies:Readonly<Record<string,unknown>>[]=[];
     try{
       await h.adapter({message:{type:'resource.bytes',id:'map',url:'https://assets.public.org/map'},send:reply=>{replies.push(reply);}});
-      assert.equal(replies.length,1);const reply=replies[0]!;assert.equal(reply.mime,mime);assert(reply.blob instanceof Blob);
-      assert.deepEqual(new Uint8Array(await reply.blob.arrayBuffer()),body);assert.equal(reply.blob.type,mime);
+      assert.equal(replies.length,1);const reply=replies[0]!;assert.equal(reply.mime,mime);
+      assert.equal(reply.blob,Buffer.from(body).toString('base64'));
     }finally{h.finish();}
   }
 });
@@ -171,4 +174,25 @@ test('Lean resource-cancel aborts the fetch and drops its late reply', {timeout:
     await pending;
     assert.deepEqual(replies, [...sends(request), ...sends(cancel), ...sends(late)]);
   } finally {body.resolve(new Uint8Array()); host.finish();}
+});
+
+test('a data URL shares MIME sniffing, byte policy and encoding with the HTTPS route', async t => {
+  const body = new TextEncoder().encode('{"ok":true}');
+  const blob = Buffer.from(body).toString('base64');
+  let fetched = 0;
+  const h = harness(body, async () => {fetched++; return body;});
+  t.after(h.finish);
+  const replies: unknown[] = [];
+  const send = (reply: unknown) => {replies.push(reply);};
+  for (const [id,url] of [
+    ['inline', `data:image/png;base64,${blob}`],
+    ['remote', 'https://assets.public.org/example.png'],
+    ['active', 'data:image/png,%3Cscript%3E%3C/script%3E'],
+  ]) await h.adapter({message:{type:'resource.bytes',id,url},send});
+  assert.deepEqual(replies, [
+    {type:'resource.bytes.result',id:'inline',blob,mime:'application/json'},
+    {type:'resource.bytes.result',id:'remote',blob,mime:'application/json'},
+    {type:'resource.bytes.error',id:'active',error:'decode-failed'},
+  ]);
+  assert.equal(fetched,1);
 });

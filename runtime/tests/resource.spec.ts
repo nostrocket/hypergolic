@@ -147,18 +147,60 @@ test('canonical single and bulk success envelopes carry MIME matching the recons
   await tracePort(page,['resource.bytes.result','resource.bytesMany.result']);
   await open(page);
   const guest = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
-  await guest.evaluate(async () => {
+  const blobs = await guest.evaluate(async () => {
     const resource = (window as any).napplet.resource;
-    await resource.bytes('https://example.com/one.png');
-    await resource.bytesMany(['https://example.com/two.png','https://example.com/three.png']);
+    const one = await resource.bytes('https://example.com/one.png');
+    const items = await resource.bytesMany(['https://example.com/two.png','https://example.com/three.png']);
+    return Promise.all([one, ...items.map((item: {blob:Blob}) => item.blob)].map(async (blob: Blob) => ({
+      isBlob:blob instanceof Blob, mime:blob.type,
+      base64:btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))),
+    })));
   });
+  expect(blobs).toEqual(Array.from({length:3}, () => ({isBlob:true,mime:'image/png',base64:png})));
   const received = await page.evaluate(() => (window as any).portTrace.replies.flatMap((value:any) =>
-    (value.items ?? [value]).map((item:any) => ({type:value.type,mime:item.mime,blobType:item.blob?.type}))));
+    (value.items ?? [value]).map((item:any) => ({type:value.type,mime:item.mime,blob:item.blob}))));
   expect(received).toEqual([
-    {type:'resource.bytes.result',mime:'image/png',blobType:'image/png'},
-    {type:'resource.bytesMany.result',mime:'image/png',blobType:'image/png'},
-    {type:'resource.bytesMany.result',mime:'image/png',blobType:'image/png'},
+    {type:'resource.bytes.result',mime:'image/png',blob:png},
+    {type:'resource.bytesMany.result',mime:'image/png',blob:png},
+    {type:'resource.bytesMany.result',mime:'image/png',blob:png},
   ]);
+});
+
+test('the SDK rejects noncanonical byte strings and leaves valid bulk siblings intact', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    window.addEventListener('message', event => {
+      if (event.source !== document.querySelector('iframe')?.contentWindow || event.data?.type !== 'napplet.hello') return;
+      const port = event.ports[0]!;
+      const send = port.postMessage.bind(port);
+      let next = 0;
+      const invalid = ['YQ','YR==','YQ==\n',new Uint8Array([97])];
+      port.postMessage = (message: any) => {
+        if (message.type === 'resource.bytes.result') message = {...message, blob:invalid[next++]};
+        if (message.type === 'resource.bytesMany.result') message = {...message, items:message.items.map(
+          (item: any, index: number) => index === 1 ? {...item, blob:'YR=='} : item)};
+        send(message);
+      };
+    });
+  });
+  await open(page);
+  const guest = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+  const outcome = await guest.evaluate(async () => {
+    const resource = (window as any).napplet.resource;
+    const errors = [];
+    for (let index=0; index<4; index++) {
+      try {await resource.bytes('https://example.com/single.png');}
+      catch (error) {errors.push((error as Error).message);}
+    }
+    const sources = ['https://example.com/first.png','https://example.com/second.png','https://example.com/third.png'];
+    const items = await resource.bytesMany(sources);
+    return {errors,items:items.map((item: any) => ({url:item.url,result:item.ok && item.blob instanceof Blob ? item.blob.type : item.error}))};
+  });
+  expect(outcome).toEqual({errors:Array(4).fill('decode-failed'),items:[
+    {url:'https://example.com/first.png',result:'image/png'},
+    {url:'https://example.com/second.png',result:'decode-failed'},
+    {url:'https://example.com/third.png',result:'image/png'},
+  ]});
 });
 
 test('modern Resource arguments preserve single hints and ordered batch items through the host', async ({page}) => {
