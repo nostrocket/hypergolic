@@ -325,6 +325,20 @@ actor NativeVaultCore {
     guard current(), output.count <= 65_536, let value = String(data: output, encoding: .utf8) else { throw NativeVaultFailure.stale }
     return value
   }
+  func directMessage(user: String, input: String, recipient: String?, legacy: Bool, vaultID: String, revision: UInt64,
+    current: @Sendable () -> Bool) async throws -> String {
+    try begin(); defer { busy = false }
+    var (record, _) = try await readRecord(try store()); defer { record.clear() }
+    try record.assertExpected(vaultID: vaultID, revision: revision)
+    guard current(), record.selectedPubkey == user,
+      let identity = record.identities.first(where: { $0.pubkey == user }),
+      identity.selectedMethod == .local, let secret = identity.secret else { throw NativeVaultFailure.signerUnsupported }
+    let key = try NativeVaultKey(secret: secret.data); defer { key.destroy() }
+    let output = if let recipient { try NativeDirectMessage.encrypt(key: key, recipient: recipient, content: input, legacy: legacy) }
+      else { try NativeDirectMessage.decrypt(key: key, user: user, json: input) }
+    guard current() else { throw NativeVaultFailure.stale }
+    return output
+  }
   func sign(event: ExactSignerEvent, vaultID: String, revision: UInt64, current: @escaping @Sendable () -> Bool,
     deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(120)), dispatch: @escaping @Sendable (@Sendable () -> Void) throws -> Void = { $0() },
     state: NativeNip46DispatchState = NativeNip46DispatchState(), handoff: NativeNip46Handoff? = nil) async throws -> String {

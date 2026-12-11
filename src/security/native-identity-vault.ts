@@ -330,6 +330,33 @@ export class NativeIdentityVault implements IdentityVaultPort {
         crypt(this.module.encryptNativeBookmarksAsync, user, JSON.stringify(tags), assertActive),
     });
   }
+  directMessageCryptography() {
+    const selected = (user: string, transform: (vaultId: string, revision: number) => Promise<string> | undefined, active: () => void) =>
+      this.operation(async () => {
+        const before = this.getSnapshot();
+        active();
+        if (user !== before.selectedPubkey) denied();
+        const value = await transform(before.vaultId, before.revision);
+        active();
+        if (this.getSnapshot() !== before || typeof value !== 'string' || value.length > 25_000) denied();
+        return value;
+      }, true);
+    return Object.freeze({
+      supported: async (user: string) => !!this.module.encryptNativeDirectMessageAsync && !!this.module.decryptNativeDirectMessageAsync &&
+        user === this.getSnapshot().selectedPubkey && (await this.getSigningMethods(user)).selectedMethod === 'local',
+      encrypt: (user: string, recipient: string, plaintext: string, scheme: 'nip04' | 'nip44', active: () => void) =>
+        selected(user, (id, revision) => this.module.encryptNativeDirectMessageAsync?.(user, recipient, plaintext, scheme === 'nip04', id, revision), active),
+      decrypt: (user: string, event: unknown, active: () => void) =>
+        selected(user, (id, revision) => this.module.decryptNativeDirectMessageAsync?.(user, JSON.stringify(event), id, revision), active),
+    });
+  }
+  async signApprovedDirectMessage(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
+    authority.assertActive();
+    if (snapshot.event.kind !== 4 || authority.nativeSource?.kind !== 'approval' ||
+        (await this.getSigningMethods(snapshot.selectedPubkey)).selectedMethod !== 'local') denied();
+    authority.assertActive();
+    return this.sign(snapshot, authority, ['approval']);
+  }
   signApproved(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
     if (deniedNappletPublication(snapshot.event.kind, snapshot.event.content) ||
         !['approval', 'fixture-manifest'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));

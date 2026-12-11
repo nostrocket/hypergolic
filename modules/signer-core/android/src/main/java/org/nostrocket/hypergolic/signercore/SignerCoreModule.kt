@@ -533,6 +533,24 @@ class SignerCoreModule : Module() {
         }
       }
     } }
+    AsyncFunction("decryptNativeDirectMessageAsync") Coroutine { pubkey: String, input: String, vaultId: String, value: Double -> vaultAction {
+      withContext(vaultDispatcher) {
+        synchronized(session.lock) {
+          vaultOwned().signingKey(appContext, pubkey, vaultId, revision(value)).use { key ->
+            NativeDirectMessage.decrypt(key, pubkey, input).also { vaultOwned() }
+          }
+        }
+      }
+    } }
+    AsyncFunction("encryptNativeDirectMessageAsync") Coroutine { pubkey: String, recipient: String, input: String, legacy: Boolean, vaultId: String, value: Double -> vaultAction {
+      withContext(vaultDispatcher) {
+        synchronized(session.lock) {
+          vaultOwned().signingKey(appContext, pubkey, vaultId, revision(value)).use { key ->
+            NativeDirectMessage.encrypt(key, recipient, input, legacy).also { vaultOwned() }
+          }
+        }
+      }
+    } }
     AsyncFunction("getNativeSigningMethodsAsync") Coroutine { pubkey: String, vaultId: String, value: Double -> vaultAction {
       withContext(vaultDispatcher) {
         synchronized(session.lock) { vaultOwned().methods(appContext, pubkey, vaultId, revision(value)) }

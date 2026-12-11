@@ -26,7 +26,8 @@ internal object IdentityListAccess {
     val scope = when (request.optString("type")) {
       "identity.getMutes" -> null
       "identity.getZaps" -> "zaps"
-        "identity.getBlocked" -> "blocks"
+      "identity.getBlocked" -> "blocks"
+      "relay.subscribe" -> if (request.opt("direct") == true) "relay-direct" else return null
       "identity.getList" -> if (request.optString("visibility") == "private" || request.optString("listType") == "bookmarks.private.v1") "private-bookmarks" else null
       else -> return null
     }

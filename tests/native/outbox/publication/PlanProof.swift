@@ -240,6 +240,26 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     bookmarkEnvelope["request"] = try wire(bookmarkRequest)
     denied { _ = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan)) }
     denied { _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview)) }
+    let approvedRecipient = String(repeating: "b", count: 64)
+    bookmarkOwner["fixture"] = "published"
+    bookmarkOwner["domains"] = ["relay"]
+    bookmarkEnvelope["registration"] = bookmarkOwner
+    for ciphertext in [bookmarkEvent["content"] as! String, "AAAAAAAAAAAAAAAAAAAAAA==?iv=AAAAAAAAAAAAAAAAAAAAAA=="] {
+      let directEvent: [String: Any] = ["kind": 4, "created_at": 1, "tags": [["p", approvedRecipient]], "content": ciphertext]
+      bookmarkRequest["type"] = NativeOutboxPlan.directPublish
+      bookmarkRequest["event"] = directEvent
+      bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+      bookmarkReview["event"] = directEvent
+      bookmarkReview["hash"] = try NativeOutboxPlan.eventHash(directEvent, identity: bookmarkOwner["user"] as! String)
+      bookmarkPlan["event"] = bookmarkReview
+      let directPlan = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan))
+      check(directPlan.destinations == plan.destinations)
+      _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview))
+      bookmarkRequest["type"] = "relay.publish"
+      bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+      denied { _ = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan)) }
+      denied { _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview)) }
+    }
     var relayRequest = try NativeOutboxPlan.object(noGrant["request"] as! String)
     relayRequest["type"] = "relay.publish"; relayRequest.removeValue(forKey:"options")
     noGrant["request"] = try wire(relayRequest)

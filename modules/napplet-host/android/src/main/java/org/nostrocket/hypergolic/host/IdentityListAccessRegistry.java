@@ -15,7 +15,7 @@ public final class IdentityListAccessRegistry {
     public Owner(String user, String publisher, String appId, String scope) {
       if (user == null || publisher == null || !user.matches("[0-9a-f]{64}") || !publisher.matches("[0-9a-f]{64}") || appId == null || appId.isEmpty()
           || appId.getBytes(StandardCharsets.UTF_8).length > 1024 || !new String(appId.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8).equals(appId)) throw new IllegalArgumentException("Invalid identity access owner");
-      if (scope != null && !Set.of("private-bookmarks", "zaps", "blocks").contains(scope)) throw new IllegalArgumentException("Invalid identity access scope");
+      if (scope != null && !Set.of("private-bookmarks", "zaps", "blocks", "relay-direct").contains(scope)) throw new IllegalArgumentException("Invalid identity access scope");
       this.user = user; this.publisher = publisher; this.appId = appId; this.scope = scope;
     }
     @Override public boolean equals(Object other) {if (!(other instanceof Owner)) return false; Owner value = (Owner)other; return user.equals(value.user) && publisher.equals(value.publisher) && appId.equals(value.appId) && Objects.equals(scope, value.scope);}

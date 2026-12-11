@@ -114,14 +114,13 @@ after commit. No clear, dirty-state, transaction or migration wire API exists.
 | `relay.query` | `filters[]`; success `events:RelayEventResult[]`, failure `error` without events |
 | `relay.subscribe` | `subId,filters[],relay?`; source-bound event/EOSE/closed pushes |
 | `relay.close` | Revoke this session's `subId` only |
-| `relay.publishEncrypted` | Recognize canonical request; return `ok:false,error:"publish denied"` |
+| `relay.publishEncrypted` | Reviewed kind 4 publication to one recipient, using NIP-44 or NIP-04 and an active local signer |
 
-`RelayEventResult` wraps the signed event and optional sidecar; never modify the
-event to add metadata. This profile disables encrypted/resource sidecars. Validate
-the optional subscribe relay URL or deny it explicitly. No private-network relay
-selection or undocumented SDK convenience-field reinterpretation is allowed.
-EOSE is nonterminal; explicit close/revocation is terminal. [Subscriptions](relay-subscriptions.md)
-and [Outbox](outbox-routing.md) own their routing/lifecycle extensions.
+`RelayEventResult` carries the signed public event on ordinary reads. Kind 4
+subscriptions use a recipient-approved plaintext projection with a separate
+signed ciphertext event. Resource sidecars stay disabled. The relay named by
+a subscription must be configured for Network reads. EOSE is nonterminal,
+while explicit close or revocation ends the subscription. [Encrypted Relay messages](relay-subscriptions.md#encrypted-relay-messages) · [Outbox routing](outbox-routing.md)
 
 ## Startup admission
 

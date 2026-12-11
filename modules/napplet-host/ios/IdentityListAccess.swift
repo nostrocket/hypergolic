@@ -9,7 +9,7 @@ final class IdentityListAccess: @unchecked Sendable {
       guard user.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
         publisher.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
         (1...1024).contains(appId.utf8.count),
-        scope.map({ ["private-bookmarks", "zaps", "blocks"].contains($0) }) ?? true else {throw Failure.invalid}
+        scope.map({ ["private-bookmarks", "zaps", "blocks", "relay-direct"].contains($0) }) ?? true else {throw Failure.invalid}
       self.user = user; self.publisher = publisher; self.appId = appId; self.scope = scope
     }
   }

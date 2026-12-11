@@ -7,8 +7,9 @@ import {IdentityDataError} from './identity-contract.ts';
 import type {IdentityPermissionPort} from './identity-service.ts';
 export const IDENTITY_PERMISSION_DATABASE = 'hypergolic-identity-list-access-v1.db';
 const TABLE = 'CREATE TABLE identity_list_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, PRIMARY KEY (user, publisher, app)) WITHOUT ROWID';
-const SENSITIVE_TABLE = "CREATE TABLE identity_sensitive_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('private-bookmarks', 'zaps', 'blocks')), PRIMARY KEY (user, publisher, app, scope)) WITHOUT ROWID";
-export type IdentityPermissionScope = 'private-bookmarks' | 'zaps' | 'blocks';
+const PREVIOUS_SENSITIVE_TABLE = "CREATE TABLE identity_sensitive_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('private-bookmarks', 'zaps', 'blocks')), PRIMARY KEY (user, publisher, app, scope)) WITHOUT ROWID";
+const SENSITIVE_TABLE = PREVIOUS_SENSITIVE_TABLE.replace("'blocks'", "'blocks', 'relay-direct'");
+export type IdentityPermissionScope = 'private-bookmarks' | 'zaps' | 'blocks' | 'relay-direct';
 export type IdentityListOwner = Readonly<{user: string; publisher: string; appId: string; scope?: IdentityPermissionScope}>;
 export interface IdentityListNativePolicy {replace(owners: readonly IdentityListOwner[]): void}
 export type IdentityListReview = Readonly<{id: number; origin: Pick<NativeRegistration, 'sessionId' | 'generation' | 'epoch'>; owner: IdentityListOwner; source: 'published' | 'bundled'}>;
@@ -22,7 +23,7 @@ export interface IdentityListAccess extends IdentityPermissionPort {
 }
 function owner(input: IdentityListOwner): IdentityListOwner {
   const {scope} = input;
-  if (scope !== undefined && scope !== 'private-bookmarks' && scope !== 'zaps' && scope !== 'blocks') return fail('CORRUPT_STORAGE');
+  if (scope !== undefined && scope !== 'private-bookmarks' && scope !== 'zaps' && scope !== 'blocks' && scope !== 'relay-direct') return fail('CORRUPT_STORAGE');
   return Object.freeze({user: publicKey(input.user), publisher: publicKey(input.publisher), appId: text(input.appId, 1024), ...(scope === undefined ? {} : {scope})});
 }
 const key = (value: IdentityListOwner) => JSON.stringify([value.user, value.publisher, value.appId, value.scope ?? null]);
@@ -44,13 +45,20 @@ async function initializePermissions(connection: ReturnType<typeof createConnect
       if (versions.length !== 1) return fail('CORRUPT_STORAGE');
       const version = versions[0]!.user_version;
       const publicTable = objects[0]?.type === 'table' && objects[0]?.name === 'identity_list_access' && objects[0]?.sql === TABLE;
-      const sensitiveTable = objects[1]?.type === 'table' && objects[1]?.name === 'identity_sensitive_access' && objects[1]?.sql === SENSITIVE_TABLE;
+      const sensitiveTable = objects[1]?.type === 'table' && objects[1]?.name === 'identity_sensitive_access';
+      const previous = sensitiveTable && objects[1]?.sql === PREVIOUS_SENSITIVE_TABLE;
+      const current = sensitiveTable && objects[1]?.sql === SENSITIVE_TABLE;
       if (version === 0 && objects.length === 0) await db.execAsync(TABLE);
-      else if (!(version === 1 && objects.length === 1 && publicTable || version === 2 && objects.length === 2 && publicTable && sensitiveTable)) return fail('CORRUPT_STORAGE');
+      else if (!(version === 1 && objects.length === 1 && publicTable || (version === 2 && previous || version === 3 && current) && objects.length === 2 && publicTable)) return fail('CORRUPT_STORAGE');
       if (version < 2) {
         await db.execAsync(SENSITIVE_TABLE);
-        await db.execAsync('PRAGMA user_version = 2');
+      } else if (version === 2) {
+        await db.execAsync('ALTER TABLE identity_sensitive_access RENAME TO identity_sensitive_access_previous');
+        await db.execAsync(SENSITIVE_TABLE);
+        await db.execAsync('INSERT INTO identity_sensitive_access (user, publisher, app, scope) SELECT user, publisher, app, scope FROM identity_sensitive_access_previous');
+        await db.execAsync('DROP TABLE identity_sensitive_access_previous');
       }
+      if (version < 3) await db.execAsync('PRAGMA user_version = 3');
     });
 }
 /** Snapshot before callbacks, which can synchronously remove or register listeners. */

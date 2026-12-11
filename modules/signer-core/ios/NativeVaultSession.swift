@@ -115,6 +115,11 @@ import HypergolicNappletHost
     try idle(); let epoch = try activeEpoch()
     return try await core.bookmarkContent(user: user, input: input, encrypt: encrypt, vaultID: vaultID, revision: revision, current: current(epoch))
   }
+  func directMessage(user: String, input: String, recipient: String?, legacy: Bool, vaultID: String, revision: UInt64) async throws -> String {
+    try idle(); let epoch = try activeEpoch()
+    return try await core.directMessage(user: user, input: input, recipient: recipient, legacy: legacy,
+      vaultID: vaultID, revision: revision, current: current(epoch))
+  }
   func methods(pubkey: String, vaultID: String, revision: UInt64) async throws -> String {
     try idle(); let epoch = try activeEpoch()
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.

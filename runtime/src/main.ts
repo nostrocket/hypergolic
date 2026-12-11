@@ -35,6 +35,7 @@ import {injectCvmFacade, installCvmFacade} from './cvm-guest';
 import './legacy-webview';
 import { deliverMediaEvent, injectMediaFacade, installMediaFacade } from './media-guest';
 import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiver';
+import {routeDirectRelay} from './direct-relay';
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
 import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
 import { injectSupportReport } from './support-report';
@@ -304,7 +305,8 @@ function mount(artifact: RuntimeMetadata) {
   const intentAddress = createIntentAddressReceiver(artifact.domains.includes('intent'), live, sendGuest);
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, delivery: artifact.published && artifact.domains.includes('outbox') ? value => routeDeliveryRequest(value,native,sendGuest) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+    {enforcePrivateChannel, direct: artifact.published && artifact.domains.includes('relay') ?
+      value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, delivery: artifact.published && artifact.domains.includes('outbox') ? value => routeDeliveryRequest(value,native,sendGuest) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
     domains: artifact.domains, routing, keys, intentAddress, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,

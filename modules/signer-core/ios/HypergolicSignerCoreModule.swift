@@ -87,6 +87,21 @@ public final class HypergolicSignerCoreModule: Module {
         return try await nativeVault.lease().session().bookmarkContent(user: pubkey, input: input, encrypt: true, vaultID: vaultID, revision: revision)
       }
     }
+    AsyncFunction("decryptNativeDirectMessageAsync") { (pubkey: String, input: String, vaultID: String, revision: Double) async throws -> String in
+      try await nativeVaultResult {
+        let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)
+        return try await nativeVault.lease().session().directMessage(user: pubkey, input: input, recipient: nil,
+          legacy: false, vaultID: vaultID, revision: revision)
+      }
+    }
+    AsyncFunction("encryptNativeDirectMessageAsync") { (pubkey: String, recipient: String, input: String, legacy: Bool, vaultID: String, revision: Double) async throws -> String in
+      try await nativeVaultResult {
+        let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID)
+        try nativeVaultPubkey(pubkey); try nativeVaultPubkey(recipient)
+        return try await nativeVault.lease().session().directMessage(user: pubkey, input: input, recipient: recipient,
+          legacy: legacy, vaultID: vaultID, revision: revision)
+      }
+    }
     AsyncFunction("getNativeSigningMethodsAsync") { (pubkey: String, vaultID: String, revision: Double) async throws -> String in
       try await nativeVaultResult {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)

@@ -34,6 +34,8 @@ export function IdentityListReview({service, slot, blocked = false}: {slot?: Rev
       detail:'This napplet wants to read the amounts, senders and messages from zap receipts published by your Lightning address provider.'},
     'blocks': {title:'Allow blocked account access?',label:'blocked accounts',
       detail:'This napplet wants to read which accounts you have blocked in Hypergolic.'},
+    'relay-direct': {title:'Allow encrypted message access?',label:'encrypted messages',
+      detail:'This napplet can read the content of kind 4 messages addressed to this identity through its relay subscription.'},
     public: {title:'Allow public list access?',label:'public lists',
       detail:'This napplet wants to read your public mutes, bookmarks, pins and interests. These signed lists are already public on relays.'},
   }[review.owner.scope ?? 'public'];
@@ -41,7 +43,7 @@ export function IdentityListReview({service, slot, blocked = false}: {slot?: Rev
   const decide = (allow: boolean) => {void service.decide(review.id, allow).catch(() => { /* Service publishes the current failure. */ });};
   return <Modal key={review.id} visible onShow={() => {control.onShow(); decline.current?.focus();}} transparent animationType="none" onRequestClose={() => {if (!disabled) decide(false);}}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View testID="identity-list-review" accessibilityViewIsModal style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
-      <TrustedBand label="List access" />
+      <TrustedBand label={review.owner.scope === 'relay-direct' ? 'Encrypted messages' : 'List access'} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
         <Text style={styles.text}>{copy.detail}</Text>

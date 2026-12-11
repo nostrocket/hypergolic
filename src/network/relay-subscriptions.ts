@@ -1,3 +1,4 @@
+import {directRecipient} from '../relay/direct-contract.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import {RequestHistory} from '../runtime/request-history.ts';
 import {captureLegacyReadOnly} from '../napplets/legacy-read-only.ts';
@@ -37,7 +38,9 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
     const filters=subscription.planned?subscription.request.filters.map(filter=>({...filter,limit:32})):subscription.request.filters;
     const live = !subscription.planned && connection.state === 'eose';
     const event=verifyQueryEvent(message.event,filters,live?'live':'stored');
-    if (encryptedEvent(event.kind, event.content)) return;
+    if (subscription.request.direct) {
+      try { directRecipient(event); } catch { return; }
+    } else if (encryptedEvent(event.kind, event.content)) return;
     if(subscription.ids.has(event.id))return;
     if(subscription.legacy&&connection.state!=='eose'&&subscription.backfill>=32)throw new RelaySubscriptionError('legacy history limit');
     if(subscription.planned&&connection.state!=='eose'&&subscription.backfill>=subscription.backfillLimit)return;
@@ -147,13 +150,13 @@ function createSession(owner:RelaySubscriptionOwner,registration:NativeRegistrat
         revoked=true;for(const subscription of Array.from(subscriptions.values()))finish(subscription);sessions.delete(registration.generation);
       }
       sessions.set(registration.generation,{pause,resume,revoke});
-      return sessionCommands({process,subscriptions,callerIds,active,connect,deadline,finish,revoke,stopConnection,legacy});
+      return sessionCommands({process,registration,subscriptions,callerIds,active,connect,deadline,finish,revoke,stopConnection,legacy});
 }
-type CommandScope={legacy?:LegacyAuthority;process:SessionProcess;subscriptions:Map<string,Subscription>;callerIds:RequestHistory;
+type CommandScope={legacy?:LegacyAuthority;registration:NativeRegistration;process:SessionProcess;subscriptions:Map<string,Subscription>;callerIds:RequestHistory;
   active:()=>void;connect:(subscription:Subscription,connection:Connection)=>void;deadline:(subscription:Subscription)=>void;
   finish:(subscription:Subscription,reason?:string)=>void;revoke:()=>void;stopConnection:(connection:Connection)=>void};
 function sessionCommands(scope:CommandScope) {
-  const {process,subscriptions,callerIds,active,connect,deadline,finish,revoke,stopConnection}=scope;
+  const {process,registration,subscriptions,callerIds,active,connect,deadline,finish,revoke,stopConnection}=scope;
   const destinations=process.destinations;
       function connections(relays:readonly string[]):Connection[] {return relays.map(relay=>({id:'',sub:'',relay,stop:null,retry:null,received:false,revision:0,attempts:0,state:'opening',windowStart:0,frames:0}));}
       function plannedRelays(input:readonly string[]):readonly string[] {
@@ -162,10 +165,19 @@ function sessionCommands(scope:CommandScope) {
         if(new Set(selected).size!==selected.length)throw new RelaySubscriptionError('relay plan duplicate');
         return selected;
       }
-      function subscribe(input:unknown,send:Emit,authorityToken?:string,plan?:Readonly<{relays:readonly string[];limit:number;timeoutMs:number}>) {
+      function subscribe(input:unknown,send:Emit,authorityToken?:string,plan?:Readonly<{relays:readonly string[];limit:number;timeoutMs:number}>, direct = false) {
         active();
         if ((plan ? 'outbox' : 'relay') !== process.domain) throw new RelaySubscriptionError('relay plan denied');
-        let request=parseRelaySubscribe(input, process.domain);
+        let request=parseRelaySubscribe(input, process.domain, direct);
+        if (direct) {
+          if (!request.direct || scope.legacy || registration.fixture !== 'published' || !authorityToken ||
+              request.filters.some(filter => filter['#p'] !== undefined &&
+               (!Array.isArray(filter['#p']) || filter['#p'].length !== 1 || filter['#p'][0] !== registration.user))) {
+            throw new RelaySubscriptionError('direct-message recipient denied');
+          }
+          request = Object.freeze({...request,filters:Object.freeze(request.filters.map(filter =>
+            Object.freeze({...filter,'#p':Object.freeze([registration.user])})))});
+        }
         if(scope.legacy&&(plan!==undefined||!authorityToken||!scope.legacy.isTokenActive(authorityToken)||request.relay===undefined||!scope.legacy.relays.includes(request.relay)))throw new RelaySubscriptionError('legacy native read authority denied');
         const mixed = plan !== undefined || Array.from(subscriptions.values()).some(subscription => subscription.planned);
         const sessionLimit = mixed ? SUBSCRIPTION_LIMITS.session : SUBSCRIPTION_LIMITS.rawSession;
@@ -204,6 +216,7 @@ function sessionCommands(scope:CommandScope) {
           }
           return [...rows.values()];
         },
+        subscribeDirect(input: unknown, send: Emit, authorityToken: string) { subscribe(input,send,authorityToken,undefined,true); },
         /** App-only immutable Outbox routes. Legacy relay.subscribe retains its two-relay profile. */
         subscribePlanned(input:unknown,send:Emit,authorityToken:string,relays:readonly string[],limit:number,timeoutMs=15000) {subscribe(input,send,authorityToken,{relays,limit,timeoutMs});},
         replan(subId:string,relays:readonly string[]) {

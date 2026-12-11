@@ -14,6 +14,7 @@ function label(grant: IdentityListOwner): string {
     case 'private-bookmarks': return 'Private bookmarks';
     case 'zaps': return 'Zap receipts';
     case 'blocks': return 'Blocked accounts';
+    case 'relay-direct': return 'Encrypted relay messages';
     default: return 'Public lists';
   }
 }
@@ -22,9 +23,9 @@ function Available({service, user}: {service: IdentityListAccess; user: string})
   const state = useSyncExternalStore(service.subscribe, service.getSnapshot), [failure, setFailure] = useState('');
   const grants = state.grants.filter(value => value.user === user);
   return <View style={styles.section}>
-    <Text accessibilityRole="header" style={styles.title}>{grants.some(grant => grant.scope) ? 'Identity list permissions' : 'Public list permissions'}</Text>
-    <Text style={styles.text}>Remembered list access for the selected identity.</Text>
-    {grants.length === 0 && <Text style={styles.text}>No remembered public list access.</Text>}
+    <Text accessibilityRole="header" style={styles.title}>{grants.some(grant => grant.scope) ? 'Account data permissions' : 'Public list permissions'}</Text>
+    <Text style={styles.text}>Remembered permissions for the selected identity.</Text>
+    {grants.length === 0 && <Text style={styles.text}>No remembered permissions.</Text>}
     {grants.map(grant => <View key={JSON.stringify([grant.publisher, grant.appId, grant.scope])} style={styles.row}>
       <Text selectable style={styles.text}>{publishedAppLabel(grant.appId)}</Text><Text style={styles.text}>{label(grant)}</Text><Text selectable style={styles.mono}>{formatNpub(grant.publisher)}</Text>
       {state.denied.some(value => value.publisher === grant.publisher && value.appId === grant.appId && value.user === grant.user && value.scope === grant.scope) && <Text style={styles.text}>Access is denied in this session. Retry to save revocation.</Text>}

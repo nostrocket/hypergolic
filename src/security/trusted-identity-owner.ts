@@ -36,6 +36,8 @@ import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
 import {createNativePublishedHttpsFetch,type NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createDirectReceiver} from '../relay/direct-receive';
+import {createDirectPublications} from '../relay/direct-publication';
 import {createHardBlocks, reconcileHardBlocks, type HardBlocks} from '../identity/hard-blocks';
 import {createZapReceiptReader} from '../identity/zap-receipts';
 import {createBookmarkMutations} from '../lists/bookmark-mutation';
@@ -157,6 +159,9 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox, delivery ?? undefined);
     const bookmarkCryptography = vault.bookmarkCryptography();
     const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
+    const directCryptography = vault.directMessageCryptography();
+    const direct = createDirectPublications(directCryptography, outbox);
+    const directReceiver = createDirectReceiver(directCryptography, listAccess ?? undefined);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -187,7 +192,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
-      { service: approvals, bookmarks, ...(delivery ? {delivery} : {}), destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
+      { service: approvals, bookmarks, direct, directReceiver, ...(delivery ? {delivery} : {}), destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
@@ -217,7 +222,8 @@ function createWorkspaceApprovals(vault: NativeIdentityVault, transition: Identi
   });
   return new ApprovalService(port, owner, {
     handoffState: source => vault.signingHandoffState(source),
-    sign: (snapshot, execution, privateBookmarks) => privateBookmarks ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
+    sign: (snapshot, execution, privateMode) => privateMode === 'direct' ? vault.signApprovedDirectMessage(snapshot, execution) :
+      privateMode ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
   }, outbox.publication, outbox.common, outbox.appData, delivery);
 }
 

@@ -812,7 +812,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       }
       return
     }
-    if (request != null && (request.optString("type") in listOf("relay.publish", "outbox.publish", NativeOutboxPlan.BOOKMARK_PUBLISH) || config.allowsCommonSocial(request.optString("type")))) {
+    if (request != null && (request.optString("type") in listOf("relay.publish", "outbox.publish", NativeOutboxPlan.BOOKMARK_PUBLISH, NativeOutboxPlan.DIRECT_PUBLISH) || config.allowsCommonSocial(request.optString("type")))) {
       if (!CapabilityTransport.leases.consumeSequence(generation, sequence)) { reply(null); return }
       val id = request.opt("id") as? String
       if (!(config.allowsRelayOperation(request.optString("type")) || config.allowsCommonSocial(request.optString("type"))) || id == null || id.isEmpty() || id.toByteArray(Charsets.UTF_8).size > 128) { reply(null); return }

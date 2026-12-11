@@ -61,9 +61,10 @@ internal class NativeApprovalSigningData private constructor(val source: String,
       val user=registration.getString("user");require(user.matches(Regex("[0-9a-f]{64}")))
       val type = request.getString("type")
       val bookmarks = type == NativeOutboxPlan.BOOKMARK_PUBLISH
+      val direct = type == NativeOutboxPlan.DIRECT_PUBLISH
       val common = type in NativeCommonPlan.operations
       val grant = when (type) {
-        "relay.publish", NativeOutboxPlan.BOOKMARK_PUBLISH -> "relay"
+        "relay.publish", NativeOutboxPlan.BOOKMARK_PUBLISH, NativeOutboxPlan.DIRECT_PUBLISH -> "relay"
         "outbox.publish" -> "outbox"
         else -> if (common) "common" else error("Invalid publication")
       }
@@ -74,8 +75,8 @@ internal class NativeApprovalSigningData private constructor(val source: String,
       val event=snapshot.getJSONObject("event");val expectedEvent = if(common) {
         require(NativeCommonPlan.granted(registration) && plan is NativeCommonPlan);plan.template ?: error("No-op cannot sign")
       } else request.getJSONObject("event")
-      val template=NativeOutboxPlan.signingTemplate(expectedEvent, bookmarks)
-      require(NativeOutboxPlan.signingTemplate(event, bookmarks)==template)
+      val template=NativeOutboxPlan.signingTemplate(expectedEvent, bookmarks, direct)
+      require(NativeOutboxPlan.signingTemplate(event, bookmarks, direct)==template)
       require(event.getInt("kind") !in setOf(22242, 24242, 27235))
       val eventId=NativeOutboxPlan.signingHash(event,user);require(snapshot.getString("hash")==eventId)
       val rows=snapshot.getJSONArray("destinations");require(rows.length() in 1..16)
@@ -83,7 +84,7 @@ internal class NativeApprovalSigningData private constructor(val source: String,
       require(destinations.distinct().size==destinations.size)
       NativeOutboxPlan.validateDestinations(registration,request,destinations,template)
       if(common)require(plan is NativeCommonPlan && plan.matches(event,user,destinations,eventId))
-      if(bookmarks || type=="outbox.publish" || NativeAppDataPolicy.claims(request))require(plan is NativeOutboxPlan && plan.matchesSigning(event,user,destinations,eventId))
+      if(bookmarks || direct || type=="outbox.publish" || NativeAppDataPolicy.claims(request))require(plan is NativeOutboxPlan && plan.matchesSigning(event,user,destinations,eventId))
       val requester = signingRequester(registration) + "\nSession: ${registration.getString("sessionId")}\nEpoch: ${registration.getLong("epoch")}"
       return NativeApprovalSigningData(source,user,template,requester,destinations.toList(),eventId, if (type == "outbox.publish") plan as? NativeOutboxPlan else null)
     }

@@ -167,6 +167,11 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
     <Text style={styles.label}>Event content</Text>
     {item.recommendation && <RecommendationDetails item={item}/>}
     {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
+    {item.direct && <View>
+      <Text style={styles.label}>Encrypted for</Text>
+      <Text selectable style={styles.mono}>{item.direct.recipient}</Text>
+      <Text style={styles.value}>{item.direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
+    </View>}
     {item.bookmarks && <View>
       <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
       <Text style={styles.label}>Event references</Text>
@@ -176,7 +181,7 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
     {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
-    <ReviewText testID="approval-sheet-content" style={styles.content} text={item.event.event.content}/>
+    <ReviewText testID="approval-sheet-content" style={styles.content} text={item.direct?.plaintext ?? item.event.event.content}/>
   </View>;
 }
 

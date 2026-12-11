@@ -90,3 +90,44 @@ The pinned [NIP-42 revision a2494f4](https://github.com/nostr-protocol/nips/blob
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.
 
 Run `pnpm run test:subscriptions` and the [native subscription guide](../tests/native/feed-subscription/README.md). Cover actual WSS history/live delivery, duplicate/flood/invalid events, explicit close, foreground switch, background/return, missed lifecycle intervals, owner/view replacement and cold restart. Preserve independent signed-event observation; diagnostic frame faults and standalone registries cannot prove whole-app protected identity or published parity.
+
+
+## Encrypted Relay messages
+
+A verified published napplet with the RELAY grant and a private message port
+can use `relay.publishEncrypted(template, recipient, encryption)`. The template
+uses kind 4 and an optional `p` tag matching the one recipient. Hypergolic adds
+that tag if absent. The content limit is 4,096 UTF-8 bytes. The selected local
+signer supports NIP-44 by default and NIP-04 when the app explicitly selects it.
+Other signers return an error if they cannot encrypt. The shell uses the
+recipient's signed NIP-65 read relays and requires complete routing metadata.
+The review shows the message, recipient, encryption scheme and exact relays.
+Approval authorizes one signed ciphertext event. The successful publication
+result contains the signed ciphertext event after a relay acknowledges it.
+
+A RELAY subscription whose filters all select kind 4 requests encrypted
+message access. The shell separately asks for permission for the current
+account, publisher and app. All filters are constrained to the selected
+account as sole recipient. An explicitly different recipient causes the
+request to fail. Hypergolic verifies the original signed event before opening
+it with the active local signer. Only events with exactly one matching
+recipient tag are eligible. Invalid or unsupported encrypted content is
+skipped. The app receives no signer key or raw decryption method. The user can
+revoke remembered access in **Settings → Napplet access**. Close, revocation and
+account changes retire the stream and its queued plaintext.
+
+The existing SDK reads plaintext at `result.event.content`. Its other fields
+are copied from the relay event so the app can correlate replies. The result's
+`projection` is `hypergolic.relay-direct/1`, its `encryption` is `nip04` or
+`nip44`, and `signedEvent` contains the exact original ciphertext event.
+The original NIP-01 ID and signature cover the ciphertext in
+`signedEvent.content`. Verify `signedEvent` when signature checking is
+needed. The plaintext projection carries no verification marker and has no
+signature over its plaintext bytes.
+
+Ordinary RELAY streams, RELAY queries, OUTBOX and legacy window-message routes
+keep their existing public-only event results. This profile covers kind 4
+and uses the configured Network relays for subscriptions. Kind 13 and
+kind 1059 gift wraps require a different envelope model.
+
+[NAP-RELAY](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) · [NIP-04](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/04.md) · [NIP-44](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/44.md)

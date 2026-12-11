@@ -9,6 +9,8 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
     let subId: String
     let push: Push
     let outbox: Bool
+    let direct: IdentityListAccess.Ticket?
+    var sensitive: Set<UInt64> = []
     var delivery: UInt64 = 0
     var acknowledged: UInt64 = 0
     var sizes: [UInt64: Int] = [:]
@@ -34,8 +36,11 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
   }
   func admit(_ generation: String, sequence: UInt64, snapshot: String, subId: String, outbox: Bool = false, push: @escaping Push) -> String? {
     lock.withLock {
+      let direct: IdentityListAccess.Ticket?
+      do { direct = try IdentityListAccess.shared.captureJSON(snapshot) } catch { return nil }
+      if let direct, outbox || direct.owner.scope != "relay-direct" { return nil }
       guard let token = registry.admit(generation, snapshot: snapshot, outbox: outbox) else { return nil }
-      rows[token] = Row(generation: generation, sequence: sequence, subId: subId, push: push, outbox: outbox)
+      rows[token] = Row(generation: generation, sequence: sequence, subId: subId, push: push, outbox: outbox, direct: direct)
       DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
         guard let self else { return }
         self.lock.withLock { if !self.registry.isActive(token) { self.close(token) } }
@@ -59,8 +64,11 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
         message["subId"] as? String == row.subId,
         let type = message["type"] as? String, (row.outbox ? ["outbox.event", "relay.eose", "outbox.closed"] : ["relay.event", "relay.eose", "relay.closed"]).contains(type),
         row.delivery < 9_007_199_254_740_991 else { close(token); return -1 }
+      let privateEvent = (message["result"] as? [String: Any])?["direct"] != nil
+      if privateEvent && (row.direct == nil || !IdentityListAccess.shared.permits(row.direct)) { close(token); return -1 }
       row.delivery += 1
       let delivery = row.delivery
+      if privateEvent { row.sensitive.insert(delivery) }
       row.sizes[delivery] = response.utf8.count
       row.terminal = type == (row.outbox ? "outbox.closed" : "relay.closed")
       rows[token] = row
@@ -83,7 +91,7 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
       var row = entry.value
       guard registry.isActive(entry.key), delivery == row.acknowledged + 1,
         row.sizes.removeValue(forKey: delivery) != nil else { close(entry.key); return }
-      row.acknowledged = delivery; row.payloads.removeValue(forKey: delivery); row.pushed.remove(delivery)
+      row.acknowledged = delivery; row.payloads.removeValue(forKey: delivery); row.pushed.remove(delivery); row.sensitive.remove(delivery)
       rows[entry.key] = row
       if row.terminal && row.sizes.isEmpty { close(entry.key) }
     }
@@ -103,6 +111,7 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
       self.lock.withLock {
         guard var row = self.rows[token], self.registry.mayDeliver(token), row.sizes[delivery] != nil,
           !row.pushed.contains(delivery), let envelope = row.payloads[delivery] else { return }
+        if row.sensitive.contains(delivery), !IdentityListAccess.shared.permits(row.direct) { self.close(token); return }
         row.pushed.insert(delivery); self.rows[token] = row; row.push(envelope)
       }
     }

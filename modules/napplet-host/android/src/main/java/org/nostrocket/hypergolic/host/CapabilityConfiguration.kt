@@ -108,6 +108,7 @@ internal class CapabilityConfiguration(
   fun allowsRelayOperation(type: String): Boolean = when (type) {
     "relay.subscribe", "relay.publish" -> "relay" in grantedDomains
     "outbox.subscribe", "outbox.publish" -> "outbox" in grantedDomains
+    NativeOutboxPlan.DIRECT_PUBLISH -> fixture == "published" && "relay" in grantedDomains
     NativeOutboxPlan.BOOKMARK_PUBLISH -> grantedDomains.containsAll(listOf("identity", "lists", "relay"))
     else -> false
   }

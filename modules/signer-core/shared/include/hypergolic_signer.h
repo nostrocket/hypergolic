@@ -36,6 +36,9 @@ int hypergolic_signer_serialize(const hypergolic_signer_key *key,
                                hypergolic_signer_secret_sink sink, void *context);
 /* Validate an exact 32-byte BIP-340 x-only point; the native caller checks length. */
 int hypergolic_signer_public_key_valid(const unsigned char public_key32[32]);
+/* Native-only NIP-04 key input. The caller clears out32 immediately after AES. */
+int hypergolic_signer_shared_x(const hypergolic_signer_key *key,
+    const unsigned char peer32[32], unsigned char out32[32]);
 int hypergolic_signer_public_key(const hypergolic_signer_key *key, unsigned char out32[32]);
 int hypergolic_signer_sign_digest(hypergolic_signer_key *key, const unsigned char digest32[32],
                                  hypergolic_signer_entropy entropy, void *context,

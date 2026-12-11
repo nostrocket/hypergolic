@@ -1,6 +1,8 @@
 import {captureCvmDirectoryRead, CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
 import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
 import {CvmError} from '../cvm/cvm-contract.ts';
+import {captureDirectPublish, DIRECT_PREPARE} from '../relay/direct-contract.ts';
+import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
 import type {SystemProbes} from './system-snapshot.ts';
@@ -328,8 +330,27 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
   return JSON.stringify(result);
 }
 
+async function directReply(row: Record<string,unknown>, registration: NativeRegistration, seen: RequestHistory,
+  pending: CapabilityReadAdmission, direct: ReturnType<typeof createDirectPublications> | undefined, active: () => void) {
+  if (typeof row.id !== 'string' || !row.id || row.id.length > 128) return null;
+  const base = {type: DIRECT_PREPARE + '.result', id: row.id};
+  try {
+    if (!direct || Object.keys(row).length !== 3 || seen.claim(row.id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
+    const request = captureDirectPublish(row.request, registration.user);
+    if (request.id !== row.id) throw Error('invalid direct-message request');
+    const event = await pending.run(active, signal => direct.prepare(registration, request, signal, active));
+    active();
+    return JSON.stringify({...base,event});
+  } catch (error) {
+    active();
+    const message = error instanceof Error && ['selected signer cannot encrypt','recipient relays unavailable'].includes(error.message)
+      ? error.message : 'encrypted publication unavailable';
+    return JSON.stringify({...base,error:message});
+  }
+}
+
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>, delivery?: DurableDelivery, direct?: ReturnType<typeof createDirectPublications>) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
@@ -352,6 +373,8 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     const trace = owner.diagnostics;
     const row = payload as Record<string, unknown>;
     const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+    if (type === DIRECT_PREPARE) return registration.fixture === 'published' && registration.domains.includes('relay')
+      ? directReply(row, registration, seen, pending, direct, active) : null;
     if (type === CVM_DIRECTORY_READ) {
       return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
         !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;

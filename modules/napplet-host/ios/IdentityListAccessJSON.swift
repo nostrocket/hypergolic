@@ -23,6 +23,7 @@ extension IdentityListAccess {
     case "identity.getMutes": scope = nil
     case "identity.getZaps": scope = "zaps"
     case "identity.getBlocked": scope = "blocks"
+    case "relay.subscribe" where request["direct"] as? Bool == true: scope = "relay-direct"
     case "identity.getList": scope = request["visibility"] as? String == "private" || request["listType"] as? String == "bookmarks.private.v1" ? "private-bookmarks" : nil
     default: return nil
     }

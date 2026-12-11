@@ -247,7 +247,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   }
   func failOutbox(_ token: String, error: String) {
     let deliveries: [Delivery] = lock.withLock {
-      guard let row = rows[token], isOutbox(row) || requestType(row) == NativeOutboxPlan.bookmarkPublish || appDataClaim(row) == true else { return [] }
+      guard let row = rows[token], isOutbox(row) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(requestType(row)) || appDataClaim(row) == true else { return [] }
       rows.removeValue(forKey: token)
       if let approval = row.approval { _ = authority.cancel(approval) } else { _ = authority.cancel(row.request) }
       guard sessionLiveLocked(row) else { return [] }
@@ -258,13 +258,13 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   private func requestType(_ row:Row)->String{
     guard let envelope=try? NativeOutboxPlan.object(row.snapshot),let raw=envelope["request"] as? String,let request=try? NativeOutboxPlan.object(raw) else{return ""};return request["type"] as? String ?? ""
   }
-  private func resultType(_ row:Row)->String{let type=requestType(row);return NativeCommonPlan.operations.contains(type) || type == NativeOutboxPlan.bookmarkPublish || isOutbox(row) ? type + ".result" : "relay.publish.result"}
+  private func resultType(_ row:Row)->String{let type=requestType(row);return NativeCommonPlan.operations.contains(type) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(type) || isOutbox(row) ? type + ".result" : "relay.publish.result"}
   private func appDataClaim(_ row:Row)->Bool?{
     guard let envelope=try? NativeOutboxPlan.object(row.snapshot),let raw=envelope["request"] as? String,
       let request=try? NativeOutboxPlan.object(raw) else{return nil}
     return NativeAppDataPolicy.claims(request)
   }
-  private func requiresPlan(_ row:Row)->Bool{isOutbox(row) || requestType(row) == NativeOutboxPlan.bookmarkPublish || NativeCommonPlan.operations.contains(requestType(row)) || appDataClaim(row) != false}
+  private func requiresPlan(_ row:Row)->Bool{isOutbox(row) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(requestType(row)) || NativeCommonPlan.operations.contains(requestType(row)) || appDataClaim(row) != false}
   private func isOutbox(_ row: Row) -> Bool {
     guard let envelope = try? JSONSerialization.jsonObject(with: Data(row.snapshot.utf8)) as? [String: Any],
       let raw = envelope["request"] as? String,

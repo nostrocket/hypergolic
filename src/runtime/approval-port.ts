@@ -1,3 +1,4 @@
+import {DIRECT_PUBLISH} from '../relay/direct-contract.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {claimsAppDataTemplate} from '../app-data/app-data-contract.ts';
 import {parseCommonRequest,CommonError,type CommonSocialRequest} from '../common/common-contract.ts';
@@ -70,17 +71,19 @@ export function createNativeApprovalPort(module: ApprovalModule): NativeApproval
         const fields = Object.keys(request);
         const value = request as Record<string, unknown>;
         const bookmarks=value.type===BOOKMARK_PUBLISH;
+        const direct=value.type===DIRECT_PUBLISH;
+        if(direct&&registration.fixture!=='published')throw new Error('APPROVAL_DENIED');
         const outbox=value.type==='outbox.publish';common=['common.follow','common.unfollow','common.react','common.report'].includes(value.type as string);
         if(common&&!hasCommonSocial(registration))throw new Error('APPROVAL_DENIED');
         if (!registration.domains.includes(common?'common':outbox ? 'outbox' : 'relay')) throw new Error('APPROVAL_DENIED');
         if(bookmarks&&!['lists','identity','relay'].every(domain=>registration.domains.includes(domain)))throw new Error('APPROVAL_DENIED');
-        if(!outbox&&!common&&(fields.length!==3||!fields.includes('event')||!bookmarks&&value.type!=='relay.publish'))throw new Error('APPROVAL_DENIED');
+        if(!outbox&&!common&&(fields.length!==3||!fields.includes('event')||!bookmarks&&!direct&&value.type!=='relay.publish'))throw new Error('APPROVAL_DENIED');
         const outboxRequest=outbox?parseOutboxPublish(value,registration.user,registration.fixture === 'published' && registration.domains.includes('neighbor')):undefined;
         const commonRequest=common?parseCommonRequest(value) as CommonSocialRequest:undefined;
         const requestId = text(value.id, 128);
         const lease = Object.freeze({});
         tokens.set(lease, token);
-        return Object.freeze({ lease, origin: registration, requestId, event: value.event,...(bookmarks?{privateBookmarks:true as const}:{}),...(outboxRequest?{outboxRequest,outboxRegistration:registration}:{}),...(claimsAppDataTemplate(value.event)?{appDataRequest:Object.freeze({...value}),appDataRegistration:registration}:{}),...(commonRequest?{commonRequest,commonRegistration:registration}:{}) });
+        return Object.freeze({ lease, origin: registration, requestId, event: value.event,...(bookmarks?{privateBookmarks:true as const}:{}),...(direct?{direct:registration}:{}),...(outboxRequest?{outboxRequest,outboxRegistration:registration}:{}),...(claimsAppDataTemplate(value.event)?{appDataRequest:Object.freeze({...value}),appDataRegistration:registration}:{}),...(commonRequest?{commonRequest,commonRegistration:registration}:{}) });
       } catch(error) {
         if(common&&module.failCommonApproval){try{module.failCommonApproval(token,error instanceof CommonError?error.message:'invalid-target');}catch{try{cancelCaptured(token);}catch{/* Cleanup was attempted; native lifecycle and expiry remain authoritative. */}}return null;}
         try { module.cancelApproval(token); } finally { module.finishApproval(token, null); }
