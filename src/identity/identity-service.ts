@@ -40,31 +40,102 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
   }
 }
 
+async function projectIdentityRead(cache: IdentityCache, queries: RelayQueryService, now: () => number,
+  user: string, projection: IdentityProjection, signal: AbortSignal, live: () => void) {
+  const timestamp = now();
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();
+  const stored = await readCachedProjection(cache, user, projection, live, signal);
+  live();
+  const cached = stored?.events ?? null;
+  const age = stored ? timestamp - stored.fetchedAt : Infinity;
+  let selected = cached;
+  if (cached === null || age < 0 || age >= IDENTITY_LIMITS.freshMs) {
+    let fetched: readonly import('nostr-tools/pure').NostrEvent[] | undefined;
+    let observed = true;
+    try {
+      if (projection.key === 'badges') {const bundle = await fetchAcceptedBadges(user, cached, queries, signal, live); fetched = bundle.events; observed = bundle.observedRoot;}
+      else {const rows = await queries.query(projection.filters, signal, live); fetched = verifiedIdentityEvents(rows.map(value => value.event), projection.filters);}
+    }
+    catch (error) { live(); if (error instanceof IdentityDataError) throw error; if (!cached || error instanceof RelayQueryDataError || !(error instanceof RelayQueryError)) throw new IdentityDataError(); }
+    live();
+    if (fetched) {
+      const events = verifiedIdentityEvents(fetched, projection.filters);
+      projection.project(events);
+      const latest = latestIdentityEvent([...(cached ?? []), ...events]);
+      selected = projection.key === 'badges' ? events : latest ? Object.freeze([latest]) : Object.freeze([]);
+      // An empty EOSE cannot revoke a previously observed signed replaceable event.
+      if (observed && (events.length > 0 || !cached || cached.length === 0)) {
+        await cache.write(user, projection.key, { fetchedAt: timestamp, events: selected }, live, signal);
+      }
+    }
+  }
+  live();
+  return projection.project(selected ?? []);
+}
+type IdentitySources = Readonly<{
+  cache: IdentityCache;
+  queries: RelayQueryService;
+  now: () => number;
+  bookmarks: ReturnType<typeof createBookmarkSource> | undefined;
+  zaps: ReturnType<typeof createZapReceiptReader> | undefined;
+  blocks: HardBlocks | undefined;
+}>;
+type IdentityRead = Readonly<{
+  key: string;
+  sensitive: boolean;
+  scope?: IdentityPermissionScope;
+  read(signal: AbortSignal, active: () => void): Promise<CapabilityReply>;
+}>;
+function identityRead(request: IdentityRequest, user: string, {cache, queries, now, bookmarks, zaps, blocks}: IdentitySources): IdentityRead {
+  const reply = (field: string, value: unknown) => Object.freeze({type:`${request.type}.result`,id:request.id,[field]:value});
+  if (request.type === 'identity.getList' && request.visibility === 'private') {
+    if (!bookmarks) throw new IdentityDataError('private bookmarks unavailable');
+    return {key:'private-bookmarks', sensitive:true, scope:'private-bookmarks', async read(signal, active) {
+      const entries = await bookmarks.read(user, signal, active);
+      active();
+      return reply('entries', entries);
+    }};
+  }
+  if (request.type === 'identity.getZaps' && zaps) {
+    return {key:'zaps', sensitive:true, scope:'zaps', async read(signal, active) {
+      const receipts = await zaps(user, signal, active);
+      active();
+      return reply('zaps', receipts);
+    }};
+  }
+  if (request.type === 'identity.getBlocked' && blocks) {
+    return {key:'blocks', sensitive:true, scope:'blocks', async read(_signal, active) {
+      const pubkeys = blocks.read(user);
+      active();
+      return reply('pubkeys', pubkeys);
+    }};
+  }
+  const projection: IdentityProjection = request.type === 'identity.getBadges'
+    ? {key:'badges',field:'badges',sensitive:false,filters:BADGE_BUNDLE_FILTERS,project:events=>acceptedBadges(events,user)}
+    : identityProjection(request,user);
+  return {key:projection.key, sensitive:projection.sensitive, async read(signal, active) {
+    const value = await projectIdentityRead(cache,queries,now,user,projection,signal,active);
+    active();
+    return reply(projection.field, value);
+  }};
+}
+
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
 export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
   connectedKey?: (user:string,epoch:number)=>string,
   bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>, blocks?: HardBlocks): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
+  const sources = {cache,queries,now,bookmarks,zaps,blocks};
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();
     if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
     if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
-    const privateRead = request.type === 'identity.getList' && request.visibility === 'private';
-    const zapRead = request.type === 'identity.getZaps' && zaps !== undefined;
-    if (privateRead && !bookmarks) return identityFailure(request, 'private bookmarks unavailable');
-    const blockRead = request.type === 'identity.getBlocked' && blocks !== undefined;
-    const scope = privateRead ? 'private-bookmarks' : zapRead ? 'zaps' : blockRead ? 'blocks' : undefined;
-    let projection: IdentityProjection | undefined;
-    if (!scope) {
-      try {
-        projection = request.type === 'identity.getBadges'
-          ? {key:'badges',field:'badges',sensitive:false,filters:BADGE_BUNDLE_FILTERS,project:events=>acceptedBadges(events,user)}
-          : identityProjection(request,user);
-      } catch (error) {return identityFailure(request,error instanceof IdentityDataError ? error.message : 'identity data unavailable');}
-    }
-    const key = user + ':' + (scope ?? projection!.key);
+    let read: IdentityRead;
+    try {read = identityRead(request, user, sources);}
+    catch (error) {return identityFailure(request,error instanceof IdentityDataError ? error.message : 'identity data unavailable');}
+    const key = user + ':' + read.key;
     // Keep one of the bounded slots available to the shell during guest reviews.
     if (pending >= IDENTITY_LIMITS.concurrent || registration && guestPending >= IDENTITY_LIMITS.concurrent - 1 || activeKeys.has(key)) return identityFailure(request, 'identity data busy');
     pending++; if (registration) guestPending++; activeKeys.add(key);
@@ -79,56 +150,12 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     controller.signal.addEventListener('abort', rejectCancelled, { once: true });
     const work = async (): Promise<CapabilityReply> => {
       live();
-      if (scope || projection?.sensitive) {
-        if (!permissions || !registration) throw new IdentityDataError(scope ? 'identity access requires approval' : 'public list access requires approval');
-        permissionActive = await permissions.authorize(registration, controller.signal, live, stop, scope);
+      if (read.sensitive) {
+        if (!permissions || !registration) throw new IdentityDataError(read.scope ? 'identity access requires approval' : 'public list access requires approval');
+        permissionActive = await permissions.authorize(registration, controller.signal, live, stop, read.scope);
         live();
       }
-      if (privateRead) {
-        const entries = await bookmarks!.read(user, controller.signal, live);
-        live();
-        return Object.freeze({type: 'identity.getList.result', id: request.id, entries});
-      }
-      if (zapRead) {
-        const receipts = await zaps(user,controller.signal,live);
-        live();
-        return Object.freeze({type:'identity.getZaps.result',id:request.id,zaps:receipts});
-      }
-      if (blockRead) {
-        const pubkeys = blocks.read(user);
-        live();
-        return Object.freeze({type: 'identity.getBlocked.result', id: request.id, pubkeys});
-      }
-      if (!projection) throw new IdentityDataError();
-      const timestamp = now();
-      if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();
-      const stored = await readCachedProjection(cache, user, projection, live, controller.signal);
-      live();
-      const cached = stored?.events ?? null;
-      const age = stored ? timestamp - stored.fetchedAt : Infinity;
-      let selected = cached;
-      if (cached === null || age < 0 || age >= IDENTITY_LIMITS.freshMs) {
-        let fetched: readonly import('nostr-tools/pure').NostrEvent[] | undefined;
-        let observed = true;
-        try {
-          if (projection.key === 'badges') {const bundle = await fetchAcceptedBadges(user, cached, queries, controller.signal, live); fetched = bundle.events; observed = bundle.observedRoot;}
-          else {const rows = await queries.query(projection.filters, controller.signal, live); fetched = verifiedIdentityEvents(rows.map(value => value.event), projection.filters);}
-        }
-        catch (error) { live(); if (error instanceof IdentityDataError) throw error; if (!cached || error instanceof RelayQueryDataError || !(error instanceof RelayQueryError)) throw new IdentityDataError(); }
-        live();
-        if (fetched) {
-          const events = verifiedIdentityEvents(fetched, projection.filters);
-          projection.project(events);
-          const latest = latestIdentityEvent([...(cached ?? []), ...events]);
-          selected = projection.key === 'badges' ? events : latest ? Object.freeze([latest]) : Object.freeze([]);
-          // An empty EOSE cannot revoke a previously observed signed replaceable event.
-          if (observed && (events.length > 0 || !cached || cached.length === 0)) {
-            await cache.write(user, projection.key, { fetchedAt: timestamp, events: selected }, live, controller.signal);
-          }
-        }
-      }
-      live();
-      return Object.freeze({ type: `${request.type}.result`, id: request.id, [projection.field]: projection.project(selected ?? []) });
+      return read.read(controller.signal,live);
     };
     try { return await Promise.race([work(), cancelled]); } catch (error) {
       active();
