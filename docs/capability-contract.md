@@ -13,7 +13,7 @@ revision before changing wire behavior:
 | Surface | Selected authority | Profile |
 | --- | --- | --- |
 | SYSTEM | [b896ed2](https://github.com/napplet/naps/blob/b896ed2d49e432211d2851633162b5c3071cb9d4/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
-| SHELL | [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md) | Synchronous discovery reflects the installed guest objects. A verified modern guest can call Theme before `shell.ready`. Services arrive with the Shell environment. |
+| SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Modern guests can call granted domains before `shell.ready`. |
 | THEME, IDENTITY | [NAPs 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps) | Theme and read-only identity |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
 | RELAY | [0be8abc](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) | Bounded query/subscribe/close and individually approved publish |
@@ -63,6 +63,20 @@ The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional 
 | Lists | Publish a reviewed addition to the user's public napplet curation set and report the relay outcome. [Recommendations](discovery.md#details-and-public-recommendations) | Removing items, replacing other list kinds and editing private entries each changes signing authority. The current access review describes public recommendations. |
 | Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The current draft defines runtime registration and a verified manifest/artifact scope. The profile bounds schema and value payloads and accepts four object levels. |
 | Media | Native Play starts each foreground finite MP4 or bounded live MP3 stream. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
+
+## Shell readiness
+
+The private port binds a verified modern guest to its grants before handling
+requests from it. Its first `shell.ready` receives one `shell.init` with the
+injected domains, including Shell, and the services available to that guest.
+The binding retains the snapshot for `ready()` and `onReady()`. Domain discovery
+works as soon as the namespace is installed. A delayed Shell snapshot leaves
+other domain calls available.
+
+The legacy path-format compatibility shim also exposes its namespace
+synchronously. Its window-message transport still waits for `shell.ready`
+to initialise runtime dispatch. The reviewed legacy read-only profile has a
+separate document binding and exposes no Shell domain.
 
 ## Message shapes
 

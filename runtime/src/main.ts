@@ -125,8 +125,13 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
   const resolved = resolveShellEnvironment(hooks, identity);
   // Mesh uses the private native lane, outside the SDK's fixed domain catalogue.
   const nativeMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
+  const projectedDomains = ['shell', ...resolved.capabilities.domains];
+  if (nativeMesh) projectedDomains.push('mesh');
+  for (const domain of ['fs', 'gamepad', 'neighbor', 'catalog', 'system']) {
+    if (artifact.domains.includes(domain) && !projectedDomains.includes(domain)) projectedDomains.push(domain);
+  }
   const environment = {...resolved, capabilities: {...resolved.capabilities,
-    domains: Object.freeze([...resolved.capabilities.domains, ...(nativeMesh ? ['mesh'] : []), ...['fs', 'gamepad', 'neighbor', 'catalog', 'system'].filter(domain => artifact.domains.includes(domain) && !resolved.capabilities.domains.includes(domain))])},
+    domains: Object.freeze(projectedDomains)},
     services: [...resolved.services, CLOSE_CHECK_SERVICE]};
   const frame = createGuestFrame(artifact.title);
   const source = frame.contentWindow;
@@ -193,6 +198,10 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
   source: Window, startup: ReturnType<typeof guestStartup>, mesh: ReturnType<typeof createMeshGuestReceiver> | null, markReady: () => void) {
   return (event: MessageEvent) => {
     if (mesh?.receive(event)) return;
+    if (event.origin !== 'null' || event.ports.length !== 0) {
+      for (const unused of event.ports) unused.close();
+      return;
+    }
     if (!validEnvelope(event.data)) {
       if (startup.isReady() && bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId)) rejectEnvelope(event, source, artifact.domains);
       return;

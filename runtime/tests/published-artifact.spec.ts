@@ -251,6 +251,95 @@ test('a modern Theme guest receives its first reply over the private port withou
   });
 });
 
+test('an authenticated modern guest gets one scoped Shell snapshot after other domains already work', async ({page}) => {
+  await tracePort(page, ['shell.ready','shell.init']);
+  await page.addInitScript(() => {
+    if (window !== top) {
+      window.MessageChannel = class extends MessageChannel {
+        constructor() {
+          super();
+          (window as any).sendShellReady = () => this.port1.postMessage({type:'shell.ready'});
+        }
+      };
+      return;
+    }
+    (window as any).holdReady = true;
+    window.addEventListener('message', event => {
+      if (event.source !== document.querySelector('iframe')?.contentWindow || event.data?.type !== 'napplet.hello') return;
+      event.ports[0]?.addEventListener('message', request => {
+        if ((window as any).holdReady && request.data?.type === 'shell.ready') request.stopImmediatePropagation();
+      });
+    });
+  });
+  await openPublished(page, 'modern-services');
+  const body = page.frameLocator('#napplet').locator('body');
+  await expect(body).toBeVisible();
+  const early = await body.evaluate(async () => {
+    const {shell, storage, theme} = (window as any).napplet;
+    (window as any).earlyCalls = 0;
+    shell.onReady(() => { (window as any).earlyCalls++; });
+    shell.onReady(() => { (window as any).earlyCalls += 100; }).close();
+    return {
+      supportsShell:shell.supports('shell'), supportsStorage:shell.supports('storage'), supportsRelay:shell.supports('relay'),
+      services:shell.services, primary:(await theme.get()).colors.primary, stored:await storage.getItem('example'),
+    };
+  });
+  expect(early).toMatchObject({supportsShell:true, supportsStorage:true, supportsRelay:false, services:[], stored:'saved setting'});
+  expect(early.primary).toBeTruthy();
+  const trace = () => page.evaluate(() => (window as any).portTrace);
+  expect((await trace()).replies).toEqual([]);
+  expect((await trace()).requests).toEqual([{type:'shell.ready'}]);
+  await page.evaluate(() => { (window as any).holdReady = false; });
+  const ready = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
+    (window as any).sendShellReady();
+    (window as any).sendShellReady();
+    await theme.get(); // Deliver both ready messages before checking the trace.
+    const snapshot = await shell.ready();
+    let cached: unknown;
+    shell.onReady((value: unknown) => {cached = value;});
+    return {snapshot, cached:cached === snapshot, same:await shell.ready() === snapshot, callbacks:(window as any).earlyCalls};
+  });
+  expect(ready).toMatchObject({cached:true, same:true, callbacks:1});
+  expect(ready.snapshot.capabilities.domains.slice().sort()).toEqual(['identity','keys','outbox','resource','shell','storage','theme']);
+  expect(ready.snapshot.services.slice().sort()).toEqual(['hypergolic.close-check.v1','identity','theme']);
+  expect((await trace()).requests).toHaveLength(3);
+  expect((await trace()).replies).toEqual([{type:'shell.init', ...ready.snapshot}]);
+});
+
+test('legacy path-format Shell discovers grants eagerly and delivers one retained init after ready', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    (window as any).holdReady = true;
+    window.addEventListener('message', event => {
+      if ((window as any).holdReady && event.source === document.querySelector('iframe')?.contentWindow &&
+          event.data?.type === 'shell.ready') event.stopImmediatePropagation();
+    });
+  });
+  await openPublished(page, 'normal');
+  const body = page.frameLocator('#napplet').locator('body');
+  await expect(body).toBeVisible();
+  expect(await body.evaluate(() => {
+    const {shell} = (window as any).napplet;
+    (window as any).inits = [];
+    window.addEventListener('message', event => {
+      if (event.isTrusted && event.source === parent && event.data?.type === 'shell.init') (window as any).inits.push(event.data);
+    });
+    return {theme:shell.supports('theme'), relay:shell.supports('relay'), services:shell.services};
+  })).toEqual({theme:true, relay:false, services:[]});
+  await page.evaluate(() => { (window as any).holdReady = false; });
+  const ready = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
+    parent.postMessage({type:'shell.ready'}, '*');
+    parent.postMessage({type:'shell.ready'}, '*');
+    const snapshot = await shell.ready();
+    await theme.get();
+    return {snapshot, inits:(window as any).inits};
+  });
+  const snapshot = {capabilities:{domains:['shell','theme']}, services:['theme','hypergolic.close-check.v1']};
+  expect(ready).toEqual({snapshot, inits:[{type:'shell.init', ...snapshot}]});
+});
+
 test('a Count-only guest gets scoped, correlated exact, approximate and unavailable results', async ({page}) => {
   await openPublished(page, 'count-domain');
   const guest = page.frameLocator('#napplet').locator('body');
@@ -1089,7 +1178,7 @@ test('ungranted Keys remains absent and raw requests get no reply', async ({page
 test('application-data native chunk context reaches actual runtime and cached guest onReady without Relay inference',async({page})=>{
   await openPublished(page,'soy-policy');const frame=await publishedGuest(page);
   const result=await frame.evaluate(async()=>{const api=(window as any).napplet.shell;const ready=await api.ready();let cached:any;api.onReady((value:any)=>{cached=value;});return {ready,cached};});
-  expect(result.ready.capabilities.domains).toEqual(['identity','theme','outbox']);expect(result.ready.capabilities.appData).toMatchObject({profile:'soy.app-data/1',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']});expect(result.cached).toEqual(result.ready);
+  expect(result.ready.capabilities.domains).toEqual(['shell','identity','theme','outbox']);expect(result.ready.capabilities.appData).toMatchObject({profile:'soy.app-data/1',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']});expect(result.cached).toEqual(result.ready);
 });
 test('application-data policy changes across native artifact chunks reject mount before guest startup',async({page})=>{
   await openPublished(page,'soy-policy-change');await expect(page.getByRole('alert')).toHaveText('The napplet could not be loaded.');await expect(page.locator('#napplet')).toHaveCount(0);
