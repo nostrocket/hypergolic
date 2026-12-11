@@ -35,7 +35,7 @@ export const componentCases = [
   ['lists-private-remove','LISTS','network/identity-bookmark-mutations','private remove preserves public visibility, removes matching duplicates and detects no change'],
   ['lists-conflict','LISTS','network/identity-bookmark-mutations','a concurrent replacement is caught both before signing/dispatch and during confirmation'],
   ['identity-public-bookmarks','IDENTITY','network/identity-bookmarks','approved bookmarks expose only public tags and the former private category acquires no read authority'],
-  ['outbox-delivery','OUTBOX','outbox/durable-delivery','cold retry keeps approved signed bytes, sends only the unconfirmed inbox, and exposes one correlated outcome'],
+  ['outbox-delivery','OUTBOX','outbox/durable-delivery','cold retry keeps approved signed bytes, sends only the unconfirmed inbox, and stores the outcome internally'],
   ['relay-direct-nip04','RELAY','outbox/direct-relay','nip04 retains a single reviewed recipient and a verifiable original event'],
   ['relay-direct-nip44','RELAY','outbox/direct-relay','nip44 retains a single reviewed recipient and a verifiable original event'],
   ['relay-direct-query','RELAY','outbox/direct-relay','kind 4 query requires the reviewed grant and separate consent, then constrains the native relay filters to the selected recipient'],
