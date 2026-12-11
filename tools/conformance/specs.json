@@ -1,10 +1,4 @@
 {
-  "NIP-5D": {
-    "repo": "dskvr/nips",
-    "ref": "nip/5d",
-    "revision": "f60550c3409d6d81a875088ec83e660571e10504",
-    "path": "5D.md"
-  },
   "NAP-COMMON": {
     "repo": "napplet/naps",
     "ref": "nap-common",
@@ -125,6 +119,12 @@
     "revision": "f71e84ebca7474db260346cbfc2d88f41b4e421e",
     "path": "naps/NAP-STORAGE.md"
   },
+  "NAP-SYSTEM": {
+    "repo": "napplet/naps",
+    "ref": "nap-system",
+    "revision": "43a112db9d1c22aaa644939a673d126d31fca8a6",
+    "path": "naps/NAP-SYSTEM.md"
+  },
   "NAP-THEME": {
     "repo": "napplet/naps",
     "ref": "master",
@@ -136,5 +136,11 @@
     "ref": "nap-upload",
     "revision": "a7cc17463cbf5d9cb87884b31071bc4fc826034c",
     "path": "naps/NAP-UPLOAD.md"
+  },
+  "NIP-5D": {
+    "repo": "dskvr/nips",
+    "ref": "nip/5d",
+    "revision": "f60550c3409d6d81a875088ec83e660571e10504",
+    "path": "5D.md"
   }
 }

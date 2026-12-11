@@ -1,8 +1,10 @@
-# Foreground Media playback
+# Media playback
 
-The finite-video profile implements shell-owned, finite HTTPS MP4 playback for verified published napplets. The separate live-MP3 profile below requires renewed Media access and its own native Play. The owning [NAP-MEDIA proposal](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) is a draft. The `media` grant and support profile are specific to this implementation.
+Hypergolic supports shell-owned and napplet-owned sessions under the [pinned NAP-MEDIA draft](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md). A shell-owned player can stream finite MP3 or AAC/M4A and keep playing while locked. Foreground MP4 video and bounded live MP3 each have a separate playback policy. A napplet-owned player renders its own output and handles commands from Hypergolic. The host never fetches the napplet-owned source.
 
-## Access and playback
+The published napplet requests the Media grant. The first native Play authorizes a shell-owned source. Duration, seeking and available controls reflect the selected source and decoder. See [finite audio](#shell-owned-progressive-audio) and [system controls](#locked-playback-and-system-controls) for the background profile.
+
+## Foreground MP4 video
 
 The first-open or renewed access review shows the signed release and explains Media. Saved grants that already requested Media require a new review when this profile becomes available. Media changes the reviewed support identity only for declarations that request it. Revoke or close the owning session to remove its player. The host validates the immutable published grant, source frame, registration, and renderer generation before admitting a session.
 
@@ -102,6 +104,6 @@ Already authorized native playback may continue while that review is shown; the
 same guest receives no pointer, editor, hardware-key or Keys input. The shell
 keeps navigation and other review presentation blocked. This matches the existing
 separation between a trusted approval sheet and the focused card, and grants no
-provider operation without its own review. Overview, settings, dragging, close,
-account/revocation and application background still deactivate the native host
-and pause or retire playback. Closing the review does not issue another Play.
+provider operation without its own review. Closing the owning card or revoking its access retires playback. Foreground-only
+players also pause or retire when they lose focus. The approved finite-audio
+owner follows the background and system control policy above. Closing the review does not issue another Play.

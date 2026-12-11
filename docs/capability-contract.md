@@ -14,15 +14,16 @@ revision before changing wire behavior:
 | --- | --- | --- |
 | SYSTEM | [43a112d](https://github.com/napplet/naps/blob/43a112db9d1c22aaa644939a673d126d31fca8a6/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
 | SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Modern guests can call granted domains before `shell.ready`. |
-| THEME, IDENTITY | [NAPs 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps) | Theme and read-only identity |
+| THEME | [5ac0490](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-THEME.md) | Shell theme |
+| IDENTITY | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md) | Read-only account data with separate permission for private bookmarks, zap receipts and the shell’s block list. [Identity data](public-identity-data.md) |
 | STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
-| RELAY | [0be8abc](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) | Bounded query/subscribe/close and individually approved publish |
+| RELAY | [9f30b35](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) | Bounded reads, subscriptions and individually approved publication, including direct NIP-04 and NIP-44 messages. [Encrypted message profile](relay-subscriptions.md#encrypted-relay-messages) |
 | CATALOG | [7573383](https://github.com/napplet/naps/blob/7573383ffe33b9ef7c57248ec84736cc93d8d184/naps/NAP-CATALOG.md) | Read the [verified local catalog](catalog.md) and implicit handler state |
 | RESOURCE | [ae5b9c6](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md) | Bounded info/bytes/bytesMany/cancel; [limits](resource-access.md) |
 | UPLOAD | [a7cc174](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md), [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990) | Per-file approval and metadata-only recovery; [profile](upload-access.md) |
 | OUTBOX | [8865f73](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md) | Selected reads, subscriptions and approved publication; [routing](outbox-routing.md) |
 | KEYS | [f3292a1](https://github.com/napplet/naps/blob/f3292a15479a5a99520e89176abba51d6d9a9cef/naps/NAP-KEYS.md) | Focused ordinary shortcuts with shell-wide collision handling |
-| MEDIA | [7806f43](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) | [Foreground HTTPS MP4 and bounded live MP3](media-playback.md) after native Play |
+| MEDIA | [7806f43](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) | [Both playback owners](media-playback.md), with background finite MP3 or AAC/M4A, foreground video and bounded live MP3 |
 | Relay authentication | [NIP-42 a2494f4](https://github.com/nostr-protocol/nips/blob/a2494f4f81d46684e5814a9bf35e2b1df978f955/42.md) | Separate exact approval or auth-required denial |
 
 Other selected capabilities have their own references: [links](external-links.md),
@@ -53,16 +54,16 @@ The selected SDK/core exports accept an unsigned `EventTemplate`. The NAP 0.31.1
 `RelayPublishMessage` signed-event type disagrees with that owning draft/API;
 never add a dummy signature to satisfy the type.
 
-## Secondary capability gaps in v0.5.0
+## Reviewed v0.6.0 profiles
 
-The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional focused-link surface using its existing Keys grant. Four other published profiles retain narrower boundaries.
+The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional focused-link surface using its existing Keys grant. The following profiles carry additional grant or format limits.
 
 | Domain | Current operation | Deferred change and reason |
 | --- | --- | --- |
 | FS | Reviewed private document trees with revision-checked writes, atomic moves and removal, file and directory pickers, and advisory watches. [Documents](documents.md) | Saved v0.5 grants retain their flat directory. A fresh review enables the tree for the same account, publisher and napplet. Watches expire when the guest closes. |
 | Lists | Add or remove up to 16 addresses in the user's public napplet curation set after review, or add and remove private kind 10003 event bookmarks. [Recommendations](discovery.md#details-and-public-recommendations) · [Private bookmarks](public-identity-data.md#private-bookmark-changes) | Private bookmark operations require the active local signer. Both mutation profiles preserve unrelated entries. |
 | Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The current draft defines runtime registration and a verified manifest/artifact scope. The profile bounds schema and value payloads and accepts four object levels. |
-| Media | Native Play starts each foreground finite MP4 or bounded live MP3 stream. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
+| Media | Native Play authorizes shell playback. Finite MP3 and AAC/M4A can continue while locked. A napplet-owned player reports its state and accepts controls through its session. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
 
 ## Shell readiness
 
