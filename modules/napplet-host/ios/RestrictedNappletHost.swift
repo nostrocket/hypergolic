@@ -1100,6 +1100,12 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       return
     }
     let ordinary = try? UploadWire.object(message, limit: 16 * 1024)
+    if let ordinary, ordinary["type"] as? String == "cvm.directory",
+      publishedSource == nil || !configuration.allowsCvmDirectory(ordinary) {
+      _ = CapabilityTransport.leases.consumeSequence(generation, sequence: counter)
+      respond(nil)
+      return
+    }
     let fileSelection = configuration.domains.contains("fs") && ordinary?["type"] as? String == "fs.pickFile"
     let ordinaryReply: @MainActor @Sendable (String?) -> Void
     if let type = ordinary?["type"] as? String, ["neighbor.poll", "neighbor.outboxPoll"].contains(type),

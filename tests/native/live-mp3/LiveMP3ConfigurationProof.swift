@@ -15,6 +15,11 @@ import Foundation
     directory["cvmProfile"] = "directory-free-v2"
     let configuredDirectory = try CapabilityConfiguration(raw(directory), generation: "directory")
     check(configuredDirectory.cvmProfile == "directory-free-v2")
+    var read: [String: Any] = ["type": "cvm.directory", "id": "carrier", "timeoutMs": 100, "operation": ["type": "cvm.discover"]]
+    check(configuredDirectory.allowsCvmDirectory(read))
+    check(!current.allowsCvmDirectory(read))
+    read["operation"] = ["type": "cvm.registry.call"]
+    check(!configuredDirectory.allowsCvmDirectory(read))
     directory["domains"] = ["common", "identity", "outbox", "media"]
     check((try? CapabilityConfiguration(raw(directory), generation: "missing-cvm")) == nil)
     input.removeValue(forKey:"mediaProfile")

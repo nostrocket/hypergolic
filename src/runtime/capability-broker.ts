@@ -1,3 +1,6 @@
+import {captureCvmDirectoryRead, CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
+import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
+import {CvmError} from '../cvm/cvm-contract.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
 import type {SystemProbes} from './system-snapshot.ts';
@@ -213,6 +216,31 @@ function createNeighborCapability(registration:NativeRegistration, owner:Capabil
   };
 }
 
+async function cvmDirectoryReply(payload: unknown, queries: RelayQueryService, seen: RequestHistory,
+  pending: CapabilityReadAdmission, active: () => void): Promise<string | null> {
+  const {id, operation, timeoutMs} = captureCvmDirectoryRead(payload);
+  if (seen.claim(id, CVM_DIRECTORY_READ)) return null;
+  const base = {type: CVM_DIRECTORY_READ + '.result', id};
+  const deadline = performance.now() + timeoutMs;
+  const assertBeforeDeadline = () => {
+    active();
+    if (performance.now() >= deadline) throw new CvmError('relay timeout');
+  };
+  try {
+    const response = await pending.schedule(assertBeforeDeadline, async signal => {
+      const {readCvmDirectory} = await import('../cvm/cvm-directory-read.ts');
+      assertBeforeDeadline();
+      return readCvmDirectory(queries, operation, signal, assertBeforeDeadline);
+    });
+    assertBeforeDeadline();
+    return JSON.stringify({...base, response});
+  } catch (error) {
+    active();
+    return JSON.stringify({...base, error: performance.now() >= deadline ? 'relay timeout' :
+      error instanceof CvmError ? error.code : 'policy denied'});
+  }
+}
+
 async function readCountReply(request: CountRequest, count: RelayQueryService['count'], pending: CapabilityReadAdmission,
   token: string, active: () => void): Promise<CapabilityReply> {
   let answer: CountResult;
@@ -310,6 +338,13 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         const trace = owner.diagnostics;
         const payload = captured.request;
         const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+        if (type === CVM_DIRECTORY_READ) {
+          if (registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
+              !registration.legacyReadOnly && queries) {
+            response = await cvmDirectoryReply(payload, queries, seen, pending, () => assertActive(token));
+          }
+          return;
+        }
         if (typeof type === 'string' && type.startsWith('system.')) {
           const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token), probes);
           if (result && 'error' in result) trace?.requestFailed(type);

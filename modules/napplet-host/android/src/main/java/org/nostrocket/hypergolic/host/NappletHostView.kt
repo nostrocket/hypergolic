@@ -770,6 +770,12 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       return
     }
     if (config.legacyReadOnly != null) { CapabilityTransport.leases.consumeSequence(generation, sequence); reply(null); return }
+    if (request?.optString("type") == "cvm.directory" &&
+      (deferred || published == null || !config.allowsCvmDirectory(request) || message.toByteArray(Charsets.UTF_8).size > 16 * 1024)) {
+      CapabilityTransport.leases.consumeSequence(generation, sequence)
+      reply(null)
+      return
+    }
     if (deferred) {
       if (!mayDeferCapability(request, config) || !UploadJsonBounds.accepts(message, CapabilityLeaseRegistry.MAX_BYTES)) {
         CapabilityTransport.leases.consumeSequence(generation, sequence)

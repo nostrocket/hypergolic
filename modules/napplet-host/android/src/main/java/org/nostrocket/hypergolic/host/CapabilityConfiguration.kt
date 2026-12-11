@@ -112,6 +112,12 @@ internal class CapabilityConfiguration(
     else -> false
   }
 
+  fun allowsCvmDirectory(request: JSONObject): Boolean {
+    val operation = request.optJSONObject("operation") ?: return false
+    return cvmProfile == "directory-free-v2" && request.optString("type") == "cvm.directory" && request.keys().asSequence().toSet() == setOf("type", "id", "operation", "timeoutMs") &&
+      operation.optString("type") in listOf("cvm.discover", "cvm.registry.list", "cvm.registry.describe", "cvm.registry.has")
+  }
+
   fun request(message: String): String = JSONObject().put("registration", JSONObject(snapshot))
     .put("request", message).toString()
 }

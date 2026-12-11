@@ -145,6 +145,12 @@ struct CapabilityConfiguration {
     fixture == "published" && sessionId == claimSession && publisher == claimPublisher
       && appId == claimAppId && version == claimVersion
   }
+  func allowsCvmDirectory(_ request: [String: Any]) -> Bool {
+    guard cvmProfile == "directory-free-v2", request["type"] as? String == "cvm.directory", Set(request.keys) == Set(["type", "id", "operation", "timeoutMs"]),
+      let operation = request["operation"] as? [String: Any], let type = operation["type"] as? String else { return false }
+    return ["cvm.discover", "cvm.registry.list", "cvm.registry.describe", "cvm.registry.has"].contains(type)
+  }
+
   func request(_ message: String) throws -> String {
     let value = ["registration": try JSONSerialization.jsonObject(with: Data(snapshot.utf8)), "request": message] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)

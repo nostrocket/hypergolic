@@ -29,6 +29,8 @@ import {injectLegacyRecipeModules} from './legacy-modules';
 import {createMeshGuestReceiver, isNativeMeshContext} from './mesh-native.ts';
 import {injectMeshFacade, meshBinding} from './mesh-guest.ts';
 import {createCvmGuestReceiver} from './cvm-native';
+import {createCvmDirectoryRouter} from './cvm-directory-router';
+import {CVM_DIRECTORY_PROFILE} from '../../src/cvm/cvm-profile';
 import {injectCvmFacade, installCvmFacade} from './cvm-guest';
 import './legacy-webview';
 import { injectMediaFacade, installMediaFacade } from './media-guest';
@@ -288,7 +290,9 @@ function mount(artifact: RuntimeMetadata) {
     if (artifact.domains.includes('notify')) void native.notify({type: 'notify.__register'}).catch(() => {});
     routing.ready();
   };
-  const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest,native.cvm,live) : null;
+  const directory = artifact.cvmProfile === CVM_DIRECTORY_PROFILE ? createCvmDirectoryRouter(
+    (message, timeoutMs) => native.request(message, undefined, timeoutMs), native.cvm, live) : null;
+  const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest, directory?.call ?? native.cvm, live) : null;
   const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live);
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
@@ -313,6 +317,7 @@ function mount(artifact: RuntimeMetadata) {
   }, loaded, failed);
   cleanup = (): void => {
     files?.close();
+    directory?.close();
     neighbor.close();
     gamepad?.close();
     guestPort?.close();

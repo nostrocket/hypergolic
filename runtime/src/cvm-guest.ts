@@ -32,6 +32,7 @@ export function installCvmFacade(wire: GuestBindingTransport | undefined, newUui
   if (!wire) window.addEventListener('message',receiveWindow);
   window.addEventListener('pagehide',()=>{closed=true;detach();for(const row of pending.values()){clearTimeout(row.timer);row.reject(new Error('session closed'));}pending.clear();handlers.clear();},{once:true});
   type Options={timeoutMs?:number;initialize?:boolean;payment?:'deny'|'prompt'|'allow'};
+  type RegistryCallOptions = Options & {server?: {pubkey: string; relays?: readonly string[]}; cache?: 'default'|'reload'|'no-store'};
   async function request(server:unknown,message:unknown,options?:Options):Promise<Record<string,unknown>|null>{
     const provider=(server as {pubkey?:unknown}|undefined)?.pubkey;if(typeof provider==='string')closedProviders.delete(provider);
     const reply=await call('cvm.request',{server,message,...(options===undefined?{}:{options})},options?.timeoutMs??30000);
@@ -58,7 +59,11 @@ export function installCvmFacade(wire: GuestBindingTransport | undefined, newUui
       async list(query?:object){return (await call('cvm.registry.list',query===undefined?{}:{query})).entries;},
       async has(selector:object,options?:object){return (await call('cvm.registry.has',{selector,...(options===undefined?{}:{options})})).has===true;},
       async describe(selector:object,options?:object){return (await call('cvm.registry.describe',{selector,...(options===undefined?{}:{options})})).entry;},
-      async call(selector:object,tool:string,args?:object,options?:Options){return (await call('cvm.registry.call',{selector,tool,...(args===undefined?{}:{args}),...(options===undefined?{}:{options})},options?.timeoutMs??30000)).result;},
+      async call(selector:object,tool:string,args?:object,options?:RegistryCallOptions){
+        const provider = options?.server?.pubkey;
+        if (typeof provider === 'string') closedProviders.delete(provider);
+        return (await call('cvm.registry.call',{selector,tool,...(args===undefined?{}:{args}),...(options===undefined?{}:{options})},options?.timeoutMs??30000)).result;
+      },
     }),
   });
   guest.napplet={...guest.napplet,cvm:facade};
