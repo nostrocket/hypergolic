@@ -192,7 +192,7 @@ final class NativeFiniteVideo {
     row.consent = receipt; row.playWhenReady = true
     if row.player != nil { if row.prepared { resume(row) }; return }
     if let format = row.format {
-      if backgroundPermit() {
+      if row.systemAudio == nil, backgroundPermit() {
         do {
           row.systemAudio = try NativeSystemAudio { [weak self, weak row] action in
             if let self, let row { self.systemCommand(row, action: action) }
@@ -201,16 +201,22 @@ final class NativeFiniteVideo {
       }
       startAudio(row, format: format, receipt: receipt); return
     }
+    startDownload(row, receipt: receipt)
+  }
+
+  private func startDownload(_ row: Session, receipt: String) {
     let job = Fetch(); row.fetch = job; Self.download = job;row.networkActive = true
     play?.isEnabled = false
     heading?.text = "\(row.host) · Connecting"
     stop?.setTitle("Cancel download", for:.normal)
     publishState(row)
     do {
-      let permit = self.permit
-      let stillActive: @Sendable () -> Bool = { job.active && permit() == receipt }
-      let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hypergolic-finite-media-file-v1", isDirectory:true)
-      let sink = MediaHTTPSFile(directory: directory, deadline: job.deadline, active: stillActive) { [weak self] written, total in
+      let permit = self.permit, backgroundPermit = self.backgroundPermit
+      let retained = row.systemAudio != nil
+      let stillActive: @Sendable () -> Bool = { job.active && (retained ? backgroundPermit() : permit() == receipt) }
+      let folder = row.format == nil ? "hypergolic-finite-media-file-v1" : "hypergolic-finite-audio-file-v1"
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
+      let sink = MediaHTTPSFile(directory: directory, deadline: job.deadline, active: stillActive, format: row.format, availableWhileLocked: retained) { [weak self] written, total in
         guard job.queueProgress() else { return }
         Task { @MainActor in
           job.deliveredProgress()
@@ -224,7 +230,7 @@ final class NativeFiniteVideo {
           Task { @MainActor in
             row.networkActive = false;Self.releaseReservation(row)
             if Self.download === job { Self.download = nil }
-            guard let self, let row = self.session, row.fetch === job, self.allowed(), self.authorized(row) else {
+            guard let self, let row = self.session, row.fetch === job, self.authorized(row), (self.allowed() || row.systemAudio != nil) else {
               if let staged { try? FileManager.default.removeItem(at: staged) }
               return
             }
@@ -245,16 +251,37 @@ final class NativeFiniteVideo {
   }
 
   private func startAudio(_ row: Session, format: String, receipt: String) {
+    if let file = row.file { complete(row, staged: file); return }
+    guard !row.networkActive else { return }
     let permit = self.permit, backgroundPermit = self.backgroundPermit
     let retained = row.systemAudio != nil
-    let source = ProgressiveAudioSource(url: row.url, format: format, permitted: {
-      retained ? backgroundPermit() : permit() == receipt
-    })
-    row.progressive = source
+    let active: @Sendable () -> Bool = { retained ? backgroundPermit() : permit() == receipt }
+    let probe = Fetch()
+    row.fetch = probe; row.networkActive = true
     heading?.text = "\(row.host) · Connecting"
     play?.isEnabled = false
-    attach(row, asset: source.asset())
     publishState(row)
+    do {
+      row.operation = try PublishedPinnedHTTPS.fetchMediaRange(row.url, range: MediaHTTPRange(start: 0), previous: nil,
+        active: { probe.active && active() }) { [weak self, row] result in
+          Task { @MainActor in
+            row.networkActive = false; Self.releaseReservation(row)
+            guard let self, self.session === row, row.fetch === probe, probe.active, active() else { return }
+            row.fetch = nil; row.operation = nil
+            switch result {
+            case .success(let first):
+              guard MediaHTTPSFile.validAudioPrefix(first.bytes, format: format) else { self.fail(row); return }
+              let source = ProgressiveAudioSource(url: row.url, format: format, initial: first, permitted: active)
+              row.progressive = source
+              self.heading?.text = row.host
+              self.attach(row, asset: source.asset())
+            case .failure(PublishedHTTPResponse.Failure.mediaRangesUnavailable):
+              self.startDownload(row, receipt: receipt)
+            case .failure: self.fail(row)
+            }
+          }
+        }
+    } catch { row.networkActive = false; fail(row) }
   }
 
   private func complete(_ row: Session, staged: URL?) {
@@ -341,7 +368,7 @@ final class NativeFiniteVideo {
     if !row.prepared {
       row.prepareDeadline?.cancel(); row.prepareDeadline = nil; row.prepared = true
       picture?.isHidden = row.format != nil; layout()
-      if row.resumeTime > 0, seekable(row) {
+      if row.resumeTime > 0, row.file != nil || seekable(row) {
         row.player?.seek(to: CMTime(seconds: min(row.resumeTime, duration), preferredTimescale: 600),
           toleranceBefore: .zero, toleranceAfter: .zero)
       }
@@ -372,7 +399,7 @@ final class NativeFiniteVideo {
     publishState(row, reason: reason); publishCapabilities(row)
   }
   private func seekable(_ row: Session) -> Bool {
-    row.format == nil || row.player?.currentItem?.seekableTimeRanges.contains {
+    row.format == nil || row.progressive != nil && row.player?.currentItem?.seekableTimeRanges.contains {
       $0.timeRangeValue.duration.seconds.isFinite && $0.timeRangeValue.duration.seconds > 0
     } == true
   }
@@ -421,15 +448,23 @@ final class NativeFiniteVideo {
     guard session === row, row.systemAudio != nil else { return }
     guard backgroundPermit() else { retire("policy"); return }
     switch action {
-    case .play: row.playWhenReady = true; resume(row)
+    case .play: systemPlay(row)
     case .pause: pause(row, reason: "user")
     case .toggle:
-      if row.player?.timeControlStatus == .paused { row.playWhenReady = true; resume(row) } else { pause(row, reason: "user") }
+      if row.player?.timeControlStatus == .paused || !row.playWhenReady { systemPlay(row) } else { pause(row, reason: "user") }
     case .stop: retire("user")
     case .seek(let time):
       if row.prepared, seekable(row), let duration = duration(row) {
         row.player?.seek(to: CMTime(seconds: min(time, duration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
       }
+    }
+  }
+
+  private func systemPlay(_ row: Session) {
+    row.playWhenReady = true
+    if row.prepared { resume(row) }
+    else if row.player == nil, row.fetch == nil, let format = row.format, let receipt = row.consent {
+      startAudio(row, format: format, receipt: receipt)
     }
   }
 

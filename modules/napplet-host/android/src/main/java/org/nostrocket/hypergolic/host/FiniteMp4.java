@@ -28,10 +28,16 @@ final class FiniteMp4 {
     this.read = read; this.length = length; this.check = check; this.audioOnly = audioOnly;
   }
   static boolean accepts(File input, MediaHttpsFile.Check check) {
+    return accepts(input, check, false);
+  }
+  static boolean acceptsAudio(File input, MediaHttpsFile.Check check) {
+    return accepts(input, check, true);
+  }
+  private static boolean accepts(File input, MediaHttpsFile.Check check, boolean audioOnly) {
     try (RandomAccessFile file = new RandomAccessFile(input, "r")) {
       return accepts(file.length(), (offset, buffer, count) -> {
         file.seek(offset); file.readFully(buffer, 0, count);
-      }, check, false);
+      }, check, audioOnly);
     } catch (IllegalArgumentException | IOException e) { return false; }
   }
   static boolean acceptsAudio(long length, ReadWindow read, MediaHttpsFile.Check check) {

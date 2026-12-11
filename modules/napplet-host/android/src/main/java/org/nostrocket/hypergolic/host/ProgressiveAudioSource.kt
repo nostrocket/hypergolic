@@ -62,7 +62,7 @@ internal class ProgressiveAudioSource private constructor(
       val initial = PublishedHttpsTransport.getMediaRange(url, PublishedHttpsRequestOwner.addressPolicy(),
         cancelled, MediaHttpRange(0), null)
       val bytes = initial.bytes()
-      if (!validAudioPrefix(bytes, format)) throw IOException("Unsupported finite audio format")
+      if (!MediaHttpsFile.validAudioPrefix(bytes, format)) throw IOException("Unsupported finite audio format")
       val source = ProgressiveAudioSource(url, cancelled, initial)
       if (format == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), { position, buffer, length ->
         var copied = 0
@@ -77,17 +77,5 @@ internal class ProgressiveAudioSource private constructor(
       return source
     }
 
-    private fun validAudioPrefix(bytes: ByteArray, format: String): Boolean {
-      if (bytes.size < 16) return false
-      val first = bytes[0].toInt() and 255
-      val second = bytes[1].toInt() and 255
-      return when (format) {
-        "mp3" -> bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte() ||
-          first == 255 && second and 224 == 224 && second and 6 != 0
-        "m4a" -> bytes.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        "aac" -> first == 255 && second and 246 == 240
-        else -> false
-      }
-    }
   }
 }

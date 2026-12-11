@@ -3,6 +3,12 @@ import Foundation
 /// Strict HTTP/1.1 response framing for a pinned, TLS-protected Blossom connection.
 /// The network owner must feed this parser in bounded chunks and enforce its own deadline.
 struct PublishedHTTPResponse {
+  static func mediaConnectionCloses(_ value: String?) -> Bool {
+    guard let value else { return true }
+    let tokens = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    return tokens.contains("close") && tokens.allSatisfy { $0 == "close" || $0 == "upgrade" }
+  }
+
   static let maximumHeaderBytes = 16 * 1024
   static let maximumFramingBytes = 64 * 1024
   static let maximumBodyBytes = 2 * 1024 * 1024
@@ -14,7 +20,7 @@ struct PublishedHTTPResponse {
   static let maximumUploadBodyBytes = 32 * 1024
   static let maximumResourceBodyBytes = 10 * 1024 * 1024
 
-  enum Failure: Error { case invalidResponse, tooLarge, resourceStatus(Int), resourcePolicy, resourceRedirect(String), uploadStatus(Int), uploadPolicy, recoveryStatus(Int), recoveryRedirect(String) }
+  enum Failure: Error { case invalidResponse, tooLarge, mediaRangesUnavailable, resourceStatus(Int), resourcePolicy, resourceRedirect(String), uploadStatus(Int), uploadPolicy, recoveryStatus(Int), recoveryRedirect(String) }
 
   let status: Int
   let headers: [String: String]
@@ -237,11 +243,13 @@ struct MediaHTTPRange: Sendable {
           }
           throw PublishedHTTPResponse.Failure.resourceRedirect(location)
         }
-        guard status == 206, headers["location"] == nil, headers["transfer-encoding"] == nil,
+        guard headers["location"] == nil, headers["transfer-encoding"] == nil,
               (headers["content-encoding"]?.lowercased() ?? "identity") == "identity",
-              (headers["connection"]?.lowercased() ?? "close") == "close",
-              let tag = headers["etag"], tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil,
-              let rawLength = headers["content-length"], let length = decimal(rawLength),
+              PublishedHTTPResponse.mediaConnectionCloses(headers["connection"]),
+              let rawLength = headers["content-length"], let length = decimal(rawLength) else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        if status == 200, previous == nil, range.start == 0, headers["content-range"] == nil,
+          (1...MediaHTTPRange.maximumLength).contains(length) { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
+        guard status == 206, let tag = headers["etag"], tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil,
               let field = headers["content-range"], field.hasPrefix("bytes ") else { throw PublishedHTTPResponse.Failure.invalidResponse }
         let parts = field.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
         guard parts.count == 3, let start = decimal(parts[0]), let end = decimal(parts[1]), let total = decimal(parts[2]),

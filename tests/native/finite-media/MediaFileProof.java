@@ -55,6 +55,9 @@ final class MediaFileProof {
       int[] windows = {0};
       boolean valid = FiniteMp4.accepts(file, () -> windows[0]++);
       require(valid == file.getName().startsWith("ok-"), file.getName());
+      if (file.getName().startsWith("audio-")) {
+        require(FiniteMp4.acceptsAudio(file, () -> {}) == file.getName().startsWith("audio-ok-"), file.getName());
+      }
       if (file.getName().equals("ok-mdat-before-moov")) require(windows[0] <= 3, "large mdat was not skipped");
     }
 
@@ -97,12 +100,17 @@ final class MediaFileProof {
   private static void proveRanges() throws IOException {
     var range = new PublishedHttpsResponseReader.MediaHttpRange(0);
     String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
-    String matching = head + "ETag: \"episode-v1\"\r\n";
+    String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";
     var first = PublishedHttpsResponseReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false);
     require(first.total() == 3 && first.bytes().length == 3, "bounded range body mismatch");
-    for (String invalid : new String[] {head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+    String sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n";
+    try {
+      PublishedHttpsResponseReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false);
+      throw new AssertionError("Sequential origin must select the file fallback");
+    } catch (PublishedHttpsResponseReader.MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
+    for (String invalid : new String[] {sequential, head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
         matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
-        matching + "ETag: \"episode-v1\"\r\n"}) {
+        matching + "ETag: \"episode-v1\"\r\n", matching.replace("Upgrade, close", "keep-alive, close")}) {
       try {
         PublishedHttpsResponseReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
         throw new AssertionError("Invalid range accepted");

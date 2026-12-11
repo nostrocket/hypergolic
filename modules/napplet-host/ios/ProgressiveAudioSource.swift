@@ -15,8 +15,9 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
   private var windowOffset = 0, charged = 0
   private var revision = 0
 
-  init(url: String, format: String, permitted: @escaping @Sendable () -> Bool) {
+  init(url: String, format: String, initial: MediaHTTPRange.Response? = nil, permitted: @escaping @Sendable () -> Bool) {
     self.url = url; self.format = format; self.permitted = permitted
+    first = initial; charged = initial?.bytes.count ?? 0
   }
 
   func asset() -> AVURLAsset {
@@ -95,7 +96,7 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
             guard self.active() else { throw PublishedPinnedHTTPS.Failure.cancelled }
             let response = try result.get()
             if self.first == nil {
-              guard self.validAudioPrefix(response.bytes) else { throw PublishedHTTPResponse.Failure.invalidResponse }
+              guard MediaHTTPSFile.validAudioPrefix(response.bytes, format: self.format) else { throw PublishedHTTPResponse.Failure.invalidResponse }
               self.first = response
             } else { self.windowOffset = start; self.window = response }
             self.pump()
@@ -115,14 +116,4 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
     first = nil; window = nil
   }
 
-  private func validAudioPrefix(_ bytes: Data) -> Bool {
-    guard bytes.count >= 16 else { return false }
-    let first = bytes[0], second = bytes[1]
-    switch format {
-    case "mp3": return bytes.starts(with: [73, 68, 51]) || first == 255 && second & 224 == 224 && second & 6 != 0
-    case "m4a": return bytes[4..<8].elementsEqual("ftyp".utf8)
-    case "aac": return first == 255 && second & 246 == 240
-    default: return false
-    }
-  }
 }

@@ -2,6 +2,9 @@ package org.nostrocket.hypergolic.host;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -29,6 +32,27 @@ final class MediaHttpsFile {
   static void readResponse(InputStream input, File destination, Check check, Progress progress) throws IOException {
     int length = PublishedHttpsResponseReader.readMediaLength(input, MAX_BYTES);
     copy(input, length, destination, check, progress);
+  }
+
+  static boolean acceptsAudio(File file, String format, Check check) throws IOException {
+    check.run();
+    if (format.equals("m4a")) return FiniteMp4.acceptsAudio(file, check);
+    try (var input = new DataInputStream(new FileInputStream(file))) {
+      byte[] prefix = new byte[16];
+      input.readFully(prefix);
+      return validAudioPrefix(prefix, format);
+    } catch (EOFException shortFile) { return false; }
+  }
+
+  static boolean validAudioPrefix(byte[] bytes, String format) {
+    if (bytes.length < 16) return false;
+    int first = bytes[0] & 255, second = bytes[1] & 255;
+    return switch (format) {
+      case "mp3" -> bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3' || first == 255 && (second & 224) == 224 && (second & 6) != 0;
+      case "m4a" -> bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p';
+      case "aac" -> first == 255 && (second & 246) == 240;
+      default -> false;
+    };
   }
 
   static void copy(InputStream input, int length, File destination, Check check, Progress progress) throws IOException {

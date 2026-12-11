@@ -100,7 +100,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       "pause" -> pause(row, "user")
       "stop" -> retire("user")
       "seek" -> if (value != null && value in 0.0..(row.limitMs / 1000.0)) row.player?.let {
-        if (row.prepared && authorized(row) && row.seekable) it.seekTo((value * 1000).toLong().coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
+        if (row.prepared && authorized(row) && canSeek(row)) it.seekTo((value * 1000).toLong().coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
       }
       "volume" -> if (value != null && value in 0.0..1.0) {
         row.volume = value.toFloat(); if (row.prepared) row.player?.setVolume(row.volume, row.volume)
@@ -227,6 +227,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun startAudio(row: Session, receipt: String) {
     val format = row.format ?: return
     if (row.prepared) { resume(row); return }
+    row.file?.let { prepare(row, null, it); return }
     if (row.networkActive) return
     val attempt = Fetch()
     row.fetching = attempt; row.networkActive = true
@@ -237,20 +238,29 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val cancelled = PublishedHttpsTransport.Cancellation {
         attempt.cancelled || if (retained) !backgroundPermit() else row.consent != receipt || permit() != receipt
       }
-      val source = runCatching { ProgressiveAudioSource.open(row.url, format, cancelled) }.getOrNull()
+      var staged: File? = null
+      val source = try {
+        ProgressiveAudioSource.open(row.url, format, cancelled)
+      } catch (_: PublishedHttpsResponseReader.MediaHttpRange.Unavailable) {
+        val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
+        staged = stage(row, attempt, directory, cancelled)
+        null
+      } catch (_: Exception) { null }
       main.post {
         row.networkActive = false; releaseReservation(row)
-        if (session !== row || row.fetching !== attempt || !canOutput(row)) { source?.close(); return@post }
+        if (session !== row || row.fetching !== attempt || !canOutput(row)) {
+          source?.close(); staged?.delete(); return@post
+        }
         row.fetching = null
-        if (source == null) { failed(row); return@post }
-        row.progressive = source; label?.text = row.hostName
-        prepare(row, null, null)
+        if (source == null && staged == null) { failed(row); return@post }
+        row.progressive = source; row.file = staged; label?.text = row.hostName
+        prepare(row, null, staged)
       }
     }
   }
 
   private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation): File? {
-    val destination = File(directory, "video.mp4")
+    val destination = File(directory, if (row.format == null) "video.mp4" else "audio.${row.format}")
     var ownsDirectory = false
     var success = false
     val check = MediaHttpsFile.Check {
@@ -277,7 +287,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           }
         }
       }
-      check(FiniteMp4.accepts(destination, check))
+      check(if (row.format == null) FiniteMp4.accepts(destination, check) else MediaHttpsFile.acceptsAudio(destination, row.format, check))
       check.run()
       success = true
       destination
@@ -451,8 +461,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     state(row, "paused", reason)
     capabilities(row)
   }
+  private fun canSeek(row: Session) = row.seekable && (row.format == null || row.progressive != null)
   private fun capabilities(row: Session) {
-    val actions = if (!row.prepared || !authorized(row)) listOf("pause", "stop", "volume") else listOf("play", "pause", "stop", "volume") + if (row.seekable) listOf("seek") else emptyList()
+    val actions = if (!row.prepared || !authorized(row)) listOf("pause", "stop", "volume") else listOf("play", "pause", "stop", "volume") + if (canSeek(row)) listOf("seek") else emptyList()
     row.push(JSONObject().put("type", "media.capabilities").put("sessionId", row.id).put("actions", JSONArray(actions)))
   }
   private fun status(row: Session) = when {
@@ -473,7 +484,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.systemAudio?.let { system ->
       val title = row.metadata.displayText.ifEmpty { row.hostName }
       system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
-        (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && row.seekable))
+        (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && canSeek(row)))
     }
     row.push(value)
   }
@@ -490,7 +501,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       "stop" -> retire("user")
       "focus-lost" -> pause(row, "focus-lost")
       "backend-exited" -> retire("backend-exited")
-      "seek" -> if (row.prepared && row.seekable && position >= 0) row.player?.let {
+      "seek" -> if (row.prepared && canSeek(row) && position >= 0) row.player?.let {
         it.seekTo(position.coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
       }
     }
@@ -550,9 +561,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     fun removeAbandonedDownload(cache: File) {
       if (!swept.compareAndSet(false, true)) return
       worker.execute {
-        val directory = File(cache, "hypergolic-finite-media-file-v1")
+        val video = File(cache, "hypergolic-finite-media-file-v1")
+        val audio = File(cache, "hypergolic-finite-audio-file-v1")
+        runCatching { if (OsConstants.S_ISDIR(Os.lstat(video.path).st_mode)) File(video, "video.mp4").delete() }
         runCatching {
-          if (OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode)) File(directory, "video.mp4").delete()
+          if (OsConstants.S_ISDIR(Os.lstat(audio.path).st_mode)) {
+            listOf("audio.mp3", "audio.m4a", "audio.aac").forEach { File(audio, it).delete() }
+          }
         }
       }
     }

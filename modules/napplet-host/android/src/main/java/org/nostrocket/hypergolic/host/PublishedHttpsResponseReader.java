@@ -143,7 +143,7 @@ final class PublishedHttpsResponseReader {
     }
     if (status != 200 || location != null || rawLength == null || transfer != null ||
         headers.containsKey("content-range") || encoding != null && !encoding.equalsIgnoreCase("identity") ||
-        connection != null && !connection.equalsIgnoreCase("close")) {
+        !mediaConnectionCloses(connection)) {
       throw new IOException("Invalid Media response framing");
     }
     long length = parseLength(rawLength);
@@ -153,6 +153,10 @@ final class PublishedHttpsResponseReader {
 
   /** One bounded byte range in a finite audio representation. */
   static final class MediaHttpRange {
+    static final class Unavailable extends IOException {
+      private static final long serialVersionUID = 1L;
+      Unavailable() { super("Origin returned a bounded sequential Media response"); }
+    }
     static final int WINDOW = 256 * 1024;
     static final long MAX_LENGTH = 256L * 1024 * 1024;
     static final long MAX_TRANSFER = 2 * MAX_LENGTH;
@@ -200,11 +204,14 @@ final class PublishedHttpsResponseReader {
     String connection = uniqueHeader(headers, "connection");
     String rawLength = uniqueHeader(headers, "content-length");
     String tag = uniqueHeader(headers, "etag");
-    if (status != 206 || location != null || rawLength == null || headers.containsKey("transfer-encoding") ||
-        encoding != null && !encoding.equalsIgnoreCase("identity") || connection != null && !connection.equalsIgnoreCase("close")) {
-      throw new IOException("Origin does not offer bounded Media ranges");
+    if (location != null || rawLength == null || headers.containsKey("transfer-encoding") ||
+        encoding != null && !encoding.equalsIgnoreCase("identity") || !mediaConnectionCloses(connection)) {
+      throw new IOException("Invalid Media range response framing");
     }
     long length = parseLength(rawLength);
+    if (status == 200 && representation == null && range.start == 0 && !headers.containsKey("content-range") &&
+        length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable();
+    if (status != 206) throw new IOException("Origin does not offer bounded Media ranges");
     long total = range.validate(uniqueHeader(headers, "content-range"), tag, length);
     if (representation != null && (representation.total() != total || !representation.tag().equals(tag))) {
       throw new IOException("Media representation changed during playback");
@@ -212,6 +219,17 @@ final class PublishedHttpsResponseReader {
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
     return new MediaHttpRange.Response(total, tag, bytes);
+  }
+
+  private static boolean mediaConnectionCloses(String value) {
+    if (value == null) return true;
+    boolean close = false;
+    for (String token : value.split(",", -1)) {
+      String normalized = token.trim();
+      if (normalized.equalsIgnoreCase("close")) close = true;
+      else if (!normalized.equalsIgnoreCase("upgrade")) return false;
+    }
+    return close;
   }
 
   private static int status(String[] lines) throws IOException {

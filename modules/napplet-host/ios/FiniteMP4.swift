@@ -5,10 +5,11 @@ struct FiniteMP4 {
   private let file: FileHandle
   private let length: Int
   private let check: () throws -> Void
+  private let audioOnly: Bool
   private var window = Data()
   private var origin = -1
   private var remaining = 4096
-  private var movie = false, duration = false, data = false, video = false
+  private var movie = false, duration = false, data = false, video = false, audio = false
   private static let brands = Set(["isom", "iso2", "mp41", "mp42", "avc1", "M4V "])
   private static let top = Set(["ftyp", "moov", "mdat", "free", "skip", "wide"])
   private static let containers = Set(["moov", "trak", "mdia", "minf", "dinf", "stbl"])
@@ -17,18 +18,20 @@ struct FiniteMP4 {
   private struct Box { let type: String; let start: Int; let end: Int }
   private struct Track { var references = false; var descriptions = false }
 
-  static func accepts(_ url: URL, check: @escaping () throws -> Void) -> Bool {
+  static func accepts(_ url: URL, audioOnly: Bool = false, check: @escaping () throws -> Void) -> Bool {
     do {
       let file = try FileHandle(forReadingFrom: url)
       defer { try? file.close() }
       let end = try file.seekToEnd()
       guard (24...UInt64(MediaHTTPSFile.maximumBytes)).contains(end) else { return false }
-      var profile = FiniteMP4(file: file, length: Int(end), check: check)
+      var profile = FiniteMP4(file: file, length: Int(end), check: check, audioOnly: audioOnly)
       guard let first = try profile.box(0, Int(end)), first.type == "ftyp", first.start == 8,
-        (16...256).contains(first.end), (first.end - 16) % 4 == 0,
-        brands.contains(try profile.tag(8)) else { return false }
+        (16...256).contains(first.end), (first.end - 16) % 4 == 0 else { return false }
+      let brand = try profile.tag(8)
+      guard brands.contains(brand) || audioOnly && brand == "M4A " else { return false }
       var track: Track?
-      return try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data && profile.video
+      return try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data &&
+        (audioOnly ? profile.audio && !profile.video : profile.video)
     } catch { return false }
   }
   static func validDimensions(_ width: Double, _ height: Double) -> Bool {
@@ -97,7 +100,7 @@ struct FiniteMP4 {
     let scale = try uint(at + (version == 0 ? 12 : 20))
     let ticks = try bytes(at + (version == 0 ? 16 : 24), count: version == 0 ? 4 : 8)
       .reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-    return scale > 0 && ticks > 0 && ticks <= UInt64(scale) * 3600
+    return scale > 0 && ticks > 0 && ticks <= UInt64(scale) * (audioOnly ? 43200 : 3600)
   }
   private static func properParent(_ type: String, _ parent: String) -> Bool {
     switch type {
@@ -124,7 +127,7 @@ struct FiniteMP4 {
           let dimensions = try uint(entry.start + 24)
           guard Self.validDimensions(Double(dimensions >> 16), Double(dimensions & 0xffff)) else { return false }
           video = true
-        }
+        } else { audio = true }
       }
       at = entry.end
     }

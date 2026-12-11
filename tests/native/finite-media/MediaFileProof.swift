@@ -15,13 +15,19 @@ struct MediaFileProof {
   static func proveRanges() throws {
     let range = try MediaHTTPRange(start: 0)
     let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
-    let matching = head + "ETag: \"episode-v1\"\r\n"
+    let matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n"
     let first = MediaHTTPRange.Sink(range: range, previous: nil)
     try first.append(response(matching) + Data([1, 2, 3])); try first.finish()
     precondition(first.response?.total == 3 && first.response?.bytes == Data([1, 2, 3]))
-    let invalid = [head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+    let sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n"
+    let fallback = MediaHTTPRange.Sink(range: range, previous: nil)
+    do {
+      try fallback.append(response(sequential) + Data([1, 2, 3]))
+      preconditionFailure("Sequential origin must select the file fallback")
+    } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(fallback.response == nil) }
+    let invalid = [sequential, head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
       matching.replacingOccurrences(of: "0-2/3", with: "1-2/3"), matching.replacingOccurrences(of: "0-2/3", with: "0-2/*"),
-      matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n"]
+      matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n", matching.replacingOccurrences(of: "Upgrade, close", with: "keep-alive, close")]
     for invalid in invalid {
       let sink = MediaHTTPRange.Sink(range: range, previous: first.response)
       do {
@@ -42,6 +48,10 @@ struct MediaFileProof {
       var windows = 0
       let valid = FiniteMP4.accepts(url) { windows += 1 }
       precondition(valid == url.lastPathComponent.hasPrefix("ok-"), url.lastPathComponent)
+      if url.lastPathComponent.hasPrefix("audio-") {
+        let audio = FiniteMP4.accepts(url, audioOnly: true, check: {})
+        precondition(audio == url.lastPathComponent.hasPrefix("audio-ok-"), url.lastPathComponent)
+      }
       if url.lastPathComponent == "ok-mdat-before-moov" { precondition(windows <= 3, "large mdat was not skipped") }
     }
     let invalid = [
