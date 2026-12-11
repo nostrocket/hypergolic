@@ -22,7 +22,7 @@ export function createNativeCommonSocialPlanner(native:NativePublishedRelayPort,
       return routingIncomplete?{...result,incomplete:true}:result;
     },
     async publication(template,id,registration,signal,active){
-      if(registration.domains.includes('outbox')){const plan=await publication.plan({type:'outbox.publish',id,event:template,options:{toOutbox:true}},registration.user,signal,active);active();return plan;}
+      if(registration.domains.includes('outbox')){const plan=await publication.plan({type:'outbox.publish',id,event:template,options:{toOutbox:true}},registration.user,signal,active);active();return Object.freeze({...plan,ancillary:null});}
       active();const event=captureEventSnapshot(template,registration.user,settings().networkRelays);
       return Object.freeze({requestId:id,event,destinations:Object.freeze(event.destinations.map(relay=>Object.freeze({relay,sources:Object.freeze([{kind:'network-fallback' as const}])}))),requiredInboxes:Object.freeze([]),ownSource:'network-fallback' as const,ancillary:null});
     },

@@ -153,6 +153,7 @@ struct CapabilityConfiguration {
     switch type {
     case "relay.subscribe", "relay.publish": domains.contains("relay")
     case "outbox.subscribe", "outbox.publish": domains.contains("outbox")
+    case NativeOutboxPlan.bookmarkPublish: domains.isSuperset(of: ["identity", "lists", "relay"])
     default: false
     }
   }
@@ -161,7 +162,7 @@ struct CapabilityConfiguration {
     guard let data = message.data(using: .utf8),
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let type = value["type"] as? String,
-      type == "relay.publish" || type == "outbox.publish" || allowsCommonSocial(type) else { return (false, nil) }
+      type == "relay.publish" || type == "outbox.publish" || type == NativeOutboxPlan.bookmarkPublish || allowsCommonSocial(type) else { return (false, nil) }
     guard allowsRelayOperation(type) || allowsCommonSocial(type), let id = value["id"] as? String, (1...128).contains(id.utf8.count) else { return (true, nil) }
     return (true, id)
   }

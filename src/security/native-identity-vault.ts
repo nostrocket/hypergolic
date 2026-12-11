@@ -335,6 +335,10 @@ export class NativeIdentityVault implements IdentityVaultPort {
         !['approval', 'fixture-manifest'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
     return this.sign(snapshot, authority, ['approval', 'fixture-manifest']);
   }
+  signApprovedBookmarks(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
+    if (snapshot.event.kind !== 10003 || authority.nativeSource?.kind !== 'approval') return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
+    return this.sign(snapshot, authority, ['approval']);
+  }
   signApprovedUpload(snapshot: UploadSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
     if (!['upload', 'fixture-upload'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
     return this.sign(uploadSigningSnapshot(snapshot), authority, ['upload', 'fixture-upload']);

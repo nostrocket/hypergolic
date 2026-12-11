@@ -1,3 +1,5 @@
+import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
+import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
 import {LIST_PUBLICATION_PREFIX} from '../lists/napplet-recommendations.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
 import type {CatalogRecommendationGuard} from '../napplets/catalog-recommendation.ts';
@@ -21,7 +23,7 @@ import type { RelayOutcome } from '../network/relay-service.ts';
 
 export type ApprovalOrigin = Readonly<{ sessionId: string; generation: string; epoch: number; user: string; publisher: string; appId: string; version: string; instanceId: string }>;
 export type NativeApprovalLease = object;
-export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
+export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; privateBookmarks?: true; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
 export interface NativeApprovalLeasePort {
   take(token: string): NativeTakenApproval | null;
   prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
@@ -44,11 +46,11 @@ export interface NativeApprovalLeasePort {
 }
 export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSignal; nativeSource?: NativeSigningSource; awaitForeground?(): Promise<void> }>;
 export interface ApprovalEffects extends SigningHandoffReader {
-  sign(snapshot: EventSnapshot, execution: EffectAuthority): Promise<unknown>;
+  sign(snapshot: EventSnapshot, execution: EffectAuthority, privateBookmarks?: true): Promise<unknown>;
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
+export type ApprovalItem = Readonly<{ bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
 export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
   return item.common?.request.type === 'common.follow' && item.common.basis === null;
 }
@@ -79,7 +81,7 @@ function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationG
 function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
   if (paused || focus === null) return null;
   const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
+  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
 }
 
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
@@ -132,12 +134,13 @@ export class ApprovalService {
     if (!this.entries.includes(entry)) return;
     if (response === null && entry.publicationStarted) {
       this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
-      const type = entry.common ? entry.common.request.type : entry.outbox ? 'outbox.publish' : 'relay.publish';
+      const type = entry.bookmarks ? BOOKMARK_PUBLISH : entry.common ? entry.common.request.type : entry.outbox ? 'outbox.publish' : 'relay.publish';
       const error = entry.appData ? 'app-data-publication-unknown' : entry.common ? 'publication-result-unknown' : 'publication result unknown';
       response = JSON.stringify({type:type + '.result', id:entry.requestId, ok:false, error});
     }
     this.entries = this.entries.filter(item => item !== entry);
     entry.revalidateRecommendation?.release(!entry.publicationStarted);
+    entry.bookmarks?.release();
     if(entry.common)this.commonPlanner?.release(entry.common);
     if(entry.appData)this.appDataPlanner?.release(entry.appData);
     try { if (cancel) this.native.cancel(entry.lease); } catch { /* Native lease remains authoritative. */ }
@@ -152,22 +155,27 @@ export class ApprovalService {
     this.publish();
   }
   enqueue(token: string, destinationsFromTrustedConfig: unknown, expectedOrigin?: ApprovalOrigin,
-    bindRecommendation?: (event: EventSnapshot) => CatalogRecommendationGuard | null): boolean {
+    bindRecommendation?: (event: EventSnapshot) => CatalogRecommendationGuard | null,
+    bindBookmarks?: (id: string, event: EventSnapshot) => BookmarkGuard | null): boolean {
     this.refresh();
     let taken: NativeTakenApproval | null;
     try { taken = this.native.take(token); } catch { return false; }
     if (!taken) return false;
     let revalidateRecommendation: CatalogRecommendationGuard | undefined;
+    let bookmarks: BookmarkGuard | undefined;
     try {
       if (expectedOrigin && Object.keys(captureOrigin(expectedOrigin)).some(key => taken.origin[key as keyof ApprovalOrigin] !== expectedOrigin[key as keyof ApprovalOrigin])) denied();
       this.owner.assertActive(taken.origin,taken.commonRequest?'common':taken.outboxRequest?'outbox':undefined);
       const origins=[...this.entries.map(entry=>entry.origin),...this.preparing.origins(),...this.commonPreparing.origins(),...this.appDataPreparing.origins()];
       if(origins.length>=GLOBAL||origins.filter(origin=>origin.sessionId===taken!.origin.sessionId).length>=PER_SESSION)denied();
-      if(claimsAppDataTemplate(taken.event)){if(!this.appDataPreparing.start(taken))denied();return true;}
+      if(!taken.privateBookmarks && claimsAppDataTemplate(taken.event)){if(!this.appDataPreparing.start(taken))denied();return true;}
       if(taken.commonRequest){if(!this.commonPreparing.start(taken))denied();return true;}
       if(taken.outboxRequest){if(!this.preparing.start(taken))denied();return true;}
       let event = captureEventSnapshot(taken.event, taken.origin.user, destinationsFromTrustedConfig);
-      if (deniedNappletPublication(event.event.kind, event.event.content) || this.entries.length >= GLOBAL || this.entries.filter(entry => entry.origin.sessionId === taken!.origin.sessionId).length >= PER_SESSION) denied();
+      if (taken.privateBookmarks) {
+        if (event.event.kind !== 10003 || !this.native.publishOutbox || !this.native.failOutbox) denied();
+        bookmarks = bindBookmarks?.(taken.requestId, event) ?? denied();
+      } else if (deniedNappletPublication(event.event.kind, event.event.content)) denied();
       if (nextPresentationId >= Number.MAX_SAFE_INTEGER) denied();
       let recommendation: string | undefined;
       let recommendationExcludedRelays: readonly string[] | undefined;
@@ -176,16 +184,17 @@ export class ApprovalService {
         recommendation = event.event.tags.at(-1)?.[1];
         ({event, recommendationExcludedRelays} = recommendationScope(event, revalidateRecommendation));
       }
-      if (!this.effects.publishEvent) {
+      if (bookmarks || !this.effects.publishEvent) {
         assertOutboxEventFrameFits(event.event, event.selectedPubkey);
         const plan: OutboxPublicationPlan = {requestId:taken.requestId, event,
           destinations:event.destinations.map(relay => ({relay, sources:[{kind:'explicit'}]})),
           ownSource:'skipped', requiredInboxes:[], ancillary:null};
         if (!this.native.prepareOutbox?.(taken.lease, plan)) denied();
       }
-      this.entries.push({ recommendation, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
+      this.entries.push({ ...(bookmarks ? {bookmarks} : {}), recommendation, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
       this.publish(); return true;
     } catch {
+      bookmarks?.release();
       try { revalidateRecommendation?.release(true); } catch { /* Binding cleanup cannot skip native lease cleanup. */ }
       try { this.native.cancel(taken.lease); } catch { /* Rejecting admission must still finish the lease. */ }
       try { this.native.finish(taken.lease); } catch { /* Native cleanup failures cannot grant presentation. */ }
@@ -257,7 +266,7 @@ export class ApprovalService {
     let releaseAppData:(()=>void)|undefined;
     try {
       this.owner.assertActive(entry.origin,entry.common?'common':entry.outbox?'outbox':undefined);
-      if (entry.appData || entry.common || entry.revalidateRecommendation) {
+      if (entry.appData || entry.common || entry.revalidateRecommendation || entry.bookmarks) {
         entry.controller = new AbortController();
         const {signal} = entry.controller;
         this.publish();
@@ -271,6 +280,7 @@ export class ApprovalService {
           releaseAppData = this.appDataPlanner!.retain(entry.appData);
           await this.appDataPlanner!.revalidate(entry.appData, signal, active);
         } else if (entry.common) await this.commonPlanner!.revalidate(entry.common, signal, active);
+        else if (entry.bookmarks) await entry.bookmarks.revalidate(signal, active);
         else await entry.revalidateRecommendation!(signal, active);
         active();
       }
@@ -281,7 +291,7 @@ export class ApprovalService {
       const execution = this.authority(entry);
       execution.assertActive();
       entry.signingPending = true;
-      const signed = (entry.appData?this.appDataPlanner!.cached(entry.appData):null) ?? await this.effects.sign(entry.event, execution);
+      const signed = (entry.appData?this.appDataPlanner!.cached(entry.appData):null) ?? await this.effects.sign(entry.event, execution, entry.bookmarks ? true : undefined);
       await execution.awaitForeground?.(); entry.signingPending = false;
       execution.assertActive();
       const verified = validateSignedEvent(entry.event, signed);
@@ -289,6 +299,32 @@ export class ApprovalService {
       if (entry.revalidateRecommendation) {
         await entry.revalidateRecommendation(execution.signal, execution.assertActive);
         execution.assertActive();
+      }
+      if (entry.bookmarks) {
+        await entry.bookmarks.revalidate(execution.signal, execution.assertActive);
+        execution.assertActive();
+        publicationStarted = true; entry.publicationStarted = true;
+        const outcomes = captureRelayOutcomes(
+          await this.native.publishOutbox!(entry.lease, 'primary', verified, entry.event.destinations, execution, true),
+          entry.event.destinations, verified.id);
+        execution.assertActive();
+        const ok = outcomes.every(row => row.status === 'accepted');
+        const unknown = outcomes.some(row => row.status === 'unknown');
+        let error = unknown ? 'publication-result-unknown' : 'publish-failed';
+        let confirmed = false;
+        if (ok) {
+          try {
+            await entry.bookmarks.confirm(verified.id, execution.signal, execution.assertActive);
+            confirmed = true;
+          } catch (failure) {
+            execution.assertActive();
+            error = failure instanceof BookmarkMutationError ? failure.message : 'publication-result-unknown';
+          }
+        }
+        if (error === 'publication-result-unknown' && !confirmed) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
+        response = JSON.stringify({type: BOOKMARK_PUBLISH + '.result', id: entry.requestId, ok:confirmed,
+          ...(confirmed ? {event: verified, eventId: verified.id, counts: entry.bookmarks.counts} : {error})});
+        return outcomes;
       }
       if(entry.appData){
         this.appDataPlanner!.signed(entry.appData,verified);
@@ -342,6 +378,10 @@ export class ApprovalService {
       response = completedResponse;
       return captured;
     } catch (error) {
+      if (entry.bookmarks && !publicationStarted && error instanceof BookmarkMutationError) {
+        try { this.native.failOutbox?.(entry.lease, error.message); }
+        catch { /* Native terminal cleanup still runs. */ }
+      }
       if(entry.appData&&!publicationStarted){
         const code=appDataFailure(error);
         response=JSON.stringify({type:entry.outbox?'outbox.publish.result':'relay.publish.result',id:entry.requestId,ok:false,error:code});

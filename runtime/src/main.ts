@@ -17,6 +17,7 @@ import {journalBinding} from './reviewed-workspace-journal';
 import {injectEmojiImages} from './reviewed-emoji-images';
 import {reviewedPresentationApp} from './reviewed-presentation-pin';
 import {supportsMappletsTouchSelection} from './reviewed-mapplets-touch';
+import {PRIVATE_BOOKMARK_LIST} from '../../src/runtime/capability-protocol';
 import {createGuestPort} from './guest-port';
 import {installPortLiveness} from './port-lifetime';
 import {validEnvelope, rejectEnvelope} from './guest-envelope';
@@ -113,7 +114,7 @@ function approvalTimeouts(artifact: RuntimeMetadata): Readonly<Record<string, nu
     ...(artifact.domains.includes('link') ? {'link.openNapplet': NAPPLET_LINK_LEASE_MS + 5_000} : {}),
     ...(artifact.domains.includes('relay')
       ? { 'relay.publish': artifact.publishTimeoutMs ?? 660_000 } : {}),
-    ...(artifact.domains.includes('lists') ? {'lists.add':690_000} : {}),
+    ...(artifact.domains.includes('lists') ? {'lists.add':690_000,'lists.remove':690_000} : {}),
     ...(artifact.domains.includes('outbox') ? { 'outbox.publish': 660_000 } : {}),
     ...(artifact.domains.includes('common') ? {'common.follow':660_000,'common.unfollow':660_000,'common.react':660_000,'common.report':660_000}:{}),
   });
@@ -204,6 +205,12 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
     }
     if (!validEnvelope(event.data)) {
       if (startup.isReady() && bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId)) rejectEnvelope(event, source, artifact.domains);
+      return;
+    }
+    // This lane uses window replies. Owner-only data requires the bound private MessagePort.
+    if (event.data?.type === 'identity.getList' &&
+        (event.data.listType === PRIVATE_BOOKMARK_LIST || event.data.visibility === 'private')) {
+      source.postMessage({type:'identity.getList.result',id:event.data.id,entries:[],error:'private bookmarks require a private channel'}, '*');
       return;
     }
     // Kehto enforces the session and its frozen capabilities before dispatch.

@@ -5,8 +5,10 @@ import CryptoKit
 /// Frozen app-only review. Mutable one-use pairs are accessed only under the approval registry lock.
 /// Exact template/hash checks complement mandatory app Schnorr verification.
 final class NativeOutboxPlan: @unchecked Sendable {
+  static let bookmarkPublish = "lists.publishBookmarks"
   enum Failure: Error { case invalid, replay, revoked }
   private let neighbor: NativeNeighborRoutes.Binding?
+  private let bookmarks: Bool
   let requestId: String
   let destinations: [String]
   private let template: String
@@ -34,8 +36,8 @@ final class NativeOutboxPlan: @unchecked Sendable {
       self.ownerId = ownerId; self.relay = relay; eventId = id; self.frame = frame; self.deadline = deadline
     }
   }
-  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, neighbor: NativeNeighborRoutes.Binding?) {
-    self.neighbor=neighbor
+  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, neighbor: NativeNeighborRoutes.Binding?, bookmarks: Bool) {
+    self.neighbor=neighbor; self.bookmarks = bookmarks
     requestId = id; self.destinations = destinations; self.template = template
     self.identity = identity; self.hash = hash
   }
@@ -43,7 +45,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard destinations.contains(relay), group == "primary" else { throw Failure.invalid }
     if let neighbor { guard NativeNeighborRoutes.shared.current(neighbor) else { throw Failure.revoked } }
     let value = try Self.object(wire), signed = try Self.signed(value, identity: identity)
-    guard Self.bytesEqual(try Self.unsigned(value), template), value["id"] as? String == hash,
+    guard Self.bytesEqual(try Self.unsigned(value, bookmarks: bookmarks), template), value["id"] as? String == hash,
       primary == nil || primary.map({ Self.bytesEqual($0, signed) }) == true else { throw Failure.invalid }
     guard consumed.insert(relay).inserted else { throw Failure.replay }
     primary = signed
@@ -57,10 +59,11 @@ final class NativeOutboxPlan: @unchecked Sendable {
       let identity = registration["user"] as? String, hex(identity, 64),
       let requestRaw = envelope["request"] as? String else { throw Failure.invalid }
     let request = try object(requestRaw)
-    guard (["relay.publish", "outbox.publish"].contains(request["type"] as? String ?? "") && derived == nil || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")),
+    let bookmarks = request["type"] as? String == bookmarkPublish
+    guard (["relay.publish", "outbox.publish", bookmarkPublish].contains(request["type"] as? String ?? "") && derived == nil || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")),
       let original = derived ?? request["event"] as? [String: Any], let event = review["event"] as? [String: Any] else { throw Failure.invalid }
     try fields(review, ["event", "selectedPubkey", "destinations", "hash"])
-    let originalTemplate = try unsigned(original, strict: true), capturedTemplate = try unsigned(event, strict: true)
+    let originalTemplate = try unsigned(original, strict: true, bookmarks: bookmarks), capturedTemplate = try unsigned(event, strict: true, bookmarks: bookmarks)
     let capturedHash = try eventHash(event, identity: identity)
     guard review["selectedPubkey"] as? String == identity, bytesEqual(originalTemplate, capturedTemplate),
       review["hash"] as? String == capturedHash,
@@ -78,15 +81,16 @@ final class NativeOutboxPlan: @unchecked Sendable {
       hex(identity, 64), let domains = registration["domains"] as? [String]
     else { throw Failure.invalid }
     let request = try object(requestText)
+    let bookmarks = request["type"] as? String == bookmarkPublish && Set(domains).isSuperset(of: ["identity", "lists", "relay"])
     try fields(plan, ["requestId", "event", "destinations", "requiredInboxes", "ownSource", "ancillary"])
     guard plan["ancillary"] is NSNull else { throw Failure.invalid }
-    guard (derived == nil && (domains.contains("outbox") && request["type"] as? String == "outbox.publish" || domains.contains("relay") && request["type"] as? String == "relay.publish") || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")), let id = request["id"] as? String,
+    guard (derived == nil && (bookmarks || domains.contains("outbox") && request["type"] as? String == "outbox.publish" || domains.contains("relay") && request["type"] as? String == "relay.publish") || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")), let id = request["id"] as? String,
       plan["requestId"] as? String == id, let event = plan["event"] as? [String: Any],
       let source = derived ?? request["event"] as? [String: Any], let captured = event["event"] as? [String: Any],
       event["selectedPubkey"] as? String == identity else { throw Failure.invalid }
     try fields(event, ["event", "selectedPubkey", "destinations", "hash"])
-    let template = try unsigned(source, strict: true), kind = try integer(source["kind"], maximum: 65535)
-    guard bytesEqual(try unsigned(captured, strict: true), template), kind != 22242, kind != 24242, kind != 27235 else { throw Failure.invalid }
+    let template = try unsigned(source, strict: true, bookmarks: bookmarks), kind = try integer(source["kind"], maximum: 65535)
+    guard bytesEqual(try unsigned(captured, strict: true, bookmarks: bookmarks), template), kind != 22242, kind != 24242, kind != 27235 else { throw Failure.invalid }
     let hash = try eventHash(captured, identity: identity)
     guard event["hash"] as? String == hash, let destinations = event["destinations"] as? [String],
       (1...16).contains(destinations.count), Set(destinations).count == destinations.count,
@@ -96,7 +100,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
     else { throw Failure.invalid }
     let neighbor = try validateDestinations(registration,request,destinations,template:template)
     if neighbor != nil { guard derived == nil, required.isEmpty, plan["ownSource"] as? String == "skipped" else { throw Failure.invalid } }
-    if request["type"] as? String == "relay.publish" {
+    if request["type"] as? String == "relay.publish" || bookmarks {
       try fields(request, ["type", "id", "event"])
       guard required.isEmpty else { throw Failure.invalid }
     }
@@ -107,7 +111,7 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard !skipped || plan["ownSource"] as? String == "skipped" else { throw Failure.invalid }
     var dummy = captured; dummy["id"] = hash; dummy["pubkey"] = identity; dummy["sig"] = String(repeating: "0", count: 128)
     guard try ("[\"EVENT\"," + signed(dummy, identity: identity) + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
-    return NativeOutboxPlan(id, destinations, template, identity, hash, neighbor:neighbor)
+    return NativeOutboxPlan(id, destinations, template, identity, hash, neighbor:neighbor, bookmarks:bookmarks)
   }
   private static func validateDestinations(_ registration:[String:Any],_ request:[String:Any],_ destinations:[String],template:String) throws -> NativeNeighborRoutes.Binding? {
     guard template.range(of:"neighborhood://[0-9a-f]{64}",options:[.regularExpression,.caseInsensitive]) == nil else { throw Failure.invalid }
@@ -158,13 +162,14 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard let rows = value as? [[String]], rows.allSatisfy({ !$0.isEmpty }) else { throw Failure.invalid }
     return "[" + rows.map { "[" + $0.map(quote).joined(separator: ",") + "]" }.joined(separator: ",") + "]"
   }
-  static func unsigned(_ value: [String: Any], strict: Bool = false) throws -> String {
+  static func unsigned(_ value: [String: Any], strict: Bool = false, bookmarks: Bool = false) throws -> String {
     if strict { try fields(value, ["kind", "content", "tags", "created_at"]) }
     let kind = try integer(value["kind"], maximum: 65535), created = try integer(value["created_at"], maximum: 9_007_199_254_740_991)
     guard let content = value["content"] as? String, ![4, 13, 1059].contains(kind),
       content.range(of: #"^[A-Za-z0-9+/]+={0,2}\?iv=[A-Za-z0-9+/]{22}==$"#, options: .regularExpression) == nil else { throw Failure.invalid }
-    if content.utf8.count >= 132 && content.utf8.count.isMultiple(of: 4) &&
-      content.range(of: #"^A[g-v][A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil { throw Failure.invalid }
+    let encrypted = content.utf8.count >= 132 && content.utf8.count.isMultiple(of: 4) &&
+      content.range(of: #"^A[g-v][A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil
+    guard bookmarks ? kind == 10003 && encrypted : !encrypted else { throw Failure.invalid }
     return "{\"kind\":\(kind),\"content\":\(quote(content)),\"tags\":\(try tags(value["tags"])),\"created_at\":\(created)}"
   }
   static func eventHash(_ value: [String: Any], identity: String) throws -> String {

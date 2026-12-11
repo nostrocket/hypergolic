@@ -1,3 +1,4 @@
+import type {createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {type ReadCatalog} from '../routing/catalog-read.ts';
 import {type NappletDiagnostics} from './napplet-diagnostics.ts';
 import {createCatalogRecommendations} from '../napplets/catalog-recommendation.ts';
@@ -30,6 +31,7 @@ export type ApprovalPorts = Readonly<{
   service: ApprovalService;
   destinations(): readonly string[];
   canSign?(user: string): Promise<boolean>;
+  bookmarks?: ReturnType<typeof createBookmarkMutations>;
   closeReview?(sessionId: string): void;
 }>;
 
@@ -47,7 +49,7 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
   let legacyImages:ReturnType<typeof createLegacyImageBroker>|null=null;
   let outboxSubscriptions:ReturnType<typeof createOutboxSubscriptionBroker>|null=null;
   return Object.freeze({
-    revoke: () => { broker?.revoke(); streams?.revoke(); legacyStreams?.revoke(); legacyImages?.revoke(); outboxSubscriptions?.revoke(); if (generation) {routing?.close(generation); notify?.close(generation); config?.close(generation);} },
+    revoke: () => { broker?.revoke(); streams?.revoke(); legacyStreams?.revoke(); legacyImages?.revoke(); outboxSubscriptions?.revoke(); if (generation) {approvals?.bookmarks?.revoke(generation); routing?.close(generation); notify?.close(generation); config?.close(generation);} },
     assertGeneration: (candidate: string) => { if (generation === null || generation !== candidate) throw new ShellStorageError('REVOKED'); },
     receive(event: NativeCapabilityEvent): void {
       try {
@@ -61,7 +63,7 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);
           if(configuration.domains.includes('relay')&&native.subscriptions&&subscriptions)streams=createRelaySubscriptionBroker(native.subscriptions,subscriptions,owner);
           if(configuration.domains.includes('outbox')&&native.subscriptions&&outboxStreams)outboxSubscriptions=createOutboxSubscriptionBroker(native.subscriptions,outboxStreams,owner);
-          broker = createCapabilityBroker(database, native, owner, queries, request=>streams?.close(request), resources, identityData, outbox,request=>outboxSubscriptions?.close(request), recommendations);
+          broker = createCapabilityBroker(database, native, owner, queries, request=>streams?.close(request), resources, identityData, outbox,request=>outboxSubscriptions?.close(request), recommendations, approvals?.bookmarks);
         }
         if (event.generation !== generation) return;
         if(event.lane==='legacy-image')void legacyImages?.dispatch(event.token);
@@ -81,7 +83,8 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
           if (configuration.domains.includes('upload')) uploads?.enqueue(event.token, {...configuration, generation});
         } else if (event.lane === 'approval') {
           if (!configuration.domains.includes('relay') && !configuration.domains.includes('outbox')) return;
-          approvals?.service.enqueue(event.token, approvals.destinations(), { ...configuration, generation }, recommendations?.bind);
+          approvals?.service.enqueue(event.token, approvals.destinations(), { ...configuration, generation }, recommendations?.bind,
+            (id, snapshot) => approvals.bookmarks?.bind(configuration.user, event.generation, id, snapshot) ?? null);
         } else if(event.lane==='outbox-subscription')outboxSubscriptions?.dispatch(event.token);
         else if(event.lane==='subscription')streams?.dispatch(event.token);
         else if (event.lane === undefined) void broker!.dispatch(event.token);

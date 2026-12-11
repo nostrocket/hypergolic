@@ -52,7 +52,7 @@ Call the existing SDK method as `getList('bookmarks.private.v1')`. The equivalen
 opt-in wire request uses `identity.getList` with `listType: "bookmarks"` and
 `visibility: "private"`. Both return the existing correlated `entries` shape
 and use a distinct read approval for the selected account, publisher and app.
-This versioned selector is a Hypergolic extension to the pinned IDENTITY draft.
+The private read requires the verified guest’s bound private message port. The private read requires the verified guest’s bound private message port. This versioned selector is a Hypergolic extension to the pinned IDENTITY draft.
 The normal `getList('bookmarks')` continues to return the public entries.
 
 The private read requires an active local signer, complete responses from the
@@ -68,6 +68,28 @@ failure.
 
 [NAP-IDENTITY draft](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md) ·
 [NIP-51](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/51.md)
+
+## Private bookmark changes
+
+Use the standard NAP-LISTS `add` and `remove` methods with list kind 10003
+(or type `bookmarks`) and item type `event`. Each item must explicitly set
+`visibility: "private"`. Up to 16 event references can be submitted at once.
+Set `create: true` to allow a missing list to be created. Discover support with
+`lists.supported()`. This profile requires an active local signer and granted
+LISTS, IDENTITY and RELAY capabilities.
+
+Hypergolic preserves existing public tags and unrelated private tags, encrypts
+the changed private tag array with NIP-44 and presents the requested references
+and exact relay destinations for review. It compares the latest verified
+replaceable event before signing and again before publication. A changed
+revision returns `list-conflict`, so a subsequent request reloads the new list.
+Hypergolic only confirms the mutation after every reviewed relay acknowledges
+the signed event and a verification read sees it as the latest version.
+Relays give no compare-and-swap guarantee, so a competing replacement may still
+win after that verification. An unconfirmed send reports
+`publication-result-unknown`.
+
+[NAP-LISTS draft](https://github.com/napplet/naps/blob/7cf00cdb7bca6bb59dc5ef082e9fe8ac9278fa46/naps/NAP-LISTS.md)
 
 ## Permission and lifetime
 

@@ -203,6 +203,28 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     var noGrant = try JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as! [String: Any]
     var registration = noGrant["registration"] as! [String: Any]; registration["domains"] = ["relay"]; noGrant["registration"] = registration
     denied { _ = try NativeOutboxPlan.capture(snapshot: wire(noGrant), raw: raw) }
+    var bookmarkEnvelope = try NativeOutboxPlan.object(snapshot)
+    var bookmarkRequest = try NativeOutboxPlan.object(bookmarkEnvelope["request"] as! String)
+    bookmarkRequest["type"] = NativeOutboxPlan.bookmarkPublish
+    bookmarkRequest.removeValue(forKey: "options")
+    let bookmarkEvent: [String: Any] = ["kind": 10003, "created_at": 1, "tags": [[String]](), "content": "Ag" + String(repeating: "A", count: 130)]
+    bookmarkRequest["event"] = bookmarkEvent
+    var bookmarkOwner = bookmarkEnvelope["registration"] as! [String: Any]
+    bookmarkOwner["domains"] = ["identity", "lists", "relay"]
+    bookmarkEnvelope["registration"] = bookmarkOwner
+    bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+    var bookmarkPlan = fixture["plan"] as! [String: Any]
+    var bookmarkReview = bookmarkPlan["event"] as! [String: Any]
+    bookmarkReview["event"] = bookmarkEvent
+    bookmarkReview["hash"] = try NativeOutboxPlan.eventHash(bookmarkEvent, identity: bookmarkOwner["user"] as! String)
+    bookmarkPlan["event"] = bookmarkReview
+    let privatePlan = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan))
+    check(privatePlan.destinations == plan.destinations)
+    _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview))
+    bookmarkRequest["type"] = "relay.publish"
+    bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+    denied { _ = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan)) }
+    denied { _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview)) }
     var relayRequest = try NativeOutboxPlan.object(noGrant["request"] as! String)
     relayRequest["type"] = "relay.publish"; relayRequest.removeValue(forKey:"options")
     noGrant["request"] = try wire(relayRequest)

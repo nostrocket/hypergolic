@@ -28,10 +28,11 @@ internal object ApprovalTransport {
     val request = runCatching { JSONObject(JSONObject(snapshot).getString("request")) }.getOrNull()
     val type = request?.optString("type").orEmpty()
     val outbox = type == "outbox.publish"
+    val bookmarks = type == NativeOutboxPlan.BOOKMARK_PUBLISH
     val common = type in NativeCommonPlan.operations
     val appData = request?.let { NativeAppDataPolicy.claims(it) } ?: false
-    val token = leases.admit(generation, snapshot, request == null || outbox || common || appData) ?: return null
-    pending[token] = Pending(generation, id, if (common) "$type.result" else if (outbox) "outbox.publish.result" else "relay.publish.result", appData, reply)
+    val token = leases.admit(generation, snapshot, request == null || outbox || common || appData || bookmarks) ?: return null
+    pending[token] = Pending(generation, id, if (common || outbox || bookmarks) "$type.result" else "relay.publish.result", appData, reply)
     main.postDelayed({ sweep() }, NativeApprovalAuthority.LIFETIME_MS)
     return token
   }
@@ -63,7 +64,7 @@ internal object ApprovalTransport {
     leases.cancel(token)
     main.post {
       val row = pending[token]
-      if (row != null && (row.resultType == "outbox.publish.result" || row.appData)) deliver(token, JSONObject().put("type", row.resultType)
+      if (row != null && (row.resultType == "outbox.publish.result" || row.resultType == NativeOutboxPlan.BOOKMARK_PUBLISH + ".result" || row.appData)) deliver(token, JSONObject().put("type", row.resultType)
         .put("id", row.id).put("ok", false).put("error", captured).toString())
       else deliver(token, null)
     }

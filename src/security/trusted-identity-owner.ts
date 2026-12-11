@@ -34,6 +34,7 @@ import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
 import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createBookmarkMutations} from '../lists/bookmark-mutation';
 import {createBookmarkSource} from '../lists/bookmarks';
 import { createIdentityDataService } from '../identity/identity-service';
 import {createShellUserIdentity,type NativeShellUserPort} from '../identity/shell-user';
@@ -146,6 +147,8 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
     const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox);
+    const bookmarkCryptography = vault.bookmarkCryptography();
+    const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -163,14 +166,14 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey, createBookmarkSource(queries, vault.bookmarkCryptography()));
+    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey, createBookmarkSource(queries, bookmarkCryptography));
     const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
     const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
     const publishedSource = loadNativePublishedArtifactSource();
     const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
-      { service: approvals, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
+      { service: approvals, bookmarks, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
@@ -200,7 +203,7 @@ function createWorkspaceApprovals(vault: NativeIdentityVault, transition: Identi
   });
   return new ApprovalService(port, owner, {
     handoffState: source => vault.signingHandoffState(source),
-    sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
+    sign: (snapshot, execution, privateBookmarks) => privateBookmarks ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
   }, outbox.publication, outbox.common, outbox.appData);
 }
 

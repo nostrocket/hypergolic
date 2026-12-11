@@ -9,6 +9,8 @@ import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
+import {BOOKMARK_PREPARE, BOOKMARK_SUPPORT_REQUEST, parseBookmarkMutation} from '../lists/bookmarks-contract.ts';
+import {BookmarkMutationError, type createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {LIST_PREPARE} from '../lists/napplet-recommendations.ts';
 import type { createCatalogRecommendations } from '../napplets/catalog-recommendation.ts';
 import type { OutboxReadService } from '../outbox/read-service.ts';
@@ -154,6 +156,28 @@ async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pe
   return JSON.stringify({type:LIST_PREPARE + '.result',id:row.id,result});
 }
 
+async function bookmarkReply(row: Record<string, unknown>, type: string, registration: NativeRegistration, seen: RequestHistory,
+  pending: CapabilityReadAdmission, bookmarks: ReturnType<typeof createBookmarkMutations>, active: () => void) {
+  const {id} = row;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || seen.claim(id, type)) return null;
+  const base = {type: type + '.result', id};
+  try {
+    if (type === BOOKMARK_SUPPORT_REQUEST && Object.keys(row).length === 2) {
+      const supported = await bookmarks.supported(registration.user);
+      active();
+      return JSON.stringify({...base, supported});
+    }
+    if (type !== BOOKMARK_PREPARE || Object.keys(row).length !== 3 || !row.mutation ||
+      typeof row.mutation !== 'object' || Array.isArray(row.mutation)) return null;
+    const mutation = parseBookmarkMutation(row.mutation as Record<string, unknown>);
+    if ('error' in mutation) return JSON.stringify({...base, error: mutation.error});
+    const result = await pending.schedule(active, signal => bookmarks.prepare(registration.user, registration.generation, id, mutation, signal, active));
+    return JSON.stringify({...base, result});
+  } catch (error) {
+    active();
+    return JSON.stringify({...base, error: error instanceof BookmarkMutationError ? error.message : 'list-unavailable'});
+  }
+}
 function createNeighborCapability(registration:NativeRegistration, owner:CapabilityOwner, seen:RequestHistory) {
   let revoked = false;
   const registered = () => { if (revoked) throw Error('revoked'); owner.assertActive(); };
@@ -243,7 +267,7 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
 }
 
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
@@ -305,6 +329,11 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
         }
         if (typeof type === 'string' && type.startsWith('resource.')) {
           response = await resource?.dispatch(payload, {nativeToken: token, assertActive: () => assertActive(token)}) ?? null;
+          return;
+        }
+        if (bookmarks && (type === BOOKMARK_PREPARE || type === BOOKMARK_SUPPORT_REQUEST) &&
+            ['lists','identity','relay'].every(domain => registration.domains.includes(domain))) {
+          response = await bookmarkReply(payload as Record<string,unknown>, type, registration, seen, pending, bookmarks, () => assertActive(token));
           return;
         }
         if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {

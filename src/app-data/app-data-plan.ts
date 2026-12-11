@@ -69,7 +69,7 @@ export function createAppDataPlanner(port:AppDataPlanningPort,now:()=>number=Dat
         if(route==='outbox'){
           const parsed=parseOutboxPublish(input,registration.user);
           const selected=await port.publication(parsed,registration.user,signal,active);active();
-          publication=selected;
+          publication=Object.freeze({...selected,ancillary:null});
         }else{
           const event=captureEventSnapshot(template,registration.user,context.policy.relays);
           publication=Object.freeze({requestId:request.id,event,destinations:Object.freeze(event.destinations.map(relay=>Object.freeze({relay,sources:Object.freeze([{kind:'network-fallback' as const}])}))),

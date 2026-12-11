@@ -1,3 +1,4 @@
+import {BOOKMARK_PUBLISH} from '../../src/lists/bookmarks-contract';
 import type {NappletMessage} from '@kehto/runtime';
 import {type UploadRail, captureUploadResult} from '../../src/uploads/upload-contract';
 import type {NativeHost} from './native-client';
@@ -5,7 +6,7 @@ import {NativeRequestRevoked} from './native-revocation.ts';
 
 const socialApprovals = new Set(['common.follow', 'common.unfollow', 'common.react', 'common.report']);
 export function usesNativeApproval(type: string): boolean {
-  return type === 'relay.publish' || type === 'outbox.publish' || socialApprovals.has(type);
+  return type === 'relay.publish' || type === 'outbox.publish' || type === BOOKMARK_PUBLISH || socialApprovals.has(type);
 }
 
 // The native approval authority holds its own four requests per document.

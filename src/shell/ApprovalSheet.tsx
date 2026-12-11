@@ -50,6 +50,7 @@ function commonTargets(common:NonNullable<ApprovalItem['common']>):string{
 }
 
 function requestedAction(item: ApprovalItem): string {
+  if (item.bookmarks) return item.bookmarks.action === 'add' ? 'Save private bookmarks' : 'Remove private bookmarks';
   if (item.recommendation) return 'Recommend publicly';
   if (item.appData) {
     const body = item.appData.record.body;
@@ -167,6 +168,11 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
   return <View style={styles.record}>
     <Text style={styles.label}>Event content</Text>
     {item.recommendation && <RecommendationDetails item={item}/>}
+    {item.bookmarks && <View>
+      <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
+      <Text style={styles.label}>Event references</Text>
+      <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>
+    </View>}
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}

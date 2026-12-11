@@ -5,7 +5,7 @@ export const LEGACY_MANIFEST_NOTICE = 'This release uses an older publication fo
 
 const capabilityCopy = new Map<string, readonly [string, string]>([
   ['shell', ['Shell connection', 'Connect to Hypergolic and check which capabilities are available.']],
-  ['lists', ['Public recommendations', 'Ask to add an app to your public recommendations. You review the app and relays before publishing.']],
+  ['lists', ['List changes', 'Request private bookmark changes and public app recommendations. You review each change before publishing.']],
   ['identity', ['Public profile', 'Read your public account information. Some public lists need separate approval.']],
   ['neighbor', ['Nearby phones', 'Use the nearby channel shared with your paired phone. You review each outgoing event.']],
   ['catalog', ['Local app catalog', 'See verified named apps available on this device for your account, their supported actions, and your selected handlers.']],

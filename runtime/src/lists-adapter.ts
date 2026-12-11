@@ -1,5 +1,6 @@
 import type {NappletMessage, ServiceHandler} from '@kehto/runtime';
 import {verifyEvent} from 'nostr-tools/pure';
+import {BOOKMARK_PREPARE, BOOKMARK_PUBLISH, BOOKMARK_SUPPORT, BOOKMARK_SUPPORT_REQUEST, isBookmarkMutation, parseBookmarkMutation} from '../../src/lists/bookmarks-contract';
 import {APP_CURATION_LIST, isRecord, LIST_PREPARE, LIST_PUBLICATION_PREFIX, listHeader, recommendationAddition} from '../../src/lists/napplet-recommendations';
 import type {createNativeClient} from './native-client';
 import {normalizeRelayUrl} from '../../src/network/relay-settings';
@@ -25,7 +26,53 @@ function preparedEvent(value: Record<string, unknown>, coordinate: string) {
   return JSON.parse(serialized) as typeof event;
 }
 
-export function createListsAdapter(native: ReturnType<typeof createNativeClient>, captureRecipient: () => () => boolean): ServiceHandler {
+function mutationCounts(value: unknown, action: 'add' | 'remove', count: number) {
+  if (!isRecord(value)) throw Error('Missing list mutation counts');
+  const changed = value[action === 'add' ? 'added' : 'removed'];
+  const {skipped} = value;
+  if (typeof changed !== 'number' || typeof skipped !== 'number' || !Number.isSafeInteger(changed) || !Number.isSafeInteger(skipped) ||
+      changed < 0 || skipped < 0 || changed + skipped !== count) throw Error('Invalid list mutation counts');
+  return {[action === 'add' ? 'added' : 'removed']: changed, skipped};
+}
+
+async function mutateBookmarks(native: ReturnType<typeof createNativeClient>, message: Record<string, unknown>, live: () => boolean,
+  reply: (fields: object) => void) {
+  const mutation = parseBookmarkMutation(message);
+  if ('error' in mutation) {reply({ok:false,error:mutation.error});return;}
+  const id = crypto.randomUUID();
+  let publishing = false;
+  try {
+    const preparation = await native.request({type:BOOKMARK_PREPARE,id,mutation:message} as NappletMessage,undefined,26_000);
+    if (!live()) return;
+    if (!isRecord(preparation)) throw Error('Missing bookmark preparation');
+    if (typeof preparation.error === 'string') {reply({ok:false,error:preparation.error});return;}
+    const {result} = preparation;
+    if (!isRecord(result)) throw Error('Missing bookmark preparation');
+    if (result.status === 'unchanged') {
+      reply({ok:true,...mutationCounts(result.counts, mutation.action, mutation.items.length)});
+      return;
+    }
+    if (result.status !== 'prepared' || !isRecord(result.event) || result.event.kind !== 10003) throw Error('Invalid bookmark preparation');
+    const event = result.event;
+    publishing = true;
+    const receipt = await native.request({type:BOOKMARK_PUBLISH,id,event} as NappletMessage,undefined,660_000);
+    if (!live()) return;
+    if (!isRecord(receipt)) throw Error('Invalid bookmark receipt');
+    if (receipt.ok === false && typeof receipt.error === 'string') {
+      const error = receipt.error === 'approval denied' ? 'user-denied' : receipt.error === 'publication result unknown' ? 'publication-result-unknown' : receipt.error;
+      reply({ok:false,error});return;
+    }
+    const signed = receipt.event;
+    if (receipt.ok !== true || !isRecord(signed) || receipt.eventId !== signed.id || signed.pubkey !== result.account ||
+        signed.kind !== event.kind || signed.created_at !== event.created_at || signed.content !== event.content ||
+        JSON.stringify(signed.tags) !== JSON.stringify(event.tags) || !verifyEvent(signed as never)) throw Error('Unconfirmed bookmark mutation');
+    reply({ok:true,eventId:signed.id,...mutationCounts(receipt.counts, mutation.action, mutation.items.length)});
+  } catch {
+    reply({ok:false,error:publishing ? 'publication-result-unknown' : 'list-unavailable'});
+  }
+}
+
+export function createListsAdapter(native: ReturnType<typeof createNativeClient>, captureRecipient: () => () => boolean, identity = false): ServiceHandler {
   let pending = false;
   return {descriptor: {name:'lists',version:'1.0.0'}, handleMessage(_window, message, send) {
     const header = listHeader(message);
@@ -34,7 +81,21 @@ export function createListsAdapter(native: ReturnType<typeof createNativeClient>
     const reply = (fields: object) => {
       if (live()) send({type:header.type + '.result', id:header.id, ...fields} as NappletMessage);
     };
-    if (message.type === 'lists.supported') { reply({lists:[APP_CURATION_LIST]}); return; }
+    if (message.type === 'lists.supported') {
+      if (!identity) {reply({lists:[APP_CURATION_LIST]});return;}
+      void native.request({type:BOOKMARK_SUPPORT_REQUEST,id:crypto.randomUUID()} as NappletMessage)
+        .then(response => reply({lists:isRecord(response) && response.supported === true
+          ? [APP_CURATION_LIST, BOOKMARK_SUPPORT] : [APP_CURATION_LIST]}))
+        .catch(() => reply({lists:[APP_CURATION_LIST]}));
+      return;
+    }
+    if (isBookmarkMutation(message)) {
+      if (!identity) {reply({ok:false,error:'private-items-unsupported'});return;}
+      if (pending) {reply({ok:false,error:'list-unavailable'});return;}
+      pending = true;
+      void mutateBookmarks(native, message, live, reply).finally(() => {pending = false;});
+      return;
+    }
     const request = recommendationAddition(message);
     if ('error' in request) {
       reply({ok:false, error:request.error, ...(request.error === 'unsupported-list' ? {supported:[APP_CURATION_LIST],reason:'Only the napplets app curation set is available.'} : {})});
