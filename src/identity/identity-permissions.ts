@@ -7,7 +7,9 @@ import {IdentityDataError} from './identity-contract.ts';
 import type {IdentityPermissionPort} from './identity-service.ts';
 export const IDENTITY_PERMISSION_DATABASE = 'hypergolic-identity-list-access-v1.db';
 const TABLE = 'CREATE TABLE identity_list_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, PRIMARY KEY (user, publisher, app)) WITHOUT ROWID';
-export type IdentityListOwner = Readonly<{user: string; publisher: string; appId: string}>;
+const SENSITIVE_TABLE = "CREATE TABLE identity_sensitive_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('private-bookmarks', 'zaps', 'blocks')), PRIMARY KEY (user, publisher, app, scope)) WITHOUT ROWID";
+export type IdentityPermissionScope = 'private-bookmarks' | 'zaps' | 'blocks';
+export type IdentityListOwner = Readonly<{user: string; publisher: string; appId: string; scope?: IdentityPermissionScope}>;
 export interface IdentityListNativePolicy {replace(owners: readonly IdentityListOwner[]): void}
 export type IdentityListReview = Readonly<{id: number; origin: Pick<NativeRegistration, 'sessionId' | 'generation' | 'epoch'>; owner: IdentityListOwner; source: 'published' | 'bundled'}>;
 export type IdentityListAccessSnapshot = Readonly<{grants: readonly IdentityListOwner[]; denied: readonly IdentityListOwner[]; review: IdentityListReview | null; busy: boolean; error: string | null}>;
@@ -18,12 +20,17 @@ export interface IdentityListAccess extends IdentityPermissionPort {
   dismissPending(): void;
   close(): Promise<void>;
 }
-function owner(input: IdentityListOwner): IdentityListOwner {return Object.freeze({user: publicKey(input.user), publisher: publicKey(input.publisher), appId: text(input.appId, 1024)});}
-const key = (value: IdentityListOwner) => JSON.stringify([value.user, value.publisher, value.appId]);
+function owner(input: IdentityListOwner): IdentityListOwner {
+  const {scope} = input;
+  if (scope !== undefined && scope !== 'private-bookmarks' && scope !== 'zaps' && scope !== 'blocks') return fail('CORRUPT_STORAGE');
+  return Object.freeze({user: publicKey(input.user), publisher: publicKey(input.publisher), appId: text(input.appId, 1024), ...(scope === undefined ? {} : {scope})});
+}
+const key = (value: IdentityListOwner) => JSON.stringify([value.user, value.publisher, value.appId, value.scope ?? null]);
 async function readPermissions(connection: ReturnType<typeof createConnection>, check: () => void): Promise<readonly IdentityListOwner[]> {
-    const rows = await connection.access(check).all<{user: string; publisher: string; app: string}>('SELECT user, publisher, app FROM identity_list_access ORDER BY user, publisher, app LIMIT 65');
+    const rows = await connection.access(check).all<{user: string; publisher: string; app: string; scope: IdentityPermissionScope | null}>(
+      'SELECT user, publisher, app, NULL AS scope FROM identity_list_access UNION ALL SELECT user, publisher, app, scope FROM identity_sensitive_access ORDER BY user, publisher, app, scope LIMIT 65');
     if (rows.length > 64) return fail('CORRUPT_STORAGE');
-    const owners = rows.map(row => owner({user: row.user, publisher: row.publisher, appId: row.app}));
+    const owners = rows.map(row => owner({user: row.user, publisher: row.publisher, appId: row.app, ...(row.scope === null ? {} : {scope: row.scope})}));
     if (new Set(owners.map(key)).size !== owners.length) return fail('CORRUPT_STORAGE');
     return Object.freeze(owners);
 }
@@ -35,8 +42,15 @@ async function initializePermissions(connection: ReturnType<typeof createConnect
         io.all<{type: string; name: string; sql: string}>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"),
       ]);
       if (versions.length !== 1) return fail('CORRUPT_STORAGE');
-      if (versions[0]!.user_version === 0 && objects.length === 0) {await db.execAsync(TABLE); await db.execAsync('PRAGMA user_version = 1');}
-      else if (versions[0]!.user_version !== 1 || objects.length !== 1 || objects[0]!.type !== 'table' || objects[0]!.name !== 'identity_list_access' || objects[0]!.sql !== TABLE) return fail('CORRUPT_STORAGE');
+      const version = versions[0]!.user_version;
+      const publicTable = objects[0]?.type === 'table' && objects[0]?.name === 'identity_list_access' && objects[0]?.sql === TABLE;
+      const sensitiveTable = objects[1]?.type === 'table' && objects[1]?.name === 'identity_sensitive_access' && objects[1]?.sql === SENSITIVE_TABLE;
+      if (version === 0 && objects.length === 0) await db.execAsync(TABLE);
+      else if (!(version === 1 && objects.length === 1 && publicTable || version === 2 && objects.length === 2 && publicTable && sensitiveTable)) return fail('CORRUPT_STORAGE');
+      if (version < 2) {
+        await db.execAsync(SENSITIVE_TABLE);
+        await db.execAsync('PRAGMA user_version = 2');
+      }
     });
 }
 /** Snapshot before callbacks, which can synchronously remove or register listeners. */
@@ -51,7 +65,12 @@ async function rememberPermission(connection: PermissionConnection, lease: Permi
     const existing = await readPermissions(connection, check);
     if (existing.length >= 64 && !existing.some(row => key(row) === key(value))) throw new IdentityDataError('public list permission limit');
     const present = existing.some(row => key(row) === key(value));
-    if (!present && await io.run('INSERT INTO identity_list_access (user, publisher, app) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', value.user, value.publisher, value.appId) !== 1) return fail('STORAGE_FAILURE');
+    if (!present) {
+      const inserted = value.scope
+        ? await io.run('INSERT INTO identity_sensitive_access (user, publisher, app, scope) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', value.user, value.publisher, value.appId, value.scope)
+        : await io.run('INSERT INTO identity_list_access (user, publisher, app) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', value.user, value.publisher, value.appId);
+      if (inserted !== 1) return fail('STORAGE_FAILURE');
+    }
     const saved = await readPermissions(connection, check);
     if (!saved.some(row => key(row) === key(value)) || saved.length !== existing.length + (present ? 0 : 1)) return fail('STORAGE_FAILURE');
     return saved;
@@ -59,7 +78,10 @@ async function rememberPermission(connection: PermissionConnection, lease: Permi
 }
 async function forgetPermission(connection: PermissionConnection, lease: PermissionLease, value: IdentityListOwner): Promise<readonly IdentityListOwner[]> {
   return lease.submit(undefined, check => connection.transaction(check, async io => {
-    if (await io.run('DELETE FROM identity_list_access WHERE user = ? AND publisher = ? AND app = ?', value.user, value.publisher, value.appId) !== 1) return fail('STORAGE_FAILURE');
+    const deleted = value.scope
+      ? await io.run('DELETE FROM identity_sensitive_access WHERE user = ? AND publisher = ? AND app = ? AND scope = ?', value.user, value.publisher, value.appId, value.scope)
+      : await io.run('DELETE FROM identity_list_access WHERE user = ? AND publisher = ? AND app = ?', value.user, value.publisher, value.appId);
+    if (deleted !== 1) return fail('STORAGE_FAILURE');
     const saved = await readPermissions(connection, check);
     if (saved.some(row => key(row) === key(value))) return fail('STORAGE_FAILURE');
     return saved;
@@ -102,8 +124,8 @@ export async function openIdentityListAccess(sqlite: SQLiteModule, platform: 'an
   return Object.freeze({
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
-    async authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke: () => void = () => {}) {
-      const captured = decodeNativeRegistration(registration), value = owner(captured);
+    async authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke: () => void = () => {}, scope?: IdentityPermissionScope) {
+      const captured = decodeNativeRegistration(registration), value = owner({...captured, ...(scope === undefined ? {} : {scope})});
       const active = () => {activeOwner(value); if (signal.aborted) throw new IdentityDataError('public list request cancelled'); assertActive();};
       active();
       if (permitted().some(row => key(row) === key(value))) {const check = permission(value, signal, onRevoke); check(); return check;}
@@ -126,7 +148,7 @@ export async function openIdentityListAccess(sqlite: SQLiteModule, platform: 'an
         const next = await rememberPermission(connection, lease, item.review.owner, item.signal);
         item.active(); grants = next; denied.delete(key(item.review.owner)); native.replace(permitted());
         const check = permission(item.review.owner, item.signal, item.onRevoke); check(); finish(item, check);
-      } catch {error = 'Public list approval could not be saved.'; finish(item, null, 'public list approval unavailable');}
+      } catch {error = item.review.owner.scope ? 'Private bookmark access could not be saved.' : 'Public list approval could not be saved.'; finish(item, null, 'public list approval unavailable');}
       finally {lease.revoke(); busy = false; publish();}
     },
     async revoke(input: IdentityListOwner) {

@@ -515,6 +515,24 @@ class SignerCoreModule : Module() {
       }
     } }
 
+    AsyncFunction("decryptNativeBookmarksAsync") Coroutine { pubkey: String, input: String, vaultId: String, value: Double -> vaultAction {
+      withContext(vaultDispatcher) {
+        synchronized(session.lock) {
+          vaultOwned().signingKey(appContext, pubkey, vaultId, revision(value)).use { key ->
+            NativeBookmarkContent.decrypt(key, pubkey, input).also { vaultOwned() }
+          }
+        }
+      }
+    } }
+    AsyncFunction("encryptNativeBookmarksAsync") Coroutine { pubkey: String, input: String, vaultId: String, value: Double -> vaultAction {
+      withContext(vaultDispatcher) {
+        synchronized(session.lock) {
+          vaultOwned().signingKey(appContext, pubkey, vaultId, revision(value)).use { key ->
+            NativeBookmarkContent.encrypt(key, pubkey, input).also { vaultOwned() }
+          }
+        }
+      }
+    } }
     AsyncFunction("getNativeSigningMethodsAsync") Coroutine { pubkey: String, vaultId: String, value: Double -> vaultAction {
       withContext(vaultDispatcher) {
         synchronized(session.lock) { vaultOwned().methods(appContext, pubkey, vaultId, revision(value)) }

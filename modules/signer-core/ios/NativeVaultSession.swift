@@ -111,6 +111,10 @@ import HypergolicNappletHost
     if let revoke { try ConversationTrust.revoke(user,revoke) }
     return try ConversationTrust.list(user)
   }
+  func bookmarkContent(user: String, input: String, encrypt: Bool, vaultID: String, revision: UInt64) async throws -> String {
+    try idle(); let epoch = try activeEpoch()
+    return try await core.bookmarkContent(user: user, input: input, encrypt: encrypt, vaultID: vaultID, revision: revision, current: current(epoch))
+  }
   func methods(pubkey: String, vaultID: String, revision: UInt64) async throws -> String {
     try idle(); let epoch = try activeEpoch()
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.

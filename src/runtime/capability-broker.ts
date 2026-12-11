@@ -98,7 +98,7 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
 }
 async function readIdentity(request: IdentityRequest, service: IdentityDataPort | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
   if (request.type === 'identity.getPublicKey') return identityResult(request,service?.publicKey?.(registration.user,registration.epoch) ?? '');
-  if (!service) return identityResult(request,registration.user);
+  if (!service) return request.visibility === 'private' ? identityFailure(request, 'private bookmarks unavailable') : identityResult(request,registration.user);
   const deferred = DEFERRED_IDENTITY_OPERATIONS.includes(request.type);
   if (!deferred && pending.size >= 2) return identityFailure(request, 'identity data busy');
   const read = (signal: AbortSignal) => service.read(request, registration, signal, active);

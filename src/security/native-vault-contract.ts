@@ -41,6 +41,8 @@ export interface NativeVaultModule {
   cancelNativeVaultAction(): void;
   reviewAndSignNativeEventAsync(kind: NativeSigningSource['kind'], token: string,
     unsignedJSON: string, vaultId: string, revision: number): Promise<string>;
+  decryptNativeBookmarksAsync?(pubkey: string, signedJSON: string, vaultId: string, revision: number): Promise<string>;
+  encryptNativeBookmarksAsync?(pubkey: string, tagsJSON: string, vaultId: string, revision: number): Promise<string>;
   cancelNativeSigning(kind: NativeSigningSource['kind'], token: string): void;
 }
 

@@ -1,3 +1,5 @@
+import type {IdentityPermissionScope} from './identity-permissions.ts';
+import type {createBookmarkSource} from '../lists/bookmarks.ts';
 import {acceptedBadges, BADGE_BUNDLE_FILTERS, fetchAcceptedBadges} from './identity-badges.ts';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import { RelayQueryDataError, RelayQueryError } from '../network/relay-query-contract.ts';
@@ -9,7 +11,7 @@ import type { IdentityCache } from './identity-cache.ts';
 import { IDENTITY_LIMITS, IdentityDataError, identityFailure, latestIdentityEvent, verifiedIdentityEvents, type IdentityRequest, type ProfileData } from './identity-contract.ts';
 
 export interface IdentityPermissionPort {
-  authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void): Promise<() => void>;
+  authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void, scope?: IdentityPermissionScope): Promise<() => void>;
 }
 export interface IdentityDataPort {
   readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
@@ -36,7 +38,8 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
 
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
 export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
-  connectedKey?: (user:string,epoch:number)=>string): TrustedIdentityDataPort {
+  connectedKey?: (user:string,epoch:number)=>string,
+  bookmarks?: ReturnType<typeof createBookmarkSource>): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
@@ -46,6 +49,8 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
     let projection: ReturnType<typeof identityProjection>;
     try { projection = request.type === 'identity.getBadges' ? {key: 'badges', field: 'badges', sensitive: false, filters: BADGE_BUNDLE_FILTERS, project: events => acceptedBadges(events, user)} : identityProjection(request, user); } catch (error) { return identityFailure(request, error instanceof IdentityDataError ? error.message : 'identity data unavailable'); }
+    const privateRead = request.type === 'identity.getList' && request.visibility === 'private';
+    if (privateRead && !bookmarks) return identityFailure(request, 'private bookmarks unavailable');
     const key = user + ':' + projection.key;
     // Keep one of the bounded slots available to the shell during guest reviews.
     if (pending >= IDENTITY_LIMITS.concurrent || registration && guestPending >= IDENTITY_LIMITS.concurrent - 1 || activeKeys.has(key)) return identityFailure(request, 'identity data busy');
@@ -63,7 +68,13 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       live();
       if (projection.sensitive) {
         if (!permissions || !registration) throw new IdentityDataError('public list access requires approval');
-        permissionActive = await permissions.authorize(registration, controller.signal, live, stop); live();
+        permissionActive = await permissions.authorize(registration, controller.signal, live, stop, privateRead ? 'private-bookmarks' : undefined);
+        live();
+      }
+      if (privateRead) {
+        const entries = await bookmarks!.read(user, controller.signal, live);
+        live();
+        return Object.freeze({type: 'identity.getList.result', id: request.id, entries});
       }
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();

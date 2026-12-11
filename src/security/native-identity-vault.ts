@@ -310,6 +310,26 @@ export class NativeIdentityVault implements IdentityVaultPort {
       return next;
     });
   }
+  bookmarkCryptography() {
+    const crypt = (operation: NativeVaultModule['decryptNativeBookmarksAsync'], user: string, raw: string, assertActive: () => void) =>
+      this.operation(async () => {
+        const before = this.getSnapshot();
+        assertActive();
+        if (!operation || user !== before.selectedPubkey) denied();
+        const result = await operation.call(this.module, user, raw, before.vaultId, before.revision);
+        assertActive();
+        if (this.getSnapshot() !== before || typeof result !== 'string' || result.length > 65_536) denied();
+        return result;
+      }, true);
+    return Object.freeze({
+      supported: async (user: string) => !!this.module.decryptNativeBookmarksAsync && !!this.module.encryptNativeBookmarksAsync &&
+        user === this.getSnapshot().selectedPubkey && (await this.getSigningMethods(user)).selectedMethod === 'local',
+      decrypt: (user: string, event: unknown, assertActive: () => void) =>
+        crypt(this.module.decryptNativeBookmarksAsync, user, JSON.stringify(event), assertActive),
+      encrypt: (user: string, tags: readonly (readonly string[])[], assertActive: () => void) =>
+        crypt(this.module.encryptNativeBookmarksAsync, user, JSON.stringify(tags), assertActive),
+    });
+  }
   signApproved(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
     if (deniedNappletPublication(snapshot.event.kind, snapshot.event.content) ||
         !['approval', 'fixture-manifest'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));

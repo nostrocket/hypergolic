@@ -25,6 +25,7 @@ export function canDeferCapability(type: string): boolean {
     type === 'outbox.query' || type === 'outbox.getEvent' || type === 'outbox.resolveRelays' ||
     STORAGE_OPERATIONS.some(operation => operation === type);
 }
+export const PRIVATE_BOOKMARK_LIST = 'bookmarks.private.v1';
 export type IdentityOperation = typeof IDENTITY_OPERATIONS[number];
 export type StorageOperation = typeof STORAGE_OPERATIONS[number];
 export type CapabilityOperation = IdentityOperation | StorageOperation | CommonOperation | 'count.query' | 'relay.query' | 'outbox.query' | 'outbox.getEvent' | 'outbox.resolveRelays';
@@ -35,7 +36,7 @@ export interface NativeRegistration {
   readonly root?: RootIdentity; readonly snapshot?: SnapshotIdentity;
   readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: 'free-foreground-v1'; readonly mediaProfile?: 'finite-live-mp3-v1'; readonly resourceProfile?: 'hashtree-read-v1';
 }
-export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string }>
+export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string; visibility?: "private" }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
 export type CapabilityReply = Readonly<Record<string, unknown> & { type: string; id: string }>;
 export class CapabilityRequestError extends Error {
@@ -90,9 +91,17 @@ export function parseCapabilityRequest(value: unknown): CapabilityRequest {
   const id = text(data.id, 128);
   const type = data.type;
   if (IDENTITY_OPERATIONS.includes(type as IdentityOperation)) {
-    fields(data, type === 'identity.getList' ? ['type', 'id', 'listType'] : ['type', 'id']);
-    return Object.freeze({ type: type as IdentityOperation, id,
-      ...(type === 'identity.getList' ? { listType: text(data.listType, 256, true) } : {}) });
+    if (type === 'identity.getList') {
+      fields(data, ['type', 'id', 'listType'], ['visibility']);
+      const listType = text(data.listType, 256, true);
+      if (Object.hasOwn(data, 'visibility') && (listType !== 'bookmarks' || data.visibility !== 'private')) invalid();
+      if (listType === PRIVATE_BOOKMARK_LIST || data.visibility === 'private') {
+        return Object.freeze({type, id, listType: 'bookmarks', visibility: 'private' as const});
+      }
+      return Object.freeze({type, id, listType});
+    }
+    fields(data, ['type', 'id']);
+    return Object.freeze({type: type as IdentityOperation, id});
   }
   if (!STORAGE_OPERATIONS.includes(type as StorageOperation)) return invalid();
   const required = type === 'storage.keys' ? ['type', 'id'] : type === 'storage.set' ? ['type', 'id', 'key', 'value'] : ['type', 'id', 'key'];

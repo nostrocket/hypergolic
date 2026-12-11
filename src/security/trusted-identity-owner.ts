@@ -34,6 +34,7 @@ import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
 import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createBookmarkSource} from '../lists/bookmarks';
 import { createIdentityDataService } from '../identity/identity-service';
 import {createShellUserIdentity,type NativeShellUserPort} from '../identity/shell-user';
 import { requireNativeModule } from 'expo';
@@ -162,7 +163,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey);
+    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey, createBookmarkSource(queries, vault.bookmarkCryptography()));
     const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
     const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
     const publishedSource = loadNativePublishedArtifactSource();
