@@ -21,6 +21,7 @@ extension IdentityListAccess {
     let scope: String?
     switch request["type"] as? String {
     case "identity.getMutes": scope = nil
+    case "identity.getZaps": scope = "zaps"
     case "identity.getList": scope = request["visibility"] as? String == "private" || request["listType"] as? String == "bookmarks.private.v1" ? "private-bookmarks" : nil
     default: return nil
     }

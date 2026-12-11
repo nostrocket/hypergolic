@@ -10,7 +10,12 @@ export function IdentityListSettings({service, user}: {service: IdentityListAcce
   return service ? <Available service={service} user={user} /> : <Text style={styles.text}>Identity list permissions are unavailable.</Text>;
 }
 function label(grant: IdentityListOwner): string {
-  return grant.scope === 'private-bookmarks' ? 'Private bookmarks' : 'Public lists';
+  switch (grant.scope) {
+    case 'private-bookmarks': return 'Private bookmarks';
+    case 'zaps': return 'Zap receipts';
+    case 'blocks': return 'Blocked accounts';
+    default: return 'Public lists';
+  }
 }
 function Available({service, user}: {service: IdentityListAccess; user: string}) {
   const { styles } = useShellStyles(createStyles);

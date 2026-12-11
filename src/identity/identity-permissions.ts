@@ -148,7 +148,7 @@ export async function openIdentityListAccess(sqlite: SQLiteModule, platform: 'an
         const next = await rememberPermission(connection, lease, item.review.owner, item.signal);
         item.active(); grants = next; denied.delete(key(item.review.owner)); native.replace(permitted());
         const check = permission(item.review.owner, item.signal, item.onRevoke); check(); finish(item, check);
-      } catch {error = item.review.owner.scope ? 'Private bookmark access could not be saved.' : 'Public list approval could not be saved.'; finish(item, null, 'public list approval unavailable');}
+      } catch {error = item.review.owner.scope ? 'Identity access could not be saved.' : 'Public list approval could not be saved.'; finish(item, null, 'public list approval unavailable');}
       finally {lease.revoke(); busy = false; publish();}
     },
     async revoke(input: IdentityListOwner) {

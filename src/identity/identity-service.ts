@@ -1,3 +1,4 @@
+import type {createZapReceiptReader} from './zap-receipts.ts';
 import type {IdentityPermissionScope} from './identity-permissions.ts';
 import type {createBookmarkSource} from '../lists/bookmarks.ts';
 import {acceptedBadges, BADGE_BUNDLE_FILTERS, fetchAcceptedBadges} from './identity-badges.ts';
@@ -40,7 +41,7 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
 /** Process-owned resolver. No cache, relay port, clock or owner can be selected by guest JSON. */
 export function createIdentityDataService(cache: IdentityCache, queries: RelayQueryService, now: () => number = Date.now, permissions?: IdentityPermissionPort,
   connectedKey?: (user:string,epoch:number)=>string,
-  bookmarks?: ReturnType<typeof createBookmarkSource>): TrustedIdentityDataPort {
+  bookmarks?: ReturnType<typeof createBookmarkSource>, zaps?: ReturnType<typeof createZapReceiptReader>): TrustedIdentityDataPort {
   let pending = 0, guestPending = 0;
   const activeKeys = new Set<string>();
   async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
@@ -48,11 +49,19 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     active();
     if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
     if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
-    let projection: ReturnType<typeof identityProjection>;
-    try { projection = request.type === 'identity.getBadges' ? {key: 'badges', field: 'badges', sensitive: false, filters: BADGE_BUNDLE_FILTERS, project: events => acceptedBadges(events, user)} : identityProjection(request, user); } catch (error) { return identityFailure(request, error instanceof IdentityDataError ? error.message : 'identity data unavailable'); }
     const privateRead = request.type === 'identity.getList' && request.visibility === 'private';
+    const zapRead = request.type === 'identity.getZaps' && zaps !== undefined;
     if (privateRead && !bookmarks) return identityFailure(request, 'private bookmarks unavailable');
-    const key = user + ':' + projection.key;
+    const scope = privateRead ? 'private-bookmarks' : zapRead ? 'zaps' : undefined;
+    let projection: IdentityProjection | undefined;
+    if (!scope) {
+      try {
+        projection = request.type === 'identity.getBadges'
+          ? {key:'badges',field:'badges',sensitive:false,filters:BADGE_BUNDLE_FILTERS,project:events=>acceptedBadges(events,user)}
+          : identityProjection(request,user);
+      } catch (error) {return identityFailure(request,error instanceof IdentityDataError ? error.message : 'identity data unavailable');}
+    }
+    const key = user + ':' + (scope ?? projection!.key);
     // Keep one of the bounded slots available to the shell during guest reviews.
     if (pending >= IDENTITY_LIMITS.concurrent || registration && guestPending >= IDENTITY_LIMITS.concurrent - 1 || activeKeys.has(key)) return identityFailure(request, 'identity data busy');
     pending++; if (registration) guestPending++; activeKeys.add(key);
@@ -67,9 +76,9 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     controller.signal.addEventListener('abort', rejectCancelled, { once: true });
     const work = async (): Promise<CapabilityReply> => {
       live();
-      if (projection.sensitive) {
-        if (!permissions || !registration) throw new IdentityDataError('public list access requires approval');
-        permissionActive = await permissions.authorize(registration, controller.signal, live, stop, privateRead ? 'private-bookmarks' : undefined);
+      if (scope || projection?.sensitive) {
+        if (!permissions || !registration) throw new IdentityDataError(scope ? 'identity access requires approval' : 'public list access requires approval');
+        permissionActive = await permissions.authorize(registration, controller.signal, live, stop, scope);
         live();
       }
       if (privateRead) {
@@ -77,6 +86,12 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
         live();
         return Object.freeze({type: 'identity.getList.result', id: request.id, entries});
       }
+      if (zapRead) {
+        const receipts = await zaps(user,controller.signal,live);
+        live();
+        return Object.freeze({type:'identity.getZaps.result',id:request.id,zaps:receipts});
+      }
+      if (!projection) throw new IdentityDataError();
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();
       const stored = await readCachedProjection(cache, user, projection, live, controller.signal);

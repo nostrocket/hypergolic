@@ -2,7 +2,7 @@
 
 This selected read-only profile binds every request to the native-captured selected
 identity. The guest cannot choose a user, relay, cache, signer or decryption key.
-The selected profile implements public identity reads and separately reviewed private bookmark reads.
+The selected profile implements public identity reads, with separate approval for private bookmarks and zap receipts.
 
 ## Owning contracts
 
@@ -24,7 +24,7 @@ The selected installed SDK uses these canonical result fields:
 | Interests | Latest signed kind 10015, t/a tags | `entries` array; separate remembered permission |
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
 | Blocks | No selected source mapping | Empty `pubkeys` plus explicit unsupported error |
-| Zaps | Deferred to Phase 4 | Empty `zaps` plus explicit deferred error |
+| Zaps | Latest profile Lightning address and that wallet's NIP-57 receipts | Up to 16 recent verified public receipts in `zaps` after separate approval |
 
 The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
 
@@ -52,7 +52,7 @@ Call the existing SDK method as `getList('bookmarks.private.v1')`. The equivalen
 opt-in wire request uses `identity.getList` with `listType: "bookmarks"` and
 `visibility: "private"`. Both return the existing correlated `entries` shape
 and use a distinct read approval for the selected account, publisher and app.
-The private read requires the verified guest’s bound private message port. The private read requires the verified guest’s bound private message port. This versioned selector is a Hypergolic extension to the pinned IDENTITY draft.
+The private read requires the verified guest’s bound private message port. This versioned selector is a Hypergolic extension to the pinned IDENTITY draft.
 The normal `getList('bookmarks')` continues to return the public entries.
 
 The private read requires an active local signer, complete responses from the
@@ -90,6 +90,26 @@ win after that verification. An unconfirmed send reports
 `publication-result-unknown`.
 
 [NAP-LISTS draft](https://github.com/napplet/naps/blob/7cf00cdb7bca6bb59dc5ef082e9fe8ac9278fa46/naps/NAP-LISTS.md)
+
+## Zap receipt reads
+
+`identity.getZaps` requires the verified guest’s private message port and a
+separate approval for the selected account, publisher and app. Hypergolic
+reads the current signed profile's Lightning address and checks its public
+LNURL-pay endpoint for the wallet that signs zap receipts on behalf of the
+account. The lookup uses the configured Network relays and reports incomplete
+reads as errors. The endpoint is fetched through the shell’s HTTPS transport
+without redirects or credentials. The operation makes no payment requests.
+
+The shell verifies the wallet's kind 9735 receipt and the nested kind 9734
+request, their target and the invoice description hash and amount. A valid
+result includes the receipt event ID, the request signer's public key, the
+amount in millisatoshis and the optional public message. Anonymous requests
+are skipped. Results cover only receipts signed by the currently configured
+wallet and observed on the configured relays. Hypergolic holds these results
+in memory during the approved request.
+
+[NIP-57](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/57.md)
 
 ## Permission and lifetime
 

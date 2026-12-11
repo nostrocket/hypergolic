@@ -27,15 +27,24 @@ export function IdentityListReview({service, slot, blocked = false}: {slot?: Rev
   const decline = useRef<ViewInstance>(null);
   if (!service || !state.review || !shown) return null;
   const review = state.review, disabled = state.busy;
-  const privateBookmarks = review.owner.scope === 'private-bookmarks';
+  const copy = {
+    'private-bookmarks': {title:'Allow private bookmark access?',label:'private bookmarks',
+      detail:'This napplet wants to read your private bookmarks. Allowing access shares your saved references with this napplet.'},
+    'zaps': {title:'Allow zap receipt access?',label:'zap receipts',
+      detail:'This napplet wants to read the amounts, senders and messages from zap receipts published by your Lightning address provider.'},
+    'blocks': {title:'Allow blocked account access?',label:'blocked accounts',
+      detail:'This napplet wants to read which accounts you have blocked in Hypergolic.'},
+    public: {title:'Allow public list access?',label:'public lists',
+      detail:'This napplet wants to read your public mutes, bookmarks, pins and interests. These signed lists are already public on relays.'},
+  }[review.owner.scope ?? 'public'];
   const manifestEventId = snapshotEventId(review.owner.appId);
   const decide = (allow: boolean) => {void service.decide(review.id, allow).catch(() => { /* Service publishes the current failure. */ });};
   return <Modal key={review.id} visible onShow={() => {control.onShow(); decline.current?.focus();}} transparent animationType="none" onRequestClose={() => {if (!disabled) decide(false);}}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View testID="identity-list-review" accessibilityViewIsModal style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand label="List access" />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text accessibilityRole="header" style={styles.title}>{privateBookmarks ? 'Allow private bookmark access?' : 'Allow public list access?'}</Text>
-        <Text style={styles.text}>{privateBookmarks ? 'This napplet wants to read your private bookmarks. Allowing access shares your saved references with this napplet.' : 'This napplet wants to read your public mutes, bookmarks, pins and interests. These signed lists are already public on relays.'}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
+        <Text style={styles.text}>{copy.detail}</Text>
         <Text style={styles.text}>Allow remembers this permission for this identity, publisher and app. You can revoke it in Settings.</Text>
         <View style={styles.summary}>
           <Text style={styles.label}>Selected public identity</Text>
@@ -48,8 +57,8 @@ export function IdentityListReview({service, slot, blocked = false}: {slot?: Rev
         {state.error && <Text accessibilityLiveRegion="polite" style={styles.text}>{state.error}</Text>}
       </ScrollView>
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.primary} onPress={() => decide(true)}><Text style={styles.primaryText}>{disabled ? 'Saving permission…' : privateBookmarks ? 'Allow private bookmarks' : 'Allow public lists'}</Text></Pressable>
-        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.secondary} onPress={() => decide(false)}><Text style={styles.secondaryText}>{privateBookmarks ? 'Decline private bookmarks' : 'Decline public lists'}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.primary} onPress={() => decide(true)}><Text style={styles.primaryText}>{disabled ? 'Saving permission…' : 'Allow ' + copy.label}</Text></Pressable>
+        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.secondary} onPress={() => decide(false)}><Text style={styles.secondaryText}>{'Decline ' + copy.label}</Text></Pressable>
       </View>
     </View></View>
   </Modal>;

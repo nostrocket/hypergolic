@@ -215,6 +215,10 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
       source.postMessage({type:'identity.getList.result',id:event.data.id,entries:[],error:'private bookmarks require a private channel'}, '*');
       return;
     }
+    if (event.data?.type === 'identity.getZaps') {
+      source.postMessage({type:'identity.getZaps.result',id:event.data.id,zaps:[],error:'zap receipts require a private channel'}, '*');
+      return;
+    }
     if (event.data?.type === 'outbox.publish' && event.data.options?.deliveryId !== undefined) {
       source.postMessage({type:'outbox.publish.result',id:event.data.id,ok:false,error:'durable delivery requires a private channel'}, '*');
       return;

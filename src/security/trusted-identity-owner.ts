@@ -35,7 +35,8 @@ import {loadIdentityListNativePolicy} from '../identity/identity-permissions-nat
 import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
-import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createNativePublishedHttpsFetch,type NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createZapReceiptReader} from '../identity/zap-receipts';
 import {createBookmarkMutations} from '../lists/bookmark-mutation';
 import {createBookmarkSource} from '../lists/bookmarks';
 import { createIdentityDataService } from '../identity/identity-service';
@@ -171,8 +172,10 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey, createBookmarkSource(queries, bookmarkCryptography));
-    const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
+    const https = requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost');
+    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined, shellUser.publicKey,
+      createBookmarkSource(queries, bookmarkCryptography), createZapReceiptReader(queries, createNativePublishedHttpsFetch(https)));
+    const readAvatar = createProfileAvatarReader(https);
     const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
     const publishedSource = loadNativePublishedArtifactSource();
     const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
