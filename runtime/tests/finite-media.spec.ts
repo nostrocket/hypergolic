@@ -417,3 +417,20 @@ test('a verified napplet reports its own playback, accepts shell pause and loses
   await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('closed');
   expect(await guest.evaluate(() => (window as any).guestMediaHistory.commands)).toEqual([{action:'pause',reason:'focus-lost'}]);
 });
+
+
+test('finite audio format and long-form seek cross the authenticated Media bridge', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const row = await api.createSession({owner:'shell', source:{url:'https://audio.example.org/episode',mimeType:'audio/x-m4a'},
+      metadata:{title:'Long episode',mediaType:'audio'}});
+    api.command(row.sessionId,{action:'seek',value:4200});
+    return row;
+  });
+  expect(result).toEqual({sessionId:media,owner:'shell'});
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://audio.example.org/episode',format:'m4a',metadata:{title:'Long episode',mediaType:'audio'}},
+    {type:'media.command',sessionId:media,action:'seek',value:4200},
+  ]);
+});

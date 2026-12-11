@@ -75,7 +75,8 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private var inputBlocked = false
   private lazy var finiteVideo: NativeFiniteVideo = {
     let generation = self.generation
-    return NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) }) { [weak self] in
+    return NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) },
+      allowProgressive: { [weak self] in self?.configuration?.mediaProfile == "owners-progressive-audio-v1" }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && self.webView?.url == self.expectedURL &&
@@ -98,7 +99,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private lazy var guestMedia = NativeGuestMedia(host: self, generation: generation, eligible: { [weak self] in
     guard let self else { return false }
     return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
-      self.configuration?.mediaProfile == "owners-foreground-v1" && self.webView?.url == self.expectedURL &&
+      ["owners-foreground-v1", "owners-progressive-audio-v1"].contains(self.configuration?.mediaProfile ?? "") && self.webView?.url == self.expectedURL &&
       UIApplication.shared.applicationState == .active && RoutingTransport.shared.mediaRevision(self.generation) != nil
   }, setOutput: { [weak self] allowed, done in
     guard let self else { done(); return }

@@ -48,8 +48,9 @@ enum PublishedPinnedHTTPS {
     let recoveryProfile: Bool
     let artifactProfile: Bool
     let liveMP3Profile: Bool
+    let mediaRange: MediaHTTPRange?
 
-    init(_ input: String, resourceProfile: Bool = false, recoveryProfile: Bool = false, artifactProfile: Bool = false, liveMP3Profile: Bool = false) throws {
+    init(_ input: String, resourceProfile: Bool = false, recoveryProfile: Bool = false, artifactProfile: Bool = false, liveMP3Profile: Bool = false, mediaRange: MediaHTTPRange? = nil) throws {
       guard input.utf8.count <= 8192, !input.contains("\\"),
             let components = URLComponents(string: input), components.scheme == "https",
             components.user == nil, components.password == nil, components.fragment == nil,
@@ -82,12 +83,14 @@ enum PublishedPinnedHTTPS {
       }
       self.resourceProfile = resourceProfile; self.recoveryProfile = recoveryProfile; self.artifactProfile = artifactProfile
       self.liveMP3Profile = liveMP3Profile
+      self.mediaRange = mediaRange
     }
 
     var wire: Data {
       let authority = port == 443 ? host : "\(host):\(port)"
       let userAgent = liveMP3Profile ? "User-Agent: Hypergolic-LiveMP3/1.0 (https://github.com/nostrocket/hypergolic)\r\nIcy-MetaData: 0\r\n" : resourceProfile ? "User-Agent: Hypergolic-Resource/1.0 (https://github.com/nostrocket/hypergolic)\r\n" : ""
-      return Data("GET \(target) HTTP/1.1\r\nHost: \(authority)\r\nAccept: \(liveMP3Profile ? "audio/mpeg" : (resourceProfile || recoveryProfile) ? "*/*" : "text/html")\r\n\(userAgent)Accept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
+      let range = mediaRange?.header ?? ""
+      return Data("GET \(target) HTTP/1.1\r\nHost: \(authority)\r\nAccept: \(liveMP3Profile ? "audio/mpeg" : (resourceProfile || recoveryProfile) ? "*/*" : "text/html")\r\n\(userAgent)\(range)Accept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
     }
   }
 
@@ -179,6 +182,17 @@ enum PublishedPinnedHTTPS {
       active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<URL, Error>) -> Void) throws -> Operation {
     let request = try Request(input, resourceProfile: true)
     let operation = Operation(request: request, mediaFile: sink, deadline: deadline, active: active, completion: completion)
+    operation.start(); return operation
+  }
+
+  static func fetchMediaRange(_ input: String, range: MediaHTTPRange, previous: MediaHTTPRange.Response?,
+      active: @escaping @Sendable () -> Bool,
+      completion: @escaping @Sendable (Result<MediaHTTPRange.Response, Error>) -> Void) throws -> Operation {
+    let request = try Request(input, resourceProfile: true, mediaRange: range)
+    let sink = MediaHTTPRange.Sink(range: range, previous: previous)
+    let operation = Operation(request: request, stream: sink, deadline: .now() + .seconds(10), active: active) { result in
+      completion(result.flatMap { sink.response.map(Result.success) ?? .failure(Failure.connection) })
+    }
     operation.start(); return operation
   }
 
@@ -451,7 +465,7 @@ enum PublishedPinnedHTTPS {
         let base = URL(string: request.source), let url = URL(string: location, relativeTo: base)?.absoluteURL,
         !visited.contains(url.absoluteString) else { finish(.failure(PublishedHTTPResponse.Failure.resourcePolicy)); return }
       do {
-        let next = try Request(url.absoluteString, resourceProfile: request.resourceProfile, recoveryProfile: request.recoveryProfile, artifactProfile: request.artifactProfile, liveMP3Profile: request.liveMP3Profile)
+        let next = try Request(url.absoluteString, resourceProfile: request.resourceProfile, recoveryProfile: request.recoveryProfile, artifactProfile: request.artifactProfile, liveMP3Profile: request.liveMP3Profile, mediaRange: request.mediaRange)
         if request.recoveryProfile {
           let hash = originalRequest.target.dropFirst().prefix(64)
           guard next.target.dropFirst().prefix(64) == hash else { throw Failure.invalidURL }

@@ -111,7 +111,7 @@ struct CapabilityConfiguration {
       guard profile as? String == "hashtree-read-v1", ["published", "resource-lab"].contains(fixture), domains.contains("resource") else { throw Invalid.configuration }
     }
     if let profile = value["mediaProfile"] {
-      guard let profile = profile as? String, ["finite-live-mp3-v1", "owners-foreground-v1"].contains(profile), fixture == "published", expected.contains("media") else { throw Invalid.configuration }
+      guard let profile = profile as? String, ["finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1"].contains(profile), fixture == "published", expected.contains("media") else { throw Invalid.configuration }
     }
     self.mediaProfile = value["mediaProfile"] as? String
     value["generation"] = generation

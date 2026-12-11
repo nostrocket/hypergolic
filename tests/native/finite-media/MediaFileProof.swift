@@ -12,7 +12,27 @@ struct MediaFileProof {
   static let head = "HTTP/1.1 200 OK\r\n"
   static func response(_ raw: String) -> Data { Data((raw + "\r\n").utf8) }
 
+  static func proveRanges() throws {
+    let range = try MediaHTTPRange(start: 0)
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
+    let matching = head + "ETag: \"episode-v1\"\r\n"
+    let first = MediaHTTPRange.Sink(range: range, previous: nil)
+    try first.append(response(matching) + Data([1, 2, 3])); try first.finish()
+    precondition(first.response?.total == 3 && first.response?.bytes == Data([1, 2, 3]))
+    let invalid = [head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+      matching.replacingOccurrences(of: "0-2/3", with: "1-2/3"), matching.replacingOccurrences(of: "0-2/3", with: "0-2/*"),
+      matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n"]
+    for invalid in invalid {
+      let sink = MediaHTTPRange.Sink(range: range, previous: first.response)
+      do {
+        try sink.append(response(invalid) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid range accepted")
+      } catch { precondition(sink.response == nil) }
+    }
+  }
+
   static func main() throws {
+    try proveRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")

@@ -57,12 +57,18 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
   const legacyReadOnly = descriptor.legacyReadOnly === true ? captureLegacyReadOnly({
     profile: LEGACY_READ_ONLY_PROFILE, consent: true, eventId: verified.eventId, htmlHash: verified.htmlHash, relays: networkRelays,
   }, verified, domains) : undefined;
+  const support = admission.supportProfile;
+  const mediaProfile = domains.includes('media') && ['current','before-progressive','before-v060','before-catalog',
+    'before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(support)
+    ? support === 'current' ? 'owners-progressive-audio-v1'
+      : support === 'before-progressive' ? 'owners-foreground-v1' : 'finite-live-mp3-v1'
+    : undefined;
   const identity = verified.kind === 15129 ? {root:verified.root} : verified.kind === 5129 ? {snapshot:verified.snapshot} : {};
   const configuration = JSON.stringify({ sessionId: descriptor.id, epoch: authority.epoch,
     user: authority.user, publisher: verified.publisher, appId: verified.appId,
     version: verified.version, instanceId: descriptor.id, fixture: 'published', domains,
-    ...(admission.supportProfile === 'current' && domains.includes('fs') ? {fsProfile:'documents-tree-v1'} : {}),
-    ...(['current','before-v060'].includes(admission.supportProfile) && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),...identity,...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(['current','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(admission.supportProfile)&&domains.includes('media')?{mediaProfile:admission.supportProfile === 'current' ? 'owners-foreground-v1' : 'finite-live-mp3-v1'}:{}),...(['current','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live'].includes(admission.supportProfile)&&domains.includes('cvm')?{cvmProfile:'free-foreground-v1'}:{}),...(['current','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm'].includes(admission.supportProfile)&&domains.includes('common')&&domains.includes('identity')&&domains.some(domain=>domain==='relay'||domain==='outbox')?{commonProfile:'social-v1'}:{}) });
+    ...(['current','before-progressive'].includes(admission.supportProfile) && domains.includes('fs') ? {fsProfile:'documents-tree-v1'} : {}),
+    ...(['current','before-progressive','before-v060'].includes(admission.supportProfile) && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),...identity,...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(mediaProfile ? {mediaProfile} : {}),...(['current','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live'].includes(admission.supportProfile)&&domains.includes('cvm')?{cvmProfile:'free-foreground-v1'}:{}),...(['current','before-progressive','before-v060','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm'].includes(admission.supportProfile)&&domains.includes('common')&&domains.includes('identity')&&domains.some(domain=>domain==='relay'||domain==='outbox')?{commonProfile:'social-v1'}:{}) });
   try { authority.assertActive(); } catch { return fail(); }
   admission.assertActive();
   return JSON.stringify({ sessionId: descriptor.id, publisher: verified.publisher, appId: verified.appId,

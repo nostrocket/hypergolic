@@ -20,7 +20,7 @@ export type MediaEvent = Readonly<{type: 'media.session.create.result'; id: stri
   | StateMessage | ActionsMessage | CommandMessage
   | Readonly<{type: 'media.controls'; sessionId: string; controls: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.ended'; sessionId: string; reason?: MediaReason}>;
-export type MediaRequest = Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; live?: true; metadata?: MediaMetadata}>
+export type MediaRequest = Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; live?: true; format?: 'mp3' | 'm4a' | 'aac'; metadata?: MediaMetadata}>
   | Readonly<{type: 'media.session.create'; id: string; owner: 'napplet'; metadata?: MediaMetadata; capabilities?: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.destroy'; sessionId: string}>
   | Readonly<{type: 'media.session.update'; sessionId: string; metadata: MediaMetadata}>
@@ -88,11 +88,20 @@ function create(message: Record<string, unknown>): MediaRequest | null {
   }
   const source = record(message.source);
   const live = message.live === true;
+  const format = !live && source && audioFormat(source.mimeType, source.url);
   if (!source || !text(source.url, 8192) || !source.url ||
       Object.keys(source).some(key => key !== 'url' && key !== 'mimeType') ||
-      source.mimeType !== undefined && source.mimeType !== (live ? 'audio/mpeg' : 'video/mp4') ||
-      details?.mediaType !== undefined && details.mediaType !== (live ? 'audio' : 'video')) return null;
-  return {...base, owner: 'shell', url: source.url, ...(live && {live: true as const})};
+      source.mimeType !== undefined && !format && source.mimeType !== (live ? 'audio/mpeg' : 'video/mp4') ||
+      details?.mediaType !== undefined && details.mediaType !== (live || format ? 'audio' : 'video')) return null;
+  return {...base, owner: 'shell', url: source.url, ...(live && {live: true as const}), ...(format && {format})};
+}
+function audioFormat(mimeType: unknown, url: unknown): 'mp3' | 'm4a' | 'aac' | undefined {
+  if (mimeType === 'audio/mpeg' || mimeType === 'audio/mp3') return 'mp3';
+  if (mimeType === 'audio/mp4' || mimeType === 'audio/m4a' || mimeType === 'audio/x-m4a') return 'm4a';
+  if (mimeType === 'audio/aac') return 'aac';
+  if (mimeType !== undefined || typeof url !== 'string') return;
+  const extension = /\.(mp3|m4a|aac)(?:\?|$)/i.exec(url)?.[1]?.toLowerCase();
+  if (extension === 'mp3' || extension === 'm4a' || extension === 'aac') return extension;
 }
 function state(row: Record<string, unknown>, sessionId: string): StateMessage | null {
   const status = statuses.find(value => value === row.status);

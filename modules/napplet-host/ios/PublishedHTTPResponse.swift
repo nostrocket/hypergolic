@@ -73,7 +73,7 @@ struct PublishedHTTPResponse {
     return try complete(body)
   }
 
-  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool) throws -> (Int, [String: String]) {
+  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool, additionalSingular: Set<String> = []) throws -> (Int, [String: String]) {
     guard rawHead.allSatisfy({ $0 >= 32 && $0 <= 126 || $0 == 13 || $0 == 10 }),
           let head = String(data: rawHead, encoding: .ascii) else { throw Failure.invalidResponse }
     let lines = head.components(separatedBy: "\r\n")
@@ -83,7 +83,7 @@ struct PublishedHTTPResponse {
           statusLine.dropFirst(12).allSatisfy({ $0 == " " || $0.isASCII && !$0.isNewline }),
           lines.dropFirst().allSatisfy({ !$0.isEmpty && !$0.hasPrefix(" ") && !$0.hasPrefix("\t") })
     else { throw Failure.invalidResponse }
-    let singular = Set(["content-length", "transfer-encoding", "content-encoding", "location", "connection"])
+    let singular = additionalSingular.union(["content-length", "transfer-encoding", "content-encoding", "location", "connection"])
     var headers: [String: String] = [:]
     for line in lines.dropFirst() {
       guard let colon = line.firstIndex(of: ":") else { throw Failure.invalidResponse }
@@ -192,4 +192,80 @@ protocol PublishedHTTPStreamSink: AnyObject {
   func finish() throws
   func resetResponse() throws
   func cancel()
+}
+
+/// The platform player can only read a bounded window of one immutable representation at a time.
+struct MediaHTTPRange: Sendable {
+  static let window = 256 * 1024
+  static let maximumLength = 256 * 1024 * 1024
+  static let maximumTransfer = 2 * maximumLength
+  let start: Int
+  let end: Int
+
+  init(start: Int) throws {
+    guard (0..<Self.maximumLength).contains(start) else { throw PublishedHTTPResponse.Failure.tooLarge }
+    self.start = start; end = min(start + Self.window, Self.maximumLength) - 1
+  }
+
+  var header: String { "Range: bytes=\(start)-\(end)\r\n" }
+
+  struct Response: Sendable { let total: Int; let tag: String; let bytes: Data }
+
+  final class Sink: PublishedHTTPStreamSink, @unchecked Sendable {
+    let idleSeconds = 5, maximumReadSize = 8 * 1024
+    private let range: MediaHTTPRange, previous: Response?
+    private var head = Data(), payload = Data()
+    private var expected: Int?, total = 0, tag = ""
+    private(set) var response: Response?
+
+    init(range: MediaHTTPRange, previous: Response?) { self.range = range; self.previous = previous }
+
+    func append(_ chunk: Data) throws {
+      if expected == nil {
+        head.append(chunk)
+        let delimiter = Data([13, 10, 13, 10])
+        guard let split = head.range(of: delimiter) else {
+          guard head.count <= PublishedHTTPResponse.maximumHeaderBytes else { throw PublishedHTTPResponse.Failure.tooLarge }
+          return
+        }
+        guard split.lowerBound <= PublishedHTTPResponse.maximumHeaderBytes else { throw PublishedHTTPResponse.Failure.tooLarge }
+        let (status, headers) = try PublishedHTTPResponse.parseHead(head.prefix(upTo: split.lowerBound),
+          allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag"])
+        if [301, 302, 303, 307, 308].contains(status) {
+          guard let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
+            throw PublishedHTTPResponse.Failure.resourcePolicy
+          }
+          throw PublishedHTTPResponse.Failure.resourceRedirect(location)
+        }
+        guard status == 206, headers["location"] == nil, headers["transfer-encoding"] == nil,
+              (headers["content-encoding"]?.lowercased() ?? "identity") == "identity",
+              (headers["connection"]?.lowercased() ?? "close") == "close",
+              let tag = headers["etag"], tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil,
+              let rawLength = headers["content-length"], let length = decimal(rawLength),
+              let field = headers["content-range"], field.hasPrefix("bytes ") else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        let parts = field.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
+        guard parts.count == 3, let start = decimal(parts[0]), let end = decimal(parts[1]), let total = decimal(parts[2]),
+              field == "bytes \(parts[0])-\(parts[1])/\(parts[2])", start == range.start,
+              total > start, total <= MediaHTTPRange.maximumLength, end == min(range.end, total - 1), length == end - start + 1,
+              previous.map({ $0.total == total && $0.tag == tag }) ?? true else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        expected = length; self.total = total; self.tag = tag
+        payload = Data(head.suffix(from: split.upperBound)); head.removeAll()
+      } else { payload.append(chunk) }
+      guard payload.count <= (expected ?? 0) else { throw PublishedHTTPResponse.Failure.tooLarge }
+    }
+
+    private func decimal<S: StringProtocol>(_ value: S) -> Int? {
+      guard (1...10).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+      return Int(value)
+    }
+
+    func finish() throws {
+      guard payload.count == expected else { throw PublishedHTTPResponse.Failure.invalidResponse }
+      response = Response(total: total, tag: tag, bytes: payload)
+      payload.removeAll()
+    }
+
+    func resetResponse() throws { head.removeAll(); payload.removeAll(); expected = nil }
+    func cancel() { head.removeAll(); payload.removeAll(); response = nil }
+  }
 }

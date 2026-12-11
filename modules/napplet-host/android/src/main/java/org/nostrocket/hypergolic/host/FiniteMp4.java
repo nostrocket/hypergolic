@@ -14,26 +14,39 @@ final class FiniteMp4 {
   private static final Set<Integer> CONTAINERS = tags("moov", "trak", "mdia", "minf", "dinf", "stbl");
   private static final Set<Integer> LOCAL_CODECS = tags("avc1", "avc3", "mp4a");
   private static final Set<Integer> FORBIDDEN = tags("rmra", "mvex", "pssh", "sinf", "uuid");
-  private final RandomAccessFile file;
+  interface ReadWindow { void read(int position, byte[] buffer, int length) throws IOException; }
+  private final ReadWindow read;
+  private final boolean audioOnly;
   private final int length;
   private final MediaHttpsFile.Check check;
   private final ByteBuffer window = ByteBuffer.allocate(8192);
   private int origin = -1, available;
   private int remaining = 4096;
-  private boolean movie, duration, data, video;
+  private boolean movie, duration, data, video, audio;
 
-  private FiniteMp4(RandomAccessFile file, int length, MediaHttpsFile.Check check) {
-    this.file = file; this.length = length; this.check = check;
+  private FiniteMp4(ReadWindow read, int length, MediaHttpsFile.Check check, boolean audioOnly) {
+    this.read = read; this.length = length; this.check = check; this.audioOnly = audioOnly;
   }
   static boolean accepts(File input, MediaHttpsFile.Check check) {
     try (RandomAccessFile file = new RandomAccessFile(input, "r")) {
-      if (file.length() < 24 || file.length() > MediaHttpsFile.MAX_BYTES) return false;
-      int length = (int)file.length();
-      FiniteMp4 profile = new FiniteMp4(file, length, check);
+      return accepts(file.length(), (offset, buffer, count) -> {
+        file.seek(offset); file.readFully(buffer, 0, count);
+      }, check, false);
+    } catch (IllegalArgumentException | IOException e) { return false; }
+  }
+  static boolean acceptsAudio(long length, ReadWindow read, MediaHttpsFile.Check check) {
+    return accepts(length, read, check, true);
+  }
+  private static boolean accepts(long size, ReadWindow read, MediaHttpsFile.Check check, boolean audioOnly) {
+    if (size < 24 || size > MediaHttpsFile.MAX_BYTES) return false;
+    int length = (int)size;
+    try {
+      FiniteMp4 profile = new FiniteMp4(read, length, check, audioOnly);
       Box first = profile.box(0, length);
-      return first.type == tag("ftyp") && first.start == 8 && first.end >= 16 && first.end <= 256 && (first.end - 16) % 4 == 0 &&
-          FILE_TYPES.contains(profile.uint(8)) && profile.visit(0, length, 0, 0, null) &&
-          profile.movie && profile.duration && profile.data && profile.video;
+      if (first.type != tag("ftyp") || first.start != 8 || first.end < 16 || first.end > 256 || (first.end - 16) % 4 != 0) return false;
+      int brand = profile.uint(8);
+      return (FILE_TYPES.contains(brand) || audioOnly && brand == tag("M4A ")) && profile.visit(0, length, 0, 0, null) &&
+          profile.movie && profile.duration && profile.data && (audioOnly ? profile.audio && !profile.video : profile.video);
     } catch (IllegalArgumentException | IOException e) { return false; }
   }
   private int offset(int at, int count) throws IOException {
@@ -42,8 +55,7 @@ final class FiniteMp4 {
       check.run();
       origin = at;
       available = Math.min(length - at, window.capacity());
-      file.seek(at);
-      file.readFully(window.array(), 0, available);
+      read.read(at, window.array(), available);
     }
     return at - origin;
   }
@@ -107,7 +119,7 @@ final class FiniteMp4 {
     if (version != 0 && (version != 1 || box.end - at < 32)) return false;
     long scale = Integer.toUnsignedLong(uint(at + (version == 0 ? 12 : 20)));
     long ticks = version == 0 ? Integer.toUnsignedLong(uint(at + 16)) : longValue(at + 24);
-    return scale > 0 && ticks > 0 && ticks <= scale * 3600;
+    return scale > 0 && ticks > 0 && ticks <= scale * (audioOnly ? 43200 : 3600);
   }
   private static boolean properParent(int type, int parent) {
     if (type == tag("moov")) return parent == 0;
@@ -132,7 +144,7 @@ final class FiniteMp4 {
           int dimensions = uint(entry.start + 24);
           if (!validDimensions(dimensions >>> 16, dimensions & 0xffff)) return false;
           video = true;
-        }
+        } else audio = true;
       }
       at = entry.end;
     }

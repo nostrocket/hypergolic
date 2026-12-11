@@ -48,6 +48,7 @@ final class MediaFileProof {
   public static void main(String[] args) throws Exception {
     proveIdleClock();
     proveVideoFit();
+    proveRanges();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
@@ -91,6 +92,22 @@ final class MediaFileProof {
     }
     Files.delete(destination.toPath());
     System.out.println("Android bounded 161 MiB copy passed on a 24 MiB Java heap, with malformed, expiry and cancellation cases.");
+  }
+
+  private static void proveRanges() throws IOException {
+    var range = new PublishedHttpsResponseReader.MediaHttpRange(0);
+    String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
+    String matching = head + "ETag: \"episode-v1\"\r\n";
+    var first = PublishedHttpsResponseReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false);
+    require(first.total() == 3 && first.bytes().length == 3, "bounded range body mismatch");
+    for (String invalid : new String[] {head, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+        matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
+        matching + "ETag: \"episode-v1\"\r\n"}) {
+      try {
+        PublishedHttpsResponseReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
+        throw new AssertionError("Invalid range accepted");
+      } catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
+    }
   }
 
   private static void proveIdleClock() throws IOException {

@@ -55,7 +55,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private var closeUnsafeUntil = 0L
   private var pickerFaultProof: String? = null
   private val webView = WebView(context)
-  private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) }) {
+  private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) },
+    { configuration?.mediaProfile == "owners-progressive-audio-v1" }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
@@ -68,7 +69,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private var guestOutputManaged = false
   private val guestMedia = NativeGuestMedia(this, generation, { RoutingTransport.mediaRevision(generation) }, {
     live && ready && loaded && !disposed && active && mediaForeground && published != null &&
-      configuration?.mediaProfile == "owners-foreground-v1" && webView.url == expectedUrl &&
+      configuration?.mediaProfile in setOf("owners-foreground-v1", "owners-progressive-audio-v1") && webView.url == expectedUrl &&
       WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
   }, ::setGuestMediaOutput)
   private val imeLocation = IntArray(2)

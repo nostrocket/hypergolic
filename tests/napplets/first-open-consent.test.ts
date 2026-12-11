@@ -523,7 +523,7 @@ for (const optionalMedia of [false,true]) test(`live Media renews equal-domain $
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>{reviews++;return false;}),FirstOpenConsentError);
   assert.equal(reviews,1);assert.deepEqual(await storage.readAccessGrant(),old);
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>{reviews++;return true;});
-  assert.equal(reviews,2);assert.equal(approved.supportProfile,'current');assert.equal(configuration(approved).mediaProfile,'owners-foreground-v1');
+  assert.equal(reviews,2);assert.equal(approved.supportProfile,'current');assert.equal(configuration(approved).mediaProfile,'owners-progressive-audio-v1');
   assert.equal(configuration(saved).mediaProfile,undefined,'existing immutable admission never broadens');
 });
 
@@ -549,7 +549,7 @@ test('live renewal preserves the deployed Common and CVM authority independently
   await assert.rejects(requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>false),FirstOpenConsentError);
   assert.deepEqual(await storage.readAccessGrant(),old);
   const approved=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
-  assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'owners-foreground-v1');
+  assert.equal(config(approved).cvmProfile,'free-foreground-v1');assert.equal(config(approved).commonProfile,'social-v1');assert.equal(config(approved).mediaProfile,'owners-progressive-audio-v1');
   assert.equal(config(saved).mediaProfile,undefined);
 });
 
@@ -606,6 +606,6 @@ test('a v0.5.0 Media approval keeps radio while napplet ownership requires renew
   assert.equal(config(saved).mediaProfile,'finite-live-mp3-v1');
   assert.equal(config(saved).resourceProfile,'hashtree-read-v1');
   const renewed=await requestFirstOpenConsent(candidate,owner,storage,signal,owner.assertActive,async()=>true);
-  assert.equal(config(renewed).mediaProfile,'owners-foreground-v1');
+  assert.equal(config(renewed).mediaProfile,'owners-progressive-audio-v1');
   assert.equal(config(saved).mediaProfile,'finite-live-mp3-v1');
 });

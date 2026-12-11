@@ -7,7 +7,11 @@ import UIKit
 final class NativeFiniteVideo {
   @MainActor private final class Session {
     let id = "media-" + UUID().uuidString.lowercased()
-    let url: String, host: String
+    let url: String, host: String, format: String?
+    var progressive: ProgressiveAudioSource?
+    var resumeTime: Double = 0
+    var limit: Double { format == nil ? 3600 : 43200 }
+    var kind: String { format == nil ? "video" : "audio" }
     let push: ([String: Any]) -> Void
     var metadata: NativeMediaMetadata
     var reserved = false,networkActive = false,retired = false
@@ -22,14 +26,16 @@ final class NativeFiniteVideo {
     var itemObservation: NSKeyValueObservation?
     var sizeObservation: NSKeyValueObservation?
     var durationObservation: NSKeyValueObservation?
+    var seekableObservation: NSKeyValueObservation?
+    var publishedActions: [String] = []
     var clock: Any?
     var ended: NSObjectProtocol?
     var interruption: NSObjectProtocol?
     var finished = false
     var prepared = false
     var prepareDeadline: Task<Void, Never>?
-    init(url: String, host: String, metadata: NativeMediaMetadata, push: @escaping ([String: Any]) -> Void) {
-      self.url = url; self.host = host; self.metadata = metadata; self.push = push
+    init(url: String, host: String, format: String?, metadata: NativeMediaMetadata, push: @escaping ([String: Any]) -> Void) {
+      self.url = url; self.host = host; self.format = format; self.metadata = metadata; self.push = push
     }
   }
   private final class Fetch: @unchecked Sendable {
@@ -52,6 +58,7 @@ final class NativeFiniteVideo {
   }
   private weak var host: UIView?
   private let allowed: () -> Bool
+  private let allowProgressive: () -> Bool
   private let generation: String
   private let permit: @Sendable () -> String?
   private var session: Session?
@@ -60,8 +67,8 @@ final class NativeFiniteVideo {
   private static weak var active: NativeFiniteVideo?
   private static var download: Fetch?
 
-  init(host: UIView, generation: String, permit: @escaping @Sendable () -> String?, allowed: @escaping () -> Bool) {
-    self.host = host; self.generation = generation; self.permit = permit; self.allowed = allowed
+  init(host: UIView, generation: String, permit: @escaping @Sendable () -> String?, allowProgressive: @escaping () -> Bool, allowed: @escaping () -> Bool) {
+    self.host = host; self.generation = generation; self.permit = permit; self.allowProgressive = allowProgressive; self.allowed = allowed
   }
   static func revokeGenerations(_ generations: Set<String>) {
     if let active, generations.contains(active.generation) { active.retire("policy") }
@@ -87,8 +94,9 @@ final class NativeFiniteVideo {
     case "pause": pause(row, reason: "user")
     case "stop": retire("user")
     case "seek":
-      if let value, let player = row.player, row.prepared, authorized(row), (0...3600).contains(value) {
-        player.seek(to: CMTime(seconds: min(value, duration(row) ?? value), preferredTimescale: 600))
+      if let value, let player = row.player, row.prepared, authorized(row), seekable(row), (0...row.limit).contains(value) {
+        player.seek(to: CMTime(seconds: min(value, duration(row) ?? value), preferredTimescale: 600),
+          toleranceBefore: .zero, toleranceAfter: .zero)
       }
     case "volume":
       if let value, (0...1).contains(value) { row.volume = Float(value); row.player?.volume = row.volume; publishState(row) }
@@ -100,14 +108,18 @@ final class NativeFiniteVideo {
     guard let id = request["id"] as? String, id.range(of: "^[!-~]{1,128}$", options: .regularExpression) != nil else { return }
     let result = ["type": "media.session.create.result", "id": id]
     guard allowed(), permit() != nil, created < 64 else { push(result.merging(["error":"Media unavailable."]) { _, b in b }); return }
+    let format = request["format"] as? String
+    if request["format"] != nil && (format.map { !["mp3", "m4a", "aac"].contains($0) } ?? true || !allowProgressive()) {
+      push(result.merging(["error":"Finite audio needs renewed Media access."]) { _, b in b }); return
+    }
     guard request["owner"] as? String == "shell",
-      Set(request.keys).subtracting(["metadata"]) == ["type", "id", "owner", "url"], let raw = request["url"] as? String,
+      Set(request.keys).subtracting(["metadata", "format"]) == ["type", "id", "owner", "url"], let raw = request["url"] as? String,
       let target = try? PublishedPinnedHTTPS.Request(raw, resourceProfile: true),
       let url = URL(string: raw), !url.path.lowercased().hasSuffix(".m3u8") else {
       push(result.merging(["error":"Unsupported media source."]) { _, b in b }); return
     }
     Self.active?.retire("preempted")
-    let row = Session(url: raw, host: target.host, metadata: NativeMediaMetadata(request["metadata"]), push: push)
+    let row = Session(url: raw, host: target.host, format: format, metadata: NativeMediaMetadata(request["metadata"]), push: push)
     session = row; Self.active = self; created += 1
     show(row)
     push(result.merging(["sessionId":row.id, "owner":"shell"]) { _, b in b })
@@ -122,9 +134,9 @@ final class NativeFiniteVideo {
     card.layer.cornerRadius = 16; card.clipsToBounds = true
     let picture = UIView(); picture.backgroundColor = .black
     let title = UILabel(); title.text = offer(row); title.textColor = UIColor(named: "ShellText") ?? .label; title.font = .preferredFont(forTextStyle: .body); title.adjustsFontForContentSizeCategory = true; title.numberOfLines = 3
-    let play = UIButton(type: .system); play.setTitle("Play video", for: .normal)
+    let play = UIButton(type: .system); play.setTitle("Play \(row.kind)", for: .normal)
     play.addAction(UIAction { [weak self, weak row] _ in if let row { self?.trustedPlay(row) } }, for: .touchUpInside)
-    let close = UIButton(type: .system); close.setTitle("Close video", for: .normal)
+    let close = UIButton(type: .system); close.setTitle("Close \(row.kind)", for: .normal)
     close.addAction(UIAction { [weak self, weak row] _ in if self?.session === row { self?.retire("user") } }, for: .touchUpInside)
     let buttons = UIStackView(arrangedSubviews: [play, close]); buttons.axis = .horizontal; buttons.distribution = .fillEqually
     let details = UILabel()
@@ -150,7 +162,7 @@ final class NativeFiniteVideo {
 
   func layout() {
     guard let host, let panel else { return }
-    let playing = session?.prepared == true
+    let playing = session?.prepared == true && session?.format == nil
     let detailsHeight = mediaTitle?.isHidden == false ? (mediaTitle?.font.lineHeight ?? 20) + 4 : 0
     let height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
     panel.frame = CGRect(x:0, y:max(0, host.bounds.height - height), width:host.bounds.width, height:min(height, host.bounds.height))
@@ -168,6 +180,7 @@ final class NativeFiniteVideo {
     row.reserved = true
     row.consent = receipt
     if row.player != nil { if row.prepared { resume(row) }; return }
+    if let format = row.format { startAudio(row, format: format, receipt: receipt); return }
     let job = Fetch(); row.fetch = job; Self.download = job;row.networkActive = true
     play?.isEnabled = false
     heading?.text = "\(row.host) · Connecting"
@@ -203,20 +216,38 @@ final class NativeFiniteVideo {
     }
   }
 
-  private func offer(_ row: Session) -> String { "\(row.host) · Play downloads up to 256 MiB" }
+  private func offer(_ row: Session) -> String {
+    row.format == nil ? "\(row.host) · Play downloads up to 256 MiB" : "\(row.host) · Play streams finite audio up to 256 MiB"
+  }
+
+  private func startAudio(_ row: Session, format: String, receipt: String) {
+    let permit = self.permit
+    let source = ProgressiveAudioSource(url: row.url, format: format, permitted: { permit() == receipt })
+    row.progressive = source
+    heading?.text = "\(row.host) · Connecting"
+    play?.isEnabled = false
+    attach(row, asset: source.asset())
+    publishState(row)
+  }
 
   private func complete(_ row: Session, staged: URL?) {
     row.fetch = nil; row.operation = nil
-    heading?.text = row.host; stop?.setTitle("Close video", for:.normal)
+    heading?.text = row.host; stop?.setTitle("Close \(row.kind)", for:.normal)
     guard let staged else { fail(row); return }
     row.file = staged
     // AVPlayer sees an app-private local file and never receives the publisher URL.
     let asset = AVURLAsset(url: staged, options: [AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)])
+    attach(row, asset: asset)
+  }
+
+  private func attach(_ row: Session, asset: AVURLAsset) {
     let item = AVPlayerItem(asset: asset), player = AVPlayer(playerItem: item)
     player.allowsExternalPlayback = false; player.volume = row.volume
     row.player = player
-    let layer = AVPlayerLayer(player: player); layer.videoGravity = .resizeAspect; row.layer = layer
-    picture?.layer.addSublayer(layer)
+    if row.format == nil {
+      let layer = AVPlayerLayer(player: player); layer.videoGravity = .resizeAspect; row.layer = layer
+      picture?.layer.addSublayer(layer)
+    }
     row.observation = player.observe(\.timeControlStatus) { [weak self, weak row] _, _ in
       Task { @MainActor [weak self, weak row] in if let row, self?.session === row { self?.publishState(row) } }
     }
@@ -229,6 +260,11 @@ final class NativeFiniteVideo {
     row.durationObservation = item.observe(\.duration, options:[.new]) { [weak self, weak row] _, _ in
       Task { @MainActor [weak self, weak row] in if let row { self?.checkItem(row) } }
     }
+    row.seekableObservation = item.observe(\.seekableTimeRanges, options: [.new]) { [weak self, weak row] _, _ in
+      Task { @MainActor [weak self, weak row] in
+        if let self, let row, self.session === row { self.publishCapabilities(row) }
+      }
+    }
     row.prepareDeadline = Task { @MainActor [weak self, weak row] in
       try? await Task.sleep(for:.seconds(10))
       guard !Task.isCancelled, let self, let row, self.session === row, !row.prepared else { return }
@@ -239,7 +275,7 @@ final class NativeFiniteVideo {
     }
     row.ended = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object:item, queue:.main) { [weak self, weak row] _ in
       MainActor.assumeIsolated {
-        if let row, self?.session === row { row.finished = true; self?.play?.setTitle("Play video", for: .normal); self?.publishState(row, reason:"ended") }
+        if let row, self?.session === row { row.finished = true; row.resumeTime = 0; self?.play?.setTitle("Play \(row.kind)", for: .normal); self?.publishState(row, reason:"ended") }
       }
     }
     row.interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self, weak row] notification in
@@ -260,12 +296,18 @@ final class NativeFiniteVideo {
       if row.prepared { fail(row) }
       return false
     }
-    guard duration > 0, duration <= 3600 else { fail(row); return false }
-    guard size.width != 0 || size.height != 0 else { return false }
-    guard FiniteMP4.validDimensions(size.width, size.height) else { fail(row); return false }
+    guard duration > 0, duration <= row.limit else { fail(row); return false }
+    if row.format == nil {
+      guard size.width != 0 || size.height != 0 else { return false }
+      guard FiniteMP4.validDimensions(size.width, size.height) else { fail(row); return false }
+    } else if size.width != 0 || size.height != 0 { fail(row); return false }
     if !row.prepared {
       row.prepareDeadline?.cancel(); row.prepareDeadline = nil; row.prepared = true
-      picture?.isHidden = false; layout()
+      picture?.isHidden = row.format != nil; layout()
+      if row.resumeTime > 0, seekable(row) {
+        row.player?.seek(to: CMTime(seconds: min(row.resumeTime, duration), preferredTimescale: 600),
+          toleranceBefore: .zero, toleranceAfter: .zero)
+      }
       play?.isEnabled = true
       if authorized(row) && allowed() { resume(row) } else { publishCapabilities(row) }
     }
@@ -275,33 +317,48 @@ final class NativeFiniteVideo {
   private func resume(_ row: Session) {
     guard session === row, allowed(), authorized(row), row.prepared, let player = row.player else { return }
     if row.finished { row.finished = false; player.seek(to:.zero) }
-    player.play(); play?.setTitle("Pause video", for: .normal); publishState(row); publishCapabilities(row)
+    player.play(); play?.setTitle("Pause \(row.kind)", for: .normal); publishState(row); publishCapabilities(row)
   }
   private func pause(_ row: Session, reason: String) {
     row.fetch?.cancel(); row.fetch = nil; row.operation?.cancel(); row.operation = nil
-    row.player?.pause()
-    play?.isEnabled = true; play?.setTitle("Play video", for: .normal)
-    stop?.setTitle("Close video", for:.normal); heading?.text = row.file == nil ? offer(row) : row.host
+    if row.format != nil, let player = row.player {
+      let position = player.currentTime().seconds
+      if position.isFinite && position >= 0 { row.resumeTime = position }
+      releasePlayer(row)
+      row.prepared = false
+    } else { row.player?.pause() }
+    play?.isEnabled = true; play?.setTitle("Play \(row.kind)", for: .normal)
+    stop?.setTitle("Close \(row.kind)", for:.normal); heading?.text = row.file == nil ? offer(row) : row.host
     publishState(row, reason: reason); publishCapabilities(row)
+  }
+  private func seekable(_ row: Session) -> Bool {
+    row.format == nil || row.player?.currentItem?.seekableTimeRanges.contains {
+      $0.timeRangeValue.duration.seconds.isFinite && $0.timeRangeValue.duration.seconds > 0
+    } == true
   }
   private func duration(_ row: Session) -> Double? {
     guard let seconds = row.player?.currentItem?.duration.seconds, seconds.isFinite, seconds >= 0 else { return nil }
-    return min(seconds, 3600)
+    return min(seconds, row.limit)
   }
   private func publishState(_ row: Session, reason: String? = nil) {
     let status: String
     if row.finished || reason == "error" { status = "stopped" }
-    else if row.fetch != nil || row.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate { status = "buffering" }
+    else if row.fetch != nil || row.progressive != nil && !row.prepared || row.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate { status = "buffering" }
     else { status = row.player?.timeControlStatus == .playing ? "playing" : "paused" }
     var state: [String: Any] = ["type":"media.state", "sessionId":row.id, "status":status, "volume":row.volume]
     if let reason { state["reason"] = reason }
     if let duration = duration(row) { state["duration"] = duration }
-    if let current = row.player?.currentTime().seconds, current.isFinite, current >= 0 { state["position"] = min(current, 3600) }
+    if let current = row.player?.currentTime().seconds, current.isFinite, current >= 0 { state["position"] = min(current, row.limit) }
+    else if row.resumeTime > 0 { state["position"] = row.resumeTime }
     row.push(state)
   }
   private func publishCapabilities(_ row: Session) {
-    let actions = row.prepared && authorized(row) ? ["play", "pause", "stop", "seek", "volume"] : ["pause", "stop", "volume"]
-    row.push(["type":"media.capabilities", "sessionId":row.id, "actions":actions])
+    var actions = row.prepared && authorized(row) ? ["play", "pause", "stop", "volume"] : ["pause", "stop", "volume"]
+    if row.prepared && authorized(row) && seekable(row) { actions.append("seek") }
+    if actions != row.publishedActions {
+      row.publishedActions = actions
+      row.push(["type":"media.capabilities", "sessionId":row.id, "actions":actions])
+    }
   }
 
   func focusChanged(visible: Bool) {
@@ -314,15 +371,23 @@ final class NativeFiniteVideo {
   func retire(_ reason: String? = nil) {
     guard let row = session else { return }
     session = nil;row.retired = true;MediaPlaybackReservation.shared.draining(row); if Self.active === self { Self.active = nil }
-    row.fetch?.cancel(); row.operation?.cancel(); row.prepareDeadline?.cancel()
-    row.observation?.invalidate(); row.itemObservation?.invalidate(); row.sizeObservation?.invalidate(); row.durationObservation?.invalidate()
-    if let ended = row.ended { NotificationCenter.default.removeObserver(ended) }
-    if let interruption = row.interruption { NotificationCenter.default.removeObserver(interruption) }
-    if let clock = row.clock { row.player?.removeTimeObserver(clock) }
-    row.player?.pause(); row.player?.replaceCurrentItem(with:nil); row.layer?.player = nil;row.player = nil;Self.releaseReservation(row)
+    row.fetch?.cancel(); row.operation?.cancel()
+    releasePlayer(row); Self.releaseReservation(row)
     if let file = row.file { try? FileManager.default.removeItem(at:file) }
     panel?.removeFromSuperview(); panel = nil; picture = nil; heading = nil; mediaTitle = nil; play = nil; stop = nil
     if let reason { row.push(["type":"media.session.ended", "sessionId":row.id, "reason":reason]) }
+  }
+  private func releasePlayer(_ row: Session) {
+    row.progressive?.close(); row.progressive = nil
+    row.prepareDeadline?.cancel(); row.prepareDeadline = nil
+    row.observation?.invalidate(); row.itemObservation?.invalidate(); row.sizeObservation?.invalidate(); row.durationObservation?.invalidate(); row.seekableObservation?.invalidate()
+    row.seekableObservation = nil
+    row.observation = nil; row.itemObservation = nil; row.sizeObservation = nil; row.durationObservation = nil
+    if let ended = row.ended { NotificationCenter.default.removeObserver(ended); row.ended = nil }
+    if let interruption = row.interruption { NotificationCenter.default.removeObserver(interruption); row.interruption = nil }
+    if let clock = row.clock { row.player?.removeTimeObserver(clock); row.clock = nil }
+    row.player?.pause(); row.player?.replaceCurrentItem(with: nil); row.player = nil
+    row.layer?.player = nil; row.layer?.removeFromSuperlayer(); row.layer = nil
   }
   private static func releaseReservation(_ row: Session) {
     if row.reserved && (row.retired || row.fetch == nil) && !row.networkActive && row.player == nil {

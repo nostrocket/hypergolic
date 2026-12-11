@@ -73,7 +73,7 @@ internal class CapabilityConfiguration(
     grantedDomains = granted.sorted()
     if (tree) require(string("fsProfile") == "documents-tree-v1" && fixture == "published" && "fs" in granted)
     if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
-    mediaProfile = if(media) string("mediaProfile").also { require(it in setOf("finite-live-mp3-v1", "owners-foreground-v1")&&fixture=="published"&&"media" in granted) } else null
+    mediaProfile = if(media) string("mediaProfile").also { require(it in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1")&&fixture=="published"&&"media" in granted) } else null
     commonProfile = if(common) string("commonProfile").also { require(it=="social-v1"&&fixture=="published"&&granted.containsAll(listOf("common","identity"))&&granted.any { domain->domain=="relay"||domain=="outbox" }) } else null
     cvmProfile = if(cvm) string("cvmProfile").also { require(it=="free-foreground-v1"&&fixture=="published"&&"cvm" in granted) } else null
     require(("cvm" in granted) == (cvmProfile != null))

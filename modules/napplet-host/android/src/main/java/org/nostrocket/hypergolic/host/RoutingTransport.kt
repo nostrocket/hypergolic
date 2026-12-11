@@ -83,7 +83,7 @@ internal object RoutingTransport {
     return "$revision:${endpoints.reviewRevision(generation)}"
   }
   @Synchronized fun liveMediaRevision(generation: String): String? {
-    if (rows[generation]?.config?.mediaProfile !in setOf("finite-live-mp3-v1", "owners-foreground-v1")) return null
+    if (rows[generation]?.config?.mediaProfile !in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1")) return null
     return mediaRevision(generation)?.let { "$it:finite-live-mp3-v1" }
   }
   @Synchronized fun mayReview(generation: String, revision: Long): Boolean = endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation)
