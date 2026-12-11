@@ -64,7 +64,9 @@ function IntentReviewDetails({request, selected, onSelect, remember, onRemember}
     <Text style={styles.label}>Handler and publisher</Text>
     {handlers.map(handler => <Pressable key={handler.publisher + ':' + handler.appId} testID={'routing-candidate-' + handler.publisher + '-' + publishedAppLabel(handler.appId)} accessibilityRole="radio" accessibilityState={{selected: selected === handler}} onPress={() => onSelect(handler)} style={[styles.choice, selected === handler && styles.chosen]}>
       <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind !== 35129 && <PublicationDetails kind={handler.manifest.kind} eventId={handler.eventId}/>}
-      <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text><Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
+      <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text>
+      {request.recommendation === handler && <Text style={styles.detail}>Suggested by the requesting napplet</Text>}
+      <Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
     </Pressable>)}
     <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.secondary}><Text style={styles.secondaryText}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
     <Text style={styles.detail}>A saved default still needs your approval for each dispatch. Change it in Settings.</Text>
@@ -162,7 +164,7 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
   const request = item.request, insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const landscape = width > height && fontScale <= 1.4;
-  const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected : null);
+  const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected ?? request.recommendation ?? null : null);
   const [remember, setRemember] = useState(false);
   const cancelControl = useRef<ViewInstance>(null);
   const control = useReviewControl(item.id);

@@ -36,6 +36,7 @@ import { injectAndroidGuestHelpers } from './android-guest-helpers';
 import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
 import { injectSupportReport } from './support-report';
 import { createGuestRouting } from './intent-delivery';
+import {createIntentAddressReceiver} from './intent-address';
 import { bindResourceMedia, injectResourceMediaGate, isRuntimeGamepadFocused, isRuntimeInputActive } from './resource-media';
 import { createKeysSession } from './keys-adapter';
 import {
@@ -267,11 +268,12 @@ function mount(artifact: RuntimeMetadata) {
   const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live);
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
+  const intentAddress = createIntentAddressReceiver(artifact.domains.includes('intent'), live, sendGuest);
   const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+    {enforcePrivateChannel, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
-    domains: artifact.domains, routing, keys, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
+    domains: artifact.domains, routing, keys, intentAddress, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     dispatch: runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),

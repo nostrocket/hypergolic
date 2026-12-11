@@ -30,6 +30,7 @@ export function quotaReply(value: unknown, domains: readonly string[], error: 'q
 
   if (type === 'catalog.get' || ['system.naps','system.services','system.relays','system.eventCache','system.media','system.nappletStorage','system.scopes','system.scope'].includes(type)) return {type:type + '.result', id, error};
   if (type.startsWith('neighbor.')) return {type: type + '.result', id, error: error === 'quota-exceeded' ? 'denied' : 'invalid'};
+  if (type === 'intent.__decodeAddress') return {type:type + '.result', id, error};
   if (type === 'count.query') return {type:'count.query.result',id,ok:false,error:error === 'quota-exceeded' ? 'too-expensive' : 'invalid-filter'};
   if (type.startsWith('fs.')) return {type:type + '.result',id,error};
   if (type === 'relay.subscribe' || type === 'outbox.subscribe') {

@@ -3,6 +3,7 @@ import {tracePort} from './port-trace';
 import {SIGNED_ROUTING_ROOT} from '../../tests/native/routing/published-root';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import {naddrEncode} from 'nostr-tools/nip19';
 
 const generation = '12345678-1234-1234-1234-123456789abc';
 const html = readFileSync('fixtures/ux-lab.html');
@@ -796,6 +797,49 @@ test('verified Intent-only guest invokes modern URIs through the existing native
   const normalized = {archetype: 'napptest', action: 'open', convention: 'napplet:napptest/open', payload: {msg: 'hello+world'}};
   expect(requests).toEqual([normalized, normalized]);
 });
+
+for (const mode of ['intent-only','modern-intent'] as const) {
+  test(`Intent normalizes signed address hints in the ${mode} binding`, async ({page}) => {
+    await openPublished(page, mode);
+    const output = page.frameLocator('#napplet').locator('#deliveries');
+    await expect(output).toBeAttached();
+    const pubkey = '1'.repeat(64), identifier = 'Case:Preserved', relays = ['wss://relay.example'];
+    const hint = {address:`35129:${pubkey}:${identifier}`, relays};
+    const fragment = naddrEncode({kind:35129,pubkey,identifier,relays});
+    const root = naddrEncode({kind:15129,pubkey,identifier:''});
+    const outcomes = await output.evaluate(async (_, {fragment, root, hint}) => {
+      const {intent} = (window as any).napplet;
+      const normalized = [
+        await intent.invoke(`napplet:napptest/open?text=a+b&empty=#${fragment}`),
+        await intent.open(`napplet:napptest/open#${fragment}`, {payload:{explicit:true}}),
+        await intent.invoke('napplet:napptest/open', {handler:'choose', handlerHint:hint}),
+      ];
+      const rejected = [];
+      for (const invoke of [
+        () => intent.invoke(`napplet:napptest/open#${root}`),
+        () => intent.invoke(`napplet:napptest/open#${fragment}a`),
+        () => intent.invoke(`napplet:napptest/open#${fragment}`, {handlerHint:hint}),
+        () => intent.invoke(`napplet:napptest/open?text=%XX#${fragment}`),
+        () => intent.invoke(`napplet:napptest/open?text=x#${fragment}`, {payload:{explicit:true}}),
+        () => intent.invoke('napplet:napptest/open', {handlerHint:{address:'35129:short:app'}}),
+      ]) {
+        try {await invoke(); rejected.push(false);} catch {rejected.push(true);}
+      }
+      return {normalized, rejected};
+    }, {fragment, root, hint});
+    expect(outcomes.normalized.every((result: any) => result.ok)).toBe(true);
+    expect(outcomes.rejected).toEqual([true,true,true,true,true,true]);
+    const native = await page.evaluate(() => (window as any).__publishedTest.requests
+      .filter((value: any) => value.type === 'capability').map((value: any) => JSON.parse(value.message).message)
+      .filter((value: any) => value.type === 'intent.invoke').map((value: any) => value.request));
+    const convention = {archetype:'napptest', action:'open', convention:'napplet:napptest/open'};
+    expect(native).toEqual([
+      {...convention, handlerHint:hint, payload:{text:'a+b', empty:''}},
+      {...convention, handlerHint:hint, payload:{explicit:true}},
+      {...convention, handler:'choose', handlerHint:hint},
+    ]);
+  });
+}
 
 test('modern Intent buffers deliveries and returns credits on its one bootstrap port', async ({page}) => {
   await page.addInitScript(() => {

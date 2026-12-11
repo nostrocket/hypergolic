@@ -8,6 +8,7 @@ type GuestMessageRoutes = Readonly<{
   domains: readonly string[];
   routing: ReturnType<typeof createGuestRouting>;
   keys: ReturnType<typeof createKeysSession> | null;
+  intentAddress(value: unknown): boolean;
   sendMedia: ReturnType<typeof createNativeClient>['sendMedia'] | null;
   snapshots?: (value:unknown)=>boolean;
   neighbor?: ((value:unknown)=>boolean) | undefined;
@@ -46,6 +47,7 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
       return;
     }
     if (routes.routing.connect(event)) return;
+    if (!event.ports.length && event.origin === 'null' && routes.intentAddress(event.data)) return;
     if (isKeysMessage(event.data)) {
       if (routes.live()) routes.keys?.receive(event.data);
       return;
