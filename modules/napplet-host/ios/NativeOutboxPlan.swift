@@ -333,6 +333,16 @@ final class NativeNeighborRoutes: @unchecked Sendable {
     }
   }
 
+  func remove(_ registration: String, address: String) throws {
+    guard registration.utf8.count <= 16384, address.hasPrefix("neighborhood://"),
+          NativeOutboxPlan.hex(String(address.dropFirst(15)), 64) else { throw NativeOutboxPlan.Failure.invalid }
+    let scope = try Scope(NativeOutboxPlan.object(registration))
+    lock.withLock {
+      registrations[scope]?.removeValue(forKey: address)
+      if registrations[scope]?.isEmpty == true { registrations[scope] = nil }
+    }
+  }
+
   func capture(_ scope: Scope, address: String) throws -> Binding {
     try lock.withLock {
       guard let link, link.user == scope.user, let entry = registrations[scope]?[address],
@@ -378,8 +388,15 @@ final class NativeNeighborRoutes: @unchecked Sendable {
 
   func conversationName(_ binding: Binding) -> String? { current(binding) ? binding.row.conversationName : nil }
 
-  func current(_ binding: Binding) -> Bool {
-    lock.withLock { link == binding.link && registrations[binding.scope]?[binding.row.address]?.revision == binding.revision }
+  func current(_ binding: Binding) -> Bool { withCurrent(binding) {} }
+
+  /// Orders the success notification with route withdrawal. The callback must only enqueue the notification.
+  func withCurrent(_ binding: Binding, _ notify: () -> Void) -> Bool {
+    lock.withLock {
+      guard link == binding.link, registrations[binding.scope]?[binding.row.address]?.revision == binding.revision else { return false }
+      notify()
+      return true
+    }
   }
 }
 

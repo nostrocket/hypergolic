@@ -108,6 +108,13 @@ enum UploadWire {
     result["url"] = "blossom:sha256:" + review.sha256
     return result
   }
+  static func failedCompletion(_ result: [String: Any], id: String, rail: String, dispatched: Bool) -> [String: Any] {
+    let error = result["error"] as? String ?? ""
+    let revoked = rail == "blossom-neighborhood" && error == "revoked"
+    let definitive = ["server rejected", "file too large", "quota exceeded"].contains(error)
+    return dispatched && !revoked && !definitive ? status(id, "failed", error: "outcome unknown", rail: rail) : result
+  }
+
   static func sameCompletion(_ value: [String: Any], _ captured: [String: Any]) -> Bool {
     guard (try? fields(value, ["ok", "uploadId", "status", "rail", "url", "sha256", "size", "mimeType"])) != nil else { return false }
     return NSDictionary(dictionary: value).isEqual(to: captured)

@@ -39,7 +39,8 @@ class NappletHostModule : Module() {
     AsyncFunction("ackNeighbor") { session: String, wireKey: String, scope: String, id: String -> neighbor.acknowledge(session,wireKey,scope,id) }
     AsyncFunction("closeNeighborSession") { session: String -> neighbor.closeSession(session) }
     AsyncFunction("deleteNeighborIdentity") { account: String -> neighbor.eraseAccount(account) }
-    AsyncFunction("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
+    Function("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
+    Function("removeNeighborRoute") { registration: String, address: String -> NeighborRoutes.remove(registration,address) }
     AsyncFunction("sendNeighborUpdate") Coroutine { session: String, wireKey: String, event: String ->
       withContext(Dispatchers.IO) { neighbor.update(session,wireKey,event).get(8,java.util.concurrent.TimeUnit.SECONDS) }
     }

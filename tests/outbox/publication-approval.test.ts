@@ -88,6 +88,32 @@ test('native bridge hooks are mandatory; no legacy JS transport fallback is perm
  const h=harness();h.native.issue('one');h.native.prepareOutbox=undefined as any;assert.equal(h.service.enqueue('one',[]),false);assert.equal(h.service.getSnapshot().pending,0);assert.equal(h.signs(),0);assert.equal(h.native.sent.length,0);
 });
 
+test('private Outbox returns revoked for a withdrawn route and preserves dispatch uncertainty',async()=>{
+  const address = 'neighborhood://' + 'c'.repeat(64);
+  const registration: NativeRegistration = {...origin('private'),fixture:'published',domains:['outbox','neighbor']};
+  for (const status of ['unknown','cancelled-before-send'] as const) {
+    const h = harness();
+    h.native.bindNeighborDestination = async () => {};
+    h.native.publishOutbox = async (_lease,group,event,relays) => {
+      h.native.sent.push({group,event,relays});
+      return [{relay:address,eventId:event.id,status,reason:'revoked'}];
+    };
+    h.native.issue('private',{relays:[address],toOutbox:false},registration);
+    const item = await settled(h,'private');
+    assert.ok(item);
+    const outcomes = await h.service.approve(item.id);
+    assert.deepEqual(outcomes.map(row => [row.status,row.reason]),[[status,'revoked']]);
+    assert.deepEqual(JSON.parse(h.native.responses[0]!),{
+      type:'outbox.publish.result',id:'private',ok:false,error:'revoked',
+      relays:status === 'unknown' ? {} : {[address]:false},
+      ...(status === 'unknown' ? {eventId:outcomes[0]!.eventId} : {}),
+    });
+    assert.equal(h.signs(),1);
+    assert.equal(h.native.sent.length,1);
+    assert.deepEqual(h.discoveries,[]);
+  }
+});
+
 test('a reopened napplet can publish to its saved address without another list request or public relay discovery',async t=>{
   const disk=new DiskSQLite(),random=()=>randomBytes(32).toString('hex');
   const open=async()=>createNeighborCatalog(await openCatalogStorage(disk,'android',random),async v=>createHash('sha256').update(v).digest('hex'),random);

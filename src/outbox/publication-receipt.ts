@@ -2,6 +2,7 @@ import {validateSignedEvent,type VerifiedSignedEvent} from '../security/signed-e
 import {captureRelayOutcomes} from '../security/relay-outcomes.ts';
 import type {RelayOutcome} from '../network/relay-service.ts';
 import type {OutboxPublicationPlan} from './publication-plan.ts';
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 export type OutboxPublicationReceipt=Readonly<{primary:Readonly<{event:VerifiedSignedEvent;outcomes:readonly RelayOutcome[];ok:boolean}>;
   response:Readonly<{type:'outbox.publish.result';id:string;ok:boolean;relays:Readonly<Record<string,boolean>>;event?:VerifiedSignedEvent;eventId?:string;error?:string}>}>;
 /** Missing ACKs are omitted from the boolean wire map and stay explicitly unknown in trusted receipts. */
@@ -13,7 +14,11 @@ export function captureOutboxPublicationReceipt(plan:OutboxPublicationPlan,signe
   const required=new Set(plan.requiredInboxes);
   const unknown=outcomes.some(row=>row.status==='unknown'&&(!required.size||required.has(row.relay)));
   const relays=Object.freeze(Object.fromEntries(relayEntries));
-  const error=unknown ? 'publication result unknown' : accepted.size ? 'required inbox relay did not accept the event' : 'no relay accepted the event';
+  const [destination] = outcomes;
+  const revoked = outcomes.length === 1 && destination?.reason === 'revoked' && isNeighborhoodAddress(destination.relay);
+  let error = accepted.size ? 'required inbox relay did not accept the event' : 'no relay accepted the event';
+  if (unknown) error = 'publication result unknown';
+  if (revoked) error = 'revoked';
   return Object.freeze({primary:Object.freeze({event,outcomes,ok}),response:Object.freeze({type:'outbox.publish.result',id:plan.requestId,ok,relays,
     ...(ok ? {event,eventId:event.id} : unknown ? {eventId:event.id,error} : {error})})});
 }

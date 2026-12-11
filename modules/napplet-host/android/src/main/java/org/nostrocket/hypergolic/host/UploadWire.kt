@@ -105,6 +105,13 @@ internal object UploadWire {
     val result = status(id, "complete").put("url", url).put("sha256", review.sha256).put("size", review.size).put("mimeType", review.mimeType)
     return Pair(descriptor, result)
   }
+  fun failedCompletion(result: JSONObject, id: String, rail: String, dispatched: Boolean): JSONObject {
+    val error = result.getString("error")
+    val revoked = rail == NEIGHBOR_RAIL && error == "revoked"
+    return if (dispatched && !revoked && error !in setOf("server rejected", "file too large", "quota exceeded"))
+      status(id, "failed", "outcome unknown", rail) else result
+  }
+
   fun sameCompletion(value: JSONObject, captured: JSONObject): Boolean = runCatching {
     fields(value, setOf("ok", "uploadId", "status", "rail", "url", "sha256", "size", "mimeType"))
     value.keys().asSequence().all { value.get(it) == captured.get(it) }

@@ -503,7 +503,8 @@ test('a released private upload address after native dispatch leaves the deliver
   const id=await ready(service,native), result=service.approve(id);
   await dispatched.promise;revoke();release.resolve();
   assert.equal((await result).error,'outcome unknown');
-  assert.equal(native.results.at(-1)?.error,'outcome unknown');
+  assert.equal(native.results.at(-1)?.error,'revoked');
+  assert.equal(service.hasCloseRisk('one'),true);
 });
 
 test('private address lost between completed review and dispatch is revoked without starting transport',async()=>{

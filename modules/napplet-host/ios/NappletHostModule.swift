@@ -32,8 +32,11 @@ public final class NappletHostModule: Module {
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
-    AsyncFunction("setNeighborRoutes") { (registration: String, rows: String) async throws in
-      try await MainActor.run { try NativeNeighborRoutes.shared.replace(registration, rows: rows) }
+    Function("setNeighborRoutes") { (registration: String, rows: String) throws in
+      try NativeNeighborRoutes.shared.replace(registration, rows: rows)
+    }
+    Function("removeNeighborRoute") { (registration: String, address: String) throws in
+      try NativeNeighborRoutes.shared.remove(registration, address: address)
     }
     AsyncFunction("sendNeighborControl") { (session: String, payload: String) async throws in
       try await neighbor.control(session, payload: payload)
@@ -65,7 +68,9 @@ public final class NappletHostModule: Module {
     }
     OnCreate {
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
-      OutboxPublicationOwner.shared.configureNearby { session, id, frame, ack in neighbor.enqueue(session,event:id,frame:frame,acknowledged:ack) }
+      OutboxPublicationOwner.shared.configureNearby(send: { route, id, frame, ack in
+        neighbor.enqueue(route, event: id, frame: frame, acknowledged: ack)
+      }, report: { route, frame in neighbor.reportPublished(route, frame: frame) })
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
       RoutingTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRoutingLifecycle", payload: ["snapshot": snapshot]) }

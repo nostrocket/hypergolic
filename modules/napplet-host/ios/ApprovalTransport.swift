@@ -238,11 +238,36 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   /// Native revocation and exact EVENT enqueue share this lock.
   func sendOutbox(_ token: String, operation: NativeOutboxPlan.Send, send: () -> Void) throws {
     try lock.withLock {
-      guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
-        authority.isApproved(approval), row.outboxPlan?.owns(operation) == true, !operation.wasAttempted,
-        ContinuousClock.now < operation.deadline else { throw NativeOutboxPlan.Failure.revoked }
+      guard outboxSendLiveLocked(token, operation: operation), !operation.wasAttempted else {
+        throw NativeOutboxPlan.Failure.revoked
+      }
       rows[token]?.publicationDispatched = true
       operation.markAttempted(); send()
+    }
+  }
+  private func outboxSendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
+    guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
+      authority.isApproved(approval), row.outboxPlan?.owns(operation) == true else { return false }
+    return ContinuousClock.now < operation.deadline
+  }
+  private func nearbySendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
+    guard let route = operation.neighbor, outboxSendLiveLocked(token, operation: operation) else { return false }
+    return NativeNeighborRoutes.shared.current(route)
+  }
+  func enqueueNearbyOutbox(_ token: String, operation: NativeOutboxPlan.Send, enqueue: () -> Bool) -> Bool {
+    lock.withLock {
+      guard nearbySendLiveLocked(token, operation: operation), !operation.wasAttempted, enqueue() else { return false }
+      rows[token]?.publicationDispatched = true
+      operation.markAttempted()
+      return true
+    }
+  }
+  /// The same approval row and route revision must still own the handoff when a peer ACK arrives.
+  func finishNearbyOutbox(_ token: String, operation: NativeOutboxPlan.Send, acknowledged: Bool,
+    report: () -> Bool) -> Bool {
+    lock.withLock {
+      guard nearbySendLiveLocked(token, operation: operation) else { return false }
+      return !acknowledged || (operation.wasAttempted && report())
     }
   }
   func failOutbox(_ token: String, error: String) {

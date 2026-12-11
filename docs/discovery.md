@@ -22,7 +22,7 @@ pnpm --dir napplets/discovery run build
 node scripts/import-discovery.mjs --check napplets/discovery/dist/index.html
 ```
 
-For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-host CI job below its portable catalog check. Sync its source and exact
+For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
 dependencies, run the guest tests, then import the new build and regenerate
 the native runtime. The importer records the HTML SHA-256 and aggregate version.
 

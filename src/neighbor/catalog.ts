@@ -5,7 +5,7 @@ import type {CatalogStorage} from './catalog-storage.ts';
 import {carried, carriers, opaque, type HashText} from './catalog-view.ts';
 import {defaultOffer, hexKey, NEARBY, parseOffer, reject, validName, type CatalogChange, type CatalogState,
   type LinkClass, type NeighborEvent, type NeighborInvitation, type NeighborOffer, type NeighborOwner,
-  type NeighborScope, type NeighborSession, type RoomRecord} from './catalog-types.ts';
+  type NeighborScope, type NeighborSession, type RoomRecord, type Route} from './catalog-types.ts';
 
 type LinkOptions = {session:string; ephemeral?:boolean; nearby?:boolean};
 function identityKey(value:unknown):string {
@@ -57,7 +57,7 @@ function pairedPeer(state:CatalogState,links:ReadonlyMap<string,NeighborSession>
   const path=links.get(identityKey(peerKey));
   if (!path || path.session!==session || path.ephemeral || !state.peers.some(row=>row.peerKey===peerKey)) reject('denied');
 }
-function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
+function linkOperations({storage, read, notify, live, serial, retireWatchedRoutes}: CatalogContext) {
   return {
     // Teardown is tied to the old native session, even when its account lease has already expired.
     retireLink:(user:string,peerKey:string,session:string)=>{
@@ -67,15 +67,16 @@ function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
         const links=live.get(user), old=links?.get(peerKey);
         if(!links || !old || old.session!==session)return;
         links.delete(peerKey);if(!links.size)live.delete(user);
-        const {namespace,events}=await storage.access(owner,false,async s=>{
+        const {state,events}=await storage.access(owner,false,async s=>{
           const events:CatalogChange[]=[];
           if(old.nearby && s.proximityAvailable && s.nearbyEnabled){changePeer(events,s.nearby,peerKey,'removed');changeRoom(events,s.nearby,'changed');}
           for(const room of s.rooms.filter(r=>r.carriers.includes(peerKey))){
             changePeer(events,room,peerKey,'unreachable');changeRoom(events,room,'changed');
           }
-          return {namespace:s.namespace,events};
+          return {state:s,events};
         });
-        notify(user,namespace,events);
+        retireWatchedRoutes(user,state,links);
+        notify(user,state.namespace,events);
       });
     },
     forwardPeers:(owner:NeighborOwner,peerKey:string,session:string,wireKey:string,direct:boolean)=>read(owner,async(s,l)=>{
@@ -93,7 +94,28 @@ function linkOperations({storage, read, notify, live, serial}: CatalogContext) {
   };
 }
 
-function guestQueries({read, view, observers}: CatalogContext) {
+function guestQueries({read, view, observers, watchRouteRemoval}: CatalogContext) {
+  type Peer = Pick<Route['peers'][number],'peerKey'|'session'>;
+  async function watchDestination(scope:NeighborScope,address:string,retired:()=>void,
+    permission?:'relayWrite'|'blobWrite', selected?:Peer) {
+    let stop: (()=>void)|undefined;
+    try {
+      return await read(scope,async(s,l)=>{
+        const route=await view(scope,s,l).resolve(address);
+        const peers=permission ? route.peers.filter(peer=>(peer.offer?.[permission] ?? route.wireKey===NEARBY) &&
+          (!selected || peer.peerKey===selected.peerKey && peer.session===selected.session)) : [];
+        if (selected && peers.length!==1) reject('not found');
+        const room=existing(carried(s).find(r=>r.channelKey===route.channelKey));
+        const peer=s.peers.find(row=>row.peerKey===route.peerKey);
+        const label=route.peerKey ? (peer?.nickname??peer?.name??l.get(route.peerKey)?.name??'Nearby phone')+' · '+room.name : room.name;
+        stop=watchRouteRemoval(scope,route,retired,permission?{permission,peers}:undefined);
+        return {route,label,stop};
+      });
+    } catch(error) {
+      stop?.();
+      throw error;
+    }
+  }
   return {
     list:(scope:NeighborScope)=>read(scope,async(s,l)=>Promise.all(carried(s).map(room=>view(scope,s,l).describe(room)))),
     peers:(scope:NeighborScope,id:string)=>read(scope,async(s,l)=>{
@@ -101,12 +123,18 @@ function guestQueries({read, view, observers}: CatalogContext) {
       return Promise.all(carriers(room,l).map(key=>v.peer(room,key)));
     }),
     resolve:(scope:NeighborScope,address:unknown)=>read(scope,(s,l)=>view(scope,s,l).resolve(address)),
-    destinationLabel:(scope:NeighborScope,address:string)=>read(scope,async(s,l)=>{
-      const route=await view(scope,s,l).resolve(address),room=existing(carried(s).find(r=>r.channelKey===route.channelKey));
-      if(!route.peerKey)return room.name;
-      const peer=s.peers.find(p=>p.peerKey===route.peerKey);
-      return (peer?.nickname??peer?.name??l.get(route.peerKey)?.name??'Nearby phone')+' · '+room.name;
-    }),
+    async reviewUploadDestination(scope:NeighborScope,address:string,retired:()=>void) {
+      const {label,stop}=await watchDestination(scope,address,retired);
+      return {label,stop};
+    },
+    async watchUploadPeer(scope:NeighborScope,address:string,peer:Peer,retired:()=>void) {
+      const {stop}=await watchDestination(scope,address,retired,'blobWrite',peer);
+      return stop;
+    },
+    async resolveForPublication(scope:NeighborScope,address:string,retired:()=>void) {
+      const {route,stop}=await watchDestination(scope,address,retired,'relayWrite');
+      return {route,stop};
+    },
     inviteChoices:(scope:NeighborScope,id:string,candidateIds?:string[])=>read(scope,async(s,l)=>{
       const v=view(scope,s,l), room=await v.room(id);
       if(room.wireKey===NEARBY) reject('unsupported');

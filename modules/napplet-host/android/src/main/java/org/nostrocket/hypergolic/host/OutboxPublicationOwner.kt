@@ -3,6 +3,7 @@ package org.nostrocket.hypergolic.host
 import android.os.SystemClock
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Semaphore
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
@@ -11,7 +12,7 @@ import java.net.Socket
 
 /** App-only native sender. No guest URL, event or read-query token grants publication. */
 internal object OutboxPublicationOwner {
-  @Volatile var enqueueNearby: ((NeighborRoutes.Lease,String,String)->java.util.concurrent.CompletableFuture<Boolean>)? = null
+  @Volatile var enqueueNearby: ((NeighborRoutes.Lease,String,String)->CompletableFuture<Boolean>)? = null
   @Volatile var onNeighborPublished: ((Map<String,String>) -> Unit)? = null
   private val slots = Semaphore(4)
   private val deadlineCloser = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "outbox-write-deadline").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
@@ -65,40 +66,53 @@ internal object OutboxPublicationOwner {
       send = plan.reserve(group, wire, relay, SystemClock.elapsedRealtime())
     }
     val operation = send!!
-    var status = "cancelled-before-send"
-    var reason = "publication capacity unavailable"
-    if (operation.neighbor != null) {
-      var ack: java.util.concurrent.CompletableFuture<Boolean>? = null
-      try {
-        ApprovalTransport.leases.performApproved(token) {
-          check(job() && SystemClock.elapsedRealtime() < operation.deadline)
-          val enqueue=checkNotNull(enqueueNearby)
-          ack=enqueue(operation.neighbor,operation.eventId,operation.frame)
-          operation.attempted=true
-          ApprovalTransport.markDispatched(token)
-        }
-        val remaining=(operation.deadline-SystemClock.elapsedRealtime()).coerceIn(1,7000)
-        if (ack?.get(remaining,TimeUnit.MILLISECONDS)==true) {
-          status="accepted"
-          reason="paired phone accepted the event"
-          val route = operation.neighbor
-          val peer = route.peer
-          runCatching { onNeighborPublished?.invoke(mapOf("session" to peer.session, "peerKey" to peer.peerKey,
-            "user" to peer.user, "wireKey" to route.wireKey, "scope" to route.scope, "event" to wire)) }
-        }
-        else { status="unknown"; reason="peer acknowledgement unavailable" }
-      } catch (_:Exception) {
-        status=if(operation.attempted) "unknown" else "cancelled-before-send"
-        reason=if(operation.attempted) "peer acknowledgement unavailable" else "paired link closed before send"
-      } finally { ack?.complete(false) }
-      return JSONObject().put("relay",relay).put("eventId",operation.eventId).put("status",status).put("reason",reason).toString()
-    }
+    val route = operation.neighbor
+    if (route != null) return publishNearby(token, operation, route, wire, job)
     return publishPublic(operation, job, { ApprovalTransport.leases.isApproved(token) }) { mark ->
       ApprovalTransport.leases.performApproved(token) {
         mark()
         ApprovalTransport.markDispatched(token)
       }
     }
+  }
+
+  private fun publishNearby(token: String, operation: NativeOutboxPlan.Send, route: NeighborRoutes.Lease,
+                            wire: String, job: () -> Boolean): String {
+    val leases = ApprovalTransport.leases
+    var ack: CompletableFuture<Boolean>? = null
+    var accepted = false
+    val onTime = { SystemClock.elapsedRealtime() < operation.deadline }
+    val live = { job() && leases.isApproved(token) && NeighborRoutes.live(route) }
+    try {
+      leases.performApproved(token) {
+        check(job() && onTime() && NeighborRoutes.live(route))
+        ack = checkNotNull(enqueueNearby)(route, operation.eventId, operation.frame)
+        operation.attempted = true
+        ApprovalTransport.markDispatched(token)
+      }
+      val remaining = (operation.deadline - SystemClock.elapsedRealtime()).coerceAtMost(7000)
+      if (remaining > 0 && ack?.get(remaining, TimeUnit.MILLISECONDS) == true) {
+        leases.performApproved(token) {
+          accepted = NeighborRoutes.confirm(route) {
+            check(job() && onTime())
+            val peer = route.peer
+            runCatching { onNeighborPublished?.invoke(mapOf("session" to peer.session, "peerKey" to peer.peerKey,
+              "user" to peer.user, "wireKey" to route.wireKey, "scope" to route.scope, "event" to wire)) }
+          }
+        }
+      }
+    } catch (_: Exception) {
+      // Once handed to the carrier, an unavailable receipt cannot establish non-delivery.
+    } finally {
+      ack?.complete(false)
+    }
+    val (status, reason) = when {
+      accepted -> "accepted" to "paired phone accepted the event"
+      operation.attempted -> "unknown" to if (live()) "peer acknowledgement unavailable" else "revoked"
+      else -> "cancelled-before-send" to if (live()) "paired link closed before send" else "revoked"
+    }
+    return JSONObject().put("relay", operation.relay).put("eventId", operation.eventId)
+      .put("status", status).put("reason", reason).toString()
   }
 
   private fun publishPublic(operation: NativeOutboxPlan.Send, job: () -> Boolean, maySend: () -> Boolean,

@@ -59,9 +59,16 @@ final class OutboxPublicationOwner: @unchecked Sendable {
       }
     })
   }
-  typealias NearbySend = @Sendable (NativeNeighborRoutes.Binding,String,String,@escaping @Sendable (Bool)->Void)->Bool
-  private var nearbySend: NearbySend?
-  func configureNearby(_ sender: NearbySend?) { lock.withLock { nearbySend=sender } }
+  typealias NearbySend = @MainActor @Sendable (NativeNeighborRoutes.Binding, String, String, @escaping @Sendable (Bool) -> Void) -> Bool
+  typealias NearbyReport = @MainActor @Sendable (NativeNeighborRoutes.Binding, String) -> Bool
+  private struct NearbyTransport: Sendable {
+    let send: NearbySend
+    let report: NearbyReport
+  }
+  private var nearbyTransport: NearbyTransport?
+  func configureNearby(send: @escaping NearbySend, report: @escaping NearbyReport) {
+    lock.withLock { nearbyTransport = NearbyTransport(send: send, report: report) }
+  }
 #if HYPERGOLIC_NETWORK_PROOF
   /// Only separate native QA builds may select a controlled endpoint or trust anchor.
   struct ProofTarget: Sendable {
@@ -81,20 +88,30 @@ final class OutboxPublicationOwner: @unchecked Sendable {
       return try Self.receipt(send, status: "cancelled-before-send", reason: "publication capacity unavailable")
     }
     defer { lock.withLock { active -= 1 } }
-    if let session = send.neighbor {
-      let sender = lock.withLock { nearbySend }
-      let confirmed = await withCheckedContinuation { (result: CheckedContinuation<Bool,Never>) in
-        do {
-          guard let sender, !Task.isCancelled else { result.resume(returning:false); return }
-          try ApprovalTransport.registry.sendOutbox(token,operation:send) {
-            if !sender(session,send.eventId,send.frame,{ accepted in result.resume(returning:accepted) }) { result.resume(returning:false) }
-          }
-        } catch { result.resume(returning:false) }
-      }
-      return try Self.receipt(send,status:confirmed ? "accepted" : send.wasAttempted ? "unknown" : "cancelled-before-send",reason:confirmed ? "paired phone accepted the event" : "peer acknowledgement unavailable")
-    }
+    if let route = send.neighbor { return try await publishNearby(token, send: send, route: route) }
     return await publishPublic(send: send, maySend: { ApprovalTransport.isApproved(token) },
       authorize: { emit in try ApprovalTransport.registry.sendOutbox(token, operation: send, send: emit) })
+  }
+  @MainActor
+  private func publishNearby(_ token: String, send: NativeOutboxPlan.Send, route: NativeNeighborRoutes.Binding) async throws -> String {
+    let transport = lock.withLock { nearbyTransport }
+    let registry = ApprovalTransport.registry
+    let acknowledged = await withCheckedContinuation { (result: CheckedContinuation<Bool, Never>) in
+      guard let transport, !Task.isCancelled, registry.enqueueNearbyOutbox(token, operation: send, enqueue: {
+        transport.send(route, send.eventId, send.frame) { result.resume(returning: $0) }
+      }) else { result.resume(returning: false); return }
+    }
+    let cancelled = Task.isCancelled
+    let live = registry.finishNearbyOutbox(token, operation: send, acknowledged: acknowledged && !cancelled) {
+      transport?.report(route, send.frame) == true
+    }
+    if acknowledged && !cancelled && live {
+      return try Self.receipt(send, status: "accepted", reason: "paired phone accepted the event")
+    }
+    let status = send.wasAttempted ? "unknown" : "cancelled-before-send"
+    if !live { return try Self.receipt(send, status: status, reason: "revoked") }
+    let reason = cancelled ? "publication cancelled" : "peer acknowledgement unavailable"
+    return try Self.receipt(send, status: status, reason: reason)
   }
   private func publishPublic(send: NativeOutboxPlan.Send, maySend: @escaping @Sendable () -> Bool,
     authorize: @escaping @Sendable (@Sendable () -> Void) throws -> Void) async -> String {

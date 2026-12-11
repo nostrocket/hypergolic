@@ -15,7 +15,7 @@ pnpm --dir runtime exec playwright install chromium webkit
 pnpm run conformance
 ```
 
-Use `pnpm run conformance --strict` to return a failure while any measured or reviewed gap is present. Use `--json report.json` or `--markdown report.md` to write a report. The default command is the same regression gate that runs on pull requests and pushes to main. Open the workflow summary for the table or download the **shell-conformance** artifact. The README issue count includes all open conformance work, including requirements with no automated case yet. [CI runs](https://github.com/nostrocket/hypergolic/actions/workflows/check.yml) · [Open conformance issues](https://github.com/nostrocket/hypergolic/issues?q=is%3Aissue%20is%3Aopen%20label%3Aconformance)
+Use `pnpm run conformance --strict` to return a failure while any measured or reviewed gap is present. Use `--json report.json` or `--markdown report.md` to write a report. The required `runtime-host` check on main waits for the browser conformance report, shared behavior suite, Android release build and iOS release build. Each job must pass, including its native regressions. Open the workflow summary for the table or download the **shell-conformance** artifact. The README issue count includes all open conformance work, including requirements with no automated case yet. [CI runs](https://github.com/nostrocket/hypergolic/actions/workflows/check.yml) · [Open conformance issues](https://github.com/nostrocket/hypergolic/issues?q=is%3Aissue%20is%3Aopen%20label%3Aconformance)
 
 ## Read a result
 
@@ -59,6 +59,8 @@ Run the [Neighbor proof and native replays](../tools/conformance/neighbor/README
 the runtime and guest tests. Physical acceptance covers comparison on both phones, delivery in both
 directions with Wi-Fi and cellular off, loss of reachability and reconnect. Record the receiving
 guest's visible bell or message text for each direction.
+
+The Outbox and Upload regressions hold a controlled peer acknowledgement across withdrawal and regrant. A live route can complete once. A revoked route returns the owning domain’s failure with `revoked`. When bytes may have reached the peer, the trusted receipt keeps the remote outcome unknown. The Android and iOS jobs exercise their native publication owners and Upload result handling. The shared tests also exercise the two-peer Upload transfer and delayed chunk progress. [CI steps](../.github/workflows/check.yml) · [Upload transfer cases](../tests/network/upload-neighbor-receipt.test.ts) · [Pinned revocation rule](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md#shell-behavior)
 
 ## Count
 
