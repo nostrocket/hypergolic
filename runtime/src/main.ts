@@ -295,7 +295,8 @@ function mount(artifact: RuntimeMetadata) {
     routing.ready();
   };
   const directory = artifact.cvmProfile === CVM_DIRECTORY_PROFILE ? createCvmDirectoryRouter(
-    (message, timeoutMs) => native.request(message, undefined, timeoutMs), native.cvm, live) : null;
+    (message, timeoutMs) => native.request(message, undefined, timeoutMs), native.cvm, live,
+    pubkey => sendGuest({type:'hypergolic.private.cvm-open', pubkey})) : null;
   const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest, directory?.call ?? native.cvm, live) : null;
   const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live);
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;

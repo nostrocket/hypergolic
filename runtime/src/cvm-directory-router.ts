@@ -27,6 +27,7 @@ export function createCvmDirectoryRouter(
   read: DirectoryRead,
   native: (request: CvmOperation) => Promise<Reply>,
   live: () => boolean,
+  reopenProvider: (pubkey: string) => void,
 ) {
   const registryCalls = new RequestHistory(1024);
   const reachable = new Map<string, {server: CvmServer; until: number}>();
@@ -158,6 +159,7 @@ export function createCvmDirectoryRouter(
     });
     const timeoutMs = Math.floor(deadline - performance.now());
     if (timeoutMs < 1) throw new CvmError('relay timeout');
+    reopenProvider(provider.pubkey);
     const reply = await requestNative({
       type: 'cvm.request', id: crypto.randomUUID(), server: pin?.relays === undefined ? provider : pin,
       message, options: {...nativeOptions, timeoutMs},

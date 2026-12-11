@@ -20,6 +20,10 @@ export function installCvmFacade(wire: GuestBindingTransport | undefined, newUui
   const receive=(raw:unknown)=>{
     if(closed||!raw||typeof raw!=='object')return;
     const reply=raw as Record<string,unknown>;
+    if (reply.type === 'hypergolic.private.cvm-open') {
+      if (typeof reply.pubkey === 'string' && Object.keys(reply).length === 2) closedProviders.delete(reply.pubkey);
+      return;
+    }
     if(reply.type==='cvm.event'){
       if(closedProviders.has((reply.server as {pubkey?:string}|undefined)?.pubkey??''))return;
       const value=Object.freeze({server:reply.server,message:reply.message});for(const handler of handlers)try{if(handler.length>=2)(handler as (server:unknown,message:unknown)=>void)(reply.server,reply.message);else(handler as (event:unknown)=>void)(value);}catch{/* Guest callbacks do not alter transport. */}return;
@@ -60,8 +64,6 @@ export function installCvmFacade(wire: GuestBindingTransport | undefined, newUui
       async has(selector:object,options?:object){return (await call('cvm.registry.has',{selector,...(options===undefined?{}:{options})})).has===true;},
       async describe(selector:object,options?:object){return (await call('cvm.registry.describe',{selector,...(options===undefined?{}:{options})})).entry;},
       async call(selector:object,tool:string,args?:object,options?:RegistryCallOptions){
-        const provider = options?.server?.pubkey;
-        if (typeof provider === 'string') closedProviders.delete(provider);
         return (await call('cvm.registry.call',{selector,tool,...(args===undefined?{}:{args}),...(options===undefined?{}:{options})},options?.timeoutMs??30000)).result;
       },
     }),

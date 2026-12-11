@@ -9,7 +9,7 @@ async function open(page:Page,granted=true,modern=false,directory=false){
   const send=(value:object)=>{for(const listener of listeners)listener({data:window.nativeMessage(value)});};
   const reply=(captured:any,message:object)=>send({type:'cvm.response',sessionId:generation,sequence:captured.sequence,response:JSON.stringify(message)});
   const reads:any[] = [], directoryReplies:(() => void)[] = [];
-  const control = (window as any).__cvm={requests,held,reads,directoryDelay:0, holdDirectory:false, releaseDirectory(){directoryReplies.shift()?.();}, nativeError:'',finish(){const captured=held.shift();if(!captured)throw Error('No held request');const row=JSON.parse(captured.message),mcp=JSON.parse(row.message);reply(captured,{type:'cvm.request.result',id:row.id,message:{jsonrpc:'2.0',id:mcp.id,result:{accepted:true}}});},event(){send({type:'cvm.event',sessionId:generation,message:JSON.stringify({type:'cvm.event',server:{pubkey},message:{jsonrpc:'2.0',method:'notifications/progress',params:{progressToken:'stream',progress:1}}})});}};
+  const control = (window as any).__cvm={requests,held,reads,directoryDelay:0, holdDirectory:false, releaseDirectory(){directoryReplies.shift()?.();}, nativeError:'', nativeProgress:false,finish(){const captured=held.shift();if(!captured)throw Error('No held request');const row=JSON.parse(captured.message),mcp=JSON.parse(row.message);reply(captured,{type:'cvm.request.result',id:row.id,message:{jsonrpc:'2.0',id:mcp.id,result:{accepted:true}}});},event(){send({type:'cvm.event',sessionId:generation,message:JSON.stringify({type:'cvm.event',server:{pubkey},message:{jsonrpc:'2.0',method:'notifications/progress',params:{progressToken:'stream',progress:1}}})});}};
   Object.defineProperty(window,'HypergolicHost',{value:{addEventListener(_t:string,h:(e:{data:string})=>void){listeners.add(h);},removeEventListener(_t:string,h:(e:{data:string})=>void){listeners.delete(h);},postMessage(raw:string){const value=JSON.parse(raw);
    if(value.type==='artifact.read'){send({type:'artifact.chunk',sessionId:generation,sequence:0,text:html,byteLength:html.length,totalBytes:html.length,publisher:pubkey,appId:'owned-cvm',eventId:'2'.repeat(64),htmlHash:hash,version,...(modern && {manifestFormat:'nip-5d'}),domains:granted?['cvm','media']:['theme'],...(granted && {cvmProfile:directory?'directory-free-v2':'free-foreground-v1'}),done:true});return;}
    if (value.type === 'capability') {
@@ -37,7 +37,9 @@ async function open(page:Page,granted=true,modern=false,directory=false){
    if(row.type==='cvm.request'){const mcp=JSON.parse(row.message);
      if (mcp.method === 'tools/call' && control.nativeError) {
        reply(value,{type:'cvm.request.result',id:row.id,error:control.nativeError});return;
-     }if(mcp.method==='hold'){held.push(value);return;}const result=mcp.method==='resources/read'?{contents:[{uri:'a',text:'one'},{uri:'b',mimeType:'text/plain',blob:'dHdv'}]}:mcp.method==='tools/list'?{tools:[{name:'owned'}]}:{accepted:true};reply(value,{type:'cvm.request.result',id:row.id,...(mcp.method!==undefined&&mcp.id!==undefined?{message:{jsonrpc:'2.0',id:mcp.id,result}}:{})});}
+     }
+     if (mcp.method === 'tools/call' && control.nativeProgress) control.event();
+     if(mcp.method==='hold'){held.push(value);return;}const result=mcp.method==='resources/read'?{contents:[{uri:'a',text:'one'},{uri:'b',mimeType:'text/plain',blob:'dHdv'}]}:mcp.method==='tools/list'?{tools:[{name:'owned'}]}:{accepted:true};reply(value,{type:'cvm.request.result',id:row.id,...(mcp.method!==undefined&&mcp.id!==undefined?{message:{jsonrpc:'2.0',id:mcp.id,result}}:{})});}
    else reply(value,{type:row.type+'.result',id:row.id,...(row.type==='cvm.registry.has'?{has:false}:row.type==='cvm.close'?{}:{error:'unsupported method'})});
   }}});
  },{generation,pubkey,alternate,schemaHash,html,hash,version:digest(hash+' /index.html\n'),granted,modern,directory});
@@ -176,4 +178,21 @@ test('closing a provider during registry lookup prevents later execution', async
   await page.evaluate(() => (window as any).__cvm.releaseDirectory());
   expect(await guest.evaluate(()=>(window as any).__outcome)).toBe('session closed');
   expect(await page.evaluate(()=>(window as any).__cvm.requests.map((row:any)=>JSON.parse(row.message).type))).toEqual(['cvm.close']);
+});
+
+
+test('an unpinned registry call reopens the selected provider for events after Close', async ({page}) => {
+  const guest = await open(page,true,true,true);
+  await guest.evaluate(async pubkey => {
+    const api = (window as any).napplet.cvm;
+    api.onEvent(() => { document.body.dataset.progress = String(Number(document.body.dataset.progress ?? 0) + 1); });
+    await api.close({pubkey});
+  },pubkey);
+  await page.evaluate(() => {
+    const control = (window as any).__cvm;
+    control.event();
+    control.nativeProgress = true;
+  });
+  await guest.evaluate(schemaHash => (window as any).napplet.cvm.registry.call({schemaHash},'search'),schemaHash);
+  await expect(guest.locator('body')).toHaveAttribute('data-progress','1');
 });
