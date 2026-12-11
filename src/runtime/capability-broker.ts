@@ -2,7 +2,8 @@ import {createNeighborCapability} from '../neighbor/capability.ts';
 import {cvmDirectoryReply} from '../cvm/cvm-directory-broker.ts';
 import {CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
 import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
-import {queryDirectMessages, type createDirectReceiver} from '../relay/direct-receive.ts';
+import type {createDirectReceiver} from '../relay/direct-receive.ts';
+import {directQueryReply, readRelayQuery} from '../relay/query-reply.ts';
 import {captureDirectPublish, DIRECT_PREPARE, DIRECT_QUERY} from '../relay/direct-contract.ts';
 import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
@@ -10,7 +11,6 @@ import {CountRequestError, unavailableCount, type CountRequest, type CountResult
 import type {SystemProbes} from './system-snapshot.ts';
 import {createFileWatches} from '../files/file-watches.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
-import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
 import { allowsReviewedData } from './reviewed-data-access.ts';
 import { systemSnapshot } from './system-snapshot.ts';
@@ -28,7 +28,6 @@ import { outboxReadFailure, OutboxQueryError, type OutboxReadRequest } from '../
 import type { IdentityDataPort } from '../identity/identity-service.ts';
 import { identityFailure, type IdentityRequest } from '../identity/identity-contract.ts';
 import { createResourceBroker, type ResourceHost } from '../resources/resource-broker.ts';
-import {parseRelayQuery} from '../network/relay-query-contract.ts';
 import type { RelayQueryService } from '../network/native-relay-query.ts';
 import type { ShellDatabase } from '../storage/database.ts';
 import { ShellStorageError, type StringStorage } from '../storage/ports.ts';
@@ -84,14 +83,6 @@ async function operateStorage(database: ShellDatabase, registration: NativeRegis
   try { return await operate(binding.port, request); }
   catch (error) { return storageFailure(request, storageError(error))!; }
   finally { binding.revoke(); }
-}
-async function readQuery(request: Extract<CapabilityRequest, {type: 'relay.query'}>, queries: RelayQueryService | undefined, pending: CapabilityReadAdmission, active: () => void, allowAuthor: (author: string) => boolean): Promise<CapabilityReply> {
-  if (!queries) return queryFailure(request, 'relay query unavailable or busy')!;
-  try {
-    const events = await pending.schedule(active, signal => queries.query(request.filters, signal, active, true));
-    return {type: 'relay.query.result', id: request.id, events: events.filter(({event}) => !encryptedEvent(event.kind, event.content) && (allowAuthor(event.pubkey)))};
-  }
-  catch (error) { return queryFailure(request, error instanceof CapabilityReadBusy ? 'relay query unavailable or busy' : 'relay query failed')!; }
 }
 async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadService | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void, nativeToken: string, allowAuthor: (author: string) => boolean): Promise<CapabilityReply> {
   if (!service) return outboxReadFailure(request, 'policy denied')!;
@@ -284,26 +275,6 @@ async function durableDeliveryReply(payload: Record<string, unknown>, type: type
   }
 }
 
-async function directQueryReply(row: Record<string, unknown>, registration: NativeRegistration, seen: RequestHistory,
-  pending: CapabilityReadAdmission, active: () => void, queries: RelayQueryService | undefined,
-  receive: ReturnType<typeof createDirectReceiver> | undefined, identity: IdentityDataPort | undefined) {
-  const {id} = row;
-  if (typeof id !== 'string' || !id || utf8Bytes(id) > 128) return null;
-  const base = {type:DIRECT_QUERY+'.result',id};
-  const unavailable = () => JSON.stringify({...base,error:'direct-message query unavailable'});
-  if (!allowsReviewedData(registration,'relay') || !queries || !receive || seen.claim(id,DIRECT_QUERY)) return unavailable();
-  try {
-    const {filters} = parseRelayQuery({...row,type:'relay.query'},true);
-    const allowAuthor = (author: string) => identity?.allowsRelayAuthor?.(registration.user,author) ?? true;
-    const events = await pending.run(active, signal => queryDirectMessages(registration,filters,queries,receive,signal,active,allowAuthor));
-    active();
-    return JSON.stringify({...base,events});
-  } catch {
-    active();
-    return unavailable();
-  }
-}
-
 interface ReadServices {
   database: ShellDatabase;
   queries?: RelayQueryService | undefined;
@@ -350,7 +321,7 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
   } else if (request.type === 'count.query') {
     result = await readCountReply(request, queries?.count, pending, token, active);
   } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token, allowAuthor);
-  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active, allowAuthor);
+  else if (request.type === 'relay.query') result = await readRelayQuery(request, queries, pending, active, allowAuthor);
   else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
   else result = await operateStorage(database, registration, request, active);
   active();
