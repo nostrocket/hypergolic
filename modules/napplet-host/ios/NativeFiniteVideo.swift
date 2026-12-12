@@ -386,7 +386,11 @@ final class NativeFiniteVideo {
     if let system = row.systemAudio, !system.activate() { publishState(row, reason: "focus-lost"); return }
     if row.finished { row.finished = false; player.seek(to:.zero) }
     row.playWhenReady = true
-    player.play(); play?.setTitle("Pause \(row.kind)", for: .normal); publishState(row); publishCapabilities(row)
+    // Progressive audio already has validated bytes at startup. Avoid waiting
+    // for several more network windows before playing the available samples.
+    if row.progressive != nil { player.playImmediately(atRate: 1) }
+    else { player.play() }
+    play?.setTitle("Pause \(row.kind)", for: .normal); publishState(row); publishCapabilities(row)
   }
   private func pause(_ row: Session, reason: String) {
     row.playWhenReady = false
