@@ -100,7 +100,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       "pause" -> pause(row, "user")
       "stop" -> retire("user")
       "seek" -> if (value != null && value in 0.0..(row.limitMs / 1000.0)) row.player?.let {
-        if (row.prepared && authorized(row) && canSeek(row)) it.seekTo((value * 1000).toLong().coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
+        if (row.prepared && authorized(row) && canSeek(row)) {
+          row.progressive?.discardAhead()
+          it.seekTo((value * 1000).toLong().coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
+        }
       }
       "volume" -> if (value != null && value in 0.0..1.0) {
         row.volume = value.toFloat(); if (row.prepared) row.player?.setVolume(row.volume, row.volume)
@@ -359,6 +362,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       player.setOnCompletionListener {
         if (session === row && row.player === player) {
+          row.progressive?.playback(null)
           row.started = false; row.finished = true; row.resumeMs = 0
           abandonAudioFocus(row)
           playButton?.text = "Play ${row.kind}"
@@ -429,6 +433,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
     if (row.finished) { row.finished = false; player.seekTo(0) }
     player.start(); row.started = true
+    row.progressive?.playback(worker)
     playButton?.isEnabled = true; playButton?.text = "Pause ${row.kind}"
     poll(row)
     capabilities(row)
@@ -446,6 +451,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     main.postAtTime({ poll(row) }, row, android.os.SystemClock.uptimeMillis() + 500)
   }
   private fun pause(row: Session, reason: String) {
+    row.progressive?.playback(null)
     row.started = false
     main.removeCallbacksAndMessages(row)
     row.fetching?.cancelled = true; row.fetching = null
@@ -504,6 +510,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       "focus-lost" -> pause(row, "focus-lost")
       "backend-exited" -> retire("backend-exited")
       "seek" -> if (row.prepared && canSeek(row) && position >= 0) row.player?.let {
+        row.progressive?.discardAhead()
         it.seekTo(position.coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
       }
     }
@@ -526,7 +533,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun canOutput(row: Session) = authorized(row) && (row.systemAudio != null || allowed())
   private fun failed(row: Session) { state(row, "stopped", "error"); retire("error") }
   private fun releasePlayer(row: Session) {
-    row.progressive?.close(); row.progressive = null
+    val source = row.progressive
+    row.progressive = null
+    if (source != null) {
+      row.networkActive = source.closeWhenDrained {
+        main.post { row.networkActive = false; releaseReservation(row) }
+      }
+    }
     row.buffering = false; row.seekable = true
     val player = row.player
     row.prepared = false; row.decoderReady = false

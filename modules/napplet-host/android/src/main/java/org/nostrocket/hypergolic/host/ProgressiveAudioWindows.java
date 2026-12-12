@@ -3,6 +3,10 @@ package org.nostrocket.hypergolic.host;
 import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 
 /** One playback attempt. The MP4 validator and decoder share the same validated bytes. */
@@ -21,7 +25,24 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   private final Window first;
   private Window current, tail;
   private MediaHttpRange pendingTail;
-  private long charged;
+  private final AtomicLong charged;
+  // Decoder reads are serialized on this. Playback controls and the worker never
+  // take the decoder lock, so closing cannot wait behind a network read.
+  private final Object guard = new Object();
+  private Executor playing;
+  private Ahead next;
+  private Runnable drained;
+
+  private static final class Ahead {
+    final MediaHttpRange range;
+    final CountDownLatch done = new CountDownLatch(1);
+    volatile boolean discarded;
+    boolean demanded;
+    Window result;
+    IOException error;
+    Ahead(MediaHttpRange range) { this.range = range; }
+  }
+
   private volatile boolean closed;
 
   ProgressiveAudioWindows(MediaHttpRange.Response initial, PublishedHttpsTransport.Cancellation cancelled, Fetch fetch) {
@@ -29,11 +50,40 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     this.fetch = fetch;
     total = initial.total();
     first = current = new Window(0, initial.bytes());
-    charged = initial.bytes().length;
+    charged = new AtomicLong(initial.bytes().length);
   }
 
   @Override public boolean isCancelled() { return closed || cancelled.isCancelled(); }
-  void close() { closed = true; }
+  void close() { close(null); }
+
+  // Returns true if a retiring owner must keep the reservation until callback.
+  boolean close(Runnable onDrained) {
+    synchronized (guard) {
+      closed = true;
+      playing = null;
+      if (next == null) return false;
+      next.discarded = true;
+      if (next.done.getCount() == 0) { next = null; return false; }
+      if (onDrained != null) drained = onDrained;
+      return true;
+    }
+  }
+
+  void playback(Executor worker) {
+    synchronized (guard) {
+      if (closed) return;
+      playing = worker;
+      if (worker == null) discardAhead();
+    }
+  }
+
+  void discardAhead() {
+    synchronized (guard) {
+      if (next == null || next.demanded) return;
+      next.discarded = true;
+      if (next.done.getCount() == 0) next = null;
+    }
+  }
 
   @Override public void beforeMovieIndex(int dataStart, int dataEnd) {
     // Only plan a tail when the first window contains the mdat header. Leave
@@ -46,13 +96,17 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
 
   @Override public void read(int position, byte[] buffer, int length) throws IOException {
     for (int copied = 0; copied < length;) {
-      int count = readAt((long)position + copied, buffer, copied, length - copied);
+      int count = copy((long)position + copied, buffer, copied, length - copied, false);
       if (count <= 0) throw new IOException("Truncated M4A");
       copied += count;
     }
   }
 
-  synchronized int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
+  int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
+    return copy(position, buffer, offset, size, true);
+  }
+
+  private synchronized int copy(long position, byte[] buffer, int offset, int size, boolean decoder) throws IOException {
     PublishedHttpsTransport.checkCancellation(this);
     if (position < 0 || offset < 0 || size < 0 || size > buffer.length - offset) throw new IOException("Invalid Media decoder read");
     if (size == 0) return 0;
@@ -68,6 +122,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     int from = (int)(position - window.start);
     int length = Math.min(size, window.bytes.length - from);
     System.arraycopy(window.bytes, from, buffer, offset, length);
+    if (decoder) readAhead(window);
     return length;
   }
 
@@ -76,27 +131,91 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     if (tail != null && tail.contains(position)) return tail;
     if (current.contains(position)) return current;
     long start = position / MediaHttpRange.WINDOW * MediaHttpRange.WINDOW;
-    long limit = tail == null ? total : tail.start;
-    var narrow = new MediaHttpRange(start, (int)Math.min(MediaHttpRange.WINDOW, limit - start));
+    var narrow = ordinary(start);
     try {
       if (pendingTail != null && position >= pendingTail.start) {
         var range = pendingTail;
         pendingTail = null;
-        tail = download(range);
+        tail = download(range, this);
         return tail;
       }
-      current = download(narrow);
+      Window ready = consumeAhead(start);
+      current = ready == null ? download(narrow, this) : ready;
     } catch (SocketTimeoutException | SocketException transientFailure) {
       // Retry one bounded decoder window only. Framing and validator failures propagate.
-      current = download(narrow);
+      current = download(narrow, this);
     }
     return current;
   }
 
-  private Window download(MediaHttpRange range) throws IOException {
+  private MediaHttpRange ordinary(long start) {
+    long limit = tail == null ? total : tail.start;
+    return new MediaHttpRange(start, (int)Math.min(MediaHttpRange.WINDOW, limit - start));
+  }
+
+  private void readAhead(Window window) {
+    long start = window.start + window.bytes.length;
+    synchronized (guard) {
+      if (playing == null || closed) return;
+      if (next != null && next.range.start != start) discardAhead();
+      if (next != null || start >= total || current.contains(start) || tail != null && tail.contains(start)) return;
+      var pending = new Ahead(ordinary(start));
+      if (charged.get() + pending.range.end - start + 1 > MediaHttpRange.MAX_TRANSFER) return;
+      next = pending;
+      try { playing.execute(() -> fetchAhead(pending)); }
+      catch (RejectedExecutionException unavailable) { next = null; }
+    }
+  }
+
+  private void fetchAhead(Ahead pending) {
+    try {
+      pending.result = download(pending.range, () -> pending.discarded || isCancelled());
+    } catch (SocketTimeoutException | SocketException transientFailure) {
+      pending.error = transientFailure; // Retry only if the decoder reaches this window.
+    } catch (IOException | RuntimeException failure) {
+      synchronized (guard) {
+        if (!pending.discarded) closed = true;
+      }
+      pending.error = new IOException("Media read-ahead failed", failure);
+    } finally {
+      Runnable callback;
+      synchronized (guard) {
+        pending.done.countDown();
+        if (pending.discarded) next = null;
+        callback = drained;
+        drained = null;
+      }
+      if (callback != null) callback.run();
+    }
+  }
+
+  private Window consumeAhead(long start) throws IOException {
+    Ahead pending;
+    synchronized (guard) {
+      pending = next;
+      if (pending == null || pending.discarded) return null;
+      if (pending.range.start != start) { discardAhead(); return null; }
+      pending.demanded = true;
+    }
+    try {
+      pending.done.await();
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Media read interrupted", interrupted);
+    }
+    synchronized (guard) { next = null; }
     PublishedHttpsTransport.checkCancellation(this);
-    charged += range.end - range.start + 1;
-    if (charged > MediaHttpRange.MAX_TRANSFER) throw new IOException("Media transfer limit reached");
-    return new Window(range.start, fetch.read(range, this));
+    if (pending.error != null) throw pending.error;
+    return pending.result;
+  }
+
+  private Window download(MediaHttpRange range, PublishedHttpsTransport.Cancellation active) throws IOException {
+    PublishedHttpsTransport.checkCancellation(active);
+    if (charged.addAndGet(range.end - range.start + 1) > MediaHttpRange.MAX_TRANSFER) {
+      throw new IOException("Media transfer limit reached");
+    }
+    byte[] bytes = fetch.read(range, active);
+    PublishedHttpsTransport.checkCancellation(active);
+    return new Window(range.start, bytes);
   }
 }

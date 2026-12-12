@@ -3,6 +3,7 @@ package org.nostrocket.hypergolic.host
 import android.media.MediaDataSource
 import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange
 import java.io.IOException
+import java.util.concurrent.Executor
 
 /** The decoder sees only validated session windows and never an HTTPS URL. */
 internal class ProgressiveAudioSource private constructor(
@@ -14,6 +15,9 @@ internal class ProgressiveAudioSource private constructor(
   override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
     windows.readAt(position, buffer, offset, size)
 
+  fun playback(worker: Executor?) = windows.playback(worker)
+  fun discardAhead() = windows.discardAhead()
+  fun closeWhenDrained(onDrained: Runnable): Boolean = windows.close(onDrained)
   override fun close() = windows.close()
 
   companion object {

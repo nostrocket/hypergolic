@@ -10,6 +10,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 
 final class MediaFileProof {
@@ -56,6 +61,7 @@ final class MediaFileProof {
     proveConditionalRanges();
     proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveWindowLimits();
+    proveReadAhead();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
@@ -289,6 +295,116 @@ final class MediaFileProof {
     invalid.beforeMovieIndex(32, 12 * size);
     try { invalid.read(12 * size, sample, 1); throw new AssertionError("accepted invalid tail"); }
     catch (IOException expected) { require(invalid.isCancelled(), "invalid representation still readable"); }
+  }
+
+  private static void await(CountDownLatch gate) throws IOException {
+    try {
+      if (!gate.await(5, TimeUnit.SECONDS)) throw new AssertionError("read-ahead did not settle");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted proof", e);
+    }
+  }
+
+  private static void proveReadAhead() throws Exception {
+    int size = MediaHttpRange.WINDOW;
+    byte[] prefix = new byte[size], sample = new byte[1];
+    var initial = new MediaHttpRange.Response(size + 17L, "\"v1\"", prefix, null, AUDIO);
+    var attempts = new AtomicInteger();
+    var worker = Executors.newSingleThreadExecutor();
+    try {
+      var began = new CountDownLatch(1);
+      var finish = new CountDownLatch(1);
+      var source = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        attempts.incrementAndGet();
+        require(range.start == size && range.end == size + 16L, "speculated outside representation");
+        began.countDown();
+        await(finish);
+        byte[] bytes = new byte[17];
+        bytes[0] = 42;
+        return bytes;
+      });
+      source.readAt(0, sample, 0, 1); // Decoder preparation.
+      source.playback(worker);
+      source.read(0, sample, 1); // MP4 validation.
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 0, "read-ahead before a playing decoder read");
+      source.readAt(0, sample, 0, 1);
+      await(began);
+      require(source.readAt(size - 1, sample, 0, 1) == 1, "current window waited for network");
+      finish.countDown();
+      require(source.readAt(size, sample, 0, 1) == 1 && sample[0] == 42, "prefetched bytes lost");
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 1, "duplicate fetch or read-ahead beyond EOF");
+      source.close();
+
+      var longer = new MediaHttpRange.Response(5L * size, "\"v1\"", prefix, null, AUDIO);
+      for (String action : new String[]{"pause", "seek", "close", "revoke"}) {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var drained = new CountDownLatch(1);
+        var revoked = new AtomicBoolean();
+        var observed = new AtomicBoolean();
+        var windows = new ProgressiveAudioWindows(longer, revoked::get, (range, cancelled) -> {
+          if (range.start == 3L * size) return prefix;
+          require(range.start == size, "unexpected extra fetch");
+          started.countDown();
+          await(release);
+          observed.set(cancelled.isCancelled());
+          return prefix;
+        });
+        windows.playback(worker);
+        windows.readAt(0, sample, 0, 1);
+        await(started);
+        switch (action) {
+          case "pause" -> windows.playback(null);
+          case "seek" -> windows.readAt(3L * size, sample, 0, 1);
+          case "close" -> require(windows.close(drained::countDown) && drained.getCount() == 1, "early reservation release");
+          case "revoke" -> revoked.set(true);
+          default -> throw new AssertionError(action);
+        }
+        release.countDown();
+        worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        require(observed.get(), action + " did not cancel read-ahead");
+        if (action.equals("close")) await(drained);
+        if (action.equals("pause") || action.equals("seek")) {
+          require(!windows.isCancelled(), "obsolete fetch retired the player");
+          windows.playback(null);
+          windows.readAt(0, sample, 0, 1);
+        } else {
+          try { windows.readAt(0, sample, 0, 1); throw new AssertionError("cached read after " + action); }
+          catch (IOException expected) { /* No stale or cached data after teardown. */ }
+        }
+        windows.close();
+      }
+
+      attempts.set(0);
+      var changed = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        attempts.incrementAndGet();
+        throw new IOException("representation changed");
+      });
+      changed.playback(worker);
+      changed.readAt(0, sample, 0, 1);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      try { changed.readAt(size, sample, 0, 1); throw new AssertionError("changed prefetch accepted"); }
+      catch (IOException expected) { require(attempts.get() == 1 && changed.isCancelled(), "changed prefetch retried"); }
+
+      attempts.set(0);
+      var slow = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        if (attempts.incrementAndGet() == 1) throw new SocketTimeoutException("slow read-ahead");
+        return new byte[17];
+      });
+      slow.playback(worker);
+      slow.readAt(0, sample, 0, 1);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 1, "retried unused window");
+      slow.readAt(size, sample, 0, 1);
+      require(attempts.get() == 2, "missing on-demand retry");
+      slow.close();
+    } finally {
+      worker.shutdownNow();
+      require(worker.awaitTermination(5, TimeUnit.SECONDS), "leaked read-ahead worker");
+    }
   }
 
   private static void proveIdleClock() throws IOException {
