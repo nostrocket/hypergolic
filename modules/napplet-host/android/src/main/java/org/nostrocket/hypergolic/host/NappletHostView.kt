@@ -75,6 +75,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
   }, ::setGuestMediaOutput)
   private val imeLocation = IntArray(2)
+  private var imeMargin = 0
+  private var playerMargin = 0
   private val assetLoader = WebViewAssetLoader.Builder()
     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context)).build()
 
@@ -351,6 +353,16 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     super.onLayout(changed, left, top, right, bottom)
     if (changed) refreshImeViewport()
     finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
+    // Read final player positions after their own layout. A hidden player retains
+    // its space through focus changes, and removal restores the full viewport.
+    val base = height - paddingBottom
+    var cardTop = base
+    for (index in 0 until childCount) {
+      val child = getChildAt(index)
+      if (child !== webView && child.height > 0) cardTop = minOf(cardTop, child.top)
+    }
+    playerMargin = (base - cardTop).coerceAtLeast(0)
+    setImeViewportMargin(imeMargin)
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -395,8 +407,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
 
   private fun setImeViewportMargin(margin: Int): Boolean {
     val params = webView.layoutParams as? LayoutParams ?: return false
-    if (params.bottomMargin == margin) return false
-    params.bottomMargin = margin
+    imeMargin = margin
+    val bottom = MediaViewport.bottomMargin(height - paddingTop - paddingBottom, imeMargin, playerMargin)
+    if (params.bottomMargin == bottom) return false
+    params.bottomMargin = bottom
     webView.layoutParams = params
     return true
   }

@@ -31,7 +31,7 @@ import AVFoundation
       MainActor.assumeIsolated{if let row=self?.session{row.pauseReason="focus-lost";row.playback.pause()}}
     }
     textSizeObserver=NotificationCenter.default.addObserver(forName:UIContentSizeCategory.didChangeNotification,object:nil,queue:.main){[weak self] _ in
-      Task{@MainActor [weak self] in self?.layout()}
+      Task{@MainActor [weak self] in self?.host?.setNeedsLayout()}
     }
   }
   var hasSession:Bool{session != nil}
@@ -40,7 +40,7 @@ import AVFoundation
     if request["type"] as? String == "media.session.create"{create(request,push:push);return}
     guard let row=session,request["sessionId"] as? String == row.id else{return}
     if request["type"] as? String == "media.session.update", permit() != nil {
-      row.details.merge(request["metadata"]); heading?.text = panelTitle(row); layout(); return
+      row.details.merge(request["metadata"]); heading?.text = panelTitle(row); host?.setNeedsLayout(); return
     }
     let fields=Set(request.keys)
     if request["type"] as? String == "media.session.destroy",fields == ["type","sessionId"]{row.playback.retire("destroyed");return}
@@ -104,7 +104,7 @@ import AVFoundation
     start.addAction(UIAction{[weak self,weak row] _ in
       guard let self,let row,self.session === row,self.allowed(),self.permit() != nil,self.panel?.window != nil,self.panel?.isHidden == false else{return}
       if row.phase == "playing" || row.phase == "buffering"{row.pauseReason="user";row.playback.pause()}
-      else if !row.playback.nativePlay(){self.heading?.text="Hypergolic · Radio\n\(MediaPlaybackReservation.shared.hint)";self.layout()}
+      else if !row.playback.nativePlay(){self.heading?.text="Hypergolic · Radio\n\(MediaPlaybackReservation.shared.hint)";self.host?.setNeedsLayout()}
     },for:.touchUpInside)
     let close=action("Close radio",primary:false)
     close.addAction(UIAction{[weak self,weak row] _ in if let row,self?.session === row{row.playback.retire("user")}},for:.touchUpInside)
@@ -115,7 +115,7 @@ import AVFoundation
     card.addSubview(content);host?.addSubview(card)
     NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo:card.leadingAnchor,constant:12),content.trailingAnchor.constraint(equalTo:card.trailingAnchor,constant:-12),content.topAnchor.constraint(equalTo:card.topAnchor,constant:10),content.bottomAnchor.constraint(equalTo:card.bottomAnchor,constant:-10),
       details.leadingAnchor.constraint(equalTo:scroll.contentLayoutGuide.leadingAnchor),details.trailingAnchor.constraint(equalTo:scroll.contentLayoutGuide.trailingAnchor),details.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor),details.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor),details.widthAnchor.constraint(equalTo:scroll.frameLayoutGuide.widthAnchor),scrollHeight,minimum])
-    panel=card;heading=title;play=start;metadata=details;actions=buttons;bodyHeight=scrollHeight;layout()
+    panel=card;heading=title;play=start;metadata=details;actions=buttons;bodyHeight=scrollHeight;host?.setNeedsLayout()
   }
   func layout(){
     guard let host,let panel,let metadata,let actions,let bodyHeight else{return}
@@ -141,7 +141,7 @@ import AVFoundation
     case .paused:row.phase="paused"
     }
     if var style=play?.configuration{style.title=row.phase == "paused" ? "Play radio":"Pause radio";play?.configuration=style}
-    heading?.text=panelTitle(row);state(row);capabilities(row);layout()
+    heading?.text=panelTitle(row);state(row);capabilities(row);host?.setNeedsLayout()
   }
   private func state(_ row:Session){
     var value:[String:Any]=["type":"media.state","sessionId":row.id,"status":row.phase]

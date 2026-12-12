@@ -75,15 +75,21 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
     inputs = [str(target / name) for name in [*cases, large.name, "reject-too-large"]]
     if platform in (None, "android"):
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+            android / name for name in ["MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
         ], Path(__file__).with_name("MediaFileProof.java")], check=True)
         subprocess.run([java_bin / "java", "-Xmx24m", "-cp", target,
             "org.nostrocket.hypergolic.host.MediaFileProof", str(target), *inputs], check=True)
     if platform in (None, "ios"):
+        # Compile the host's actual geometry function without requiring UIKit on macOS.
+        host = (ios / "RestrictedNappletHost.swift").read_text()
+        start = host.index("  static func guestViewport(")
+        end = host.index("\n  }", start) + 4
+        viewport = target / "Viewport.swift"
+        viewport.write_text("import CoreGraphics\nenum Viewport {\n" + host[start:end] + "\n}\n")
         subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
-            ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
+            viewport, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

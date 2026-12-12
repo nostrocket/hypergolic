@@ -55,6 +55,11 @@ final class MediaFileProof {
   }
 
   public static void main(String[] args) throws Exception {
+    require(MediaViewport.bottomMargin(808, 0, 130) == 130, "home row behind player");
+    require(MediaViewport.bottomMargin(808, 320, 130) == 320, "keyboard covers player");
+    require(MediaViewport.bottomMargin(808, 40, 130) == 130, "player covers keyboard");
+    require(MediaViewport.bottomMargin(90, 0, 130) == 90, "short viewport");
+    require(MediaViewport.bottomMargin(808, 0, 0) == 0, "player closed");
     proveIdleClock();
     proveVideoFit();
     proveRanges();

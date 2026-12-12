@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 private final class Transfer: @unchecked Sendable {
@@ -211,6 +212,15 @@ struct MediaFileProof {
   }
 
   static func main() throws {
+    let host = CGRect(x: 0, y: 0, width: 390, height: 808)
+    let player = CGRect(x: 0, y: 678, width: 390, height: 130)
+    let guest = Viewport.guestViewport(in: host, cards: [player])
+    let home = CGRect(x: 28, y: guest.maxY - 52, width: 110, height: 48)
+    let play = CGRect(x: 32, y: 756, width: 165, height: 48)
+    precondition(guest.maxY == player.minY && !home.intersects(play))
+    precondition(Viewport.guestViewport(in: host, cards: [.zero]) == host)
+    precondition(Viewport.guestViewport(in: host, cards: []) == host)
+    precondition(Viewport.guestViewport(in: host, cards: [player, host]).height == 0)
     try proveAudioWindows()
     try proveRanges()
     try proveConditionalRanges()

@@ -86,7 +86,7 @@ final class NativeFiniteVideo {
       row.metadata.merge(request["metadata"])
       mediaTitle?.text = row.metadata.displayText; mediaTitle?.isHidden = row.metadata.displayText.isEmpty
       if row.systemAudio != nil { publishState(row) }
-      layout(); return
+      host?.setNeedsLayout(); return
     }
     let fields = Set(request.keys)
     if request["type"] as? String == "media.session.destroy", fields == ["type", "sessionId"] { retire("destroyed"); return }
@@ -165,7 +165,7 @@ final class NativeFiniteVideo {
       guard let self, let row, self.session === row else { return }
       play?.isEnabled = true
     }
-    layout()
+    host?.setNeedsLayout()
   }
 
   func layout() {
@@ -370,7 +370,7 @@ final class NativeFiniteVideo {
     } else if size.width != 0 || size.height != 0 { fail(row); return false }
     if !row.prepared {
       row.prepareDeadline?.cancel(); row.prepareDeadline = nil; row.prepared = true
-      picture?.isHidden = row.format != nil; layout()
+      picture?.isHidden = row.format != nil; host?.setNeedsLayout()
       if row.resumeTime > 0, row.file != nil || seekable(row) {
         row.player?.seek(to: CMTime(seconds: min(row.resumeTime, duration), preferredTimescale: 600),
           toleranceBefore: .zero, toleranceAfter: .zero)

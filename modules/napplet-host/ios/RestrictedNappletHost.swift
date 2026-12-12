@@ -134,8 +134,18 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    webView?.frame = bounds
-    finiteVideo.layout();liveRadio.layout();guestMedia.layout()
+    finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
+    guard let webView else { return }
+    // The host's only siblings of the guest are bottom-docked native players.
+    // Keep the space while backgrounded so a focus change cannot shift guest input.
+    let cards = subviews.filter { $0 !== webView }.map(\.frame)
+    webView.frame = Self.guestViewport(in: bounds, cards: cards)
+  }
+
+  static func guestViewport(in bounds: CGRect, cards: [CGRect]) -> CGRect {
+    let top = cards.filter { !$0.isEmpty }.map(\.minY).min() ?? bounds.maxY
+    return CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
+      height: max(0, min(bounds.maxY, top) - bounds.minY))
   }
 
   override func didMoveToWindow() {

@@ -141,7 +141,7 @@ import UIKit
     heading?.text = ["Napplet playback · \(status)", row.details.displayText].filter { !$0.isEmpty }.joined(separator: "\n")
     toggleButton?.setTitle(playing ? "Pause" : "Play", for: .normal)
     toggleButton?.isEnabled = playing ? row.actions.contains("pause") : row.actions.isSuperset(of: ["play", "pause"])
-    layout()
+    host?.setNeedsLayout()
   }
 
   func layout() {
