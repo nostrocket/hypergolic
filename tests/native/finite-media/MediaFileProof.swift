@@ -12,7 +12,126 @@ struct MediaFileProof {
   static let head = "HTTP/1.1 200 OK\r\n"
   static func response(_ raw: String) -> Data { Data((raw + "\r\n").utf8) }
 
+  static func proveRanges() throws {
+    let range = try MediaHTTPRange(start: 0)
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
+    let matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n"
+    let first = MediaHTTPRange.Sink(range: range)
+    try first.append(response(matching) + Data([1, 2, 3])); try first.finish()
+    precondition(first.response?.total == 3 && first.response?.bytes == Data([1, 2, 3]))
+    let sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n"
+    let fallback = MediaHTTPRange.Sink(range: range)
+    do {
+      try fallback.append(response(sequential) + Data([1, 2, 3]))
+      preconditionFailure("Sequential origin must select the file fallback")
+    } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(fallback.response == nil) }
+    let unquoted = head + "ETag: episode-v1\r\n"
+    let noValidator = [head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
+                       head + "ETag: W/\"episode-v1\"\r\n", unquoted]
+    for probe in noValidator {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Initial range without a strong validator must restart as one whole file")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(sink.response == nil) }
+    }
+    for probe in [unquoted.replacingOccurrences(of: "0-2/3", with: "1-2/3"),
+                  unquoted.replacingOccurrences(of: "Length: 3", with: "Length: 2"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-3/4").replacingOccurrences(of: "Length: 3", with: "Length: 4"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-1/2").replacingOccurrences(of: "Length: 3", with: "Length: 2")] {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid initial range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Malformed probe selected fallback") }
+      catch { precondition(sink.response == nil) }
+    }
+    let invalid = [sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+      matching.replacingOccurrences(of: "0-2/3", with: "1-2/3"), matching.replacingOccurrences(of: "0-2/3", with: "0-2/*"),
+      matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n", matching.replacingOccurrences(of: "Upgrade, close", with: "keep-alive, close")]
+    for invalid in invalid {
+      let sink = MediaHTTPRange.Sink(range: try MediaHTTPRange(start: 0, previous: first.response))
+      do {
+        try sink.append(response(invalid) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Later range selected fallback") }
+      catch { precondition(sink.response == nil) }
+    }
+  }
+
+  static func proveConditionalRanges() throws {
+    let modified = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let dates = "Date: Sun, 06 Nov 1994 08:50:37 GMT\r\nLast-Modified: \(modified)\r\n"
+    let token = "ETag: unquoted-1\r\n"
+    let probe = try MediaHTTPRange(start: 0)
+    let prefix = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes "
+    let small = prefix + "0-2/3\r\nContent-Length: 3\r\n"
+    let tail = prefix + "262144-262146/262147\r\nContent-Length: 3\r\n"
+    let bytes = Data([1, 2, 3])
+    precondition(probe.header == "Range: bytes=0-262143\r\n")
+
+    func reject(_ raw: String, _ range: MediaHTTPRange, fallback: Bool = false) throws {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(raw) + bytes)
+        try sink.finish()
+        preconditionFailure("Invalid conditional range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable {
+        precondition(fallback)
+      } catch PublishedHTTPResponse.Failure.invalidResponse {
+        precondition(!fallback)
+      } catch PublishedHTTPResponse.Failure.resourcePolicy {
+        precondition(!fallback)
+      }
+      precondition(sink.response == nil)
+    }
+
+    for tag in ["", token, "ETag: \"strong-tag\"\r\n"] {
+      let first = MediaHTTPRange.Sink(range: probe)
+      try first.append(response(prefix + "0-262143/262147\r\nContent-Length: 262144\r\n" + dates + tag))
+      for _ in 0..<32 { try first.append(Data(repeating: 42, count: 8192)) }
+      try first.finish()
+      guard let initial = first.response else { preconditionFailure("First window missing") }
+      let range = try MediaHTTPRange(start: 262144, previous: initial)
+      let condition = tag.contains("\"") ? "" : "If-Range: \(modified)\r\n"
+      precondition(range.header == "Range: bytes=262144-524287\r\n" + condition)
+      let last = MediaHTTPRange.Sink(range: range)
+      try last.append(response(tail + tag + dates.replacingOccurrences(of: "08:50", with: "08:51")) + bytes)
+      try last.finish()
+      precondition(last.response?.bytes == bytes)
+      if condition.isEmpty { continue }
+      for wrong in [tag, tag + dates.replacingOccurrences(of: "08:49:37", with: "08:49:36"),
+                    tag + dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
+                    tag + dates + "Date: Sun, 06 Nov 1994 08:50:37 GMT\r\n",
+                    tag + dates + "Last-Modified: \(modified)\r\n",
+                    dates + "ETag: changed\r\n", dates + "ETag: \"strong-tag\"\r\n",
+                    dates + (tag.isEmpty ? token : "")] {
+        try reject(tail + wrong, range)
+      }
+      try reject("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n" + dates + tag, range)
+      try reject("HTTP/1.1 302 Found\r\nLocation: https://other.example.org/audio\r\n", range)
+      try reject(tail.replacingOccurrences(of: "/262147", with: "/262148") + tag + dates, range)
+    }
+
+    try reject(tail + dates, MediaHTTPRange(start: 262144))
+    for invalid in ["ETag: W/\"weak\"\r\n", "ETag: W/weak\r\n", "ETag: \"\"\r\n", "ETag:\r\n",
+                    "ETag: \"unterminated\r\n", "ETag: multiple, tokens\r\n"] {
+      try reject(small + dates + invalid, probe, fallback: true)
+    }
+    for invalid in ["Date: \(modified)\r\n", "Last-Modified: \(modified)\r\n",
+                    dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
+                    dates.replacingOccurrences(of: "08:49:37", with: "08:51:37"),
+                    dates.replacingOccurrences(of: "Sun", with: "Mon"),
+                    dates.replacingOccurrences(of: "Nov", with: "nov"),
+                    dates.replacingOccurrences(of: "06 Nov", with: "31 Nov"),
+                    dates.replacingOccurrences(of: "GMT", with: "UTC")] {
+      try reject(small + token + invalid, probe, fallback: true)
+    }
+  }
+
   static func main() throws {
+    try proveRanges()
+    try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")
@@ -22,6 +141,10 @@ struct MediaFileProof {
       var windows = 0
       let valid = FiniteMP4.accepts(url) { windows += 1 }
       precondition(valid == url.lastPathComponent.hasPrefix("ok-"), url.lastPathComponent)
+      if url.lastPathComponent.hasPrefix("audio-") {
+        let audio = FiniteMP4.accepts(url, audioOnly: true, check: {})
+        precondition(audio == url.lastPathComponent.hasPrefix("audio-ok-"), url.lastPathComponent)
+      }
       if url.lastPathComponent == "ok-mdat-before-moov" { precondition(windows <= 3, "large mdat was not skipped") }
     }
     let invalid = [

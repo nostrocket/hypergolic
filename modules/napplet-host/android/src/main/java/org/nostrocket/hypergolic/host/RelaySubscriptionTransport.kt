@@ -10,9 +10,9 @@ internal object RelaySubscriptionTransport {
   val registry = RelaySubscriptionRegistry(SystemClock::elapsedRealtime, CapabilityTransport.leases::sessionActive)
   private val main = Handler(Looper.getMainLooper())
   private data class Row(val generation: String, val sequence: Long, val subId: String,
-    val push: (String) -> Unit, val outbox: Boolean, var delivery: Long = 0, var acknowledged: Long = 0,
+    val push: (String) -> Unit, val outbox: Boolean, val direct: IdentityListAccess.Ticket?, var delivery: Long = 0, var acknowledged: Long = 0,
     val sizes: MutableMap<Long, Int> = mutableMapOf(),
-    val payloads: MutableMap<Long, String> = mutableMapOf(), val pushed: MutableSet<Long> = mutableSetOf(), var terminal: Boolean = false)
+    val payloads: MutableMap<Long, String> = mutableMapOf(), val sensitive: MutableSet<Long> = mutableSetOf(), val pushed: MutableSet<Long> = mutableSetOf(), var terminal: Boolean = false)
   private val rows = mutableMapOf<String, Row>()
   private var foreground = false
   private var revision = 0L
@@ -21,8 +21,10 @@ internal object RelaySubscriptionTransport {
   @Synchronized fun lifecycle(): String = JSONObject().put("active", foreground).put("revision", revision).toString()
   @Synchronized fun admit(generation: String, sequence: Long, snapshot: String, subId: String,
     push: (String) -> Unit, outbox: Boolean = false): String? {
+    val direct = runCatching { IdentityListAccess.capture(snapshot) }.getOrElse { return null }
+    if (direct != null && (outbox || direct.owner.scope != "relay-direct")) return null
     val token = registry.admit(generation, snapshot, outbox) ?: return null
-    rows[token] = Row(generation, sequence, subId, push, outbox)
+    rows[token] = Row(generation, sequence, subId, push, outbox, direct)
     main.postDelayed({ synchronized(this) { if (!registry.isActive(token)) close(token) } }, 25_000)
     return token
   }
@@ -40,7 +42,10 @@ internal object RelaySubscriptionTransport {
     if (message.opt("subId") != row.subId || message.optString("type") !in (if (row.outbox) setOf("outbox.event", "relay.eose", "outbox.closed") else setOf("relay.event", "relay.eose", "relay.closed"))) {
       close(token); return -1
     }
+    val privateEvent = message.optJSONObject("result")?.has("direct") == true
+    if (privateEvent && (row.direct == null || !IdentityListAccess.permits(row.direct))) { close(token); return -1 }
     val delivery = ++row.delivery
+    if (privateEvent) row.sensitive.add(delivery)
     row.sizes[delivery] = bytes
     row.terminal = message.optString("type") == (if (row.outbox) "outbox.closed" else "relay.closed")
     val envelope = JSONObject().put("type", "capability.stream").put("sessionId", row.generation)
@@ -54,7 +59,7 @@ internal object RelaySubscriptionTransport {
     val entry = rows.entries.firstOrNull { it.value.generation == generation && it.value.sequence == streamSequence } ?: return
     val row = entry.value
     if (!registry.isActive(entry.key) || delivery != row.acknowledged + 1 || row.sizes.remove(delivery) == null) { close(entry.key); return }
-    row.acknowledged = delivery; row.payloads.remove(delivery); row.pushed.remove(delivery)
+    row.acknowledged = delivery; row.payloads.remove(delivery); row.pushed.remove(delivery); row.sensitive.remove(delivery)
     if (row.terminal && row.sizes.isEmpty()) close(entry.key)
   }
   @Synchronized fun close(token: String) { registry.close(token); rows.remove(token); RelayStreamWssOwner.cancelToken(token) }
@@ -63,6 +68,7 @@ internal object RelaySubscriptionTransport {
     main.post {
       synchronized(this) {
         if (rows[token] === row && registry.mayDeliver(token) && row.sizes.containsKey(delivery) && row.pushed.add(delivery)) {
+          if (row.sensitive.contains(delivery) && !IdentityListAccess.permits(row.direct)) { close(token); return@synchronized }
           try { row.push(row.payloads[delivery] ?: return@synchronized) } catch (_: Exception) { close(token) }
         }
       }

@@ -11,6 +11,17 @@ import Foundation
     for key in ["commonProfile","cvmProfile","mediaProfile"]{check(snapshot[key]as?String==input[key]as?String)}
     for invalid:Any in [true,1,"unknown",NSNull(),[String:Any]()]{var row=input;row["mediaProfile"]=invalid;check((try? CapabilityConfiguration(raw(row),generation:"invalid"))==nil)}
     var missing=input;missing["domains"]=["common","identity","outbox","cvm"];check((try? CapabilityConfiguration(raw(missing),generation:"missing"))==nil)
+    var directory = input
+    directory["cvmProfile"] = "directory-free-v2"
+    let configuredDirectory = try CapabilityConfiguration(raw(directory), generation: "directory")
+    check(configuredDirectory.cvmProfile == "directory-free-v2")
+    var read: [String: Any] = ["type": "cvm.directory", "id": "carrier", "timeoutMs": 100, "operation": ["type": "cvm.discover"]]
+    check(configuredDirectory.allowsCvmDirectory(read))
+    check(!current.allowsCvmDirectory(read))
+    read["operation"] = ["type": "cvm.registry.call"]
+    check(!configuredDirectory.allowsCvmDirectory(read))
+    directory["domains"] = ["common", "identity", "outbox", "media"]
+    check((try? CapabilityConfiguration(raw(directory), generation: "missing-cvm")) == nil)
     input.removeValue(forKey:"mediaProfile")
     let old=try CapabilityConfiguration(raw(input),generation:"old")
     check(old.mediaProfile==nil && old.commonProfile=="social-v1" && old.cvmProfile=="free-foreground-v1")

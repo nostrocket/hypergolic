@@ -2,11 +2,12 @@
 
 This selected read-only profile binds every request to the native-captured selected
 identity. The guest cannot choose a user, relay, cache, signer or decryption key.
-The selected profile implements public identity reads; full integration acceptance is tracked separately.
+The profile requires separate approval for public list reads, hard blocks
+and zap receipts.
 
 ## Owning contracts
 
-NAP-IDENTITY is selected at [napplet/naps 5ac0490](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md).
+NAP-IDENTITY is selected at [napplet/naps 005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md).
 Nostr source events follow [NIPs 0046368](https://github.com/nostr-protocol/nips/tree/0046368a747c5c25ae2bec28bae0e537744c8f10):
 NIP-01 signatures and replaceable ordering, NIP-02 follows, NIP-24 profile fields,
 NIP-51 public lists, NIP-58 accepted profile badges and NIP-65 relay metadata.
@@ -19,14 +20,12 @@ The selected installed SDK uses these canonical result fields:
 | Relay preferences | Latest signed kind 10002 | `relays` map with read/write directions |
 | Follows | Latest signed kind 3, public p tags | `pubkeys` array |
 | Mutes | Latest signed kind 10000, public p tags | `pubkeys` array; separate remembered permission |
-| Bookmarks | Latest signed kind 10003, e/a tags | `entries` array; separate remembered permission |
+| Bookmarks | Latest signed kind 10003, e/a tags | `entries` array of public references; separate remembered permission |
 | Pins | Latest signed kind 10001, e tags | `entries` array; separate remembered permission |
 | Interests | Latest signed kind 10015, t/a tags | `entries` array; separate remembered permission |
 | Accepted badges | User kind 10008 or legacy 30008 `profile_badges`, exact signed award/definition joins | `badges` array |
-| Blocks | No selected source mapping | Empty `pubkeys` plus explicit unsupported error |
-| Zaps | Deferred to Phase 4 | Empty `zaps` plus explicit deferred error |
-
-The pinned draft distinguishes hard blocks from mutes and leaves their source to the shell. Hypergolic has no block-list owner. State Lab’s **Check blocks support** calls the public SDK. The shell returns the request ID, empty `pubkeys`, and the error `identity block list unsupported`. The SDK rejects with that message and State Lab clears its previous result. [NAP-IDENTITY error handling and shell behavior](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-IDENTITY.md#error-handling)
+| Blocks | Selected account's device-local hard blocks | `pubkeys` array after separate approval |
+| Zaps | Latest profile Lightning address and that wallet's NIP-57 receipts | Up to 16 recent verified public receipts in `zaps` after separate approval |
 
 The selected account remains the workspace and storage owner. Choosing a public-only account or disconnecting its selected signer clears the NAP-IDENTITY key. State Lab keeps workspace Storage available. Disconnecting an unused signing method preserves the current signer key. A transient failure reading the native snapshot retains the last attested key for that live generation.
 
@@ -39,12 +38,79 @@ previous source returns the canonical empty/null result. An empty EOSE cannot er
 a previously observed signed replaceable event. A newer signed empty list can.
 Newest creation time wins; timestamp ties use the lowest lexical event id.
 
+The NIP-5D runtime supplies the verified app, publisher and artifact binding.
+The injected `window.napplet.identity` signals the granted domain.
+`identity.changed` reports the connected shell user without changing that
+napplet binding. A napplet that wants to load profile picture or banner bytes
+must use RESOURCE when granted and can show a local placeholder otherwise.
+
 Profile fields are allowlisted strings: name, displayName, about, picture, banner,
 nip05, lud16 and website. Relay hints, URLs, badge images and metadata are returned
 as literal data: they do not change routing, open sockets, load images, verify
 NIP-05 or initiate payments. List order is retained with duplicate values removed.
-Encrypted list content is never decrypted or exposed. Address references are
-returned without expanding named collections.
+`identity.getList("bookmarks")` returns public `e` and `a` tags from the
+latest signed kind 10003 event. Encrypted bookmark content stays in the
+signed event and outside the guest result. Address references are returned
+without expanding named collections.
+
+## Private bookmark changes
+
+Use the standard NAP-LISTS `add` and `remove` methods with list kind 10003
+(or type `bookmarks`) and item type `event`. Each item must explicitly set
+`visibility: "private"`. Up to 16 event references can be submitted at once.
+Set `create: true` to allow a missing list to be created. Discover support with
+`lists.supported()`. This profile requires an active local signer and granted
+LISTS, IDENTITY and RELAY capabilities.
+
+Hypergolic preserves existing public tags and unrelated private tags, encrypts
+the changed private tag array with NIP-44 and presents the requested references
+and exact relay destinations for review. It compares the latest verified
+replaceable event before signing and again before publication. A changed
+revision returns `list-conflict`, so a subsequent request reloads the new list.
+Hypergolic only confirms the mutation after every reviewed relay acknowledges
+the signed event and a verification read sees it as the latest version.
+Relays give no compare-and-swap guarantee, so a competing replacement may still
+win after that verification. An unconfirmed send reports
+`publication-result-unknown`.
+
+[NAP-LISTS draft](https://github.com/napplet/naps/blob/7cf00cdb7bca6bb59dc5ef082e9fe8ac9278fa46/naps/NAP-LISTS.md)
+
+## Hard blocks
+
+Add or remove an account under **Settings → Identity → Blocked accounts** using
+its npub or hexadecimal public key. Hypergolic keeps up to 256 entries per
+saved account in app-owned storage on the device. The independent
+`identity.getBlocked` approval applies to the selected account, publisher and
+app, and requires the verified guest's private message port. The read
+returns public keys in `pubkeys`.
+
+The shell applies these blocks when it delivers new public RELAY and OUTBOX
+query results and subscription events to napplets. An exact OUTBOX lookup for
+a blocked author responds as if the event were absent. Napplet data already
+received can remain in the napplet. Hard blocks use a device setting separate
+from the account's public NIP-51 mutes.
+
+[NAP-IDENTITY](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md)
+
+## Zap receipt reads
+
+`identity.getZaps` requires the verified guest’s private message port and a
+separate approval for the selected account, publisher and app. Hypergolic
+reads the current signed profile's Lightning address and checks its public
+LNURL-pay endpoint for the wallet that signs zap receipts on behalf of the
+account. The lookup uses the configured Network relays and reports incomplete
+reads as errors. The endpoint is fetched through the shell’s HTTPS transport
+without redirects or credentials. The operation makes no payment requests.
+
+The shell verifies the wallet's kind 9735 receipt and the nested kind 9734
+request, their target and the invoice description hash and amount. A valid
+result includes the receipt event ID, the request signer's public key, the
+amount in millisatoshis and the optional public message. Anonymous requests
+are skipped. Results cover only receipts signed by the currently configured
+wallet and observed on the configured relays. Hypergolic holds these results
+in memory during the approved request.
+
+[NIP-57](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/57.md)
 
 ## Permission and lifetime
 

@@ -62,3 +62,30 @@ test('System requires the current native grant and drops a read revoked while me
   await broker.dispatch(active);
   assert.equal(leases.results.get(active), null);
 });
+
+test('System probes count this endpoint and expose profile cache usage only after its successful read',async t => {
+  const {database} = await setup(t);
+  const config = caller(['system','media','identity','relay']);
+  const leases = Object.assign(new NativeLeases(),{async getMediaSessionCount(sessionId:string,generation:string) {
+    assert.equal(sessionId,config.sessionId); assert.equal(generation,config.generation); return 1 as const;
+  }});
+  const relay = {url:'wss://test.example',read:true,write:false,connected:true,health:'ok'};
+  let measured = 0;
+  const identity = {publicKey:() => config.user,
+    async read(req:{type:string;id:string}) { return {type:req.type + '.result',id:req.id,profile:{name:'Test'}}; },
+    async profileCacheUsage(reg:NativeRegistration,active:() => void) { active(); assert.equal(reg.user,config.user); measured++; return 4096; }};
+  const broker = createCapabilityBroker(database,leases,{registration:config,assertActive(){},relayStatus:() => [relay]},undefined,undefined,undefined,identity);
+  t.after(() => broker.revoke());
+  let i = 0;
+  async function invoke(type:string, fields:object={}) {
+    const token = leases.add(config,{type,id:String(++i),...fields}); await broker.dispatch(token);
+    return leases.results.get(token) as Record<string,unknown>;
+  }
+  assert.deepEqual((await invoke('system.media')).status,{available:true,health:'ok',activeSessions:1});
+  assert.deepEqual((await invoke('system.scope',{name:'media'})).scope,{name:'media',available:true,health:'ok',details:{activeSessions:1}});
+  assert.deepEqual((await invoke('system.relays')).relays,[relay]);
+  assert.equal((await invoke('system.eventCache')).error,'unavailable'); assert.equal(measured,0);
+  await invoke('identity.getProfile');
+  assert.deepEqual((await invoke('system.eventCache')).status,{available:true,health:'ok',persistent:true,bytesUsed:4096});
+  assert.equal(measured,1);
+});

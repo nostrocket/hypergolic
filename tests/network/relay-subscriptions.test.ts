@@ -405,3 +405,20 @@ test('Lean relay-subscribe delivers the verified event and EOSE then stops the s
     if (host.messages.length > 2) assert.deepEqual(host.messages.slice(2), sends(close).map(row => row.msg));
   } finally {host.session.revoke();}
 });
+
+test('System sees only explicitly selected live read transports belonging to this session',t => {
+  const url = 'wss://one.example.org';
+  const h = harness([url,'wss://two.example.org']);
+  t.after(() => h.manager.revokeAll());
+  h.session.subscribe(request('implicit'),h.send);
+  assert.deepEqual(h.session.relayStatus(),[]);
+  h.session.subscribe({...request('explicit'),relay:url},h.send);
+  const [opening] = h.session.relayStatus();
+  assert.deepEqual(opening,{url,read:true,write:false,connected:false,health:'unknown'});
+  h.eose(h.calls.length-1);
+  assert.deepEqual(h.session.relayStatus(),[{...opening,health:'ok',connected:true}]);
+  const other = h.manager.session({registration:registration('generation-2'),assertActive() {}});
+  assert.deepEqual(other.relayStatus(),[]);
+  h.manager.setForeground(false);
+  assert.equal(h.session.relayStatus()[0]?.connected,false);
+});

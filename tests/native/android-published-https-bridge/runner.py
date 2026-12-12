@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory(prefix="published-https-owner-proof-") as temp:
         JAVAC, "-Xlint:all", "-Werror", "-d", str(out),
         str(JAVA_ROOT / "PublishedHttpsTransport.java"),
         str(JAVA_ROOT / "PublishedHttpsResponseReader.java"),
+        str(JAVA_ROOT / "PublishedHttpsMediaReader.java"),
         str(JAVA_ROOT / "PublicAddressPolicy.java"),
         str(JAVA_ROOT / "NativeTransportTickets.java"),
         str(JAVA_ROOT / "PublishedHttpsRequestOwner.java"),

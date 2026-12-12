@@ -55,7 +55,8 @@ export function observeHost(engine) {
     // The fixture asks for its theme on startup. Its successful reply is our observation barrier.
     await browsers.expect(iframe.contentFrame().getByTestId('theme-status')).toHaveText('Host colors');
     const exposesTheme = await iframe.contentFrame().getByTestId('lab').evaluate(() =>
-      window.napplet?.shell?.supports('theme') === true && window.napplet?.shell?.supports('relay') === false);
+      window.napplet?.shell?.supports('shell') === true && window.napplet.shell.supports('theme') === true &&
+      window.napplet.shell.supports('relay') === false);
     return await page.evaluate(exposesTheme => ({
       exposesTheme,
       sandbox: document.querySelector('#napplet').getAttribute('sandbox'),
@@ -86,7 +87,7 @@ export function observeFirstThemeRequest(engine) {
     await page.waitForFunction(() => window.heldReadiness === true, undefined, {timeout:5000});
     return page.frameLocator('#napplet').locator('body').evaluate(async () => {
       const api = window.napplet;
-      const beforeShellInit = Boolean(api.theme) && api.shell.supports('theme') &&
+      const beforeShellInit = Boolean(api.theme) && api.shell.supports('shell') && api.shell.supports('theme') &&
         !api.shell.supports('relay') && !api.shell.supports('unknown') && api.shell.services.length === 0;
       const theme = await api.theme.get();
       return {beforeShellInit, first: Boolean(theme?.colors) && api.shell.services.length === 0};

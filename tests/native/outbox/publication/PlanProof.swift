@@ -183,8 +183,25 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     let send = try plan.reserve(group: "primary", wire: primary, relay: relay)
     check(send.eventId == (fixture["primary"] as! [String: Any])["id"] as! String)
     check(send.frame.hasPrefix("[\"EVENT\",")); check(!send.wasAttempted)
+    let author = (fixture["primary"] as! [String: Any])["pubkey"] as! String
+    let resumedEvent = try NativeOutboxPlan.redelivery(primary, user: author, relays: plan.destinations, deadline: send.deadline)
+    check(resumedEvent[relay]?.frame == send.frame)
+    check(resumedEvent[relay]?.eventId == send.eventId)
+    denied { _ = try NativeOutboxPlan.redelivery(primary, user: String(repeating: "f", count: 64), relays: [relay], deadline: send.deadline) }
+    denied { _ = try NativeOutboxPlan.redelivery(primary, user: author, relays: [relay,relay], deadline: send.deadline) }
+    let sender = OutboxPublicationOwner()
+    let redeliveryID = UUID().uuidString.lowercased()
+    sender.synchronizeRedelivery(user: author, epoch: 1, connected: true)
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    sender.redeliveryForeground(true)
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 2, event: primary, relays: wire([relay])))
+    check(try sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    check(try !sender.beginRedelivery(token: redeliveryID, user: author, epoch: 1, event: primary, relays: wire([relay])))
+    sender.redeliveryForeground(false)
     denied { _ = try plan.reserve(group: "primary", wire: primary, relay: relay) }
-    check(try plan.reserve(group: "relay-list", wire: list, relay: relay).eventId == (fixture["list"] as! [String: Any])["id"] as! String)
+    var secondEvent = fixture["plan"] as! [String: Any]; secondEvent["ancillary"] = fixture["list"]
+    denied { _ = try NativeOutboxPlan.capture(snapshot: snapshot, raw: wire(secondEvent)) }
+    denied { _ = try plan.reserve(group: "primary", wire: list, relay: plan.destinations[1]) }
     denied { _ = try plan.reserve(group: "relay-list", wire: list, relay: relay) }
     denied { _ = try plan.reserve(group: "primary", wire: primary, relay: "wss://elsewhere.org/") }
     denied { _ = try plan.reserve(group: "unknown", wire: primary, relay: plan.destinations[1]) }
@@ -201,13 +218,52 @@ enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
     var noGrant = try JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as! [String: Any]
     var registration = noGrant["registration"] as! [String: Any]; registration["domains"] = ["relay"]; noGrant["registration"] = registration
     denied { _ = try NativeOutboxPlan.capture(snapshot: wire(noGrant), raw: raw) }
+    var bookmarkEnvelope = try NativeOutboxPlan.object(snapshot)
+    var bookmarkRequest = try NativeOutboxPlan.object(bookmarkEnvelope["request"] as! String)
+    bookmarkRequest["type"] = NativeOutboxPlan.bookmarkPublish
+    bookmarkRequest.removeValue(forKey: "options")
+    let bookmarkEvent: [String: Any] = ["kind": 10003, "created_at": 1, "tags": [[String]](), "content": "Ag" + String(repeating: "A", count: 130)]
+    bookmarkRequest["event"] = bookmarkEvent
+    var bookmarkOwner = bookmarkEnvelope["registration"] as! [String: Any]
+    bookmarkOwner["domains"] = ["identity", "lists", "relay"]
+    bookmarkEnvelope["registration"] = bookmarkOwner
+    bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+    var bookmarkPlan = fixture["plan"] as! [String: Any]
+    var bookmarkReview = bookmarkPlan["event"] as! [String: Any]
+    bookmarkReview["event"] = bookmarkEvent
+    bookmarkReview["hash"] = try NativeOutboxPlan.eventHash(bookmarkEvent, identity: bookmarkOwner["user"] as! String)
+    bookmarkPlan["event"] = bookmarkReview
+    let privatePlan = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan))
+    check(privatePlan.destinations == plan.destinations)
+    _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview))
+    bookmarkRequest["type"] = "relay.publish"
+    bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+    denied { _ = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan)) }
+    denied { _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview)) }
+    let approvedRecipient = String(repeating: "b", count: 64)
+    bookmarkOwner["fixture"] = "published"
+    bookmarkOwner["domains"] = ["relay"]
+    bookmarkEnvelope["registration"] = bookmarkOwner
+    for ciphertext in [bookmarkEvent["content"] as! String, "AAAAAAAAAAAAAAAAAAAAAA==?iv=AAAAAAAAAAAAAAAAAAAAAA=="] {
+      let directEvent: [String: Any] = ["kind": 4, "created_at": 1, "tags": [["p", approvedRecipient]], "content": ciphertext]
+      bookmarkRequest["type"] = NativeOutboxPlan.directPublish
+      bookmarkRequest["event"] = directEvent
+      bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+      bookmarkReview["event"] = directEvent
+      bookmarkReview["hash"] = try NativeOutboxPlan.eventHash(directEvent, identity: bookmarkOwner["user"] as! String)
+      bookmarkPlan["event"] = bookmarkReview
+      let directPlan = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan))
+      check(directPlan.destinations == plan.destinations)
+      _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview))
+      bookmarkRequest["type"] = "relay.publish"
+      bookmarkEnvelope["request"] = try wire(bookmarkRequest)
+      denied { _ = try NativeOutboxPlan.capture(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkPlan)) }
+      denied { _ = try NativeOutboxPlan.signingSnapshot(snapshot: wire(bookmarkEnvelope), raw: wire(bookmarkReview)) }
+    }
     var relayRequest = try NativeOutboxPlan.object(noGrant["request"] as! String)
     relayRequest["type"] = "relay.publish"; relayRequest.removeValue(forKey:"options")
     noGrant["request"] = try wire(relayRequest)
-    denied { _ = try NativeOutboxPlan.capture(snapshot: wire(noGrant), raw: raw) }
-    var relayPlan = fixture["plan"] as! [String: Any]
-    relayPlan["ancillary"] = NSNull(); relayPlan["requiredInboxes"] = [String]()
-    let rawOwner = try NativeOutboxPlan.capture(snapshot: wire(noGrant), raw: wire(relayPlan))
+    let rawOwner = try NativeOutboxPlan.capture(snapshot: wire(noGrant), raw: raw)
     check(try rawOwner.reserve(group:"primary", wire:primary, relay:relay).eventId == send.eventId)
     denied { _ = try NativeOutboxPlan.capture(snapshot: snapshot, raw: String(repeating: "[", count: 30) + "0" + String(repeating: "]", count: 30)) }
     let leases = CapabilityLeaseRegistry(); check(leases.register("owner-a"))

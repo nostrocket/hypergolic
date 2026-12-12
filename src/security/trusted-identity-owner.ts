@@ -12,6 +12,8 @@ import { ReviewSlot } from '../shell/review-slot';
 import { createNappletLinkBroker } from '../links/napplet-link-broker';
 import {createNativeFixturePublisher} from '../fixture-release/native-publisher';
 import type {FixturePublisher} from '../fixture-release/publisher';
+import type {DurableDelivery} from '../outbox/durable-delivery';
+import {openOwnerDelivery} from '../outbox/delivery-owner';
 import {loadNativeOutboxSubscriptions} from '../outbox/native-subscription-port';
 import {openOutboxRelayListCache} from '../outbox/relay-list-cache';
 import {loadNativeOutboxReadService} from '../outbox/native-read-port';
@@ -33,7 +35,12 @@ import {loadIdentityListNativePolicy} from '../identity/identity-permissions-nat
 import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
 import {bindProfileAvatarOwner, createProfileAvatarStore, type ProfileAvatarStore} from '../identity/profile-avatar';
-import type {NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createNativePublishedHttpsFetch,type NativePublishedHttpsPort} from '../napplets/native-published-https';
+import {createDirectReceiver} from '../relay/direct-receive';
+import {createDirectPublications} from '../relay/direct-publication';
+import {createHardBlocks, reconcileHardBlocks, type HardBlocks} from '../identity/hard-blocks';
+import {createZapReceiptReader} from '../identity/zap-receipts';
+import {createBookmarkMutations} from '../lists/bookmark-mutation';
 import { createIdentityDataService } from '../identity/identity-service';
 import {createShellUserIdentity,type NativeShellUserPort} from '../identity/shell-user';
 import { requireNativeModule } from 'expo';
@@ -85,6 +92,7 @@ export interface TrustedIdentityOwner {
   readonly config?: ConfigBroker;
   readonly cvm?: CvmService;
   readonly routing?: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>;
+  readonly hardBlocks?: HardBlocks;
   readonly listAccess?: IdentityListAccess | null;
   readonly transition: IdentityTransition;
   readonly actions?: IdentitySettingsActions;
@@ -109,7 +117,34 @@ function reportCapacity(reason: 'cards' | 'views', openOverview: () => void): vo
     [{text: 'Cancel', style: 'cancel'}, {text: 'All napplets', onPress: openOverview}]);
 }
 
-async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios'): Promise<{ cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
+function createPrivateServices(vault: NativeIdentityVault, queries: ReturnType<typeof loadNativeRelayQuery>,
+  outbox: ReturnType<typeof loadNativeOutboxReadService>, listAccess: IdentityListAccess | null) {
+  const bookmarkCryptography = vault.bookmarkCryptography();
+  const bookmarks = createBookmarkMutations(queries, bookmarkCryptography);
+  const directCryptography = vault.directMessageCryptography();
+  const direct = createDirectPublications(directCryptography, outbox);
+  const directReceiver = createDirectReceiver(directCryptography, listAccess ?? undefined);
+  return {bookmarks, direct, directReceiver};
+}
+
+function createIdentityReaders(blockStorage: SQLiteStorage, transition: IdentityTransition,
+  identityCache: Awaited<ReturnType<typeof openIdentityCache>>, queries: ReturnType<typeof loadNativeRelayQuery>,
+  listAccess: IdentityListAccess | null, shellUser: ReturnType<typeof createShellUserIdentity>) {
+  const https = requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost');
+  const hardBlocks = createHardBlocks(blockStorage, () => {
+    const state = transition.getSnapshot();
+    return state.phase === 'ready' ? state.session : null;
+  });
+  const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined, shellUser.publicKey,
+    createZapReceiptReader(queries, createNativePublishedHttpsFetch(https)), hardBlocks);
+  const readAvatar = createProfileAvatarReader(https);
+  const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
+  const publishedSource = loadNativePublishedArtifactSource();
+  const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
+  return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
+}
+
+async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage): Promise<{ cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
   const database = await openShellDatabase(SQLite, platform).catch(() => { throw new WorkspaceStartupError(); });
   let relaySettings: NativeRelaySettings | null = null;
   let resourceSettings: NativeResourceSettings | null = null;
@@ -127,6 +162,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
   let cvm:CvmService|null=null;
   let identityCache: Awaited<ReturnType<typeof openIdentityCache>> | null = null;
   let outboxCache: Awaited<ReturnType<typeof openOutboxRelayListCache>> | null = null;
+  let delivery: DurableDelivery | null = null;
   try {
     try { relaySettings = await openNativeRelaySettings(SQLite, platform); } catch { relaySettings = null; }
     try { resourceSettings = await openNativeResourceSettings(SQLite); } catch { resourceSettings = null; }
@@ -144,7 +180,10 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
     let runtime: RuntimeOwner | null = null;
-    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox);
+    try { delivery = await openOwnerDelivery(SQLite, platform, database, transition, shellUser); }
+    catch { delivery = null; }
+    const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox, delivery ?? undefined);
+    const {bookmarks, direct, directReceiver} = createPrivateServices(vault, queries, outbox, listAccess);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
     const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
@@ -162,14 +201,11 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
     const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
-    const identityData = createIdentityDataService(identityCache, queries, Date.now, listAccess ?? undefined,shellUser.publicKey);
-    const readAvatar = createProfileAvatarReader(requireNativeModule<NativePublishedHttpsPort>('HypergolicNappletHost'));
-    const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
-    const publishedSource = loadNativePublishedArtifactSource();
-    const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
+    const {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia} = createIdentityReaders(
+      blockStorage, transition, identityCache, queries, listAccess, shellUser);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
-      { service: approvals, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
+      { service: approvals, bookmarks, direct, directReceiver, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
@@ -178,10 +214,10 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
       loadNativeRelaySubscriptions(() => relaySettings?.getSettings().networkRelays ?? []),
       loadNativeResourceHost(() => resourceSettings?.servers() ?? [], queries), uploads, identityData, routing, notifyBroker, configBroker, outbox, loadNativeOutboxSubscriptions(outbox), nappletLinks,cvm);
     const fixturePublisher = developerToolsEnabled ? createNativeFixturePublisher(vault,transition) : undefined;
-    return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
+    return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
-    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache,
+    const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache, delivery,
       uploadSettings, resourceSettings, relaySettings, database];
     // Each store owns its SQLite connection. A close failure must preserve the original startup error.
     await Promise.allSettled(stores.map(async store => store?.close()));
@@ -190,7 +226,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
 }
 
 function createWorkspaceApprovals(vault: NativeIdentityVault, transition: IdentityTransition, runtime: () => RuntimeOwner | null,
-  outbox: ReturnType<typeof loadNativeOutboxReadService>) {
+  outbox: ReturnType<typeof loadNativeOutboxReadService>, delivery?: DurableDelivery) {
   const port = loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local');
   const owner = createApprovalOwner(transition, (origin, domain) => {
     const current = runtime();
@@ -199,8 +235,9 @@ function createWorkspaceApprovals(vault: NativeIdentityVault, transition: Identi
   });
   return new ApprovalService(port, owner, {
     handoffState: source => vault.signingHandoffState(source),
-    sign: (snapshot, execution) => vault.signApproved(snapshot, execution),
-  }, outbox.publication, outbox.common, outbox.appData);
+    sign: (snapshot, execution, privateMode) => privateMode === 'direct' ? vault.signApprovedDirectMessage(snapshot, execution) :
+      privateMode ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
+  }, outbox.publication, outbox.common, outbox.appData, delivery);
 }
 
 function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTransition,runtime:()=>RuntimeOwner|null){
@@ -231,6 +268,7 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   if (available !== true) throw new VaultError('STORAGE_FAILURE');
   const nameStorage = new SQLiteStorage('hypergolic-local-key-names-v1.db');
   const keyNames = createLocalKeyNames(nameStorage);
+  const blockStorage = new SQLiteStorage('hypergolic-hard-blocks-v1.db');
   const vault = new NativeIdentityVault(native, {
     prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
     reconcile: async snapshot => {
@@ -238,14 +276,15 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
         snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity);
       // A display preference must never prevent reopening a healthy vault. Reconcile again on the next open.
       await keyNames.reconcile(snapshot).catch(() => undefined);
+      try { reconcileHardBlocks(blockStorage, snapshot); } catch { /* Retry when the vault is reopened. */ }
     },
   });
   const actions = createNativeIdentityActions(vault);
   try {
     await vault.open(waitForVaultRetry);
-    return Object.freeze({ ...await openOwnerWorkspace(vault, platform), formatNpub, actions, keyNames });
+    return Object.freeze({ ...await openOwnerWorkspace(vault, platform, blockStorage), formatNpub, actions, keyNames });
   } catch (error) {
-    await nameStorage.closeAsync().catch(() => undefined);
+    await Promise.allSettled([nameStorage.closeAsync(), blockStorage.closeAsync()]);
     try { actions.dispose(); } catch { /* Native owner remains consumed. */ }
     throw error;
   }

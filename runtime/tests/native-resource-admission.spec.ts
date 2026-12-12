@@ -44,7 +44,7 @@ function harness(timeouts: Record<string, number> = {}) {
 const message = (id: string) => ({type: 'resource.bytes', id, url: 'blossom:sha256:' + 'a'.repeat(64)}) as NappletMessage;
 const flush = async () => {for (let index = 0; index < 12; index++) await Promise.resolve();};
 
-test('Resource bytes and chunks wait behind deferred reads and reconstruct the original Blob', async () => {
+test('Resource bytes and chunks wait behind deferred reads and deliver canonical base64', async () => {
   const h = harness(), replies: any[] = []; let live = true;
   const adapter = createResourceAdapter(h.client, () => () => live);
   try {
@@ -58,7 +58,7 @@ test('Resource bytes and chunks wait behind deferred reads and reconstruct the o
     h.reply('extra', {events: []}); await flush();
     const chunk = h.calls().at(-1); expect(chunk.type).toBe('resource.__chunk');
     h.reply(chunk.id, {base64: btoa('neutral')}); await work; await extra;
-    expect(await replies[0].blob.text()).toBe('neutral');
+    expect(replies).toEqual([{type: 'resource.bytes.result', id: 'image', blob: btoa('neutral'), mime: 'text/plain'}]);
     expect(h.calls().filter(call => call.type.startsWith('resource.')).every(call => call.deferred === undefined)).toBe(true);
     expect(h.calls().map(call => call.sequence)).toEqual(h.calls().map((_, index) => index + 1));
   } finally {live = false; h.restore();}

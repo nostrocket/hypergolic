@@ -31,7 +31,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
       for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil }
       if before.user != user || before.epoch != epoch || !available {
         let generations = Set(rows.keys)
-        Task { @MainActor in NativeFiniteVideo.revokeGenerations(generations);NativeLiveRadio.revokeGenerations(generations) }
+        Task { @MainActor in NativeFiniteVideo.revokeGenerations(generations);NativeLiveRadio.revokeGenerations(generations);NativeGuestMedia.revokeGenerations(generations) }
       }
       if before.user != user || before.epoch != epoch {
         for generation in Array(rows.keys) { rows[generation]?.credits.clear() }
@@ -106,8 +106,12 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     return "\(revision):\(endpoints.reviewRevision(generation))"
   } }
   func liveMediaRevision(_ generation: String) -> String? { lock.withLock {
-    guard rows[generation]?.config.mediaProfile == "finite-live-mp3-v1", let revision = mediaRevision(generation) else { return nil }
+    guard let profile = rows[generation]?.config.mediaProfile, ["finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1"].contains(profile), let revision = mediaRevision(generation) else { return nil }
     return "\(revision):finite-live-mp3-v1"
+  } }
+  func backgroundMediaAllowed(_ generation: String) -> Bool { lock.withLock {
+    guard let row = rows[generation], !row.suspended, row.config.mediaProfile == "owners-background-audio-v1" else { return false }
+    return endpoints.retainsMediaEndpoint(generation) && CapabilityTransport.leases.sessionActive(generation)
   } }
   func mayReview(_ generation: String, revision: UInt64) -> Bool { lock.withLock { endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation) } }
   func reviewRevision(_ generation: String, revision: UInt64) -> Int64 { lock.withLock { endpoints.matchesRevision(revision) ? endpoints.reviewRevision(generation) : -1 } }

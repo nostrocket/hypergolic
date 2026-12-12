@@ -1,48 +1,88 @@
-import type { MediaAction, MediaEvent, MediaState } from './media-wire';
-
 import type {GuestBindingTransport} from './guest-port';
+import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState} from './media-wire';
+
+type Handler = (message: unknown) => void;
+type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
+type Session = {owner: MediaOwner; ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>};
+type Request = {owner: unknown; settle(result: object): void};
+
+export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
+    notify: (handler: Handler, value: unknown) => void): void {
+  const message = raw as MediaEvent;
+  if (message.type === 'media.session.create.result') {
+    const request = pending.get(message.id);
+    if (!request) return;
+    if ('error' in message) {request.settle({error: message.error}); return;}
+    if (typeof message.sessionId !== 'string' || !message.sessionId || sessions.has(message.sessionId) || message.owner !== request.owner) {
+      request.settle({error: 'Invalid media session result.'}); return;
+    }
+    sessions.set(message.sessionId, {owner: message.owner, ended: false, latest: new Map(), handlers: new Map()});
+    request.settle({sessionId: message.sessionId, owner: message.owner});
+    return;
+  }
+  const session = sessions.get(message.sessionId);
+  if (!session || session.ended) return;
+  let value: unknown;
+  switch (message.type) {
+    case 'media.command': {
+      if (session.owner !== 'napplet') return;
+      const {action, value: parameter, reason} = message;
+      value = Object.freeze({action, ...(parameter !== undefined && {value: parameter}), ...(reason !== undefined && {reason})});
+      break;
+    }
+    case 'media.state': {
+      if (session.owner !== 'shell') return;
+      const {type: _type, sessionId: _sessionId, ...state} = message;
+      value = Object.freeze(state);
+      break;
+    }
+    case 'media.capabilities':
+      if (session.owner !== 'shell') return;
+      value = Object.freeze([...message.actions]);
+      break;
+    case 'media.controls':
+      value = Object.freeze([...message.controls]);
+      break;
+    case 'media.session.ended':
+      value = Object.freeze({sessionId: message.sessionId, ...(message.reason !== undefined && {reason: message.reason})});
+      break;
+    default: return;
+  }
+  const handlers = Array.from(session.handlers.get(message.type) ?? []);
+  if (message.type === 'media.session.ended') {
+    session.ended = true;
+    session.handlers.clear();
+    session.latest.clear();
+  }
+  if (message.type !== 'media.command') session.latest.set(message.type, value);
+  for (const handler of handlers) notify(handler, value);
+}
 
 /** Runs in the verified guest bootstrap before publisher scripts. */
-export function installMediaFacade(wire?: GuestBindingTransport): void {
-  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}; media?: object}};
+export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent): void {
+  const guest = window as Window & {napplet?: {media?: object}};
   const parentWindow = window.parent;
   const post = wire?.send ?? ((value: object) => parentWindow.postMessage(value, '*'));
-  type Handler = (message: unknown) => void;
-  type Topic = 'media.state' | 'media.capabilities' | 'media.session.ended';
-  const pending = new Map<string, (message: unknown) => void>();
-  const sessions = new Map<string, {ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>}>();
+  const pending = new Map<string, Request>();
+  const sessions = new Map<string, Session>();
+  const empty = {close() {}};
+  let closed = false;
   const notify = (handler: Handler, value: unknown): void => { try { handler(value); } catch { /* Guest callbacks are independent. */ } };
   const subscribe = (sessionId: string, type: Topic, handler: Handler) => {
     if (typeof handler !== 'function') throw new TypeError('Invalid media listener');
     const session = sessions.get(sessionId);
-    if (!session || session.ended && type !== 'media.session.ended') return {close() {}};
+    if (!session || session.ended && type !== 'media.session.ended') return empty;
+    if (session.latest.has(type)) notify(handler, session.latest.get(type));
+    if (session.ended) return empty;
     const handlers = session.handlers.get(type) ?? new Set<Handler>();
     if (handlers.size >= 16) throw new Error('Too many media listeners');
+    const listener: Handler = value => handler(value);
+    handlers.add(listener);
     session.handlers.set(type, handlers);
-    handlers.add(handler);
-    if (session.latest.has(type)) notify(handler, session.latest.get(type));
-    return {close() {handlers.delete(handler);}};
+    return {close() {handlers.delete(listener);}};
   };
   const receive = (raw: unknown): void => {
-    if (!raw || typeof raw !== 'object') return;
-    const message = raw as MediaEvent;
-    if (message.type === 'media.session.create.result') {
-      const resolve = pending.get(message.id);
-      if (!resolve) return;
-      if (message.sessionId && message.owner === 'shell') sessions.set(message.sessionId, {ended:false,latest:new Map(),handlers:new Map()});
-      resolve(message.error ? {error:message.error} : {sessionId:message.sessionId,owner:message.owner});
-      return;
-    }
-    if (message.type !== 'media.state' && message.type !== 'media.capabilities' && message.type !== 'media.session.ended') return;
-    const session = sessions.get(message.sessionId);
-    if (!session || session.ended) return;
-    const {type, sessionId: _sessionId, ...state} = message;
-    const value = message.type === 'media.capabilities' ? Object.freeze([...message.actions]) :
-      message.type === 'media.session.ended' ? Object.freeze({sessionId:_sessionId, reason:message.reason}) : Object.freeze(state);
-    const handlers = Array.from(session.handlers.get(type) ?? []);
-    if (type === 'media.session.ended') {session.ended = true; session.handlers.clear(); session.latest.clear();}
-    session.latest.set(type, value);
-    for (const handler of handlers) notify(handler, value);
+    if (!closed && raw && typeof raw === 'object') deliver(raw, pending, sessions, notify);
   };
   const receiveWindow = (event: MessageEvent) => {
     if (event.isTrusted && event.source === parentWindow) receive(event.data);
@@ -50,36 +90,45 @@ export function installMediaFacade(wire?: GuestBindingTransport): void {
   const detach = wire ? wire.listen(receive) : () => window.removeEventListener('message', receiveWindow);
   if (!wire) window.addEventListener('message', receiveWindow);
   window.addEventListener('pagehide', () => {
+    closed = true;
     detach();
-    for (const resolve of pending.values()) resolve({error:'Media endpoint closed.'});
+    for (const request of pending.values()) request.settle({error: 'Media endpoint closed.'});
     sessions.clear();
   }, {once:true});
-  const sendCommand = (sessionId: string, action: MediaAction, value?: number): void => {
-    post({type:'media.command', sessionId, action, ...(value === undefined ? {} : {value})});
+  const send = (sessionId: string, owner: MediaOwner | undefined, message: object): void => {
+    const session = sessions.get(sessionId);
+    if (!session || session.ended || owner && session.owner !== owner) return;
+    post({...message, sessionId});
+  };
+  const command = (sessionId: string, command: MediaCommand): void => {
+    send(sessionId, 'shell', {...command, type: 'media.command'});
   };
   const facade = Object.freeze({
-    createSession(options: object) {
-      if (pending.size >= 4 || sessions.size >= 64) return Promise.resolve({error:'Media session limit exceeded.'});
+    createSession(options: {owner?: unknown}) {
+      if (closed) return Promise.resolve({error: 'Media endpoint closed.'});
+      if (pending.size >= 4 || sessions.size >= 64) return Promise.resolve({error: 'Media session limit exceeded.'});
       const random = crypto.getRandomValues(new Uint8Array(16));
       const id = 'media-' + Array.from(random, value => value.toString(16).padStart(2,'0')).join('');
       return new Promise(resolve => {
-        const settle = (message: unknown) => {pending.delete(id); clearTimeout(timeout); resolve(message);};
-        const timeout = setTimeout(() => settle({error:'Media session creation timed out.'}), 8000);
-        pending.set(id, settle);
-        void Promise.resolve().then(() => wire ? undefined : guest.napplet?.shell?.ready()).then(() => {
-          if (pending.has(id)) post({...options, type:'media.session.create', id});
-        }).catch(() => settle({error:'Invalid media request.'}));
+        const settle = (message: object) => {pending.delete(id); clearTimeout(timeout); resolve(message);};
+        const timeout = setTimeout(() => settle({error: 'Media session creation timed out.'}), 8000);
+        pending.set(id, {owner: options?.owner, settle});
+        void Promise.resolve().then(() => {
+          if (pending.has(id)) post({...options, type: 'media.session.create', id});
+        }).catch(() => settle({error: 'Invalid media request.'}));
       });
     },
-    destroySession: (sessionId: string) => post({type:'media.session.destroy',sessionId}),
-    updateSession: (sessionId: string, metadata: object) => post({type:'media.session.update',sessionId,metadata}),
-    sendCommand,
-    command: (sessionId: string, command: {action:MediaAction; value?:number}) => sendCommand(sessionId, command.action, command.value),
-    onState: (sessionId: string, handler: (state: MediaState) => void) => subscribe(sessionId,'media.state',handler as Handler),
-    onCapabilities: (sessionId: string, handler: Handler) => subscribe(sessionId,'media.capabilities',handler),
-    onEnded: (sessionId: string, handler: Handler) => subscribe(sessionId,'media.session.ended',handler),
-    onCommand: () => ({close() {}}),
-    onControls: () => ({close() {}}),
+    destroySession: (sessionId: string) => send(sessionId, undefined, {type: 'media.session.destroy'}),
+    updateSession: (sessionId: string, metadata: MediaMetadata) => send(sessionId, undefined, {type: 'media.session.update', metadata}),
+    reportState: (sessionId: string, state: MediaState) => send(sessionId, 'napplet', {...state, type: 'media.state'}),
+    reportCapabilities: (sessionId: string, actions: readonly MediaAction[]) => send(sessionId, 'napplet', {type: 'media.capabilities', actions}),
+    sendCommand: (sessionId: string, action: MediaAction, value?: number) => command(sessionId, {action, ...(value !== undefined && {value})}),
+    command,
+    onState: (sessionId: string, handler: (state: MediaState) => void) => subscribe(sessionId, 'media.state', handler as Handler),
+    onCapabilities: (sessionId: string, handler: Handler) => subscribe(sessionId, 'media.capabilities', handler),
+    onEnded: (sessionId: string, handler: Handler) => subscribe(sessionId, 'media.session.ended', handler),
+    onCommand: (sessionId: string, handler: Handler) => subscribe(sessionId, 'media.command', handler),
+    onControls: (sessionId: string, handler: Handler) => subscribe(sessionId, 'media.controls', handler),
   });
   guest.napplet = {...guest.napplet, media: facade};
 }
@@ -87,5 +136,5 @@ export function installMediaFacade(wire?: GuestBindingTransport): void {
 export function injectMediaFacade(html: string): string {
   const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
   if (!head.test(html)) throw Error('Media binding requires the leading host CSP');
-  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})();</script>`);
+  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()});</script>`);
 }

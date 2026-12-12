@@ -1,8 +1,10 @@
-# Foreground Media playback
+# Media playback
 
-The finite-video profile implements shell-owned, finite HTTPS MP4 playback for verified published napplets. The separate live-MP3 profile below requires renewed Media access and its own native Play. The owning [NAP-MEDIA proposal](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) is a draft. The `media` grant and support profile are specific to this implementation.
+Hypergolic supports shell-owned and napplet-owned sessions under the [pinned NAP-MEDIA draft](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md). A shell-owned player can stream finite MP3 or AAC/M4A and keep playing while locked. Foreground MP4 video and bounded live MP3 each have a separate playback policy. A napplet-owned player renders its own output and handles commands from Hypergolic. The host never fetches the napplet-owned source.
 
-## Access and playback
+The published napplet requests the Media grant. The first native Play authorizes a shell-owned source. Duration, seeking and available controls reflect the selected source and decoder. See [finite audio](#shell-owned-progressive-audio) and [system controls](#locked-playback-and-system-controls) for the background profile.
+
+## Foreground MP4 video
 
 The first-open or renewed access review shows the signed release and explains Media. Saved grants that already requested Media require a new review when this profile becomes available. Media changes the reviewed support identity only for declarations that request it. Revoke or close the owning session to remove its player. The host validates the immutable published grant, source frame, registration, and renderer generation before admitting a session.
 
@@ -22,13 +24,13 @@ The native downloader validates every hop with the existing public DNS, IP and T
 | Source URL / ignored queue | 8 KiB / 96 entries |
 | Storage | Private temporary file. The owner removes it on close, replacement or revocation. The next transfer clears the one owned orphan path. |
 
-The file validator reads small windows and seeks over the media payload. It checks finite self-contained ISO BMFF structure, declared movie duration, and declared dimensions in H.264 sample descriptions. It allows optional MPEG-4 audio sample descriptions and rejects external data references, reference movies, encrypted sample entry types, recognized encryption boxes in traversed containers, and fragmented containers. The owner checks platform-reported duration and dimensions before enabling output and stops on detected oversize. In-band codec changes can allocate decoder resources before the platform reports them. HLS, playlists, streaming, audio-only content, napplet-owned sessions, alternate source schemes, background playback, OS controls, AirPlay, and picture-in-picture are outside this profile. Known unsupported creation returns a correlated result error. Remote artwork is omitted. Metadata updates have no display effect in this profile.
+The file validator reads small windows and seeks over the media payload. It checks finite self-contained ISO BMFF structure, declared movie duration, and declared dimensions in H.264 sample descriptions. It allows optional MPEG-4 audio sample descriptions and rejects external data references, reference movies, encrypted sample entry types, recognized encryption boxes in traversed containers, and fragmented containers. The owner checks platform-reported duration and dimensions before enabling output and stops on detected oversize. In-band codec changes can allocate decoder resources before the platform reports them. HLS, playlists, streaming, audio-only content, napplet-owned sessions, alternate source schemes, background playback, OS controls, AirPlay, and picture-in-picture are outside this profile. Known unsupported creation returns a correlated result error. The native cards display title, artist and album when supplied. Updates merge the supplied fields. The native cards omit remote artwork.
 
 ## Finite wire and checks
 
-The SDK accepts `createSession`, `destroySession`, `sendCommand` and `command` for this shell-owned profile. It exposes the latest state and capabilities to late subscribers and retains `onEnded` for the endpoint lifetime. The canonical identifier belongs to the generation that created it. Retirement removes native output and command dispatch before one terminal notification. Stale or foreign replies do not select a destination.
+The SDK accepts `createSession`, `updateSession`, `destroySession`, and `command` for this shell-owned profile. The existing `sendCommand` helper is also available. It exposes the latest state, capabilities and controls to late subscribers and retains `onEnded` for the endpoint lifetime. Unknown and missing transition reasons carry no completion or resume meaning. The canonical identifier belongs to the generation that created it. Retirement removes native output and command dispatch before one terminal notification. Stale or foreign replies do not select a destination.
 
-The isolated contract checks use a fake native browser transport and matching Java and Swift file-admission cases. Native sink tests stream synthetic 161 MiB files, exercise malformed framing, and verify partial-file cleanup after cancellation. Android also runs with a 24 MiB Java heap. Native acceptance still needs rendered frames and advancing position on both platforms, along with trusted Play, pre-play egress, redirect and idle failure, revocation, and killed-process cleanup checks.
+The browser checks exercise two independently identified published guests using the real runtime and a controlled native transport. They cover wrong-generation messages, ownership direction, focus withdrawal, a later user pause, and retirement. The Java and Swift routing checks verify that an approved background player can retain its endpoint during app suspension and loses it on account replacement or endpoint revocation. Native sink tests stream synthetic 161 MiB files, exercise malformed framing, and verify partial-file cleanup after cancellation. Android also runs with a 24 MiB Java heap. Native acceptance still needs rendered frames and advancing position on both platforms, along with trusted Play, pre-play egress, redirect and idle failure, revocation, and killed-process cleanup checks.
 
 
 The Android picture uses decoder-reported dimensions to preserve aspect ratio
@@ -38,11 +40,43 @@ fit. iOS uses `AVPlayerLayer.resizeAspect` within its existing bounded picture.
 These layout rules leave native Play, pause and close controls in the panel.
 
 
+## Napplet-owned foreground playback
+
+The `owners-foreground-v1` and `owners-progressive-audio-v1` profiles include napplet-owned playback. A saved v0.5.0 pin keeps its original finite-video and live-radio approval. The guest creates `owner: "napplet"`, plays locally and reports its actual state and current actions. The shell treats source references as advisory. The Media grant permits locally generated media blobs, and remote artwork remains subject to the separate RESOURCE policy.
+
+The native card shows the latest title, artist, album and reported playback status. It sends Play and Pause commands when the guest reports support, and Close retires the session. The shell supports one registered player per renderer and one output reservation across owners. Leaving the foreground, losing platform audio focus, or losing an audio route withdraws output and sends `pause` with `focus-lost`. Android uses native audio focus and the system route-loss notification. iOS observes audio interruptions and route changes and suspends the renderer. These sessions require a visible card, and their controls live in the shell. A player without Pause support is retired when it needs to relinquish focus. Playback stays paused when focus returns until the user explicitly presses Play. Closing the card, revoking access or switching accounts stops output and retires the session.
+
+## Shell-owned progressive audio
+
+The `owners-progressive-audio-v1` and `owners-background-audio-v1` profiles add shell-owned finite MP3 and AAC audio, including M4A. The source card identifies the host before the first native Play. Guest `autoplay` and `play` cannot initiate that first transfer. The native player reads byte ranges through the same pinned public HTTPS policy as other Media sources, including two validated redirects. The decoder receives bytes through a private native data source and never receives the publisher URL.
+
+The progressive profile supports representations up to 256 MiB and 12 hours. Each read is at most 256 KiB, and the owner keeps only the initial window and one current window. A playback attempt can transfer no more than twice the maximum representation size. Every window requires an exact HTTP `206` response with the requested offsets, a known and unchanged total length, and a stable strong validator. After a transient connection failure, the reader can retry the same offset within the transfer budget. Guest and system seek are enabled once the range-backed player reports support. State positions and durations use seconds.
+
+The reader prefers a strong quoted ETag. If the ETag is absent or is a bare token of 1–126 ASCII letters, digits, dots, underscores or hyphens, the reader can instead use a [strong modification date](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2). A bare token is invalid as an HTTP entity tag and is never sent as a validator. A valid weak ETag rules out this date path. Both `Date` and `Last-Modified` must be canonical IMF-fixdate values from 1970 onward. The shell requires at least 60 seconds between them to allow for clock skew.
+
+For date-based playback the reader sends [If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5) with the original `Last-Modified` value on each later request. It rechecks the final HTTPS URL through the pinned address policy and refuses further redirects. Each response must still qualify for date validation and match the original modification time and ETag field, including its absence. A changed validator, a whole-file response or invalid framing stops playback before any bytes from that window reach the decoder.
+
+A remote audio index can span multiple windows. After the initial probe, decoder preparation for progressive audio has a 45-second wall-clock limit. Each range request still has a 10-second deadline and a 5-second idle limit. Local files retain the 10-second preparation limit.
+
+On iOS, AVFoundation can replace an open-ended read with a request for the audio index. After partially satisfying an open-ended read, the loader gives the player 20 milliseconds to cancel it before requesting the next window. Fixed-length reads continue immediately. The player requests three seconds of forward buffering for progressive audio and keeps automatic stall recovery enabled.
+
+If the initial range request returns a well-framed HTTP `200` with a known length, or a complete bounded HTTP `206` without a usable strong validator, the shell makes a fresh request for the whole file before playback. The staged file lives in an app-private temporary directory with the same 256 MiB ceiling, 300-second deadline and 10-second idle limit as finite video. The shell does not expose seek for this fallback. An interrupted sequential transfer discards the partial file. A later trusted Play can start a fresh attempt. Unknown-length finite responses are rejected.
+
+M4A can include cover art stored as metadata. The audio player does not render it or request any related URL. A moving video track, including a timed chapter image track presented by the container as video, is outside the finite audio profile.
+
+For foreground-only audio, native Pause or loss of foreground focus cancels outstanding reads. The next trusted Play opens a new range source and seeks to the saved position if the player supports it. Closing or revoking access releases decoder output and cancels reads. The finite MP4 and live MP3 profiles retain their existing limits.
+
+## Locked playback and system controls
+
+`owners-background-audio-v1` requires renewed Media access. Only a shell-owned finite audio session can keep playing outside the active card or while the screen is locked. Its first native Play starts an Android media-playback foreground service and media session, or an iOS playback audio session and Now Playing controls. Native controls support pause, play, stop, and seek when the player reports it can seek. System Stop retires the current session. iOS displays the controls made available by the operating system, and the shell card also closes the player.
+
+Calls and disconnected audio routes pause output. Restoring focus does not automatically restart playback. Output stays tied to the originating card and account. Card closure, renderer destruction, account change, or revoked access stops playback and cancels reads. Native state is retained while the guest is suspended. The host delivers its latest state and capabilities, and any retirement, when the guest resumes. Natural completion leaves the session usable and reports `stopped` with reason `ended`. A new item still needs its own source approval.
+
 ## Selected live MP3 profile
 
 `finite-live-mp3-v1` adds foreground, shell-owned MP3 radio. It does not turn an existing finite-video grant into live access. A fresh access review records a different support identity even when the requested domains are identical. Declining preserves the old grant; an exact saved pin can still reopen with finite access and its previous Common and CVM grants. Declarations without Media keep their previous review bytes. Already mounted cards retain their immutable configuration; close the card and open its publication from Discover to request renewal.
 
-The native-only `mediaProfile` field is emitted solely from the branded admission's effective reviewed profile when Media is actually granted. Absence means finite-only. Both native parsers reject other values, bundled configurations and live profiles without Media. The native live permit additionally checks that exact enum, current user/epoch, published generation, foreground focus and review revision. Guest `live:true` selects a request shape, never authority. An old finite grant receives an immediate correlated creation error and no transfer.
+The native-only `mediaProfile` field reflects the effective reviewed profile when Media is granted. Each named Media profile allows bounded live MP3. Absence means finite-video only. Bundled configurations and configurations without Media cannot carry a Media profile. The native live permit additionally checks that exact enum, current user/epoch, published generation, foreground focus and review revision. Guest `live:true` selects a request shape, never authority. An old finite grant receives an immediate correlated creation error and no transfer.
 
 The native source card shows the immutable HTTPS URL and **15-minute / 32 MiB** limits. Only native Play starts or resumes the connection and output. Publisher autoplay and Play-on-capabilities do not substitute for it. Initial and paused capabilities omit Play; a publisher can pause or stop its own current session. Native resume reconnects at the live edge under the original clock and cumulative byte allowance. No seek, queue, artwork, napplet-owned playback, background service or automatic resume is added.
 
@@ -78,6 +112,6 @@ Already authorized native playback may continue while that review is shown; the
 same guest receives no pointer, editor, hardware-key or Keys input. The shell
 keeps navigation and other review presentation blocked. This matches the existing
 separation between a trusted approval sheet and the focused card, and grants no
-provider operation without its own review. Overview, settings, dragging, close,
-account/revocation and application background still deactivate the native host
-and pause or retire playback. Closing the review does not issue another Play.
+provider operation without its own review. Closing the owning card or revoking its access retires playback. Foreground-only
+players also pause or retire when they lose focus. The approved finite-audio
+owner follows the background and system control policy above. Closing the review does not issue another Play.

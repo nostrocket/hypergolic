@@ -1,8 +1,10 @@
+import {allowsReviewedData} from '../runtime/reviewed-data-access.ts';
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {OutboxPublicationPlan,createOutboxPublicationPlanner} from './publication-plan.ts';
 import {isConversationText} from '../security/private-message.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
+import {DurableDeliveryError, type DeliveryReservation, type DurableDelivery} from './durable-delivery.ts';
 import {OutboxPublicationError} from './publication-contract.ts';
 export type OutboxPublicationPlanner=ReturnType<typeof createOutboxPublicationPlanner>;
 type Preparing=Readonly<{taken:NativeTakenApproval;controller:AbortController}>;
@@ -13,11 +15,12 @@ export class OutboxApprovalPreparation {
   private readonly owner:TrustedApprovalOwner;
   private readonly planner:OutboxPublicationPlanner|undefined;
   private readonly foreground:()=>boolean;
-  private readonly ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string)=>void;
+  private readonly ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string,delivery?:DeliveryReservation)=>void;
   private readonly changed:()=>void;
+  private readonly delivery?: DurableDelivery;
   constructor(native:NativeApprovalLeasePort,owner:TrustedApprovalOwner,planner:OutboxPublicationPlanner|undefined,
-    foreground:()=>boolean,ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string)=>void,changed:()=>void){
-    this.native=native;this.owner=owner;this.planner=planner;this.foreground=foreground;this.ready=ready;this.changed=changed;
+    foreground:()=>boolean,ready:(taken:NativeTakenApproval,plan:OutboxPublicationPlan,conversation?:string,delivery?:DeliveryReservation)=>void,changed:()=>void,delivery?:DurableDelivery){
+    this.native=native;this.owner=owner;this.planner=planner;this.foreground=foreground;this.ready=ready;this.changed=changed;this.delivery=delivery;
   }
   origins():readonly ApprovalOrigin[]{return this.rows.map(row=>row.taken.origin);}
   start(taken:NativeTakenApproval):boolean {
@@ -30,6 +33,7 @@ export class OutboxApprovalPreparation {
   }
   private async resolve(row:Preparing):Promise<void>{
     const {taken,controller}=row,watch=setInterval(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===taken.origin);}},25);
+    let reservation: DeliveryReservation | undefined;
     try {
       this.active(row);
       const request = taken.outboxRequest!;
@@ -51,11 +55,20 @@ export class OutboxApprovalPreparation {
         destinations:[{relay:address,sources:[{kind:'explicit'}]}], requiredInboxes:[], ownSource:'skipped', ancillary:null,
       } : await this.planner!.plan(request,taken.origin.user,controller.signal,()=>this.active(row));
       this.active(row);
+      if (!privateOnly && !JSON.stringify(plan.event.event).toLowerCase().includes('neighborhood:') &&
+          this.delivery && taken.outboxRegistration && allowsReviewedData(taken.outboxRegistration, 'outbox')) {
+        reservation = await this.delivery.reserve(request,taken.origin,()=>this.active(row),() => {
+          controller.abort();
+          try {this.native.cancel(taken.lease);} catch { /* Native lifecycle also revokes the lease. */ }
+        });
+      }
+      this.active(row);
       if(!this.native.prepareOutbox!(taken.lease,plan))throw new Error('APPROVAL_DENIED');this.active(row);
-      this.ready(taken,plan,room && isConversationText(plan.event.event) ? room : undefined);
+      this.ready(taken,plan,room && isConversationText(plan.event.event) ? room : undefined,reservation);
+      reservation=undefined;
     } catch(error) {
-      if(this.rows.includes(row))try{this.native.failOutbox!(taken.lease,error instanceof OutboxPublicationError ? error.message : 'approval denied');}catch{try{this.native.cancel(taken.lease);this.native.finish(taken.lease);}catch{/* Native revocation wins. */}}
-    } finally {clearInterval(watch);controller.abort();this.rows=this.rows.filter(value=>value!==row);this.changed();}
+      if(this.rows.includes(row))try{this.native.failOutbox!(taken.lease,error instanceof OutboxPublicationError || error instanceof DurableDeliveryError ? error.message : 'approval denied');}catch{try{this.native.cancel(taken.lease);this.native.finish(taken.lease);}catch{/* Native revocation wins. */}}
+    } finally {reservation?.release();clearInterval(watch);controller.abort();this.rows=this.rows.filter(value=>value!==row);this.changed();}
   }
   cancel(matches:(origin:ApprovalOrigin)=>boolean):void {
     const removed=this.rows.filter(row=>matches(row.taken.origin));this.rows=this.rows.filter(row=>!matches(row.taken.origin));

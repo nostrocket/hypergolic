@@ -126,7 +126,7 @@ function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: stri
 
 /**
  * Query selected, normalized destinations through the app-only native WSS port.
- * One deadline covers fan-out and each Discover retry for an incomplete empty read.
+ * One deadline covers fan-out and retries for incomplete empty reads.
  * Aborts, deadline expiry,
  * and shared budget violations cancel outstanding work. Individual relay
  * failures are isolated while another selected relay can still provide results.
@@ -226,13 +226,13 @@ export function createNativePublishedRelayLookup(
           }
           return true;
         };
-        const queryRound = async (queue: readonly string[]): Promise<string[]> => {
+        const queryRound = async (queue: readonly string[], retry = false): Promise<string[]> => {
           let next = 0;
           const failed: string[] = [];
           const worker = async (): Promise<void> => {
             while (!closed && next < queue.length) {
               const relay = queue[next++]!;
-              if (!await queryRelay(relay)) failed.push(relay);
+              if (!await queryRelay(relay, retry)) failed.push(relay);
             }
           };
           await Promise.all(Array.from({ length: Math.min(MAX_NATIVE_RELAY_OPERATIONS, queue.length) }, worker));
@@ -240,7 +240,12 @@ export function createNativePublishedRelayLookup(
         };
         const complete = discovery
           ? queryDiscoverRelays(relays, queryRelay, () => !closed, () => events.length > 0)
-          : queryRound(relays).then(failed => failed.length === 0 || events.length > 0 || invalidCandidate !== undefined);
+          : queryRound(relays).then(async failed => {
+            if (failed.length === 0 || events.length > 0 || invalidCandidate !== undefined) return true;
+            if (closed || coordinate.kind !== 35129 || pinnedEventId !== null) return false;
+            const stillFailed = await queryRound(failed, true);
+            return stillFailed.length === 0 || events.length > 0 || invalidCandidate !== undefined;
+          });
         void complete.then(finish, () => finish(false));
       });
     },

@@ -17,13 +17,21 @@ export function assertOutboxEventFrameFits(event:UnsignedEventTemplate,user:stri
 }
 export type OutboxPublishRequest = Readonly<{type:'outbox.publish'; id:string; event:UnsignedEventTemplate;
   options:Readonly<{toOutbox:boolean; toInboxes:readonly string[]; relays:readonly string[]}>}>;
+/** Validate the outer request before native handoff and before trusted planning. */
+export function captureOutboxPublishOptions(value: Record<string, unknown>): Record<string, unknown> {
+  if (value.type !== 'outbox.publish' || !Object.hasOwn(value, 'event') ||
+      Object.keys(value).some(key => !['type', 'id', 'event', 'options'].includes(key))) throw new OutboxPublicationError();
+  const options = Object.hasOwn(value, 'options') ? outboxRecord(value.options) : {};
+  if (Object.keys(options).some(key => !['toOutbox', 'toInboxes', 'relays'].includes(key)) ||
+      Object.hasOwn(options, 'toOutbox') && typeof options.toOutbox !== 'boolean') throw new OutboxPublicationError();
+  return options;
+}
+
 /** The selected identity is an app-owned input, never a guest option. */
 export function parseOutboxPublish(input:unknown, user:string, allowNeighbor = false):OutboxPublishRequest {
   try {
     const value=outboxRecord(input);
-    if(value.type!=='outbox.publish' || !Object.hasOwn(value,'event') || Object.keys(value).some(key=>!['type','id','event','options'].includes(key)))throw new OutboxPublicationError();
-    const options=Object.hasOwn(value,'options') ? outboxRecord(value.options) : {};
-    if(Object.keys(options).some(key=>!['toOutbox','toInboxes','relays'].includes(key)) || (Object.hasOwn(options,'toOutbox')&&typeof options.toOutbox!=='boolean'))throw new OutboxPublicationError();
+    const options = captureOutboxPublishOptions(value);
     const event=captureUnsignedEventTemplate(value.event,user);assertOutboxEventFrameFits(event,user);
     if(deniedNappletPublication(event.kind, event.content))throw new OutboxPublicationError('policy denied');
     const relays = options.relays;

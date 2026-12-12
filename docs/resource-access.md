@@ -1,12 +1,12 @@
 # Bounded resource access
 
-Phase 2.3 implements a selected profile of [NAP-RESOURCE PR13 head 8c0645d](https://github.com/napplet/naps/blob/8c0645d32ceb159bc3e8bcec1107a92862b7e86a/naps/NAP-RESOURCE.md). Domain admission does not promise every resource scheme, codec or delivery model.
+Phase 2.3 implements a selected profile of [NAP-RESOURCE at ae5b9c6](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md). Domain admission does not promise every resource scheme, codec or delivery model.
 
 ## Public contract and authority
 
 Guest SDKs call the Kehto injected resource facade. It accepts the SDK 0.27.2 URL-list form and the SDK 0.33.0 single-resource and per-item hint forms. [SDK 0.33.0 Resource wrapper](https://github.com/napplet/web/blob/efd5aa103359f1b150dfbb8870fa23e90fbc5540/packages/sdk/src/config.ts) The pinned Kehto shell/runtime patches route only `resource.info`, `resource.bytes`, `resource.bytesMany` and `resource.cancel` through ACL/firewall admission to the original native recipient.
 
-Requests contain `type` and a bounded opaque `id`. Single-resource requests add `url` and optional `servers`. Batch requests add either an ordered `urls` list of strings or an ordered `requests` list of objects with the single-resource fields. The SDK receives actual complete `Blob` objects and a required `mime` field matching each successful Blob type. Success is the request type plus `.result` and matching ID; failure is the request type plus `.error`, matching ID and canonical error string. Cancel uses the original ID, has no ACK, is idempotent, and the SDK suppresses late results. Individual bulk failures preserve input order and successful siblings. A cancelled root cancels the whole bulk request.
+Requests contain `type` and a bounded opaque `id`. Single-resource requests add `url` and optional `servers`. Batch requests add either an ordered `urls` list of strings or an ordered `requests` list of objects with the single-resource fields. Successful wire replies carry canonical padded base64 and a sniffed `mime`. The SDK validates the encoding and returns complete `Blob` objects. Success is the request type plus `.result` and matching ID; failure is the request type plus `.error`, matching ID and canonical error string. Cancel uses the original ID, has no ACK, is idempotent, and the SDK suppresses late results. Individual bulk failures preserve input order and successful siblings. A cancelled root cancels the whole bulk request.
 
 Caller scope, fetch options, cookies, authorization headers, response headers/status, byte ranges, streams and progress are absent. Correlation IDs confer no authority. The native registry captures identity epoch, publisher, app/version, instance, renderer generation and granted domains. The production broker checks that immutable registration, owner lifetime and claimed native lease before work and delivery. Close, identity transition, replacement and renderer loss revoke the old broker, memory cache and pending/private byte handles. Background revokes native in-flight leases before the React Native lifecycle mirror.
 
@@ -14,7 +14,7 @@ Native Resource GETs identify the client with the fixed Hypergolic Resource User
 
 A resource grant permits any validated public HTTPS hostname. Each connection resolves and checks all addresses, rejects private/mixed results, pins a permitted address, and verifies TLS against the hostname. HTTPS URLs reject credentials, IP literals, local/private aliases, fragments and malformed controls. A Resource grant authorizes these native routes. The [browser boundary](native-contract.md#artifact-and-browser-boundary) has separately documented networking limits. Its inner CSP admits Blob image/media previews only when resource is granted; the trusted CSP remains the leading head policy before all preludes.
 
-The [default Resource policy](https://github.com/napplet/naps/blob/8c0645d32ceb159bc3e8bcec1107a92862b7e86a/naps/NAP-RESOURCE.md#default-resource-policy) requires SVG conversion to PNG or WebP. Hypergolic returns PNG pixels for supported static SVG illustrations. Conversion runs in a fresh, network-free WebView with no native bridge. The converter accepts up to 256 KiB of UTF-8 input, 4,096 descendants and 1,024 pixels per dimension. It supports basic shapes, paths, groups and gradients. Unsupported features such as scripts, external images, stylesheets and animation fail that item. The converted PNG counts toward the ordinary cache and delivery limits. The conversion deadline is four seconds. Other supported items retain their order in a mixed batch.
+The [default Resource policy](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md#default-resource-policy) requires SVG conversion to PNG or WebP. Hypergolic returns PNG pixels for supported static SVG illustrations. Conversion runs in a fresh, network-free WebView with no native bridge. The converter accepts up to 256 KiB of UTF-8 input, 4,096 descendants and 1,024 pixels per dimension. It supports basic shapes, paths, groups and gradients. Unsupported features such as scripts, external images, stylesheets and animation fail that item. The converted PNG counts toward the ordinary cache and delivery limits. The conversion deadline is four seconds. Other supported items retain their order in a mixed batch.
 
 ## Selected schemes
 
@@ -24,18 +24,29 @@ The [default Resource policy](https://github.com/napplet/naps/blob/8c0645d32ceb1
 | `blossom:sha256:<hash>`, `blossom:<hash>[.<extension>]` | Fetch by lowercase SHA-256 from configured HTTPS origins and verify the complete bytes. Advisory `servers` and URI `xs` hints move exact matching configured origins earlier in the search. Unmatched hints confer no destination authority. The extension has no effect on the verified MIME type. |
 | `nostr:note…`, `nostr:nevent…`, `nostr:naddr…` | One query through the configured shell relays; strictly verify the signed event/filter and return UTF-8 JSON. Do not follow content URLs, relay hints, decrypt or recursively resolve. Kinds 4 and 1059 are denied. This is a selected public-event representation, not generic encrypted-resource support. |
 | `data:` | Decode through the trusted broker, then apply the same byte/MIME limits. MIME labels are untrusted. |
-| `htree://nhash…[/path]`, `nhash…` | Read an immutable raw file or a path through a directory to a blob or chunked file. Each stored object is fetched by SHA-256 from the configured Blossom origins. |
+| `hashtree:nhash…`, `nhash…`, `htree://nhash…[/path]` | Read an immutable raw or chunked file, or traverse a directory path to a file. Each stored object is fetched by SHA-256 from the configured Blossom origins. |
+| `htree://<publisher>/<tree>[/path][#k=<secret>]` | Resolve a signed mutable root using configured Network relays, then read its verified objects from those Blossom origins. Supports an npub or 64-hex publisher and optionally a link-visible key. |
 
-### Immutable Hashtree reads
+### Hashtree reads
 
 A newly reviewed Resource grant enables this profile. A saved older grant keeps
 its previous schemes. An empty path requests a raw file. A path supplies directory
 context for traversal. Each link supplies the type of its child. File manifests
 are assembled in order, and the final plaintext must match the declared size.
 The reader accepts plaintext, CHK and randomized AES-GCM objects. It verifies
-the stored digest before decryption and the plaintext hash for CHK. Keys stay
-inside the shell. Mutable Nostr roots and directory fanout are outside this
-profile. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
+the stored digest before decryption and the plaintext hash for CHK. Keys stay inside the shell. Directories and directory fanout remain unavailable. [Hashtree references](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/references.md) · [Object encryption](https://github.com/mmalmi/hashtree-spec/blob/778161107038240ae2fe2c79013b750ce417b966/specs/chk-encryption.md)
+
+Mutable reads select the newest verified kind 30064 or labelled legacy
+kind 30078 event for the exact publisher and tree name. Equal timestamps
+use the lowest event ID. An encoded slash stays part of its tree name when
+segments are decoded. The shell queries the root afresh for every mutable
+read. It supports public CHK keys and link-visible XOR-masked keys.
+The share fragment and recovered key stay local. Storage sees only
+verified content hashes, and relays receive the author, root kinds and tree
+name. Owner-only `#private` roots require a separate decryption permission
+and return `blocked-by-policy` in this profile. Read requests reject
+query strings and creation-only `#link-visible`. The report advertises
+both `htree` and `hashtree`. [HTS-01](https://github.com/mmalmi/hashtree/blob/06cf2af1929b58caea2b39012043fb21e6b75444/docs/HTS-01.md#7-mutable-roots-via-nostr) · [URL encoding](https://github.com/mmalmi/hashtree/blob/06cf2af1929b58caea2b39012043fb21e6b75444/docs/URL-ENCODING.md)
 
 The existing file size, MIME, lifetime and cancellation limits apply. Each item
 allows up to 64 storage GET attempts. Each native GET retains at most 10 MiB.
@@ -71,7 +82,7 @@ Resource response headers never reach guests. Repeated informational headers, su
 
 These are bounded implementation candidates tested for this profile, not a user-approved universal prohibition on larger resources. Streaming and large-file delivery remain unresolved separate work. Uncached targets wait in a bounded queue when active retrieval slots are occupied. The runtime still accepts at most four pending Resource calls per realm; each bulk call has two workers. Six waiting targets therefore accommodate that accepted fan-out behind the two active slots. The process queue holds at most sixteen targets. Overflow returns `quota-exceeded`; no native work is started for overflow or cancelled waiting targets. Each realm keeps FIFO order, and eligible realms rotate after each admission. The original 20-second root deadline includes waiting; the 15-second URL deadline starts at admission. Exact request authority, cancellation and the original deadline are checked again before retrieval. A changed Blossom settings snapshot rejects queued Blossom work before fetching. Cancelled resolvers that ignore abort retain their active concurrency reservation until they actually settle; waiting cancellation cannot free an active resolver's slot.
 
-Native retrieval uses small metadata and app-only chunks. A separate host transfer pool binds opaque one-use cursors to the captured realm. The adapter reconstructs and checks the complete bytes/MIME before giving the SDK a Blob. No public resource message can access the private `resource.__chunk` transport. The ordinary 2 MiB JSON message ceiling remains intact.
+Native retrieval uses small metadata and app-only chunks. A separate host transfer pool binds opaque one-use cursors to the captured realm. The adapter reconstructs and checks the complete bytes and MIME before encoding the public reply. The guest binding constructs the Blob from the decoded bytes. No public resource message can access the private `resource.__chunk` transport. The ordinary 2 MiB JSON message ceiling remains intact.
 
 The runtime waits for an ordinary native slot before posting Resource requests or private chunks when deferred reads occupy the shared lane. It retains the existing four ordinary / twelve deferred limits and deferred flags. Resource waiting is FIFO, bounded to 16 entries / 256 KiB of captured payloads, and consumes the original bridge deadline. The adapter rechecks recipient lifetime and cancellation immediately before posting. Cancelling an operation removes its queued chunks; cancelling an initial request before posting performs no native read. Disposal rejects queued work and clears its timers.
 

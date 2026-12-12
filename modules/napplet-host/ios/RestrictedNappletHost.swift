@@ -24,7 +24,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   var onEvent: (@MainActor ([String: Any]) -> Void)?
   // Native-only observation, absent in production. Never exposed through Expo.
   private let onWebViewCreated: (@MainActor (WKWebView) -> Void)?
+  private static let views = NSMapTable<NSString, RestrictedNappletHost>.strongToWeakObjects()
   private let generation = UUID().uuidString.lowercased()
+
+  static func getMediaSessionCount(_ sessionId: String, generation: String) -> Int? {
+    guard CapabilityTransport.leases.sessionActive(generation), let view = views.object(forKey: generation as NSString),
+          view.configuration?.sessionId == sessionId, view.live, view.ready, !view.disposed else { return nil }
+    return view.finiteVideo.hasSession || view.liveRadio.hasSession || view.guestMedia.hasSession ? 1 : 0
+  }
   private let bridgeWorld = WKContentWorld.world(name: "org.nostrocket.hypergolic.diagnostics.v1")
   private let bridgeName = "HypergolicDiagnostic"
   private var configuration: CapabilityConfiguration?
@@ -68,7 +75,9 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private var inputBlocked = false
   private lazy var finiteVideo: NativeFiniteVideo = {
     let generation = self.generation
-    return NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) }) { [weak self] in
+    return NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) },
+      allowProgressive: { [weak self] in ["owners-progressive-audio-v1", "owners-background-audio-v1"].contains(self?.configuration?.mediaProfile ?? "") },
+      backgroundPermit: { RoutingTransport.shared.backgroundMediaAllowed(generation) }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && self.webView?.url == self.expectedURL &&
@@ -77,13 +86,27 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }()
   private lazy var liveRadio: NativeLiveRadio = {
     let generation = self.generation
-    return NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile },scope:{ [weak self] in self?.configuration?.snapshot },
+    return NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile == nil ? nil : LiveMP3Owner.profile },scope:{ [weak self] in self?.configuration?.snapshot },
       permit:{ RoutingTransport.shared.liveMediaRevision(generation) }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && UIApplication.shared.applicationState == .active && self.webView?.url == self.expectedURL
     }
   }()
+
+  private var guestOutputAllowed = true
+  private var guestOutputManaged = false
+  private var guestOutputRevision = 0
+  private lazy var guestMedia = NativeGuestMedia(host: self, generation: generation, eligible: { [weak self] in
+    guard let self else { return false }
+    return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
+      ["owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1"].contains(self.configuration?.mediaProfile ?? "") && self.webView?.url == self.expectedURL &&
+      UIApplication.shared.applicationState == .active && RoutingTransport.shared.mediaRevision(self.generation) != nil
+  }, setOutput: { [weak self] allowed, done in
+    guard let self else { done(); return }
+    self.guestOutputAllowed = allowed; self.guestOutputManaged = true
+    self.applyGuestMediaOutput(done: done)
+  })
 
   private lazy var selectedFilePicker = SelectedFilePicker(live: { [weak self] in self?.maySelectFile() == true })
   private func maySelectFile() -> Bool {
@@ -93,6 +116,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   init(onWebViewCreated: (@MainActor (WKWebView) -> Void)? = nil) {
     self.onWebViewCreated = onWebViewCreated
     super.init(frame: .zero)
+    Self.views.setObject(self, forKey: generation as NSString)
     NotificationCenter.default.addObserver(self, selector: #selector(mediaBackground), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(editorWindowBecameKey), name: UIWindow.didBecomeKeyNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey), name: UIWindow.didResignKeyNotification, object: nil)
@@ -111,7 +135,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     webView?.frame = bounds
-    finiteVideo.layout();liveRadio.layout()
+    finiteVideo.layout();liveRadio.layout();guestMedia.layout()
   }
 
   override func didMoveToWindow() {
@@ -370,21 +394,37 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     cancelRestoredFocus("background")
     closeCheckId = nil; selectedFilePicker.background(); updateMediaPlayback(foreground: false)
   }
-  @objc private func mediaForeground() { updateMediaPlayback(foreground: true) }
+  @objc private func mediaForeground() {
+    updateMediaPlayback(foreground: true)
+    let deliveries = deferredMedia; deferredMedia.removeAll()
+    for delivery in deliveries { delivery.send() }
+  }
   private func updateMediaPlayback(foreground: Bool? = nil) {
     guard let view = webView, !disposed else { return }
     let allowed = active && (foreground ?? (UIApplication.shared.applicationState == .active))
     finiteVideo.focusChanged(visible: allowed);liveRadio.focusChanged(visible: allowed)
+    guestMedia.focusChanged(visible: allowed)
     updateInputActivity(foreground: foreground)
     if loaded { view.evaluateJavaScript("window.__hypergolicMediaActive?.(\(allowed))", completionHandler: nil) }
-    if !allowed { view.setAllMediaPlaybackSuspended(true, completionHandler: nil) }
-    else {
-      // Pause first: lifting suspension must not resume the old player automatically.
+    applyGuestMediaOutput(foreground: foreground, pauseFirst: true)
+  }
+
+  private func applyGuestMediaOutput(foreground: Bool? = nil, pauseFirst: Bool = false, done: @escaping @MainActor () -> Void = {}) {
+    guard let view = webView else { done(); return }
+    guestOutputRevision += 1
+    let revision = guestOutputRevision
+    let allowed = !disposed && active && guestOutputAllowed && (foreground ?? (UIApplication.shared.applicationState == .active))
+    if loaded && !disposed { view.evaluateJavaScript("window.__hypergolicGuestOutput?.(\(allowed),\(guestOutputManaged))", completionHandler: nil) }
+    if !allowed {
+      view.setAllMediaPlaybackSuspended(true, completionHandler: done)
+    } else if pauseFirst {
+      // Lifting focus suspension must not restart the previous playback automatically.
       view.pauseAllMediaPlayback { [weak self, weak view] in
-        guard let self, let view, !self.disposed, self.active,
-          UIApplication.shared.applicationState == .active else { return }
-        view.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        guard let self, let view, self.guestOutputRevision == revision else { done(); return }
+        view.setAllMediaPlaybackSuspended(false, completionHandler: done)
       }
+    } else {
+      view.setAllMediaPlaybackSuspended(false, completionHandler: done)
     }
   }
 
@@ -478,7 +518,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       input.claims.publisher == "b902388aa1e557a54b91081dfaf431fffd22739c1eac2502f3bdc9b3e6522278" &&
       input.claims.eventId == "54ae23083f1dccfaecf88e0df7281d6c9f1502dc31f288c127379169a36f53e2" &&
       input.claims.aggregateHash == "4b916fa338865a96e18ff1c4d9468eb6de8040a2bae4d2b90b65fccaa3819573"
-    publishedReader = PublishedArtifactReadOwner(claimed: claimed, domains: publishedConfiguration?.domains ?? ["theme"], manifestFormat: input.manifestFormat, appData: publishedConfiguration?.appData, legacyReadOnly: publishedConfiguration?.legacyReadOnly?.metadata)
+    publishedReader = PublishedArtifactReadOwner(claimed: claimed, domains: publishedConfiguration?.domains ?? ["theme"], manifestFormat: input.manifestFormat, appData: publishedConfiguration?.appData, legacyReadOnly: publishedConfiguration?.legacyReadOnly?.metadata, cvmProfile: publishedConfiguration?.cvmProfile)
     publishedSource = raw
     // Loaded verified read views survive suspension. Native stream/approval/transfer
     // owners independently stop network work and sensitive authority on inactivity.
@@ -747,6 +787,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       receiveCapability(value, reply: reply)
       return
     }
+    if value["type"] as? String == "keys.binding" {
+      let response = text.utf8.count <= 512 ? receiveKeyBinding(value) : nil
+      reply(response, nil)
+      return
+    }
     if value["type"] as? String == "routing-ack" {
       guard ready, Set(value.keys) == ["type", "sessionId", "sequence", "delivery"],
         let sequence = streamInteger(value["sequence"]), CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
@@ -844,7 +889,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private func receiveCvm(_ value: [String: Any], reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
     guard ready, Set(value.keys) == ["type","sessionId","sequence","message"],
       let sequence = streamInteger(value["sequence"]), CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
-      publishedSource != nil, let configuration, configuration.cvmProfile == "free-foreground-v1",
+      publishedSource != nil, let configuration, configuration.cvmProfile != nil,
       configuration.domains.contains("cvm"), let message = value["message"] as? String,
       let capturedView = webView, let capturedURL = expectedURL else { reply(nil, "CVM request denied"); return }
     let deliver: @MainActor @Sendable (String?) -> Void = { [weak self, weak capturedView] response in
@@ -866,13 +911,20 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     if !token.isEmpty { onEvent?(["type":"capability","lane":"cvm","sessionId":configuration.sessionId,"generation":generation,"token":token]) }
   }
 
+  private struct DeferredMedia {
+    let sessionId: String
+    let type: String
+    let send: () -> Void
+  }
+  private var deferredMedia: [DeferredMedia] = []
+
   private func receiveFiniteVideo(_ value: [String: Any], text: String) {
     guard ready, Set(value.keys) == ["type", "sessionId", "sequence", "message"],
       let sequence = streamInteger(value["sequence"]), CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
       publishedSource != nil, configuration?.domains.contains("media") == true,
       UploadWire.boundedJSON(text, limit: 32 * 1024),
       let request = value["message"] as? [String: Any], let capturedView = webView, let capturedURL = expectedURL else { return }
-    let deliver: ([String:Any]) -> Void = { [weak self, weak capturedView] message in
+    let send: ([String:Any]) -> Void = { [weak self, weak capturedView] message in
       guard let self, let capturedView, self.live, !self.disposed, self.webView === capturedView,
         capturedView.url?.absoluteString == capturedURL.absoluteString,
         let data = try? JSONSerialization.data(withJSONObject: ["type":"media.event", "sessionId":self.generation, "message":message]) else { return }
@@ -881,12 +933,23 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         if case .failure = result { self?.fail("renderer-stopped") }
       }
     }
+    let deliver: ([String: Any]) -> Void = { [weak self] message in
+      guard let self, self.live, !self.disposed else { return }
+      guard UIApplication.shared.applicationState != .active,
+            let type = message["type"] as? String, let id = message["sessionId"] as? String,
+            ["media.state", "media.capabilities", "media.session.ended"].contains(type) else { send(message); return }
+      self.deferredMedia.removeAll { $0.sessionId == id && $0.type == type }
+      self.deferredMedia.append(DeferredMedia(sessionId: id, type: type, send: { send(message) }))
+    }
     let creating = request["type"] as? String == "media.session.create",radio = request["live"] as? Bool == true
-    if creating && ((radio && finiteVideo.hasSession) || (!radio && liveRadio.hasSession)) {
+    let guestOwner = request["owner"] as? String == "napplet", target = request["sessionId"] as? String
+    if creating && ((guestOwner && (finiteVideo.hasSession || liveRadio.hasSession)) ||
+      (!guestOwner && guestMedia.hasSession) || (radio && finiteVideo.hasSession) || (!radio && liveRadio.hasSession)) {
       if let id=request["id"] as? String,id.range(of:"^[!-~]{1,128}$",options:.regularExpression) != nil {
-        deliver(["type":"media.session.create.result","id":id,"error":"Close this source's video or radio player before creating another."])
+        deliver(["type":"media.session.create.result","id":id,"error":"Close this napplet's current player before creating another."])
       }
-    } else if radio || liveRadio.ownsSession(request["sessionId"] as? String) { liveRadio.receive(request,push:deliver) }
+    } else if guestOwner || guestMedia.ownsSession(target) { guestMedia.receive(request, push: deliver) }
+    else if radio || liveRadio.ownsSession(target) { liveRadio.receive(request,push:deliver) }
     else { finiteVideo.receive(request,push:deliver) }
   }
 
@@ -907,6 +970,30 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     case "storage.get", "storage.keys", "storage.set", "storage.remove": return configuration.domains.contains("storage")
     default: return false
     }
+  }
+
+  private func receiveKeyBinding(_ value: [String: Any]) -> String? {
+    guard ready, configuration?.domains.contains("keys") == true,
+      Set(value.keys) == ["type", "sessionId", "sequence", "message"],
+      let sequence = streamInteger(value["sequence"]),
+      CapabilityTransport.leases.consumeSequence(generation, sequence: sequence),
+      let message = value["message"] as? [String: Any], Set(message.keys) == ["key", "lease", "claim"],
+      let key = message["key"] as? String,
+      key.range(of: #"\A(?:[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down))\z"#, options: .regularExpression) != nil,
+      let lease = message["lease"] as? String,
+      lease.range(of: #"\A[0-9a-f-]{36}\z"#, options: .regularExpression) != nil,
+      let claim = message["claim"] as? NSNumber, CFGetTypeID(claim) == CFBooleanGetTypeID() else { return nil }
+    if !claim.boolValue {
+      KeyboardBindings.release(key, generation: generation, lease: lease)
+      return nil
+    }
+    let bound = KeyboardBindings.claim(key, generation: generation, lease: lease)
+    let result: [String: Any] = ["type": "keys.binding.result", "id": lease, "bound": bound]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: result) else { return nil }
+    let envelope: [String: Any] = ["type": "capability.result", "sessionId": generation,
+      "sequence": sequence, "response": String(decoding: bytes, as: UTF8.self)]
+    guard let encoded = try? JSONSerialization.data(withJSONObject: envelope) else { return nil }
+    return String(decoding: encoded, as: UTF8.self)
   }
 
   private func receiveCapability(_ value: [String: Any],
@@ -1013,6 +1100,12 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       return
     }
     let ordinary = try? UploadWire.object(message, limit: 16 * 1024)
+    if let ordinary, ordinary["type"] as? String == "cvm.directory",
+      publishedSource == nil || !configuration.allowsCvmDirectory(ordinary) {
+      _ = CapabilityTransport.leases.consumeSequence(generation, sequence: counter)
+      respond(nil)
+      return
+    }
     let fileSelection = configuration.domains.contains("fs") && ordinary?["type"] as? String == "fs.pickFile"
     let ordinaryReply: @MainActor @Sendable (String?) -> Void
     if let type = ordinary?["type"] as? String, ["neighbor.poll", "neighbor.outboxPoll"].contains(type),
@@ -1054,8 +1147,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   func destroySession() {
     guard !disposed else { return }
     disposed = true
+    deferredMedia.removeAll()
+    Self.views.removeObject(forKey: generation as NSString)
     NativeGamepad.shared.stop(generation)
-    finiteVideo.retire();liveRadio.dispose()
+    KeyboardBindings.retire(generation)
+    finiteVideo.retire();liveRadio.dispose();guestMedia.dispose()
     closeCheckId = nil
     guestFrame = nil
     cancelRestoredFocus("destroy")

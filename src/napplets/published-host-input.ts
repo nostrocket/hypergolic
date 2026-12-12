@@ -1,3 +1,5 @@
+import {REVIEWED_DATA_ACCESS, REVIEWED_DATA_DOMAINS} from '../runtime/reviewed-data-access.ts';
+import {CVM_DIRECT_PROFILE, CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
 import { verifiedLaunchMetadata } from './verified-launch-metadata.ts';
 import {captureLegacyReadOnly, LEGACY_READ_ONLY_PROFILE} from './legacy-read-only.ts';
 import {appDataContextForArtifact} from '../app-data/app-data-source.ts';
@@ -57,10 +59,34 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
   const legacyReadOnly = descriptor.legacyReadOnly === true ? captureLegacyReadOnly({
     profile: LEGACY_READ_ONLY_PROFILE, consent: true, eventId: verified.eventId, htmlHash: verified.htmlHash, relays: networkRelays,
   }, verified, domains) : undefined;
+  const support = admission.supportProfile === 'before-cvm-directory' || admission.supportProfile === 'before-reviewed-data' ? 'current' : admission.supportProfile;
+  const mediaProfile = domains.includes('media') && ['current','before-background','before-progressive','before-v060','before-catalog',
+    'before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(support)
+    ? support === 'current' ? 'owners-background-audio-v1'
+      : support === 'before-background' ? 'owners-progressive-audio-v1'
+      : support === 'before-progressive' ? 'owners-foreground-v1' : 'finite-live-mp3-v1'
+    : undefined;
   const identity = verified.kind === 15129 ? {root:verified.root} : verified.kind === 5129 ? {snapshot:verified.snapshot} : {};
-  const configuration = JSON.stringify({ sessionId: descriptor.id, epoch: authority.epoch,
-    user: authority.user, publisher: verified.publisher, appId: verified.appId,
-    version: verified.version, instanceId: descriptor.id, fixture: 'published', domains,...(admission.supportProfile === 'current' && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),...identity,...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists'].includes(admission.supportProfile)&&domains.includes('media')?{mediaProfile:'finite-live-mp3-v1'}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live'].includes(admission.supportProfile)&&domains.includes('cvm')?{cvmProfile:'free-foreground-v1'}:{}),...(['current','before-catalog','before-count','before-neighbor','before-gamepad','before-fs','before-lists','before-live','before-cvm'].includes(admission.supportProfile)&&domains.includes('common')&&domains.includes('identity')&&domains.some(domain=>domain==='relay'||domain==='outbox')?{commonProfile:'social-v1'}:{}) });
+  // A CVM-only review change preserves the other reviewed capabilities verbatim.
+  const profile = support;
+  const liveMediaProfiles = ['current', 'before-background', 'before-progressive', 'before-v060', 'before-catalog', 'before-count', 'before-neighbor', 'before-gamepad', 'before-fs', 'before-lists'];
+  const cvmProfiles = [...liveMediaProfiles, 'before-live'];
+  const socialProfiles = [...cvmProfiles, 'before-cvm'];
+  const configuration = JSON.stringify({
+    sessionId: descriptor.id, epoch: authority.epoch, user: authority.user, publisher: verified.publisher,
+    appId: verified.appId, version: verified.version, instanceId: descriptor.id, fixture: 'published', domains, ...identity,
+    ...(legacyReadOnly ? {legacyReadOnly} : {}),
+    ...(appData ? {appData} : {}),
+    ...(['current','before-background','before-progressive'].includes(profile) && domains.includes('fs') ? {fsProfile:'documents-tree-v1'} : {}),
+    ...(['current','before-background','before-progressive','before-v060'].includes(profile) && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),
+    ...(mediaProfile ? {mediaProfile} : {}),
+    ...(admission.supportProfile === 'current' && REVIEWED_DATA_DOMAINS.some(domain => domains.includes(domain)) ? {dataAccessProfile:REVIEWED_DATA_ACCESS} : {}),
+    ...(cvmProfiles.includes(profile) && domains.includes('cvm') ? {
+      cvmProfile: admission.supportProfile !== 'before-cvm-directory' && profile === 'current' ? CVM_DIRECTORY_PROFILE : CVM_DIRECT_PROFILE,
+    } : {}),
+    ...(socialProfiles.includes(profile) && domains.includes('common') && domains.includes('identity') &&
+      domains.some(domain => domain === 'relay' || domain === 'outbox') ? {commonProfile:'social-v1'} : {}),
+  });
   try { authority.assertActive(); } catch { return fail(); }
   admission.assertActive();
   return JSON.stringify({ sessionId: descriptor.id, publisher: verified.publisher, appId: verified.appId,

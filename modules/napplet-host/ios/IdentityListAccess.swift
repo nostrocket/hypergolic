@@ -4,11 +4,13 @@ import Foundation
 final class IdentityListAccess: @unchecked Sendable {
   struct Owner: Hashable, Sendable {
     let user: String, publisher: String, appId: String
-    init(user: String, publisher: String, appId: String) throws {
+    let scope: String?
+    init(user: String, publisher: String, appId: String, scope: String? = nil) throws {
       guard user.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
         publisher.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-        (1...1024).contains(appId.utf8.count) else {throw Failure.invalid}
-      self.user = user; self.publisher = publisher; self.appId = appId
+        (1...1024).contains(appId.utf8.count),
+        scope.map({ ["zaps", "blocks", "relay-direct"].contains($0) }) ?? true else {throw Failure.invalid}
+      self.user = user; self.publisher = publisher; self.appId = appId; self.scope = scope
     }
   }
   struct Ticket: Sendable {let owner: Owner; let epoch: UInt64}

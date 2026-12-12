@@ -152,7 +152,7 @@ test('real Kehto handshake and theme work with top-document DOM storage disabled
       relay: shell.supports('relay'), upload: shell.supports('upload'), unknown: shell.supports('made-up'), calls,
       domains: Object.keys((window as any).napplet) };
   });
-  expect(result).toEqual({ environment: { capabilities: { domains: ['theme'] }, services: ['theme', 'hypergolic.close-check.v1'] },
+  expect(result).toEqual({ environment: { capabilities: { domains: ['shell', 'theme'] }, services: ['theme', 'hypergolic.close-check.v1'] },
     services: ['theme', 'hypergolic.close-check.v1'], theme: true, relay: false, upload: false, unknown: false, calls: 1, domains: ['shell', 'theme'] });
   const initCount = () => page.evaluate(() => (window as any).portTrace.replies.filter((m:any) => m.type === 'shell.init').length);
   expect(await initCount()).toBe(1);

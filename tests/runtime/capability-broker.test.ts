@@ -472,3 +472,46 @@ test('FS picker returns one private virtual file and preserves selected bytes', 
   assert.equal(await pick('late'),null);
   assert.deepEqual(await database.document!(owner,{type:'fs.stat',path:'/Documents/late'}),{error:'not-found'});
 });
+
+test('reviewed private document watches and pickers follow the registered endpoint', async t => {
+  const {filePicker} = await import('../../src/files/file-picker.ts');
+  const {database} = await setup(t);
+  const native = new NativeLeases();
+  function endpoint(appId:string, generation:string) {
+    const config = registration({fixture:'published',appId,generation,domains:['fs'],fsProfile:'documents-tree-v1'});
+    const broker = createCapabilityBroker(database,native,{registration:config,assertActive() {}});
+    t.after(() => broker.revoke());
+    return async (type:string,fields:Record<string,unknown> = {}) => {
+      const token = native.add(config,{type:'fs.' + type,id:crypto.randomUUID(),...fields});
+      await broker.dispatch(token);
+      return native.results.get(token) as Record<string,unknown>;
+    };
+  }
+  const owner = endpoint('documents','one'), peer = endpoint('documents','two'), other = endpoint('other','three');
+  const root = '/Documents', folder = root + '/work';
+  const {watchId} = await owner('watch',{path:root,options:{recursive:true}});
+  assert.equal(typeof watchId,'string');
+  assert.equal((await peer('mkdir',{path:folder})).error,undefined);
+  await other('unwatch',{watchId});
+  await other('write',{path:root+'/hidden',data:''});
+  assert.deepEqual((await owner('__changes')).changes,[{watchId,path:folder,kind:'unknown'}]);
+  const paths = [folder+'/a',folder+'/b'];
+  for (const path of paths) await peer('write',{path,data:''});
+  let mode:'files'|'directory' = 'files';
+  const stop = filePicker.subscribe(() => {
+    const sheet = filePicker.snapshot();
+    if (!sheet) return;
+    if (mode === 'files') { assert.equal(sheet.multiple,true); sheet.finish(['work/a','work/b']); }
+    else { assert.equal(sheet.directory,true); sheet.finish('work'); }
+  });
+  t.after(stop);
+  const files = (await owner('pickFiles')).result as {entries:{path:string}[]};
+  assert.deepEqual(files.entries.map(row => row.path),paths);
+  mode = 'directory';
+  const directory = (await owner('pickDirectory')).result as {entries:{path:string;permissions:string[]}[]};
+  assert.deepEqual(directory.entries.map(row => row.path),[folder]);
+  assert.deepEqual(directory.entries[0]!.permissions,['read','list']);
+  await owner('unwatch',{watchId});
+  await peer('remove',{path:folder,recursive:true});
+  assert.deepEqual((await owner('__changes')).changes,[]);
+});

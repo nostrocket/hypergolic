@@ -1,5 +1,11 @@
 import {tracePort} from './port-trace';
 import { test, expect } from '@playwright/test';
+import {createHash, randomUUID} from 'node:crypto';
+import {finalizeEvent} from 'nostr-tools/pure';
+import {createResourceService} from '../../src/resources/resource-service';
+import {createResourceBroker} from '../../src/resources/resource-broker';
+import {createResourceTransfers} from '../../src/resources/resource-transfers';
+import type {NativeRegistration} from '../../src/runtime/capability-protocol';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 // Native-port double: genuine packaged SDK, Kehto, private adapter and DOM, without native DNS/TLS proof.
 async function open(page: import('@playwright/test').Page, mode = 'image') {
@@ -21,6 +27,14 @@ async function open(page: import('@playwright/test').Page, mode = 'image') {
       postMessage(raw:string) {
         const envelope=JSON.parse(raw);if(envelope.type !== 'capability') return;
         const request=JSON.parse(envelope.message);calls.push(request);
+        const reply = (response: any) => {
+          const data=JSON.stringify({type:'capability.result',sessionId:envelope.sessionId,sequence:envelope.sequence,
+            response:response===null?null:JSON.stringify(response)});
+          const deliver = () => { for(const listener of listeners)listener({data}); };
+          if(mode === 'hold' && request.type === 'resource.bytes') held.push(deliver); else deliver();
+        };
+        const dispatch = (window as any).resolveResource;
+        if (dispatch) { void dispatch(request).then(reply); return; }
         let response:any;
         if(request.type === 'resource.cancel')response=null;
         else if(mode === 'denied')response={type:request.type+'.error',id:request.id,error:'blocked-by-policy'};
@@ -33,9 +47,7 @@ async function open(page: import('@playwright/test').Page, mode = 'image') {
           }))};
         }
         else if(request.type === 'resource.info')response={type:request.type+'.result',id:request.id,info:{schemes:[{scheme:'https',enabled:true},{scheme:'htree',enabled:false}],maxBytes:10485760,maxUrls:8}};
-        const data=JSON.stringify({type:'capability.result',sessionId:envelope.sessionId,sequence:envelope.sequence,response:response===null?null:JSON.stringify(response)});
-        const deliver = () => { for(const listener of listeners)listener({data}); };
-        if(mode === 'hold' && request.type === 'resource.bytes') held.push(deliver); else deliver();
+        reply(response);
       },
     };
   },{png:payload,mode});
@@ -48,6 +60,56 @@ test('Resource Lab sends its immutable example through the ordinary Resource SDK
   await expect(frame.locator('#status')).toHaveText('Hashtree file verified and loaded.');
   await expect(frame.locator('#preview img')).toBeVisible();
   expect(await page.evaluate(() => (window as any).resourceCalls[0]?.url)).toMatch(/^htree:\/\/nhash1/);
+});
+
+test('a mutable Hashtree resource reaches the SDK as a verified Blob using its signed root', async ({page}) => {
+  const body = Uint8Array.from(Buffer.from(png,'base64'));
+  const sha = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
+  const root = sha(body), tree = 'Example/release';
+  const event = JSON.parse(JSON.stringify(finalizeEvent({kind:30064, created_at:1_800_000_000, content:'',
+    tags:[['d',tree],['l','hashtree'],['hash',root]]}, new Uint8Array(32).fill(17))));
+  const storage: string[] = [];
+  const service = createResourceService({
+    servers:() => ['https://storage.public.org'],
+    async sha256(bytes) {return sha(bytes);},
+    async decryptHashtree() {throw new Error('The selected root has no key');},
+    async https(url, _signal, active) {
+      active();
+      storage.push(url);
+      return body;
+    },
+    query:{async query(filters, _signal, active) {
+      active();
+      expect(filters).toEqual([{kinds:[30064,30078],authors:[event.pubkey],'#d':[tree],limit:16}]);
+      return [{event}];
+    }},
+  });
+  const registration: NativeRegistration = {user:'1'.repeat(64), publisher:'2'.repeat(64), version:'3'.repeat(64),
+    appId:'resource-lab', epoch:0, sessionId:'resource-browser', generation:'resource-browser', instanceId:'resource-browser',
+    fixture:'resource-lab', domains:['resource'], resourceProfile:'hashtree-read-v1'};
+  const broker = createResourceBroker({service, transfers:createResourceTransfers(randomUUID)}, {registration, assertActive() {}});
+  try {
+    await page.exposeFunction('resolveResource', async (request: unknown) => {
+      const result = await broker.dispatch(request, {nativeToken:'controlled-lease', assertActive() {}});
+      return result === null ? null : JSON.parse(result);
+    });
+    await open(page);
+    const guest = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+    const result = await guest.evaluate(async url => {
+      const {resource} = (window as any).napplet;
+      const items = await resource.bytesMany([url, 'data:text/plain,second', 'data:,%XX']);
+      const info = await resource.info();
+      return {
+        image:items[0].blob instanceof Blob && items[0].blob.type,
+        bytes:btoa(String.fromCharCode(...new Uint8Array(await items[0].blob.arrayBuffer()))),
+        text:await items[1].blob.text(), bad:items[2],
+        schemes:info.schemes.filter((entry: {scheme:string}) => ['htree','hashtree'].includes(entry.scheme)),
+      };
+    }, `htree://${event.pubkey}/${encodeURIComponent(tree)}`);
+    expect(result).toEqual({image:'image/png', bytes:png, text:'second', bad:{url:'data:,%XX',ok:false,error:'decode-failed'},
+      schemes:[{scheme:'htree',enabled:true},{scheme:'hashtree',enabled:true}]});
+    expect(storage).toEqual([`https://storage.public.org/${root}`]);
+  } finally {broker.revoke();}
 });
 
 test('genuine SDK receives Blob, renders PNG and sees only public canonical envelopes',async({page})=>{
@@ -147,18 +209,60 @@ test('canonical single and bulk success envelopes carry MIME matching the recons
   await tracePort(page,['resource.bytes.result','resource.bytesMany.result']);
   await open(page);
   const guest = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
-  await guest.evaluate(async () => {
+  const blobs = await guest.evaluate(async () => {
     const resource = (window as any).napplet.resource;
-    await resource.bytes('https://example.com/one.png');
-    await resource.bytesMany(['https://example.com/two.png','https://example.com/three.png']);
+    const one = await resource.bytes('https://example.com/one.png');
+    const items = await resource.bytesMany(['https://example.com/two.png','https://example.com/three.png']);
+    return Promise.all([one, ...items.map((item: {blob:Blob}) => item.blob)].map(async (blob: Blob) => ({
+      isBlob:blob instanceof Blob, mime:blob.type,
+      base64:btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))),
+    })));
   });
+  expect(blobs).toEqual(Array.from({length:3}, () => ({isBlob:true,mime:'image/png',base64:png})));
   const received = await page.evaluate(() => (window as any).portTrace.replies.flatMap((value:any) =>
-    (value.items ?? [value]).map((item:any) => ({type:value.type,mime:item.mime,blobType:item.blob?.type}))));
+    (value.items ?? [value]).map((item:any) => ({type:value.type,mime:item.mime,blob:item.blob}))));
   expect(received).toEqual([
-    {type:'resource.bytes.result',mime:'image/png',blobType:'image/png'},
-    {type:'resource.bytesMany.result',mime:'image/png',blobType:'image/png'},
-    {type:'resource.bytesMany.result',mime:'image/png',blobType:'image/png'},
+    {type:'resource.bytes.result',mime:'image/png',blob:png},
+    {type:'resource.bytesMany.result',mime:'image/png',blob:png},
+    {type:'resource.bytesMany.result',mime:'image/png',blob:png},
   ]);
+});
+
+test('the SDK rejects noncanonical byte strings and leaves valid bulk siblings intact', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    window.addEventListener('message', event => {
+      if (event.source !== document.querySelector('iframe')?.contentWindow || event.data?.type !== 'napplet.hello') return;
+      const port = event.ports[0]!;
+      const send = port.postMessage.bind(port);
+      let next = 0;
+      const invalid = ['YQ','YR==','YQ==\n',new Uint8Array([97])];
+      port.postMessage = (message: any) => {
+        if (message.type === 'resource.bytes.result') message = {...message, blob:invalid[next++]};
+        if (message.type === 'resource.bytesMany.result') message = {...message, items:message.items.map(
+          (item: any, index: number) => index === 1 ? {...item, blob:'YR=='} : item)};
+        send(message);
+      };
+    });
+  });
+  await open(page);
+  const guest = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+  const outcome = await guest.evaluate(async () => {
+    const resource = (window as any).napplet.resource;
+    const errors = [];
+    for (let index=0; index<4; index++) {
+      try {await resource.bytes('https://example.com/single.png');}
+      catch (error) {errors.push((error as Error).message);}
+    }
+    const sources = ['https://example.com/first.png','https://example.com/second.png','https://example.com/third.png'];
+    const items = await resource.bytesMany(sources);
+    return {errors,items:items.map((item: any) => ({url:item.url,result:item.ok && item.blob instanceof Blob ? item.blob.type : item.error}))};
+  });
+  expect(outcome).toEqual({errors:Array(4).fill('decode-failed'),items:[
+    {url:'https://example.com/first.png',result:'image/png'},
+    {url:'https://example.com/second.png',result:'decode-failed'},
+    {url:'https://example.com/third.png',result:'image/png'},
+  ]});
 });
 
 test('modern Resource arguments preserve single hints and ordered batch items through the host', async ({page}) => {
@@ -170,7 +274,10 @@ test('modern Resource arguments preserve single hints and ordered batch items th
   const outputs = await guest.evaluate(async ({input, items}) => {
     const resource = (window as any).napplet.resource;
     const blob = await resource.bytes(input.url, {servers: input.servers});
-    const batch = await resource.bytesMany(items);
+    const pending = resource.bytesMany(items);
+    items[0].url = 'https://assets.example.com/changed.png';
+    items.reverse();
+    const batch = await pending;
     return [blob.type, ...batch.map((item: {url: string; blob: Blob}) => [item.url, item.blob.type])];
   }, {input, items});
   expect(outputs).toEqual(['image/png', ...items.map(item => [item.url, 'image/png'])]);

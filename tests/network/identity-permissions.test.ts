@@ -87,3 +87,56 @@ test('an uncertain approval commit requires a new explicit decision before a ret
  const retry=access.authorize(registration,signal(),empty);assert.ok(access.getSnapshot().review);assert.deepEqual(policy.at(-1),[]);
  await access.decide(access.getSnapshot().review!.id,true);(await retry)();assert.equal(policy.at(-1)!.length,1);assert.equal(access.getSnapshot().grants.length,1);
 });
+
+test('version 1 public permissions survive migration and cold reopen', async t => {
+  const {access, sqlite, native, current, policy} = await setup(t);
+  const approved = access.authorize(registration, signal(), empty);
+  await access.decide(access.getSnapshot().review!.id, true);
+  (await approved)();
+  await access.close();
+  const raw = sqlite.raw(IDENTITY_PERMISSION_DATABASE);
+  raw.exec('DROP TABLE identity_sensitive_access; PRAGMA user_version = 1');
+  const migrated = await openIdentityListAccess(sqlite, 'android', native, () => current.user);
+  (await migrated.authorize(registration, signal(), empty))();
+  assert.equal(migrated.getSnapshot().review, null);
+  assert.deepEqual(policy.at(-1), [{...selected, publisher: registration.publisher, appId: registration.appId}]);
+  await migrated.close();
+  const cold = await openIdentityListAccess(sqlite, 'android', native, () => current.user);
+  (await cold.authorize(registration, signal(), empty))();
+  assert.equal(cold.getSnapshot().grants.length, 1);
+  await cold.close();
+});
+
+for (const version of [2, 3]) {
+  test(`version ${version} migration forgets private bookmark grants and preserves current scopes`, async t => {
+    const {access, sqlite, native, current, policy} = await setup(t);
+    await access.close();
+    const raw = sqlite.raw(IDENTITY_PERMISSION_DATABASE);
+    const scopes = ['private-bookmarks', 'zaps', 'blocks', ...(version === 3 ? ['relay-direct'] : [])];
+    const scopeSql = scopes.map(scope => `'${scope}'`).join(', ');
+    raw.exec('DROP TABLE identity_sensitive_access');
+    raw.exec(`CREATE TABLE identity_sensitive_access (user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN (${scopeSql})), PRIMARY KEY (user, publisher, app, scope)) WITHOUT ROWID`);
+    raw.exec(`PRAGMA user_version = ${version}`);
+    const app = [registration.user, registration.publisher, registration.appId] as const;
+    raw.prepare('INSERT INTO identity_list_access VALUES (?, ?, ?)').run(...app);
+    for (const scope of scopes) raw.prepare('INSERT INTO identity_sensitive_access VALUES (?, ?, ?, ?)').run(...app, scope);
+    const migrated = await openIdentityListAccess(sqlite, 'android', native, () => current.user);
+    const expected = [undefined, 'blocks', ...(version === 3 ? ['relay-direct'] : []), 'zaps'];
+    assert.deepEqual(migrated.getSnapshot().grants.map(grant => grant.scope), expected);
+    assert.deepEqual(policy.at(-1)?.map(grant => grant.scope), expected);
+    assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 4);
+    assert.throws(() => raw.prepare('INSERT INTO identity_sensitive_access VALUES (?, ?, ?, ?)').run(...app, 'private-bookmarks'), /CHECK constraint failed/);
+    (await migrated.authorize(registration, signal(), empty))();
+    const direct = migrated.authorize({...registration, domains: ['relay']}, signal(), empty, undefined, 'relay-direct');
+    if (version === 2) {
+      const denial = assert.rejects(direct, /denied/);
+      assert.equal(migrated.getSnapshot().review?.owner.scope, 'relay-direct');
+      await migrated.decide(migrated.getSnapshot().review!.id, false);
+      await denial;
+    } else {
+      (await direct)();
+      assert.equal(migrated.getSnapshot().review, null);
+    }
+    await migrated.close();
+  });
+}

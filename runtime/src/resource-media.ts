@@ -2,6 +2,8 @@ import {installMappletsTouchSelection, mappletsTouchStyle} from './reviewed-mapp
 
 /** Trusted top-document control; native calls never enter the guest namespace. */
 let mediaActive = true;
+let outputAllowed = true;
+let managedOutput = false;
 let inputActive = false;
 let inputAllowed = true;
 let gameControls = false;
@@ -15,10 +17,13 @@ const controlType = 'hypergolic.private.media-active';
 const publish = (): void => {
   if (surface) surface.inert = !mediaActive || !inputAllowed;
   window.dispatchEvent(new Event(gamepadFocusChange));
-  recipient?.({type:controlType,active:mediaActive,inputActive,gameControls,inputBlocked:!mediaActive || !inputAllowed});
+  recipient?.({type:controlType,active:mediaActive,outputAllowed,managedOutput,inputActive,gameControls,inputBlocked:!mediaActive || !inputAllowed});
 };
 Object.defineProperty(window, '__hypergolicMediaActive', {
   value(active: boolean) { mediaActive = active === true; inputActive = mediaActive && inputAllowed; publish(); }, writable: false, configurable: false,
+});
+Object.defineProperty(window, '__hypergolicGuestOutput', {
+  value(allowed: boolean, managed: boolean) { outputAllowed = allowed === true; managedOutput = managed === true; publish(); }, writable: false, configurable: false,
 });
 Object.defineProperty(window, '__hypergolicInputActive', {
   value(active: boolean, controls = false, focused = active) { windowFocused = focused === true; gameControls = controls === true; inputAllowed = active === true; inputActive = mediaActive && inputAllowed; publish(); }, writable: false, configurable: false,
@@ -41,7 +46,7 @@ function installWebAudioGate(isActive: () => boolean) {
   const constructor = window.AudioContext ?? (window as Window & {webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
   const contexts = new Set<{deref(): AudioContext | undefined}>();
   const seen = new WeakSet<AudioContext>(), interrupted = new WeakSet<AudioContext>();
-  if (!constructor) return {pause() {}, gesture() {}};
+  if (!constructor) return {pause() {}, gesture() {}, permitResume() {}};
   const {suspend, resume} = constructor.prototype, connect = AudioNode.prototype.connect;
   function pauseContext(context: AudioContext) {
     if (context.state === 'running') interrupted.add(context);
@@ -72,6 +77,7 @@ function installWebAudioGate(isActive: () => boolean) {
   }});
   return {
     pause() { for (const ref of contexts) { const context=ref.deref();if(context)pauseContext(context); } },
+    permitResume() { for (const ref of contexts) { const context = ref.deref(); if (context) interrupted.delete(context); } },
     gesture() {
       for (const ref of contexts) {
         const context=ref.deref();
@@ -117,12 +123,12 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
   const play = prototype.play, pause = prototype.pause;
   const query = Document.prototype.querySelectorAll.bind(document);
   const getPaused = Object.getOwnPropertyDescriptor(prototype, 'paused')!.get!;
-  let active = false, lastGesture = -Infinity;
-  const webAudio = installAudio(() => active && !inputEnded && !document.hidden);
+  let active = false, audioAllowed = true, managed = false, lastGesture = -Infinity;
+  const webAudio = installAudio(() => active && audioAllowed && !inputEnded && !document.hidden);
   const now = performance.now.bind(performance);
-  const gesture = (event: Event): void => { if (active && !inputBlocked && !inputEnded && event.isTrusted) {lastGesture = now();webAudio.gesture();} };
+  const gesture = (event: Event): void => { if (active && audioAllowed && !inputBlocked && !inputEnded && event.isTrusted) {lastGesture = now();webAudio.gesture();} };
   for (const type of ['pointerdown','keydown','click']) window.addEventListener(type,gesture,true);
-  const mayPlay = (): boolean => active && now() - lastGesture < 1500;
+  const mayPlay = (): boolean => active && audioAllowed && (managed || now() - lastGesture < 1500);
   const stop = (): void => { webAudio.pause();for (const media of query('audio,video')) pause.call(media); };
   Object.defineProperty(prototype, 'play', {configurable:false,writable:false,value:function(this:HTMLMediaElement){
     if (!mayPlay()) return Promise.reject(new DOMException('The napplet is inactive.', 'NotAllowedError'));
@@ -132,12 +138,14 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
     if (!event.isTrusted || sourceOf(event) !== owner) return;
     const data = dataOf(event);
     if (data?.type !== 'hypergolic.private.media-active' || typeof data.active !== 'boolean') return;
-    active = data.active;inputBlocked = data.inputBlocked !== false;lastGesture = -Infinity;
+    const wasAllowed = audioAllowed;
+    active = data.active;audioAllowed = data.outputAllowed !== false;managed = data.managedOutput === true;inputBlocked = data.inputBlocked !== false;lastGesture = -Infinity;
     if (inputBlocked) {
       cancelInput?.();
       try { blur(activeElement(document)); } catch { /* Not an HTML focus target. */ }
     }
-    if (!active) stop();
+    if (!active || !audioAllowed) stop();
+    else if (managed && !wasAllowed) webAudio.permitResume();
     document.documentElement.toggleAttribute('data-hypergolic-game-controls', data.gameControls === true);
   }, true);
   document.addEventListener('play', event => {

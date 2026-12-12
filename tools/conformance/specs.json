@@ -1,10 +1,4 @@
 {
-  "NIP-5D": {
-    "repo": "dskvr/nips",
-    "ref": "nip/5d",
-    "revision": "f60550c3409d6d81a875088ec83e660571e10504",
-    "path": "5D.md"
-  },
   "NAP-COMMON": {
     "repo": "napplet/naps",
     "ref": "nap-common",
@@ -14,7 +8,7 @@
   "NAP-CONFIG": {
     "repo": "napplet/naps",
     "ref": "nub-config",
-    "revision": "448013e6d8cb8c75dce49576b3e7c0d46d960eac",
+    "revision": "bed9cb5b1e7c9b5babee8870aa18b12949af1d62",
     "path": "naps/NAP-CONFIG.md"
   },
   "NAP-COUNT": {
@@ -44,7 +38,7 @@
   "NAP-IDENTITY": {
     "repo": "napplet/naps",
     "ref": "master",
-    "revision": "5ac0490461ca6fec2f0d2e45b4835cf9bc08de24",
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "path": "naps/NAP-IDENTITY.md"
   },
   "NAP-INC": {
@@ -56,13 +50,13 @@
   "NAP-INTENT": {
     "repo": "napplet/naps",
     "ref": "master",
-    "revision": "43cb3a4e855570ec4b90b9cc05f0c721e5ad0aab",
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "path": "naps/NAP-INTENT.md"
   },
   "NAP-KEYS": {
     "repo": "napplet/naps",
     "ref": "nub-keys",
-    "revision": "8869a4cf77b023f4b049f47c546910a0280dc1a6",
+    "revision": "f3292a15479a5a99520e89176abba51d6d9a9cef",
     "path": "naps/NAP-KEYS.md"
   },
   "NAP-LINK": {
@@ -104,19 +98,19 @@
   "NAP-RELAY": {
     "repo": "napplet/naps",
     "ref": "nub-relay",
-    "revision": "0be8abce18beb46ca37bd4ddd042f58d30b4eedc",
+    "revision": "9f30b3505335a52c574ff570576687d6467021ff",
     "path": "naps/NAP-RELAY.md"
   },
   "NAP-RESOURCE": {
     "repo": "napplet/naps",
     "ref": "nub-resource",
-    "revision": "8c0645d32ceb159bc3e8bcec1107a92862b7e86a",
+    "revision": "ae5b9c64ab8a4d8909f288829a01e99d6bd713bc",
     "path": "naps/NAP-RESOURCE.md"
   },
   "NAP-SHELL": {
     "repo": "napplet/naps",
     "ref": "master",
-    "revision": "377bf939c6c906817084b43dd21d424de646dbc2",
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "path": "naps/NAP-SHELL.md"
   },
   "NAP-STORAGE": {
@@ -124,6 +118,12 @@
     "ref": "nub-storage",
     "revision": "f71e84ebca7474db260346cbfc2d88f41b4e421e",
     "path": "naps/NAP-STORAGE.md"
+  },
+  "NAP-SYSTEM": {
+    "repo": "napplet/naps",
+    "ref": "nap-system",
+    "revision": "43a112db9d1c22aaa644939a673d126d31fca8a6",
+    "path": "naps/NAP-SYSTEM.md"
   },
   "NAP-THEME": {
     "repo": "napplet/naps",
@@ -136,5 +136,11 @@
     "ref": "nap-upload",
     "revision": "a7cc17463cbf5d9cb87884b31071bc4fc826034c",
     "path": "naps/NAP-UPLOAD.md"
+  },
+  "NIP-5D": {
+    "repo": "dskvr/nips",
+    "ref": "nip/5d",
+    "revision": "f60550c3409d6d81a875088ec83e660571e10504",
+    "path": "5D.md"
   }
 }

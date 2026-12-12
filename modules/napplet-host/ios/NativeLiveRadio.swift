@@ -6,8 +6,9 @@ import AVFoundation
   @MainActor private final class Session {
     let id="media-"+UUID().uuidString.lowercased(),displayURL:String,push:([String:Any])->Void
     var playback:LiveMP3Playback!
+    var details: NativeMediaMetadata
     var phase="paused",pauseReason="user"
-    init(displayURL:String,push:@escaping([String:Any])->Void){self.displayURL=displayURL;self.push=push}
+    init(displayURL:String,details:NativeMediaMetadata,push:@escaping([String:Any])->Void){self.displayURL=displayURL;self.details=details;self.push=push}
   }
   private final class Weak { weak var value:NativeLiveRadio?;init(_ value:NativeLiveRadio){self.value=value} }
   private static var instances:[String:Weak]=[:]
@@ -38,9 +39,12 @@ import AVFoundation
   func receive(_ request:[String:Any],push:@escaping([String:Any])->Void){
     if request["type"] as? String == "media.session.create"{create(request,push:push);return}
     guard let row=session,request["sessionId"] as? String == row.id else{return}
+    if request["type"] as? String == "media.session.update", permit() != nil {
+      row.details.merge(request["metadata"]); heading?.text = panelTitle(row); layout(); return
+    }
     let fields=Set(request.keys)
     if request["type"] as? String == "media.session.destroy",fields == ["type","sessionId"]{row.playback.retire("destroyed");return}
-    guard allowed(),permit() != nil,request["type"] as? String == "media.command",fields == ["type","sessionId","action"] else{return}
+    guard allowed(),permit() != nil,request["type"] as? String == "media.command",fields.subtracting(["reason"]) == ["type","sessionId","action"] else{return}
     switch request["action"] as? String{
     case "pause":row.pauseReason="user";row.playback.pause()
     case "stop":row.playback.retire("user")
@@ -53,20 +57,21 @@ import AVFoundation
     guard profile() == LiveMP3Owner.profile else{reject("Live radio needs renewed Media access. Close this napplet and reopen it from Discover.");return}
     guard !disposed,allowed(),permit() != nil,let scope=scope(),created<64 else{reject("Media is unavailable while this napplet is not active.");return}
     guard session == nil else{reject("Close the radio player before creating another source.");return}
-    guard Set(request.keys) == ["type","id","url","live"],let live=request["live"] as? NSNumber,
+    guard request["owner"] as? String == "shell", Set(request.keys).subtracting(["metadata"]) == ["type","id","owner","url","live"],let live=request["live"] as? NSNumber,
       CFGetTypeID(live)==CFBooleanGetTypeID(),live.boolValue,let url=request["url"] as? String,
       let endpoint = try? PublishedPinnedHTTPS.Request(url,liveMP3Profile:true) else{reject("Unsupported radio source.");return}
     let authority = endpoint.port == 443 ? endpoint.host : "\(endpoint.host):\(endpoint.port)"
-    let row=Session(displayURL:"https://\(authority)\(endpoint.target)",push:push)
+    let row=Session(displayURL:"https://\(authority)\(endpoint.target)",details:NativeMediaMetadata(request["metadata"]),push:push)
     row.playback=LiveMP3Playback(url:url,profile:profile(),scope:scope,permit:permit){[weak self,weak row] event in
       Task{@MainActor in if let self,let row{self.handle(row,event)}}
     }
     session=row;created += 1;show(row)
     push(["type":"media.session.create.result","id":id,"sessionId":row.id,"owner":"shell"]);state(row);capabilities(row)
+    row.push(["type":"media.controls", "sessionId":row.id, "controls":["play", "pause", "stop"]])
   }
   private func panelTitle(_ row:Session)->String{
     let status=row.phase == "playing" ? "Playing":row.phase == "buffering" ? "Buffering":"Paused"
-    return "Hypergolic · Radio · \(status)"
+    return ["Hypergolic · Radio · \(status)",row.details.displayText].filter { !$0.isEmpty }.joined(separator: "\n")
   }
   private func action(_ title:String,primary:Bool)->UIButton{
     let button=UIButton(type:.system)
@@ -129,7 +134,8 @@ import AVFoundation
     guard !disposed,session === row else{return}
     switch event{
     case .ended(let reason):
-      row.push(["type":"media.session.ended","sessionId":row.id,"reason":reason]);panel?.removeFromSuperview();panel=nil;heading=nil;play=nil;metadata=nil;actions=nil;bodyHeight=nil;session=nil;return
+      session=nil;panel?.removeFromSuperview();panel=nil;heading=nil;play=nil;metadata=nil;actions=nil;bodyHeight=nil
+      row.push(["type":"media.session.ended","sessionId":row.id,"reason":reason]);return
     case .buffering:row.phase="buffering"
     case .playing:row.phase="playing"
     case .paused:row.phase="paused"

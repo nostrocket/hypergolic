@@ -94,23 +94,23 @@ final class NeighborLinks: @unchecked Sendable {
     usingBluetooth ? onMain { NeighborBluetooth.shared.status() } : state(lan.status(), bluetooth: false)
   }
 
-  func enqueue(_ route: NativeNeighborRoutes.Binding, event: String, frame: String, acknowledged: @escaping @Sendable (Bool) -> Void) -> Bool {
+  /// Only a successful handoff registers a callback. The transport resolves it once on ACK, close or timeout.
+  @MainActor func enqueue(_ route: NativeNeighborRoutes.Binding, event: String, frame: String, acknowledged: @escaping @Sendable (Bool) -> Void) -> Bool {
+    guard NativeNeighborRoutes.shared.current(route) else { return false }
+    if route.link.lan { return lan.enqueue(route.link.session, event: event, frame: frame, acknowledged: acknowledged) }
+    return NeighborBluetooth.shared.enqueue(route, event: event, frame: frame, acknowledged: acknowledged)
+  }
+
+  @MainActor func reportPublished(_ route: NativeNeighborRoutes.Binding, frame: String) -> Bool {
     guard let payload = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [Any], payload.count == 2,
           payload.first as? String == "EVENT", let signed = payload[1] as? [String: Any],
           let canonical = try? JSONSerialization.data(withJSONObject: signed, options: .sortedKeys) else { return false }
-    let reply: @Sendable (Bool) -> Void = { [weak self] accepted in
-      if accepted {
-        self?.emit("onNeighborPublished", ["session": route.link.session, "peerKey": route.link.peerKey, "user": route.link.user,
-                                          "wireKey": route.row.wireKey, "scope": route.mode, "event": String(decoding: canonical, as: UTF8.self)],
-                   bluetooth: !route.link.lan)
-      }
-      acknowledged(accepted)
-    }
-    return onMain {
-      guard NativeNeighborRoutes.shared.current(route) else { return false }
-      if route.link.lan { return self.lan.enqueue(route.link.session, event: event, frame: frame, acknowledged: reply) }
-      return NeighborBluetooth.shared.enqueue(route, event: event, frame: frame, acknowledged: reply)
-    }
+    // Link-state updates take this lock before updating routes. Release it before claiming the notification.
+    let (selected, callback) = lock.withLock { (bluetooth == !route.link.lan, observer) }
+    guard selected else { return false }
+    let notice = ["session": route.link.session, "peerKey": route.link.peerKey, "user": route.link.user,
+                  "wireKey": route.row.wireKey, "scope": route.mode, "event": String(decoding: canonical, as: UTF8.self)]
+    return NativeNeighborRoutes.shared.withCurrent(route) { callback?("onNeighborPublished", notice) }
   }
 
   func update(_ session: String, wire: String, event: String) async throws -> Bool {

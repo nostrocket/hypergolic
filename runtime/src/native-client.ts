@@ -2,11 +2,13 @@ import {
   enqueueRequest, ordinaryReceiptCount, receiveOrdinary, releaseUpload, usesNativeApproval,
   type NativeUploadRequest, type PendingRequest, type UploadState,
 } from './native-request-receipts';
+import {projectVerifiedDirect} from '../../src/relay/direct-contract';
 import {encryptedEvent} from '../../src/security/encrypted-event';
 import {RequestHistory} from '../../src/runtime/request-history';
 import {createMeshNative, type NativeMeshContext} from './mesh-native.ts';
 import {createCvmNative} from './cvm-native';
 import {createResourceAdmission} from './native-resource-admission';
+import {createKeysAuthority} from './keys-native';
 import {mediaEvent, type MediaEvent, type MediaRequest} from './media-wire';
 import {canDeferCapability, parseCapabilityRequest} from '../../src/runtime/capability-protocol';
 import {parseOutboxSubscribe,parseOutboxClose} from '../../src/outbox/subscription-contract';
@@ -33,7 +35,7 @@ function deferredRequest(message: NappletMessage): boolean {
   if (!canDeferCapability(message.type)) return false;
   try {parseCapabilityRequest(message); return true;} catch {return false;}
 }
-type StreamState={legacy?:true;domain:'relay'|'outbox';subId:string; filters:readonly QueryFilter[]; timer:number; delivery:number; eose:boolean; controlRevision:number; deliver:(message:NappletMessage)=>void};
+type StreamState={legacy?:true;direct?:true;domain:'relay'|'outbox';subId:string; filters:readonly QueryFilter[]; timer:number; delivery:number; eose:boolean; controlRevision:number; deliver:(message:NappletMessage)=>void};
 type StreamRequest = ReturnType<typeof parseRelaySubscribe> | ReturnType<typeof parseOutboxSubscribe>;
 type WaitingStream = Readonly<{request:StreamRequest;deliver:StreamState['deliver'];expiresAt:number;timer:number}>;
 type StreamEnvelope={sequence:number;delivery:number;response:unknown};
@@ -47,12 +49,20 @@ function receiveStream(envelope:StreamEnvelope,streams:Map<number,StreamState>,s
     const message=JSON.parse(envelope.response);
     if(!message||message.subId!==stream.subId)throw new Error('Stream mismatch');
     if(message.type===stream.domain+'.event') {
-      const fields=new Set(['event',...(stream.domain==='outbox'?['sidecar']:[])]);
+      const fields=new Set(['event',...(stream.domain==='outbox'?['sidecar']:[]),...(stream.direct?['direct']:[])]);
       // Aggregate EOSE cannot identify the phase of a single peer, especially after reconnect.
       const live = stream.domain === 'relay' && message.live === true && stream.filters.some(filter => filter.limit === 0);
       if(Object.keys(message).length!==(live?4:3)||!message.result||Object.keys(message.result).some(key=>!fields.has(key))||!('event' in message.result))throw new Error('Invalid stream event');
       const filters = stream.domain==='outbox'?stream.filters.map(filter=>({...filter,limit:32})):stream.filters;
       const event=verifyQueryEvent(message.result.event,filters,live?'live':'stored');
+      if (stream.direct) {
+        const direct = message.result.direct;
+        if (!direct || Object.keys(direct).length !== 2 || typeof direct.recipient !== 'string') throw new Error('Invalid direct event');
+        const result = projectVerifiedDirect(event, direct.plaintext, direct.recipient);
+        stream.deliver({type:'relay.event',subId:stream.subId,result} as NappletMessage);
+        acknowledge(envelope);
+        return;
+      }
       let sidecar:Readonly<{relayHints:readonly string[]}>|undefined;
       if(message.result.sidecar!==undefined){
         const value=message.result.sidecar;
@@ -161,7 +171,8 @@ function createCapabilityRequester(native: NativeHost, generation: string, pendi
   return (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> => {
     const deferred = deferredRequest(message);
     const ordinary = ordinaryReceiptCount(pending);
-    const approvalFull = usesNativeApproval(message.type) && pending.size - ordinary >= 4;
+    const approvalFull = usesNativeApproval(message.type) &&
+      [...pending.values()].filter(row => usesNativeApproval(row.type)).length >= 4;
     if (!state.active() || approvalFull || ordinary >= (deferred ? 12 : 4) || !('id' in message) || typeof message.id !== 'string') return Promise.reject(new Error('Native capability unavailable'));
     if (upload && (message.type !== 'upload.__seal' || uploads.size >= 2 || typeof upload.uploadId !== 'string' ||
       upload.uploadId.length === 0 || upload.uploadId.length > 128)) return Promise.reject(new Error('Native upload unavailable'));
@@ -230,8 +241,8 @@ function createStreamAdmission(streams: Map<number,StreamState>, canStart: () =>
     }
   }
   return Object.freeze({
-    subscribe(message:NappletMessage,deliver:(message:NappletMessage)=>void):void {
-      const outbox=message.type==='outbox.subscribe',request=outbox?parseOutboxSubscribe(message):parseRelaySubscribe(message);
+    subscribe(message:NappletMessage,deliver:(message:NappletMessage)=>void, direct = false):void {
+      const outbox=message.type==='outbox.subscribe',request=outbox?parseOutboxSubscribe(message):parseRelaySubscribe(message,'relay',direct);
       const mixed = outbox || hasOutbox();
       const sessionLimit = mixed ? SUBSCRIPTION_LIMITS.session : SUBSCRIPTION_LIMITS.rawSession;
       if(!canStart())throw new Error('Native subscription unavailable');
@@ -259,8 +270,9 @@ function createStreamAdmission(streams: Map<number,StreamState>, canStart: () =>
 function createStreamStarter(native:NativeHost,generation:string,streams:Map<number,StreamState>,reserve:()=>number,stopStream:(counter:number,notify:boolean)=>void){
   return (request:StreamRequest,deliver:StreamState['deliver'],legacy=false):void=>{
     const counter=reserve();
-    const timer=window.setTimeout(()=>stopStream(counter,true),ordinaryTimeoutMs);
-    streams.set(counter,{...(legacy?{legacy:true as const}:{}),domain:request.type==='outbox.subscribe'?'outbox':'relay',subId:request.subId,
+    const direct = request.type === 'relay.subscribe' && request.direct;
+    const timer=window.setTimeout(()=>stopStream(counter,true),direct ? 120_000 : ordinaryTimeoutMs);
+    streams.set(counter,{...(legacy?{legacy:true as const}:{}),...(direct?{direct:true as const}:{}),domain:request.type==='outbox.subscribe'?'outbox':'relay',subId:request.subId,
       filters:request.filters,timer,delivery:0,eose:false,controlRevision:-1,deliver});
     try {native.postMessage(JSON.stringify({type:'relay-stream',sessionId:generation,sequence:counter,message:JSON.stringify(legacy?{...request,type:'legacy.subscribe'}:request)}));}
     catch{stopStream(counter,true);}
@@ -327,6 +339,10 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const request = (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> =>
     !upload && ['resource.bytes', 'resource.bytesMany', 'resource.info', 'resource.__chunk', 'resource.cancel'].includes(message.type) && 'id' in message && typeof message.id === 'string'
       ? resourceRequest(message, message.id, undefined, timeoutMs) : postRequest(message, upload, timeoutMs);
+  const keys = createKeysAuthority(native, generation, pending, () => {
+    if (disposed || sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native session closed');
+    return ++sequence;
+  });
   const routing = createRoutingReceiver(generation, options.onRouting, delivery => {
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native sequence exhausted');
     native.postMessage(JSON.stringify({type: 'routing-ack', sessionId: generation, sequence: ++sequence, delivery}));
@@ -354,7 +370,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
       for(const [counter,stream] of streams)if(stream.subId===request.subId&&stream.domain===(outbox?'outbox':'relay')){stopStream(counter,false,request.id);return;}
     },
     sendMedia: createMediaSender(native, generation, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, () => sequence + 1, () => {sequence++;}),
-    request, resourceRequest, mesh,
+    request, resourceRequest, mesh, keys,
     ...createPresentationRequests(request),
     destroy(): void {
       disposed = true;

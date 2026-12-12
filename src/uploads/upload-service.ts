@@ -230,7 +230,11 @@ export class UploadService {
     const result: UploadResult = success ?? Object.freeze({ok: false, uploadId: entry.uploadId,
       status: code === 'user cancelled' ? 'cancelled' : 'failed', rail: entry.request.rail, error: code ?? 'upload failed'});
     if (result.error === 'outcome unknown') this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
-    try { this.native.finish(entry.lease, result); }
+    // The caller loses its route immediately. Trusted UI still treats an already
+    // dispatched transfer as uncertain because a peer may have retained it.
+    const guestResult = error==='revoked' && entry.request.rail==='blossom-neighborhood'
+      ? Object.freeze({...result,error:'revoked' as const}) : result;
+    try { this.native.finish(entry.lease, guestResult); }
     catch { try {this.native.cancel(entry.lease);} catch { /* Native loss still requires app cleanup. */ } }
     entry.stopWatching?.();
     try {entry.detachProgress?.();} catch { /* Progress observers cannot prevent native cleanup. */ }
@@ -297,6 +301,7 @@ export class UploadService {
         Object.freeze({ok: false, uploadId: entry.uploadId, status: 'cancelled', rail: entry.request.rail, error: 'user cancelled'});
       let dispatched = true;
       try { dispatched = this.native.wasDispatched(entry.lease) !== false; } catch { /* Lost native evidence cannot prove no dispatch. */ }
+      if (entry.request.rail==='blossom-neighborhood' && error instanceof UploadError && error.code==='revoked') return this.end(entry,'revoked');
       const definitive = error instanceof UploadError && ['server rejected', 'file too large', 'quota exceeded'].includes(error.code);
       return this.end(entry, dispatched && !definitive ? 'outcome unknown' : authorizationDenied && !dispatched ? 'user cancelled' : error instanceof UploadError ? error.code : 'upload failed');
     } finally { this.publish(); void this.prepareCurrent(); }

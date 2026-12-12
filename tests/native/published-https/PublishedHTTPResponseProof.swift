@@ -101,6 +101,29 @@ import Foundation
     try checkRequest(resource, host: "media.example.net", port: 443,
       wire: "GET /image.jpg HTTP/1.1\r\nHost: media.example.net\r\nAccept: */*\r\nUser-Agent: Hypergolic-Resource/1.0 (https://github.com/nostrocket/hypergolic)\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
     checks += 1
+    let modified = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let sink = MediaHTTPRange.Sink(range: try MediaHTTPRange(start: 0))
+    try sink.append(Data(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n" +
+      "Date: Sun, 06 Nov 1994 08:50:37 GMT\r\nLast-Modified: \(modified)\r\n\r\nabc").utf8))
+    try sink.finish()
+    guard var first = sink.response else { throw NSError(domain: "missing first media range", code: 1) }
+    let mediaURL = "https://cdn.example.net/track.m4a"
+    func rejectTarget(_ target: String, previous: MediaHTTPRange.Response) throws {
+      do {
+        _ = try PublishedPinnedHTTPS.Request(target, resourceProfile: true, mediaRange: MediaHTTPRange(start: 0, previous: previous))
+        throw NSError(domain: "unbound conditional date accepted", code: 1)
+      } catch PublishedPinnedHTTPS.Failure.invalidURL { checks += 1 }
+    }
+    try rejectTarget(mediaURL, previous: first)
+    first.effectiveURL = mediaURL
+    try rejectTarget("https://cdn.example.net/different.m4a", previous: first)
+    try rejectTarget("https://other.example.net/track.m4a", previous: first)
+    let media = try PublishedPinnedHTTPS.Request(mediaURL, resourceProfile: true, mediaRange: MediaHTTPRange(start: 0, previous: first))
+    try checkRequest(media, host: "cdn.example.net", port: 443,
+      wire: "GET /track.m4a HTTP/1.1\r\nHost: cdn.example.net\r\nAccept: */*\r\n" +
+        "User-Agent: Hypergolic-Resource/1.0 (https://github.com/nostrocket/hypergolic)\r\n" +
+        "Range: bytes=0-262143\r\nIf-Range: \(modified)\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
+    checks += 1
     let contentHash = String(repeating: "a", count: 64)
     let artifact = try PublishedPinnedHTTPS.Request("https://blossom.example.net/\(contentHash)", artifactProfile: true)
     let recovery = try PublishedPinnedHTTPS.Request("https://blossom.example.net/\(contentHash)", recoveryProfile: true)

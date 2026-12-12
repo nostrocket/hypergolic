@@ -197,3 +197,18 @@ finish:
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
   return status;
 }
+
+JNIEXPORT jbyteArray JNICALL Java_org_nostrocket_hypergolic_signercore_NativeSigningKey_sharedX(
+    JNIEnv *env, jclass type, jlong handle, jbyteArray peer) {
+  (void)type;
+  if (!handle || !peer || (*env)->GetArrayLength(env, peer) != 32) return NULL;
+  unsigned char peer_bytes[32], secret[32] = {0};
+  (*env)->GetByteArrayRegion(env, peer, 0, 32, (jbyte *)peer_bytes);
+  jbyteArray output = NULL;
+  if (!(*env)->ExceptionCheck(env) && hypergolic_signer_shared_x(key(handle), peer_bytes, secret)) {
+    output = (*env)->NewByteArray(env, 32);
+    if (output) (*env)->SetByteArrayRegion(env, output, 0, 32, (jbyte *)secret);
+  }
+  clear_owned(secret, sizeof(secret));
+  return output;
+}

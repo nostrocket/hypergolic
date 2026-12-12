@@ -11,6 +11,7 @@ const requestResource = (native: NativeResourceClient, message: NappletMessage, 
   native.resourceRequest ? native.resourceRequest(message, owner, assertActive, timeoutMs) : native.request(message);
 
 type Sender = HostOperationContext['send'];
+type ResourceProjection = Readonly<{neighborGranted: boolean; legacyImage: boolean}>;
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ResourceError('decode-failed');
   return value as Record<string, unknown>;
@@ -30,7 +31,8 @@ function updateHash(descriptor:Record<string,unknown>, url:string, neighborGrant
   if(!neighborGranted || source.scheme!=='blossom' || !source.neighborhoods?.length || source.hash!==descriptor.updateHash)throw new ResourceError('decode-failed');
   return source.hash;
 }
-async function readBlob(native: NativeResourceClient, descriptor: unknown, active: () => void, owner: string,url:string,neighborGranted:boolean): Promise<Blob> {
+async function readResource(native: NativeResourceClient, descriptor: unknown, active: () => void, owner: string,
+  url: string, {neighborGranted, legacyImage}: ResourceProjection): Promise<Readonly<{blob: string | Blob; mime: string}>> {
   const transfer = object(descriptor);
   const digest=updateHash(transfer,url,neighborGranted);
   if (Object.keys(transfer).length !== (digest?4:3) || typeof transfer.handle !== 'string' ||
@@ -39,6 +41,7 @@ async function readBlob(native: NativeResourceClient, descriptor: unknown, activ
     typeof transfer.mime !== 'string' || transfer.mime.length > 64) throw new ResourceError('decode-failed');
   active();
   const bytes = new Uint8Array(transfer.length as number);
+  const chunks: string[] | undefined = legacyImage ? undefined : [];
   for (let offset = 0; offset < bytes.length;) {
     active();
     const response = object(await requestResource(native, { type: 'resource.__chunk', id: crypto.randomUUID(), handle: transfer.handle, offset } as NappletMessage, owner, active));
@@ -50,6 +53,7 @@ async function readBlob(native: NativeResourceClient, descriptor: unknown, activ
     const decoded = atob(raw);
     if (btoa(decoded) !== raw || decoded.length !== Math.min(RESOURCE_LIMITS.chunkBytes, bytes.length - offset)) throw new ResourceError('decode-failed');
     for (let index = 0; index < decoded.length; index++) bytes[offset + index] = decoded.charCodeAt(index);
+    chunks?.push(decoded);
     offset += decoded.length;
   }
   active();
@@ -58,9 +62,13 @@ async function readBlob(native: NativeResourceClient, descriptor: unknown, activ
     if(Array.from(sha,byte=>byte.toString(16).padStart(2,'0')).join('')!==digest)throw new ResourceError('decode-failed');
   }
   if ((digest?updateResourceMime(bytes):classifyResourceBytes(bytes)) !== transfer.mime) throw new ResourceError('decode-failed');
-  return new Blob([bytes], { type: transfer.mime });
+  // Legacy image delivery uses its own private port and transfers a Blob directly.
+  const blob = chunks ? btoa(chunks.join('')) : new Blob([bytes], {type: transfer.mime});
+  return {blob, mime: transfer.mime};
 }
-async function project(native: NativeResourceClient, request: ReturnType<typeof parseResourceRequest>, response: unknown, active: () => void, neighborGranted:boolean): Promise<Readonly<Record<string, unknown> & {type: string}>> {
+async function project(native: NativeResourceClient, request: ReturnType<typeof parseResourceRequest>, response: unknown,
+  active: () => void, projection: ResourceProjection): Promise<Readonly<Record<string, unknown> & {type: string}>> {
+  const {neighborGranted} = projection;
   const result = object(response);
   if (typeof result.type !== 'string' || result.id !== request.id) throw new ResourceError('decode-failed');
   if (result.type === request.type + '.error') {
@@ -70,8 +78,8 @@ async function project(native: NativeResourceClient, request: ReturnType<typeof 
   }
   if (request.type === 'resource.bytes') {
     if (Object.keys(result).length !== 3) throw new ResourceError('decode-failed');
-    const blob = await readBlob(native, result.transfer, active, request.id,request.url,neighborGranted);
-    return { type: result.type, id: request.id, blob, mime: blob.type };
+    const resource = await readResource(native, result.transfer, active, request.id, request.url, projection);
+    return {type:result.type, id:request.id, ...resource};
   }
   if (request.type === 'resource.bytesMany') {
     if (Object.keys(result).length !== 3 || !Array.isArray(result.items) || result.items.length !== request.requests.length) throw new ResourceError('decode-failed');
@@ -91,15 +99,22 @@ async function project(native: NativeResourceClient, request: ReturnType<typeof 
     const items = await mapResourceItems(descriptors, async item => {
       active();
       if (item.ok === false) return {url:item.url,ok:false,error:item.error};
-      const blob = await readBlob(native,item.transfer,active,request.id,item.url as string,neighborGranted);
-      return {url:item.url,ok:true,blob,mime:blob.type};
+      try {
+        const resource = await readResource(native, item.transfer, active, request.id, item.url as string, projection);
+        return {url:item.url, ok:true, ...resource};
+      } catch (error) {
+        active();
+        return {url:item.url, ok:false, error:error instanceof ResourceError ? error.code : 'network-error'};
+      }
     });
     return { type: result.type, id: request.id, items };
   }
   return { ...result, type: result.type };
 }
 /** Runs only in the trusted top document. Private descriptors and chunk verbs never reach the guest. */
-export function createResourceAdapter(native: NativeResourceClient, captureRecipient: () => () => boolean, neighborGranted = false) {
+export function createResourceAdapter(native: NativeResourceClient, captureRecipient: () => () => boolean,
+  {neighborGranted = false, legacyImage = false}: Partial<ResourceProjection> = {}) {
+  const projection = {neighborGranted, legacyImage};
   const pending = new Map<string, { cancelled: boolean }>();
   const cancelNative = (id: string): void => { void requestResource(native, { type: 'resource.cancel', id } as NappletMessage, id).catch(() => {}); };
   return async ({ message, send }: { message: NappletMessage | (Record<string, unknown> & {type: string}); send: Sender }): Promise<void> => {
@@ -125,7 +140,7 @@ export function createResourceAdapter(native: NativeResourceClient, captureRecip
       active();
       const wait = neighborGranted && privateRequest(request) ? UPDATE_RESOURCE_CLIENT_MS : undefined;
       const receipt = await requestResource(native, message as NappletMessage, request.id, active, wait);
-      const response = await project(native, request, receipt, active, neighborGranted);
+      const response = await project(native, request, receipt, active, projection);
       active(); send(response);
     } catch (error) {
       if (!work.cancelled) cancelNative(request.id);

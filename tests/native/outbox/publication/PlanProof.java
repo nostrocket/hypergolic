@@ -184,7 +184,9 @@ public final class PlanProof {
     check(send.getEventId().equals(fixture.getJSONObject("primary").getString("id")));
     check(send.getFrame().startsWith("[\"EVENT\",")); check(!send.getAttempted()); check(send.getDeadline() == 15001);
     denied(() -> plan.reserve("primary", primary, relay, 2));
-    check(plan.reserve("relay-list", list, relay, 2).getEventId().equals(fixture.getJSONObject("list").getString("id")));
+    JSONObject secondEvent = new JSONObject(raw).put("ancillary", fixture.getJSONObject("list"));
+    denied(() -> NativeOutboxPlan.Companion.capture(snapshot, secondEvent.toString()));
+    denied(() -> plan.reserve("primary", list, plan.getDestinations().get(1), 2));
     denied(() -> plan.reserve("relay-list", list, relay, 3));
     denied(() -> plan.reserve("primary", primary, "wss://elsewhere.org/", 3));
     denied(() -> plan.reserve("unknown", primary, plan.getDestinations().get(1), 3));
@@ -210,9 +212,7 @@ public final class PlanProof {
     JSONObject relayRequest = new JSONObject(noGrant.getString("request")).put("type", "relay.publish");
     relayRequest.remove("options");
     noGrant.put("request", relayRequest.toString());
-    denied(() -> NativeOutboxPlan.Companion.capture(noGrant.toString(), raw));
-    JSONObject relayPlan = new JSONObject(raw).put("ancillary", JSONObject.NULL).put("requiredInboxes", new org.json.JSONArray());
-    NativeOutboxPlan rawOwner = NativeOutboxPlan.Companion.capture(noGrant.toString(), relayPlan.toString());
+    NativeOutboxPlan rawOwner = NativeOutboxPlan.Companion.capture(noGrant.toString(), raw);
     check(rawOwner.reserve("primary", primary, relay, 10).getEventId().equals(send.getEventId()));
     JSONObject credential = new JSONObject(raw); credential.getJSONObject("event").getJSONArray("destinations").put(0, "wss://user:secret@relay.damus.io/");
     denied(() -> NativeOutboxPlan.Companion.capture(snapshot, credential.toString()));

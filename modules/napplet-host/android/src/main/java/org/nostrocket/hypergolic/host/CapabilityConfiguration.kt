@@ -20,19 +20,23 @@ internal class CapabilityConfiguration(
   val appData: String?
   val mediaProfile: String?
   val commonProfile: String?
+  private val reviewedData: Boolean
   val cvmProfile: String?
   val legacyReadOnly: LegacyReadOnlyContext?
   init {
     require(raw.toByteArray(Charsets.UTF_8).size <= 8192)
     val value = JSONObject(raw)
+    val optionalProfiles = setOf("dataAccessProfile", "fsProfile", "legacyReadOnly", "commonProfile", "cvmProfile", "resourceProfile", "mediaProfile", "appData")
     val names = setOf("sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains")
     val common = value.has("commonProfile")
     val cvm = value.has("cvmProfile")
+    val tree = value.has("fsProfile")
     val hashtree=value.has("resourceProfile")
     val media=value.has("mediaProfile")
     val data=value.has("appData")
     val legacy=value.has("legacyReadOnly")
-    require(value.keys().asSequence().toSet() == names + (if(legacy)setOf("legacyReadOnly") else emptySet()) + (if(common)setOf("commonProfile") else emptySet()) + (if(cvm)setOf("cvmProfile") else emptySet()) + (if(hashtree)setOf("resourceProfile") else emptySet()) + (if(media)setOf("mediaProfile") else emptySet()) + (if(data)setOf("appData") else emptySet()) + (if(expectedSnapshot != null)setOf("snapshot") else emptySet()) + (if(expectedRoot != null)setOf("root") else emptySet()))
+    val identityFields = setOfNotNull("snapshot".takeIf { expectedSnapshot != null }, "root".takeIf { expectedRoot != null })
+    require(value.keys().asSequence().toSet() - optionalProfiles == names + identityFields)
     fun string(name: String): String = (value.get(name) as? String) ?: error("Invalid configuration")
     for (name in listOf("sessionId", "instanceId", "fixture")) require(string(name).matches(Regex("[A-Za-z0-9_-]{1,80}")))
     for (name in listOf("user", "publisher", "version")) require(string(name).matches(Regex("[0-9a-f]{64}")))
@@ -70,10 +74,14 @@ internal class CapabilityConfiguration(
     allowsUpload = "upload" in granted
     allowsRelay = "relay" in granted
     grantedDomains = granted.sorted()
+    reviewedData = value.has("dataAccessProfile")
+    if (reviewedData) require(string("dataAccessProfile") == "reviewed-data-v1" && fixture == "published" &&
+      granted.any { it in setOf("identity", "lists", "outbox", "relay") })
+    if (tree) require(string("fsProfile") == "documents-tree-v1" && fixture == "published" && "fs" in granted)
     if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
-    mediaProfile = if(media) string("mediaProfile").also { require(it=="finite-live-mp3-v1"&&fixture=="published"&&"media" in granted) } else null
+    mediaProfile = if(media) string("mediaProfile").also { require(it in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1")&&fixture=="published"&&"media" in granted) } else null
     commonProfile = if(common) string("commonProfile").also { require(it=="social-v1"&&fixture=="published"&&granted.containsAll(listOf("common","identity"))&&granted.any { domain->domain=="relay"||domain=="outbox" }) } else null
-    cvmProfile = if(cvm) string("cvmProfile").also { require(it=="free-foreground-v1"&&fixture=="published"&&"cvm" in granted) } else null
+    cvmProfile = if(cvm) string("cvmProfile").also { require((it == "free-foreground-v1" || it == "directory-free-v2") && fixture=="published"&&"cvm" in granted) } else null
     require(("cvm" in granted) == (cvmProfile != null))
     sessionId = string("sessionId")
     publisher = string("publisher")
@@ -106,7 +114,15 @@ internal class CapabilityConfiguration(
   fun allowsRelayOperation(type: String): Boolean = when (type) {
     "relay.subscribe", "relay.publish" -> "relay" in grantedDomains
     "outbox.subscribe", "outbox.publish" -> "outbox" in grantedDomains
+    NativeOutboxPlan.DIRECT_PUBLISH -> reviewedData && "relay" in grantedDomains
+    NativeOutboxPlan.BOOKMARK_PUBLISH -> reviewedData && grantedDomains.containsAll(listOf("identity", "lists", "relay"))
     else -> false
+  }
+
+  fun allowsCvmDirectory(request: JSONObject): Boolean {
+    val operation = request.optJSONObject("operation") ?: return false
+    return cvmProfile == "directory-free-v2" && request.optString("type") == "cvm.directory" && request.keys().asSequence().toSet() == setOf("type", "id", "operation", "timeoutMs") &&
+      operation.optString("type") in listOf("cvm.discover", "cvm.registry.list", "cvm.registry.describe", "cvm.registry.has")
   }
 
   fun request(message: String): String = JSONObject().put("registration", JSONObject(snapshot))

@@ -58,7 +58,7 @@ internal object CvmTransport {
   }
   @Synchronized fun register(generation:String,config:CapabilityConfiguration):Boolean {
     if("cvm" !in config.grantedDomains)return true
-    if(config.cvmProfile!="free-foreground-v1"||registrations.containsKey(generation)||registrations.size>=64)return false
+    if(config.cvmProfile==null||registrations.containsKey(generation)||registrations.size>=64)return false
     val row=Registration(config,null);registrations[generation]=row;restoreRegistrations();return true
   }
   @Synchronized fun foreground(value:Boolean) {

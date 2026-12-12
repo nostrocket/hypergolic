@@ -650,7 +650,7 @@ test('changed update access needs a second review before any new native session'
     async () => true, async request => { assert.deepEqual(request.domains, ['cvm', 'relay', 'theme']); return true; });
   assert(withCvm);
   const registration = JSON.parse(JSON.parse(withCvm.hostInput).configuration);
-  assert.equal(registration.cvmProfile, 'free-foreground-v1');
+  assert.equal(registration.cvmProfile, 'directory-free-v2');
   assert.ok(registration.domains.includes('cvm'));
   opened.revoke(); accepted.revoke(); withCvm.revoke();
 });

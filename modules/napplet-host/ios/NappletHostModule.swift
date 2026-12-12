@@ -32,8 +32,11 @@ public final class NappletHostModule: Module {
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
-    AsyncFunction("setNeighborRoutes") { (registration: String, rows: String) async throws in
-      try await MainActor.run { try NativeNeighborRoutes.shared.replace(registration, rows: rows) }
+    Function("setNeighborRoutes") { (registration: String, rows: String) throws in
+      try NativeNeighborRoutes.shared.replace(registration, rows: rows)
+    }
+    Function("removeNeighborRoute") { (registration: String, address: String) throws in
+      try NativeNeighborRoutes.shared.remove(registration, address: address)
     }
     AsyncFunction("sendNeighborControl") { (session: String, payload: String) async throws in
       try await neighbor.control(session, payload: payload)
@@ -43,6 +46,9 @@ public final class NappletHostModule: Module {
     }
     AsyncFunction("sendNeighborEvent") { (session: String, wire: String, scope: String, event: String) async throws in
       try await neighbor.forward(session, wireKey: wire, scope: scope, event: event)
+    }
+    AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
+      await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
     }
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
     AsyncFunction("joinNeighbor") { (invite: String, account: String) async throws in try await neighbor.join(invite, account: account) }
@@ -62,7 +68,9 @@ public final class NappletHostModule: Module {
     }
     OnCreate {
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
-      OutboxPublicationOwner.shared.configureNearby { session, id, frame, ack in neighbor.enqueue(session,event:id,frame:frame,acknowledged:ack) }
+      OutboxPublicationOwner.shared.configureNearby(send: { route, id, frame, ack in
+        neighbor.enqueue(route, event: id, frame: frame, acknowledged: ack)
+      }, report: { route, frame in neighbor.reportPublished(route, frame: frame) })
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
       RoutingTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRoutingLifecycle", payload: ["snapshot": snapshot]) }
@@ -219,6 +227,7 @@ public final class NappletHostModule: Module {
     AsyncFunction("synchronizeShellUser") { (user: String, epoch: Double, connected: Bool) async throws in
       guard user.utf8.count == 64, user.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
         let number = UInt64(exactly:epoch), number <= 9_007_199_254_740_991 else { throw NSError(domain:"HypergolicShellUser",code:1) }
+      OutboxPublicationOwner.shared.synchronizeRedelivery(user: user, epoch: number, connected: connected)
       await ShellUserIdentity.shared.synchronize(user,epoch:number,connected:connected)
     }
     Function("synchronizeRoutingOwner") { (user: String, epoch: Double, available: Bool) throws in
@@ -258,6 +267,14 @@ public final class NappletHostModule: Module {
     Function("failCommonApproval") { (token:String,error:String) in ApprovalTransport.registry.failCommon(token,error:error) }
     Function("prepareOutboxApproval") { (token: String, plan: String) -> Bool in ApprovalTransport.registry.prepareOutbox(token, raw: plan) }
     Function("failOutboxApproval") { (token: String, error: String) in ApprovalTransport.registry.failOutbox(token, error: error) }
+    Function("beginOutboxRedelivery") { (token: String, user: String, epoch: Double, event: String, relays: String) throws -> Bool in
+      guard let exactEpoch = UInt64(exactly: epoch) else { return false }
+      return try OutboxPublicationOwner.shared.beginRedelivery(token: token, user: user, epoch: exactEpoch, event: event, relays: relays)
+    }
+    Function("cancelOutboxRedelivery") { (token: String) in OutboxPublicationOwner.shared.cancelRedelivery(token) }
+    AsyncFunction("publishOutboxRedelivery") { (token: String, relay: String) async throws -> String in
+      try await OutboxPublicationOwner.shared.publishRedelivery(token: token, relay: relay)
+    }
     AsyncFunction("publishOutboxApproval") { (token: String, group: String, event: String, relay: String) async throws -> String in
       try await OutboxPublicationOwner.shared.publish(token: token, group: group, event: event, relay: relay)
     }

@@ -84,7 +84,7 @@ test('close cancels a pending review even before native teardown arrives', async
   assert.equal(result.reply(), undefined); assert.equal(h.sent.length, 0); assert.equal(h.activated.length, 0);
 });
 
-test('only compatible candidates participate in automatic choice; defaults never silently fall back', async t => {
+test('an inapplicable default leaves the approved default unchanged and offers a compatible choice', async t => {
   const h=await setup(t);await h.register(h.target);await h.subscribeTarget();
   const editOnly=await artifact(10, 'edit-only', 'note', 1_800_000_000, ['napplet:note/edit']);
   await h.catalog.remember({user,assertActive(){}},editOnly);
@@ -92,7 +92,9 @@ test('only compatible candidates participate in automatic choice; defaults never
   const first=invoke(),review=await reviewReady(h.reviews);if(review.request.kind!=='intent')throw Error('Wrong review');
   assert.equal(review.request.candidates.length,1);assert.equal(review.request.selected!.publisher,h.a.manifest.pubkey);h.reviews.decide(review.id,{allow:true});await first.promise;assert.equal(first.reply().result.ok,true);
   await h.catalog.prefer({user,assertActive(){}},'note',{publisher:editOnly.manifest.pubkey,appId:'edit-only'});
-  const second=invoke(),preferred=await reviewReady(h.reviews);if(preferred.request.kind!=='intent')throw Error('Wrong review');assert.equal(preferred.request.selected!.appId,'edit-only');h.reviews.decide(preferred.id,{allow:true});await second.promise;assert.equal(second.reply().result.error,'unsupported action');assert.equal(h.activated.length,1);
+  const second=invoke(),preferred=await reviewReady(h.reviews);if(preferred.request.kind!=='intent')throw Error('Wrong review');assert.equal(preferred.request.selected!.appId,'notes');h.reviews.decide(preferred.id,{allow:true});await second.promise;assert.equal(second.reply().result.ok,true);assert.equal(h.activated.length,2);
+  const catalog = await h.catalog.list({user, assertActive() {}});
+  assert.equal(catalog.defaults[0]?.appId, 'edit-only');
 });
 test('catalog changes reach only live same-identity intent recipients, including removed roles', async t=>{
  const h=await setup(t);await h.register(h.source);await h.register(h.target);
@@ -233,4 +235,70 @@ test('native Intent pressure and unavailable unfocused handlers produce explicit
   assert.equal(cold.reply().result.ok, false);
   assert.equal(cold.reply().result.error, 'handler requires focus');
   assert.deepEqual(h.sent, []);
+});
+
+test('explicit handler, chooser and applicable default take priority over an installed recommendation', async t => {
+  const h = await setup(t, await modernHandler(), ['intent']);
+  const other = await modernHandler(undefined, undefined, 10);
+  const owner = {user, assertActive() {}};
+  await h.catalog.remember(owner, other);
+  const exact = namedIntentId(h.target.publisher, h.target.appId);
+  const hint = {address:namedIntentId(other.manifest.pubkey, 'modern-handler'), relays:['wss://unused.example']};
+  const invoke = (fields: Record<string,unknown>) => h.dispatch(h.source, {type:'intent.invoke', id:'precedence',
+    request:{archetype:'napptest', action:'open', convention:'napplet:napptest/open', handlerHint:hint, ...fields}});
+  const inspect = async (fields: Record<string,unknown>) => {
+    const pending = invoke(fields), review = await reviewReady(h.reviews);
+    if (review.request.kind !== 'intent') assert.fail('Expected Intent review');
+    h.reviews.decide(review.id, {allow:false}); await pending.promise;
+    return review.request;
+  };
+  const direct = await inspect({handler:exact});
+  assert.equal(direct.selected?.publisher, h.target.publisher);
+  assert.equal(direct.recommendation, undefined);
+  const failed = invoke({handler:'missing'});
+  await failed.promise;
+  assert.equal(failed.reply().result.error, 'no handler');
+  assert.equal(h.reviews.getSnapshot(), null);
+  await h.catalog.prefer(owner, 'napptest', {publisher:h.target.publisher, appId:h.target.appId});
+  const chooser = await inspect({handler:'choose'});
+  assert.equal(chooser.selected, null);
+  assert.equal(chooser.recommendation, undefined);
+  assert.equal((await inspect({handler:'default'})).selected?.publisher, h.target.publisher);
+  await h.catalog.prefer(owner, 'napptest', null);
+  const recommendation = await inspect({});
+  assert.equal(recommendation.selected, null);
+  assert.equal(recommendation.recommendation?.publisher, other.manifest.pubkey);
+  assert.equal(recommendation.candidates.length, 2);
+  assert.equal((await inspect({handlerHint:{address:namedIntentId(other.manifest.pubkey,'MODERN-handler')}})).recommendation, undefined);
+  assert.deepEqual((await h.catalog.list(owner)).defaults, []);
+});
+
+test('a policy-denied recommendation falls back to a separately reviewed cold handler', async t => {
+  const h = await setup(t, await modernHandler(), ['intent']);
+  const other = await modernHandler(undefined, undefined, 10);
+  await h.catalog.remember({user, assertActive() {}}, other);
+  h.rejectActivationWhen(publisher => publisher === other.manifest.pubkey);
+  const request = h.dispatch(h.source, {type:'intent.invoke', id:'fallback',
+    request:{archetype:'napptest', action:'open', convention:'napplet:napptest/open', payload:{text:'exact'},
+      handlerHint:{address:namedIntentId(other.manifest.pubkey,'modern-handler')}}});
+  const suggested = await reviewReady(h.reviews);
+  if (suggested.request.kind !== 'intent' || !suggested.request.recommendation) assert.fail('Expected recommendation');
+  h.reviews.decide(suggested.id, {allow:true, selected:suggested.request.recommendation});
+  const fallback = await reviewReady(h.reviews);
+  if (fallback.request.kind !== 'intent') assert.fail('Expected fallback review');
+  assert.equal(fallback.request.selected?.publisher, h.target.publisher);
+  assert.equal(fallback.request.recommendation, undefined);
+  assert.deepEqual(h.sent, []);
+  h.reviews.decide(fallback.id, {allow:true});
+  await tick();
+  assert.deepEqual(h.activated, [h.target.publisher]);
+  assert.deepEqual(h.sent, []);
+  assert.equal(request.reply(), undefined);
+  await h.register(h.target);
+  await request.promise;
+  assert.equal(request.reply().result.ok, true);
+  assert.deepEqual(h.sent, [{generation:h.target.generation, message:{type:'intent.deliver', delivery:{
+    sender:namedIntentId(h.source.publisher,h.source.appId), archetype:'napptest', action:'open', convention:'napplet:napptest/open',
+    payload:{text:'exact'},
+  }}}]);
 });

@@ -102,7 +102,7 @@ final class CvmTransport: @unchecked Sendable {
   }
   func receive(_ generation: String, config: CapabilityConfiguration, raw: String,
     push: @escaping @MainActor @Sendable (String) -> Void, reply: @escaping @MainActor @Sendable (String?) -> Void) -> String? {
-    guard config.fixture == "published", config.cvmProfile == "free-foreground-v1", config.domains.contains("cvm"),
+    guard config.fixture == "published", config.cvmProfile != nil, config.domains.contains("cvm"),
       raw.utf8.count <= 80 * 1024, let data = raw.data(using: .utf8),
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let type = value["type"] as? String, let id = value["id"] as? String, (1...128).contains(id.utf8.count) else { return nil }

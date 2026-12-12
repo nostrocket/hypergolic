@@ -65,6 +65,7 @@ internal object CapabilityTransport {
     }
   }
   fun foreground(value: Boolean) {
+    OutboxPublicationOwner.redeliveryForeground(value)
     RoutingTransport.foreground(value)
     LinkTransport.foreground(value)
     val revoked = leases.setForeground(value, SelectedFilePicker.awaitingDocumentToken())

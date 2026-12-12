@@ -1,3 +1,4 @@
+import type {RecommendationChange} from '../lists/napplet-recommendations.ts';
 import type {NostrEvent} from 'nostr-tools/pure';
 import type {RelayQueryService} from '../network/native-relay-query.ts';
 import {NATIVE_RELAY_REQUEST_BYTES, QUERY_LIMITS, verifyQueryEvent, type QueryFilter} from '../network/relay-query-contract.ts';
@@ -10,13 +11,14 @@ const coordinatePattern = /^35129:[0-9a-f]{64}:.+$/u;
 const validCoordinate = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 &&
   coordinatePattern.test(value) && !/[\u0000-\u001f\u007f]/u.test(value);
 export type CatalogRecommendationGuard = ((signal: AbortSignal, active: () => void) => Promise<void>) & {
+  readonly mutation?: Readonly<{action:'add'|'remove'; coordinates:readonly string[]}>;
   readonly destinations?: readonly string[];
   readonly excludedRelays?: readonly string[];
   /** true only when trusted approval bookkeeping proves no publication was dispatched. */
   release(allowRetry?: boolean): void;
 };
 type ReachableList = Readonly<{destinations: readonly string[]; excludedRelays: readonly string[]}>;
-type Prepared = Readonly<{snapshot: EventSnapshot; revision: string | null; network: string; ticket: number; reachable?: ReachableList}>;
+type Prepared = Readonly<{mutation: NonNullable<CatalogRecommendationGuard['mutation']>; snapshot: EventSnapshot; revision: string | null; network: string; ticket: number; reachable?: ReachableList}>;
 class RecommendationError extends Error {
   readonly status: 'unavailable' | 'incomplete' | 'stale' | 'read-only';
   readonly failedRelays?: readonly string[];
@@ -104,10 +106,16 @@ class CatalogRecommendations {
     this.account = publicKey(user); this.reader = createRecommendationReader(this.account, queries); this.canSign = canSign;
   }
   async prepareAddition(coordinate: string, create: boolean, signal: AbortSignal, active: () => void): Promise<object> {
+    if (!validCoordinate(coordinate)) return {status:'unavailable'};
+    const result = await this.prepareMutation({action:'add',items:[{coordinate,publicOnly:true}],create,metadata:[]},signal,active);
+    const {counts: _counts,...legacy} = result;
+    return result.status === 'unchanged' ? {status:'already-recommended'} : legacy;
+  }
+  async prepareMutation(mutation:RecommendationChange, signal:AbortSignal, active:()=>void):Promise<Record<string,unknown>> {
     const {account, reader, consumed, canSign} = this;
     const {lifecycle, network, latest, destinations} = reader;
     lifecycle(signal, active);
-    if (this.running || !validCoordinate(coordinate)) return Object.freeze({status: 'unavailable'});
+    if (this.running || mutation.items.some(item => !validCoordinate(item.coordinate))) return Object.freeze({status: 'unavailable'});
     this.running = true;
     try {
       if (!await canSign()) {lifecycle(signal, active); return Object.freeze({status: 'read-only'});}
@@ -115,20 +123,32 @@ class CatalogRecommendations {
       const expected = network();
       const {current, reachable} = await latest(signal, active, expected);
       const revision = current?.id ?? null;
-      if (!create && !current) return Object.freeze({status:'missing'});
-      if (current?.tags.some(tag => tag[0] === 'a' && tag[1] === coordinate)) return Object.freeze({status: 'already-recommended'});
+      if (!current && (mutation.action==='remove' || !mutation.create)) return {status:'missing'};
+      if (mutation.action==='remove' && current?.content && mutation.items.some(item=>!item.publicOnly))
+        return {status:'private-items-unsupported'};
+      let tags = current?.tags.map(tag=>[...tag]) ?? [['d',identifier],...mutation.metadata];
+      const modified:string[] = [];
+      for (const {coordinate,relay,label} of mutation.items) {
+        const present=tags.some(tag=>tag[0]==='a' && tag[1]===coordinate);
+        if (mutation.action==='add' && !present) tags.push(['a',coordinate,...(relay || label ? [relay ?? ''] : []),...(label ? [label] : [])]);
+        else if (mutation.action==='remove' && present) tags=tags.filter(tag=>tag[0]!=='a' || tag[1]!==coordinate);
+        else continue;
+        modified.push(coordinate);
+      }
+      const counts = {[mutation.action==='add'?'added':'removed']:modified.length,skipped:mutation.items.length-modified.length};
+      if (!modified.length) return {status:'unchanged',counts};
       if (consumed.size >= 64 || this.checkedRevision === revision || this.ticket >= Number.MAX_SAFE_INTEGER) return Object.freeze({status: 'unavailable'});
       const now = Math.floor(Date.now() / 1000);
       // A strictly newer replaceable event avoids same-second id tie ambiguity.
       if (current && current.created_at >= now) return Object.freeze({status: 'stale'});
       const template = {kind: 30267, created_at: now, content: current?.content ?? '',
-        tags: [...(current?.tags.map(tag => [...tag]) ?? [['d', identifier]]), ['a', coordinate]]};
+        tags};
       if (template.tags.length > 512) return Object.freeze({status: 'unavailable'});
       const snapshot = captureEventSnapshot(template, account, destinations());
       if (!fitsPublication(snapshot) || consumed.has(snapshot.hash)) return Object.freeze({status: 'unavailable'});
       lifecycle(signal, active, expected);
-      this.prepared = Object.freeze({snapshot, revision, network: expected, ticket: ++this.ticket, ...(reachable ? {reachable} : {})});
-      return Object.freeze({status: 'prepared', account, event: snapshot.event, relays: reachable?.destinations ?? snapshot.destinations});
+      this.prepared = Object.freeze({mutation:{action:mutation.action,coordinates:Object.freeze(modified)}, snapshot, revision, network: expected, ticket: ++this.ticket, ...(reachable ? {reachable} : {})});
+      return Object.freeze({status: 'prepared', counts, account, event: snapshot.event, relays: reachable?.destinations ?? snapshot.destinations});
     } catch (error) {
       this.reader.lifecycle(signal, active);
       return Object.freeze({status: error instanceof RecommendationError ? error.status : 'unavailable',
@@ -174,7 +194,7 @@ class CatalogRecommendations {
         throw error;
       } finally {checking = false;}
     };
-    return Object.freeze(Object.assign(guard, {...(plan.reachable ? {destinations: plan.reachable.destinations, excludedRelays: plan.reachable.excludedRelays} : {}), release: (allowRetry = false) => {
+    return Object.freeze(Object.assign(guard, {mutation:plan.mutation, ...(plan.reachable ? {destinations: plan.reachable.destinations, excludedRelays: plan.reachable.excludedRelays} : {}), release: (allowRetry = false) => {
       if (released) return;
       released = true;
       if (allowRetry) {
@@ -190,5 +210,5 @@ class CatalogRecommendations {
  * rechecks the revision and relay coverage before signing and again before sending. */
 export function createCatalogRecommendations(user: string, queries: RelayQueryService, canSign: () => Promise<boolean>) {
   const service = new CatalogRecommendations(user, queries, canSign);
-  return Object.freeze({prepareAddition: service.prepareAddition.bind(service), bind: service.bind.bind(service)});
+  return Object.freeze({prepareMutation:service.prepareMutation.bind(service), prepareAddition: service.prepareAddition.bind(service), bind: service.bind.bind(service)});
 }

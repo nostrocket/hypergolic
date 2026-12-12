@@ -291,3 +291,20 @@ test('the editor refuses private-key-shaped secret input before storage or broad
     assert.equal(h.broker.getSnapshot().review?.id, review.id);
   }
 });
+
+test('large supported values round trip through registration, the trusted editor and subscription', async t => {
+  const h = await setup(t);
+  const words = new Array<string>(300).fill('word');
+  const text = 'x'.repeat(5000);
+  await h.register({type:'object', properties:{
+    words:{type:'array', items:{type:'string'}, minItems:300, maxItems:500, default:words},
+    text:{type:'string', minLength:5000, maxLength:10000, default:text},
+  }});
+  await h.dispatch({type:'config.subscribe'}).promise;
+  assert.deepEqual(h.sent.map(row => row.message), [{type:'config.values', values:{words, text}}]);
+  await h.broker.open(h.source.generation);
+  const updated = {words:[...words, 'extra'], text:text + 'x'};
+  await h.broker.commit(h.broker.getSnapshot().review!.id, updated, {});
+  assert.deepEqual(h.sent.at(-1)!.message, {type:'config.values', values:updated});
+  assert.deepEqual(await h.get(), updated);
+});

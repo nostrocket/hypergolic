@@ -32,10 +32,8 @@ class Journey(base.Journey):
   self.find('Presentation only · no signing or publication');self.record('presentation-only-launch')
   self.tap(self.find('Review destinations'));self.find('Your signing identity');self.record('exact-event-identity')
   self.reveal('Publication destinations');self.record('exact-destinations-origins')
-  self.reveal('Also send your existing relay list');self.record('existing-list-review')
   self.tap(self.reveal('Show exact event'));self.up();self.record('exact-primary-template')
-  self.tap(self.find('Reject'));self.tap(self.find('Show successful primary'));self.find('Primary event accepted.');self.record('primary-success-independent-list')
-  self.reveal('Existing relay list');self.record('separate-list-rejected-cancelled')
+  self.tap(self.find('Reject'));self.tap(self.find('Show successful primary'));self.find('Primary event accepted.');self.record('primary-success')
   self.tap(self.find('Close results'));self.tap(self.find('Show required inbox unknown'));self.find('publication result unknown');self.record('required-inbox-unknown-failure')
   self.tap(self.find('Close results'));self.adb('shell','am','force-stop',PACKAGE)
   self.result['sourceAfter']=sources();assert self.result['sourceAfter']==self.result['sourceBefore'];self.result['status']='passed'

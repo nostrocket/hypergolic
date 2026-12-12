@@ -5,14 +5,17 @@ import CryptoKit
 /// Frozen app-only review. Mutable one-use pairs are accessed only under the approval registry lock.
 /// Exact template/hash checks complement mandatory app Schnorr verification.
 final class NativeOutboxPlan: @unchecked Sendable {
+  static let bookmarkPublish = "lists.publishBookmarks"
+  static let directPublish = "relay.publishDirect"
   enum Failure: Error { case invalid, replay, revoked }
   private let neighbor: NativeNeighborRoutes.Binding?
+  private let bookmarks: Bool
+  private let direct: Bool
   let requestId: String
   let destinations: [String]
   private let template: String
   private let identity: String
   private let hash: String
-  private let ancillary: String?
   func conversationName() -> String? { neighbor.flatMap { NativeNeighborRoutes.shared.conversationName($0) } }
   private let ownerId = UUID()
   private var consumed: Set<String> = []
@@ -35,23 +38,21 @@ final class NativeOutboxPlan: @unchecked Sendable {
       self.ownerId = ownerId; self.relay = relay; eventId = id; self.frame = frame; self.deadline = deadline
     }
   }
-  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, _ ancillary: String?, neighbor: NativeNeighborRoutes.Binding?) {
-    self.neighbor=neighbor
+  private init(_ id: String, _ destinations: [String], _ template: String, _ identity: String, _ hash: String, neighbor: NativeNeighborRoutes.Binding?, bookmarks: Bool, direct: Bool) {
+    self.neighbor=neighbor; self.bookmarks = bookmarks; self.direct = direct
     requestId = id; self.destinations = destinations; self.template = template
-    self.identity = identity; self.hash = hash; self.ancillary = ancillary
+    self.identity = identity; self.hash = hash
   }
   func reserve(group: String, wire: String, relay: String) throws -> Send {
-    guard destinations.contains(relay), ["primary", "relay-list"].contains(group) else { throw Failure.invalid }
-    if let neighbor { guard group == "primary", NativeNeighborRoutes.shared.current(neighbor) else { throw Failure.revoked } }
+    guard destinations.contains(relay), group == "primary" else { throw Failure.invalid }
+    if let neighbor { guard NativeNeighborRoutes.shared.current(neighbor) else { throw Failure.revoked } }
     let value = try Self.object(wire), signed = try Self.signed(value, identity: identity)
-    if group == "primary" {
-      guard Self.bytesEqual(try Self.unsigned(value), template), value["id"] as? String == hash,
-        primary == nil || primary.map({ Self.bytesEqual($0, signed) }) == true else { throw Failure.invalid }
-      primary = signed
-    } else { guard ancillary != nil, ancillary.map({ Self.bytesEqual($0, signed) }) == true, primary != nil else { throw Failure.invalid } }
-    guard consumed.insert(group + "\n" + relay).inserted, let id = value["id"] as? String else { throw Failure.replay }
+    guard Self.bytesEqual(try Self.unsigned(value, bookmarks: bookmarks, direct: direct), template), value["id"] as? String == hash,
+      primary == nil || primary.map({ Self.bytesEqual($0, signed) }) == true else { throw Failure.invalid }
+    guard consumed.insert(relay).inserted else { throw Failure.replay }
+    primary = signed
     if deadline == nil { deadline = ContinuousClock.now.advanced(by: .seconds(15)) }
-    return Send(ownerId, relay, id, "[\"EVENT\"," + signed + "]", deadline!, neighbor:neighbor)
+    return Send(ownerId, relay, hash, "[\"EVENT\"," + signed + "]", deadline!, neighbor:neighbor)
   }
   func owns(_ operation: Send) -> Bool { operation.ownerId == ownerId }
   static func signingSnapshot(snapshot: String, raw: String, derived:[String:Any]? = nil) throws -> (json: String, destinations: [String]) {
@@ -60,10 +61,12 @@ final class NativeOutboxPlan: @unchecked Sendable {
       let identity = registration["user"] as? String, hex(identity, 64),
       let requestRaw = envelope["request"] as? String else { throw Failure.invalid }
     let request = try object(requestRaw)
-    guard (["relay.publish", "outbox.publish"].contains(request["type"] as? String ?? "") && derived == nil || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")),
+    let bookmarks = request["type"] as? String == bookmarkPublish
+    let direct = request["type"] as? String == directPublish
+    guard (["relay.publish", "outbox.publish", bookmarkPublish, directPublish].contains(request["type"] as? String ?? "") && derived == nil || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")),
       let original = derived ?? request["event"] as? [String: Any], let event = review["event"] as? [String: Any] else { throw Failure.invalid }
     try fields(review, ["event", "selectedPubkey", "destinations", "hash"])
-    let originalTemplate = try unsigned(original, strict: true), capturedTemplate = try unsigned(event, strict: true)
+    let originalTemplate = try unsigned(original, strict: true, bookmarks: bookmarks, direct: direct), capturedTemplate = try unsigned(event, strict: true, bookmarks: bookmarks, direct: direct)
     let capturedHash = try eventHash(event, identity: identity)
     guard review["selectedPubkey"] as? String == identity, bytesEqual(originalTemplate, capturedTemplate),
       review["hash"] as? String == capturedHash,
@@ -81,14 +84,17 @@ final class NativeOutboxPlan: @unchecked Sendable {
       hex(identity, 64), let domains = registration["domains"] as? [String]
     else { throw Failure.invalid }
     let request = try object(requestText)
+    let bookmarks = request["type"] as? String == bookmarkPublish && Set(domains).isSuperset(of: ["identity", "lists", "relay"])
+    let direct = request["type"] as? String == directPublish && domains.contains("relay") && registration["fixture"] as? String == "published"
     try fields(plan, ["requestId", "event", "destinations", "requiredInboxes", "ownSource", "ancillary"])
-    guard (derived == nil && (domains.contains("outbox") && request["type"] as? String == "outbox.publish" || domains.contains("relay") && request["type"] as? String == "relay.publish") || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")), let id = request["id"] as? String,
+    guard plan["ancillary"] is NSNull else { throw Failure.invalid }
+    guard (derived == nil && (bookmarks || direct || domains.contains("outbox") && request["type"] as? String == "outbox.publish" || domains.contains("relay") && request["type"] as? String == "relay.publish") || derived != nil && NativeCommonPlan.granted(registration) && NativeCommonPlan.operations.contains(request["type"] as? String ?? "")), let id = request["id"] as? String,
       plan["requestId"] as? String == id, let event = plan["event"] as? [String: Any],
       let source = derived ?? request["event"] as? [String: Any], let captured = event["event"] as? [String: Any],
       event["selectedPubkey"] as? String == identity else { throw Failure.invalid }
     try fields(event, ["event", "selectedPubkey", "destinations", "hash"])
-    let template = try unsigned(source, strict: true), kind = try integer(source["kind"], maximum: 65535)
-    guard bytesEqual(try unsigned(captured, strict: true), template), kind != 22242, kind != 24242, kind != 27235 else { throw Failure.invalid }
+    let template = try unsigned(source, strict: true, bookmarks: bookmarks, direct: direct), kind = try integer(source["kind"], maximum: 65535)
+    guard bytesEqual(try unsigned(captured, strict: true, bookmarks: bookmarks, direct: direct), template), kind != 22242, kind != 24242, kind != 27235 else { throw Failure.invalid }
     let hash = try eventHash(captured, identity: identity)
     guard event["hash"] as? String == hash, let destinations = event["destinations"] as? [String],
       (1...16).contains(destinations.count), Set(destinations).count == destinations.count,
@@ -97,26 +103,19 @@ final class NativeOutboxPlan: @unchecked Sendable {
       let required = plan["requiredInboxes"] as? [String], required.allSatisfy({ destinations.contains($0) })
     else { throw Failure.invalid }
     let neighbor = try validateDestinations(registration,request,destinations,template:template)
-    if neighbor != nil { guard derived == nil, required.isEmpty, plan["ancillary"] is NSNull, plan["ownSource"] as? String == "skipped" else { throw Failure.invalid } }
-    if request["type"] as? String == "relay.publish" {
+    if neighbor != nil { guard derived == nil, required.isEmpty, plan["ownSource"] as? String == "skipped" else { throw Failure.invalid } }
+    if request["type"] as? String == "relay.publish" || bookmarks || direct {
       try fields(request, ["type", "id", "event"])
-      guard plan["ancillary"] is NSNull, required.isEmpty else { throw Failure.invalid }
+      guard required.isEmpty else { throw Failure.invalid }
     }
     if NativeAppDataPolicy.claims(request) {
       try NativeAppDataPolicy.validatePublication(registration, request, destinations: destinations)
-      guard plan["ancillary"] is NSNull, request["type"] as? String != "relay.publish" || required.isEmpty else { throw Failure.invalid }
     }
     let skipped = (request["options"] as? [String: Any])?["toOutbox"] as? Bool == false
     guard !skipped || plan["ownSource"] as? String == "skipped" else { throw Failure.invalid }
-    var ancillary: String?
-    if !(plan["ancillary"] is NSNull) {
-      guard !skipped, let value = plan["ancillary"] as? [String: Any], try integer(value["kind"], maximum: 65535) == 10002 else { throw Failure.invalid }
-      ancillary = try signed(value, identity: identity)
-    }
     var dummy = captured; dummy["id"] = hash; dummy["pubkey"] = identity; dummy["sig"] = String(repeating: "0", count: 128)
-    guard try ("[\"EVENT\"," + signed(dummy, identity: identity) + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
-      ancillary == nil || ("[\"EVENT\"," + ancillary! + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
-    return NativeOutboxPlan(id, destinations, template, identity, hash, ancillary, neighbor:neighbor)
+    guard try ("[\"EVENT\"," + signed(dummy, identity: identity) + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
+    return NativeOutboxPlan(id, destinations, template, identity, hash, neighbor:neighbor, bookmarks:bookmarks, direct:direct)
   }
   private static func validateDestinations(_ registration:[String:Any],_ request:[String:Any],_ destinations:[String],template:String) throws -> NativeNeighborRoutes.Binding? {
     guard template.range(of:"neighborhood://[0-9a-f]{64}",options:[.regularExpression,.caseInsensitive]) == nil else { throw Failure.invalid }
@@ -167,13 +166,22 @@ final class NativeOutboxPlan: @unchecked Sendable {
     guard let rows = value as? [[String]], rows.allSatisfy({ !$0.isEmpty }) else { throw Failure.invalid }
     return "[" + rows.map { "[" + $0.map(quote).joined(separator: ",") + "]" }.joined(separator: ",") + "]"
   }
-  static func unsigned(_ value: [String: Any], strict: Bool = false) throws -> String {
+  static func unsigned(_ value: [String: Any], strict: Bool = false, bookmarks: Bool = false, direct: Bool = false) throws -> String {
     if strict { try fields(value, ["kind", "content", "tags", "created_at"]) }
     let kind = try integer(value["kind"], maximum: 65535), created = try integer(value["created_at"], maximum: 9_007_199_254_740_991)
-    guard let content = value["content"] as? String, ![4, 13, 1059].contains(kind),
-      content.range(of: #"^[A-Za-z0-9+/]+={0,2}\?iv=[A-Za-z0-9+/]{22}==$"#, options: .regularExpression) == nil else { throw Failure.invalid }
-    if content.utf8.count >= 132 && content.utf8.count.isMultiple(of: 4) &&
-      content.range(of: #"^A[g-v][A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil { throw Failure.invalid }
+    guard let content = value["content"] as? String else { throw Failure.invalid }
+    let legacy = content.range(of: #"^[A-Za-z0-9+/]+={0,2}\?iv=[A-Za-z0-9+/]{22}==$"#, options: .regularExpression) != nil
+    let encrypted = content.utf8.count >= 132 && content.utf8.count.isMultiple(of: 4) &&
+      content.range(of: #"^A[g-v][A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil
+    if direct {
+      guard kind == 4, content.utf8.count <= 23_000, encrypted || legacy,
+        let rows = value["tags"] as? [[String]], rows.count == 1,
+        let recipient = rows.first, recipient.count == 2, recipient[0] == "p", hex(recipient[1], 64) else { throw Failure.invalid }
+    } else if bookmarks {
+      guard kind == 10003, encrypted else { throw Failure.invalid }
+    } else {
+      guard ![4, 13, 1059].contains(kind), !encrypted, !legacy else { throw Failure.invalid }
+    }
     return "{\"kind\":\(kind),\"content\":\(quote(content)),\"tags\":\(try tags(value["tags"])),\"created_at\":\(created)}"
   }
   static func eventHash(_ value: [String: Any], identity: String) throws -> String {
@@ -189,6 +197,21 @@ final class NativeOutboxPlan: @unchecked Sendable {
     let hash = try eventHash(value, identity: identity)
     guard value["id"] as? String == hash else { throw Failure.invalid }
     return "{\"id\":\(quote(hash)),\"pubkey\":\(quote(identity)),\"created_at\":\(try integer(value["created_at"], maximum: 9_007_199_254_740_991)),\"kind\":\(try integer(value["kind"], maximum: 65535)),\"tags\":\(try tags(value["tags"])),\"content\":\(quote(content)),\"sig\":\(quote(signature))}"
+  }
+  static func redelivery(_ raw: String, user: String, relays: [String], deadline: ContinuousClock.Instant) throws -> [String: Send] {
+    guard raw.utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
+      !raw.lowercased().contains("neighborhood:"), (1...16).contains(relays.count),
+      Set(relays).count == relays.count else { throw Failure.invalid }
+    let event = try object(raw), kind = try integer(event["kind"], maximum: 65535)
+    guard ![22242, 24242, 27235].contains(kind), let eventID = event["id"] as? String else { throw Failure.invalid }
+    _ = try unsigned(event)
+    let frame = "[\"EVENT\"," + (try signed(event, identity: user)) + "]"
+    guard frame.utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
+    let owner = UUID()
+    return try Dictionary(uniqueKeysWithValues: relays.map { relay in
+      try relayURL(relay)
+      return (relay, Send(owner, relay, eventID, frame, deadline, neighbor: nil))
+    })
   }
   static func publishedUpdate(_ raw: String) throws -> [String: Any] {
     guard raw.utf8.count <= 32000 else { throw Failure.invalid }
@@ -310,6 +333,16 @@ final class NativeNeighborRoutes: @unchecked Sendable {
     }
   }
 
+  func remove(_ registration: String, address: String) throws {
+    guard registration.utf8.count <= 16384, address.hasPrefix("neighborhood://"),
+          NativeOutboxPlan.hex(String(address.dropFirst(15)), 64) else { throw NativeOutboxPlan.Failure.invalid }
+    let scope = try Scope(NativeOutboxPlan.object(registration))
+    lock.withLock {
+      registrations[scope]?.removeValue(forKey: address)
+      if registrations[scope]?.isEmpty == true { registrations[scope] = nil }
+    }
+  }
+
   func capture(_ scope: Scope, address: String) throws -> Binding {
     try lock.withLock {
       guard let link, link.user == scope.user, let entry = registrations[scope]?[address],
@@ -355,8 +388,15 @@ final class NativeNeighborRoutes: @unchecked Sendable {
 
   func conversationName(_ binding: Binding) -> String? { current(binding) ? binding.row.conversationName : nil }
 
-  func current(_ binding: Binding) -> Bool {
-    lock.withLock { link == binding.link && registrations[binding.scope]?[binding.row.address]?.revision == binding.revision }
+  func current(_ binding: Binding) -> Bool { withCurrent(binding) {} }
+
+  /// Orders the success notification with route withdrawal. The callback must only enqueue the notification.
+  func withCurrent(_ binding: Binding, _ notify: () -> Void) -> Bool {
+    lock.withLock {
+      guard link == binding.link, registrations[binding.scope]?[binding.row.address]?.revision == binding.revision else { return false }
+      notify()
+      return true
+    }
   }
 }
 

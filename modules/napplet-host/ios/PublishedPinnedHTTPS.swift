@@ -48,8 +48,9 @@ enum PublishedPinnedHTTPS {
     let recoveryProfile: Bool
     let artifactProfile: Bool
     let liveMP3Profile: Bool
+    let mediaRange: MediaHTTPRange?
 
-    init(_ input: String, resourceProfile: Bool = false, recoveryProfile: Bool = false, artifactProfile: Bool = false, liveMP3Profile: Bool = false) throws {
+    init(_ input: String, resourceProfile: Bool = false, recoveryProfile: Bool = false, artifactProfile: Bool = false, liveMP3Profile: Bool = false, mediaRange: MediaHTTPRange? = nil) throws {
       guard input.utf8.count <= 8192, !input.contains("\\"),
             let components = URLComponents(string: input), components.scheme == "https",
             components.user == nil, components.password == nil, components.fragment == nil,
@@ -82,12 +83,17 @@ enum PublishedPinnedHTTPS {
       }
       self.resourceProfile = resourceProfile; self.recoveryProfile = recoveryProfile; self.artifactProfile = artifactProfile
       self.liveMP3Profile = liveMP3Profile
+      if let previous = mediaRange?.previous, previous.modified != nil {
+        guard previous.effectiveURL == input else { throw Failure.invalidURL }
+      }
+      self.mediaRange = mediaRange
     }
 
     var wire: Data {
       let authority = port == 443 ? host : "\(host):\(port)"
       let userAgent = liveMP3Profile ? "User-Agent: Hypergolic-LiveMP3/1.0 (https://github.com/nostrocket/hypergolic)\r\nIcy-MetaData: 0\r\n" : resourceProfile ? "User-Agent: Hypergolic-Resource/1.0 (https://github.com/nostrocket/hypergolic)\r\n" : ""
-      return Data("GET \(target) HTTP/1.1\r\nHost: \(authority)\r\nAccept: \(liveMP3Profile ? "audio/mpeg" : (resourceProfile || recoveryProfile) ? "*/*" : "text/html")\r\n\(userAgent)Accept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
+      let range = mediaRange?.header ?? ""
+      return Data("GET \(target) HTTP/1.1\r\nHost: \(authority)\r\nAccept: \(liveMP3Profile ? "audio/mpeg" : (resourceProfile || recoveryProfile) ? "*/*" : "text/html")\r\n\(userAgent)\(range)Accept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
     }
   }
 
@@ -182,11 +188,29 @@ enum PublishedPinnedHTTPS {
     operation.start(); return operation
   }
 
+  static func fetchMediaRange(_ input: String, range: MediaHTTPRange,
+      active: @escaping @Sendable () -> Bool,
+      completion: @escaping @Sendable (Result<MediaHTTPRange.Response, Error>) -> Void) throws -> Operation {
+    // Only send the date to the vetted final resource. Re-resolve it for every read.
+    let request = try Request(range.previous?.effectiveURL ?? input, resourceProfile: true, mediaRange: range)
+    let sink = MediaHTTPRange.Sink(range: range)
+    let operation = Operation(request: request, stream: sink, deadline: .now() + .seconds(10), active: active) { result in
+      completion(result.flatMap { source in
+        guard var response = sink.response else { return .failure(Failure.connection) }
+        if response.modified != nil { response.effectiveURL = source }
+        return .success(response)
+      })
+    }
+    operation.start(); return operation
+  }
+
   /// Requires a separately reviewed native live profile and native source Play before invocation.
   static func streamLiveMP3(_ input: String, sink: any PublishedHTTPStreamSink, deadline: DispatchTime,
       active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<Void, Error>) -> Void) throws -> Operation {
     let request = try Request(input, liveMP3Profile: true)
-    let operation = Operation(request: request, stream: sink, deadline: deadline, active: active, completion: completion)
+    let operation = Operation(request: request, stream: sink, deadline: deadline, active: active) { result in
+      completion(result.map { _ in () })
+    }
     operation.start(); return operation
   }
 
@@ -210,7 +234,7 @@ enum PublishedPinnedHTTPS {
 
   final class Operation: @unchecked Sendable {
     private var request: Request
-    private enum Output { case response(PublishedHTTPResponse), file(URL), stream }
+    private enum Output { case response(PublishedHTTPResponse), file(URL), stream(String) }
     private let deadline: DispatchTime
     private let queue = DispatchQueue(label: "org.nostrocket.hypergolic.published-https")
     private let completion: @Sendable (Result<Output, Error>) -> Void
@@ -260,11 +284,11 @@ enum PublishedPinnedHTTPS {
     }
 
     fileprivate init(request: Request, stream: any PublishedHTTPStreamSink, deadline: DispatchTime,
-        active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
       self.request=request;self.originalRequest=request;self.active=active;self.maximumBodyBytes=0;self.deadline=deadline
       self.mediaFile=nil;self.liveStream=stream;self.visited.insert(request.source)
       self.completion = { result in
-        completion(result.flatMap { guard case .stream = $0 else { return .failure(Failure.connection) };return .success(()) })
+        completion(result.flatMap { guard case .stream(let source) = $0 else { return .failure(Failure.connection) };return .success(source) })
       }
     }
 
@@ -410,7 +434,7 @@ enum PublishedPinnedHTTPS {
           if let receiver = self.liveStream {
             guard .now() < self.mediaIdleDeadline else { throw Failure.connection }
             if let data, !data.isEmpty { self.armMediaIdleTimer();try receiver.append(data) }
-            if complete { try receiver.finish();self.finish(.success(.stream)) }
+            if complete { try receiver.finish();self.finish(.success(.stream(self.request.source))) }
             else if data?.isEmpty != false { self.finish(.failure(Failure.connection)) }
             else { self.receive() }
             return
@@ -451,7 +475,7 @@ enum PublishedPinnedHTTPS {
         let base = URL(string: request.source), let url = URL(string: location, relativeTo: base)?.absoluteURL,
         !visited.contains(url.absoluteString) else { finish(.failure(PublishedHTTPResponse.Failure.resourcePolicy)); return }
       do {
-        let next = try Request(url.absoluteString, resourceProfile: request.resourceProfile, recoveryProfile: request.recoveryProfile, artifactProfile: request.artifactProfile, liveMP3Profile: request.liveMP3Profile)
+        let next = try Request(url.absoluteString, resourceProfile: request.resourceProfile, recoveryProfile: request.recoveryProfile, artifactProfile: request.artifactProfile, liveMP3Profile: request.liveMP3Profile, mediaRange: request.mediaRange)
         if request.recoveryProfile {
           let hash = originalRequest.target.dropFirst().prefix(64)
           guard next.target.dropFirst().prefix(64) == hash else { throw Failure.invalidURL }

@@ -52,18 +52,28 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private var closeCheckId: String? = null
   private var closeCheckDeadline = 0L
   private val pendingNativeReplies = mutableMapOf<String, Long>()
+  private val deferredMedia = linkedMapOf<Pair<String, String>, () -> Unit>()
   private var closeUnsafeUntil = 0L
   private var pickerFaultProof: String? = null
   private val webView = WebView(context)
-  private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) }) {
+  private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) },
+    { configuration?.mediaProfile in setOf("owners-progressive-audio-v1", "owners-background-audio-v1") },
+    { RoutingTransport.backgroundMediaAllowed(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
-  private val liveRadio = NativeLiveRadio(this, generation, { configuration?.mediaProfile }, { configuration?.snapshot },
+  private val liveRadio = NativeLiveRadio(this, generation, { if (configuration?.mediaProfile != null) LiveMP3Owner.PROFILE else null }, { configuration?.snapshot },
     { RoutingTransport.liveMediaRevision(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
+  private var guestOutputAllowed = true
+  private var guestOutputManaged = false
+  private val guestMedia = NativeGuestMedia(this, generation, { RoutingTransport.mediaRevision(generation) }, {
+    live && ready && loaded && !disposed && active && mediaForeground && published != null &&
+      configuration?.mediaProfile in setOf("owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1") && webView.url == expectedUrl &&
+      WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
+  }, ::setGuestMediaOutput)
   private val imeLocation = IntArray(2)
   private val assetLoader = WebViewAssetLoader.Builder()
     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context)).build()
@@ -188,6 +198,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
               .put("eventId", claims.eventId).put("version", claims.version)
               .put("htmlHash", claims.htmlHash).put("domains", JSONArray(configuration?.grantedDomains ?: listOf("theme")))
               .put("done", chunk.done)
+            configuration?.cvmProfile?.let { result.put("cvmProfile", it) }
             claims.manifestFormat?.let { result.put("manifestFormat", it) }
             claims.identity?.let { result.put(it.wireField, it.toWire()) }
             configuration?.legacyReadOnly?.let { result.put("legacyReadOnly", JSONObject(it.metadata)) }
@@ -205,6 +216,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             return@addWebMessageListener
           }
           if (data.optString("type") != "close-check.result" && !RoutingTransport.allowGuestWork(generation)) return@addWebMessageListener
+          if (data.optString("type") == "keys.binding") {
+            if (text.length <= 512) receiveKeyBinding(data)?.let { reply.postMessage(it) }
+            return@addWebMessageListener
+          }
           if (data.optString("type") == "routing-ack") {
             if (data.keys().asSequence().toSet() != setOf("type", "sessionId", "sequence", "delivery")) return@addWebMessageListener
             if (!ready || consumeTransportSequence(data) == null) return@addWebMessageListener
@@ -224,7 +239,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
           }
           if (data.optString("type") == "cvm") {
             val sequence = consumeMessageSequence(data) ?: return@addWebMessageListener
-            if (published == null || configuration?.cvmProfile != "free-foreground-v1") return@addWebMessageListener
+            if (published == null || configuration?.cvmProfile == null) return@addWebMessageListener
             val carrier = data.opt("message") as? String ?: return@addWebMessageListener
             val capturedSequence = sequence
             val token = CvmTransport.receive(generation, carrier, { response ->
@@ -243,17 +258,30 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
             if (!UploadJsonBounds.accepts(text, 32 * 1024)) return@addWebMessageListener
             val request = data.optJSONObject("message") ?: return@addWebMessageListener
             val deliver: (JSONObject) -> Unit = { event ->
-              if (live && !disposed && view === webView && view.url == expectedUrl) {
-                reply.postMessage(JSONObject().put("type", "media.event").put("sessionId", generation).put("message", event).toString())
+              val output = {
+                if (live && !disposed && view === webView && view.url == expectedUrl) {
+                  reply.postMessage(JSONObject().put("type", "media.event").put("sessionId", generation).put("message", event).toString())
+                }
               }
+              val type = event.optString("type")
+              val id = event.optString("sessionId")
+              if (!mediaForeground && id.isNotEmpty() && type in deferredMediaTypes) {
+                val key = id to type
+                deferredMedia.remove(key); deferredMedia[key] = output
+              } else output()
             }
             val creating = request.opt("type") == "media.session.create"
             val radio = request.opt("live") == true
-            if (creating && ((radio && finiteVideo.hasSession()) || (!radio && liveRadio.hasSession()))) {
+            val guestOwner = request.opt("owner") == "napplet"
+            val target = request.opt("sessionId") as? String
+            if (creating && ((guestOwner && (finiteVideo.hasSession() || liveRadio.hasSession())) ||
+                (!guestOwner && guestMedia.hasSession()) || (radio && finiteVideo.hasSession()) ||
+                (!radio && liveRadio.hasSession()))) {
               (request.opt("id") as? String)?.takeIf { it.matches(Regex("[!-~]{1,128}")) }?.let { id ->
-                deliver(JSONObject().put("type", "media.session.create.result").put("id", id).put("error", "Close this source's video or radio player before creating another."))
+                deliver(JSONObject().put("type", "media.session.create.result").put("id", id).put("error", "Close this napplet's current player before creating another."))
               }
-            } else if (radio || liveRadio.ownsSession(request.opt("sessionId") as? String)) liveRadio.receive(request, deliver)
+            } else if (guestOwner || guestMedia.ownsSession(target)) guestMedia.receive(request, deliver)
+            else if (radio || liveRadio.ownsSession(target)) liveRadio.receive(request, deliver)
             else finiteVideo.receive(request, deliver)
             return@addWebMessageListener
           }
@@ -322,7 +350,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
     if (changed) refreshImeViewport()
-    finiteVideo.layout(); liveRadio.layout()
+    finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -486,11 +514,27 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     finiteVideo.focusChanged(); liveRadio.focusChanged()
     updateInputActivity()
     val playingAllowed = active && mediaForeground
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, !playingAllowed)
+    guestMedia.focusChanged(playingAllowed)
+    applyGuestMediaOutput()
     if (loaded) webView.evaluateJavascript("window.__hypergolicMediaActive?.($playingAllowed)", null)
     // Loaded foreground views also render the live overview. Focus gates media and
     // privileged actions separately; pausing an unfocused renderer blanks its card.
-    if (mediaForeground) webView.onResume() else webView.onPause()
+    if (mediaForeground) {
+      webView.onResume()
+      val deliveries = deferredMedia.values.toList(); deferredMedia.clear()
+      deliveries.forEach { it() }
+    } else webView.onPause()
+  }
+
+  private fun setGuestMediaOutput(allowed: Boolean) {
+    guestOutputAllowed = allowed; guestOutputManaged = true
+    applyGuestMediaOutput()
+  }
+
+  private fun applyGuestMediaOutput() {
+    val allowed = !disposed && active && mediaForeground && guestOutputAllowed
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(webView, !allowed)
+    if (loaded && !disposed) webView.evaluateJavascript("window.__hypergolicGuestOutput?.($allowed,$guestOutputManaged)", null)
   }
 
   /** Compile-gated controlled fault; no guest operation or production behavior. */
@@ -652,6 +696,24 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     onHostEvent(mapOf("type" to "capability", "lane" to (if (legacy) "legacy-subscription" else if (outbox) "outbox-subscription" else "subscription"), "sessionId" to config.sessionId, "generation" to generation, "token" to token))
   }
 
+  private fun receiveKeyBinding(data: JSONObject): String? {
+    if (configuration?.grantedDomains?.contains("keys") != true) return null
+    val sequence = consumeMessageSequence(data) ?: return null
+    val message = data.optJSONObject("message") ?: return null
+    if (message.keys().asSequence().toSet() != setOf("key", "lease", "claim")) return null
+    val key = (message.opt("key") as? String)?.takeIf { keyName.matches(it) } ?: return null
+    val lease = (message.opt("lease") as? String)?.takeIf { keyLease.matches(it) } ?: return null
+    val claim = message.opt("claim") as? Boolean ?: return null
+    if (!claim) {
+      KeyboardBindings.release(key, generation, lease)
+      return null
+    }
+    val bound = KeyboardBindings.claim(key, generation, lease)
+    val result = JSONObject().put("type", "keys.binding.result").put("id", lease).put("bound", bound)
+    return JSONObject().put("type", "capability.result").put("sessionId", generation)
+      .put("sequence", sequence).put("response", result.toString()).toString()
+  }
+
   private fun consumeMessageSequence(data: JSONObject): Long? {
     if (!ready || data.keys().asSequence().toSet() != setOf("type", "sessionId", "sequence", "message")) return null
     return consumeTransportSequence(data)
@@ -708,6 +770,12 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       return
     }
     if (config.legacyReadOnly != null) { CapabilityTransport.leases.consumeSequence(generation, sequence); reply(null); return }
+    if (request?.optString("type") == "cvm.directory" &&
+      (deferred || published == null || !config.allowsCvmDirectory(request) || message.toByteArray(Charsets.UTF_8).size > 16 * 1024)) {
+      CapabilityTransport.leases.consumeSequence(generation, sequence)
+      reply(null)
+      return
+    }
     if (deferred) {
       if (!mayDeferCapability(request, config) || !UploadJsonBounds.accepts(message, CapabilityLeaseRegistry.MAX_BYTES)) {
         CapabilityTransport.leases.consumeSequence(generation, sequence)
@@ -744,7 +812,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       }
       return
     }
-    if (request != null && (request.optString("type") in listOf("relay.publish", "outbox.publish") || config.allowsCommonSocial(request.optString("type")))) {
+    if (request != null && (request.optString("type") in listOf("relay.publish", "outbox.publish", NativeOutboxPlan.BOOKMARK_PUBLISH, NativeOutboxPlan.DIRECT_PUBLISH) || config.allowsCommonSocial(request.optString("type")))) {
       if (!CapabilityTransport.leases.consumeSequence(generation, sequence)) { reply(null); return }
       val id = request.opt("id") as? String
       if (!(config.allowsRelayOperation(request.optString("type")) || config.allowsCommonSocial(request.optString("type"))) || id == null || id.isEmpty() || id.toByteArray(Charsets.UTF_8).size > 128) { reply(null); return }
@@ -833,10 +901,12 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (disposed) return
     disposed = true
     AndroidGamepads.remove(this)
+    KeyboardBindings.retire(generation)
     restoreEditorFocus = false
-    finiteVideo.retire(); liveRadio.dispose()
+    finiteVideo.retire(); liveRadio.dispose(); guestMedia.dispose()
     closeCheckId = null
     pendingNativeReplies.clear()
+    deferredMedia.clear()
     live = false
     publishedReader?.clear()
     publishedReader = null
@@ -859,11 +929,22 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   companion object {
     const val HOST = "appassets.androidplatform.net"
     const val ORIGIN = "https://appassets.androidplatform.net"
+    private val keyName = Regex("[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down)")
+    private val keyLease = Regex("[0-9a-f-]{36}")
     private var mediaForeground = true
+    private val deferredMediaTypes = setOf("media.state", "media.capabilities", "media.session.ended")
     fun setMediaForeground(foreground: Boolean) {
       mediaForeground = foreground
       val views = synchronized(publishedViews) { publishedViews.toList() }
       views.forEach { if (!foreground) it.closeCheckId = null; it.updateMediaPlayback() }
+    }
+    fun getMediaSessionCount(sessionId: String, generation: String): Int? {
+      if (!CapabilityTransport.leases.sessionActive(generation)) return null
+      val host = synchronized(publishedViews) {
+        publishedViews.firstOrNull { it.generation == generation && it.configuration?.sessionId == sessionId }
+      } ?: return null
+      if (!host.live || !host.ready || host.disposed) return null
+      return if (host.finiteVideo.hasSession() || host.liveRadio.hasSession() || host.guestMedia.hasSession()) 1 else 0
     }
     private val publishedViews = Collections.newSetFromMap(WeakHashMap<NappletHostView, Boolean>())
     fun revokePublishedOnBackground() {

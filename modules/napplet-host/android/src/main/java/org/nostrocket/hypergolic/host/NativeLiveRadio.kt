@@ -16,7 +16,7 @@ import java.util.UUID
 /** Trusted foreground source card. The guest can offer it; only its native Play button starts bytes/output. */
 internal class NativeLiveRadio(private val host: LinearLayout, private val generation: String,
   private val profile: () -> String?, private val scope: () -> String?, private val permit: () -> String?, private val allowed: () -> Boolean) {
-  private class Session(val id: String, val url: String, val push: (JSONObject) -> Unit) {
+  private class Session(val id: String, val url: String, val details: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     lateinit var playback: LiveMP3Playback
     var phase = "paused"
     var pauseReason = "user"
@@ -37,9 +37,12 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     if (request.opt("type") == "media.session.create") { create(request, push); return }
     val row = session ?: return
     if (request.opt("sessionId") != row.id) return
+    if (request.opt("type") == "media.session.update" && permit() != null) {
+      row.details.merge(request.optJSONObject("metadata")); label?.text = heading(row); layout(); return
+    }
     val names = request.keys().asSequence().toSet()
     if (request.opt("type") == "media.session.destroy" && names == setOf("type", "sessionId")) { row.playback.retire("destroyed"); return }
-    if (!allowed() || permit() == null || request.opt("type") != "media.command" || names != setOf("type", "sessionId", "action")) return
+    if (!allowed() || permit() == null || request.opt("type") != "media.command" || names.minus("reason") != setOf("type", "sessionId", "action")) return
     when (request.opt("action")) {
       "pause" -> { row.pauseReason = "user"; row.playback.pause() }
       "stop" -> row.playback.retire("user")
@@ -55,17 +58,18 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     if (disposed || !allowed() || permit() == null || scope() == null || created >= 64) { reject("Media is unavailable while this napplet is not active."); return }
     if (session != null) { reject("Close the radio player before creating another source."); return }
     val url = request.opt("url") as? String
-    if (request.keys().asSequence().toSet() != setOf("type", "id", "url", "live") || request.opt("live") != true || url == null ||
+    if (request.opt("owner") != "shell" || request.keys().asSequence().toSet().minus("metadata") != setOf("type", "id", "owner", "url", "live") || request.opt("live") != true || url == null ||
       runCatching { PublishedHttpsTransport.validateRequest(url, PublishedHttpsRequestOwner.addressPolicy()) }.isFailure) { reject("Unsupported radio source."); return }
-    val row = Session("media-" + UUID.randomUUID(), url, push)
+    val row = Session("media-" + UUID.randomUUID(), url, NativeMediaMetadata(request.optJSONObject("metadata")), push)
     row.playback = LiveMP3Playback(host.context, url, profile(), scope()!!, permit) { value -> handle(row, value) }
     session = row; created++; show(row)
     push(result.put("sessionId", row.id).put("owner", "shell")); state(row); capabilities(row)
+    row.push(JSONObject().put("type", "media.controls").put("sessionId", row.id).put("controls", JSONArray(listOf("play", "pause", "stop"))))
   }
   private fun dp(value: Int) = (value * host.resources.displayMetrics.density).toInt()
   private fun heading(row: Session) = "Hypergolic · Radio · " + when (row.phase) {
     "playing" -> "Playing"; "buffering" -> "Buffering"; else -> "Paused"
-  }
+  } + row.details.displayText.takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
   private fun action(title: String, primary: Boolean) = Button(host.context).apply {
     text = title; isAllCaps = false; textSize = 14f; maxLines = 2
     minimumHeight = dp(48); minimumWidth = 0; minWidth = 0
@@ -132,8 +136,9 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     if (session !== row || disposed) return
     if (value.startsWith("ended:")) {
       val reason = value.removePrefix("ended:")
-      row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
-      panel?.let(host::removeView); panel = null; label = null; play = null; metadata = null; actions = null; body = null; session = null; return
+      session = null
+      panel?.let(host::removeView); panel = null; label = null; play = null; metadata = null; actions = null; body = null
+      row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason)); return
     }
     if (value == "focus-lost") { row.pauseReason = "focus-lost"; return }
     row.phase = value

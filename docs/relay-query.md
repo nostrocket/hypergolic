@@ -7,8 +7,8 @@ embedded fixture; it requests `relay` and has optional theme access.
 
 ## Selected contracts and limits
 
-The owning [NAP-RELAY draft](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md)
-remains selected at PR 2 revision `0be8abce18beb46ca37bd4ddd042f58d30b4eedc`.
+The owning [NAP-RELAY draft](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md)
+remains selected at PR 2 revision `9f30b3505335a52c574ff570576687d6467021ff`.
 [NIP-01](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/01.md)
 was checked at `0046368a747c5c25ae2bec28bae0e537744c8f10` on 30 September 2026.
 Successful replies contain `{type:"relay.query.result",id,events:[{event}]}`;
@@ -16,7 +16,13 @@ failures contain the same type/id and `error`, with `events` absent. A complete,
 valid EOSE response with no events is successful empty retrieval. Connection or
 validation failure is never represented as an empty successful result.
 
-Public queries refuse filters that explicitly request encrypted messages, seals or gift wraps. Broader queries omit recognized encrypted content before applying the result limit.
+A verified published app can query kind 4 with a reviewed Relay grant, a
+private message port and separate recipient approval. Every filter in such a
+request selects kind 4 and is constrained to the selected account as the sole
+recipient. The results place plaintext in `events[].event.content`. The shell
+verifies and retains the signed ciphertext internally. Ordinary queries
+omit encrypted events and decline explicit seal or gift-wrap filters.
+[Encrypted Relay messages](relay-subscriptions.md#encrypted-relay-messages)
 
 | Boundary | Selected limit/behavior |
 | --- | --- |

@@ -13,6 +13,8 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
   private let directory: URL
   private let deadline: DispatchTime
   private let active: @Sendable () -> Bool
+  private let format: String?
+  private let availableWhileLocked: Bool
   private let progress: @Sendable (Int, Int) -> Void
   private var head = Data()
   private var file: URL?
@@ -20,8 +22,9 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
   private var length = 0, written = 0
 
   init(directory: URL, deadline: DispatchTime, active: @escaping @Sendable () -> Bool,
-       progress: @escaping @Sendable (Int, Int) -> Void) {
+       format: String? = nil, availableWhileLocked: Bool = false, progress: @escaping @Sendable (Int, Int) -> Void) {
     self.directory = directory; self.deadline = deadline; self.active = active; self.progress = progress
+    self.format = format; self.availableWhileLocked = availableWhileLocked
   }
 
   func check() throws {
@@ -44,7 +47,7 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
       throw PublishedHTTPResponse.Failure.resourceRedirect(location)
     }
     guard status == 200, headers["location"] == nil, headers["content-range"] == nil,
-      headers["transfer-encoding"] == nil, headers["connection"].map({ $0.lowercased() == "close" }) ?? true,
+      headers["transfer-encoding"] == nil, PublishedHTTPResponse.mediaConnectionCloses(headers["connection"]),
       headers["content-encoding"].map({ $0.lowercased() == "identity" }) ?? true,
       let rawLength = headers["content-length"], rawLength.utf8.allSatisfy({ (48...57).contains($0) }),
       let count = Int(rawLength), (1...Self.maximumBytes).contains(count),
@@ -64,7 +67,8 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
     guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
       throw Failure.storage
     }
-    let url = directory.appendingPathComponent("video.mp4")
+    let name = format.map { "audio.\($0)" } ?? "video.mp4"
+    let url = directory.appendingPathComponent(name)
     guard Darwin.unlink(url.path) == 0 || errno == ENOENT,
           let free = try fm.attributesOfFileSystem(forPath: directory.path)[.systemFreeSize] as? NSNumber,
           free.int64Value >= Int64(length + Self.headroomBytes) else { throw Failure.storage }
@@ -74,7 +78,8 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
     file = url
     output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 #if os(iOS)
-    try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+    let protection = availableWhileLocked ? FileProtectionType.completeUntilFirstUserAuthentication : .complete
+    try fm.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
 #endif
   }
 
@@ -93,10 +98,29 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
     guard length > 0, written == length, let file, let output else { throw Failure.framing }
     try output.close()
     self.output = nil
-    guard FiniteMP4.accepts(file, check: check) else { throw Failure.invalidVideo }
+    if let format {
+      if format == "m4a" {
+        guard FiniteMP4.accepts(file, audioOnly: true, check: check) else { throw Failure.invalidVideo }
+      } else {
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        guard let bytes = try input.read(upToCount: 16), Self.validAudioPrefix(bytes, format: format) else { throw Failure.invalidVideo }
+      }
+    } else if !FiniteMP4.accepts(file, check: check) { throw Failure.invalidVideo }
     try check()
     self.file = nil
     return file
+  }
+
+  static func validAudioPrefix(_ bytes: Data, format: String) -> Bool {
+    guard bytes.count >= 16 else { return false }
+    let first = bytes[0], second = bytes[1]
+    switch format {
+    case "mp3": return bytes.starts(with: [73, 68, 51]) || first == 255 && second & 224 == 224 && second & 6 != 0
+    case "m4a": return bytes[4..<8].elementsEqual("ftyp".utf8)
+    case "aac": return first == 255 && second & 246 == 240
+    default: return false
+    }
   }
 
   func discard() {

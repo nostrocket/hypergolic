@@ -120,36 +120,7 @@ final class PublishedHttpsResponseReader {
     return new UploadResponse(status, body);
   }
 
-  static int readMediaLength(InputStream input, int maxBytes) throws IOException {
-    HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
-    if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");
-    for (int i = 0; i < block.text.length(); i++) {
-      char c = block.text.charAt(i);
-      if (c != '\r' && c != '\n' && (c < 32 || c > 126)) throw new IOException("Invalid Media response head");
-    }
-    String[] lines = block.text.split("\r\n", -1);
-    int status = status(lines);
-    Map<String, List<String>> headers = parseHeaders(lines);
-    String location = uniqueHeader(headers, "location");
-    String encoding = uniqueHeader(headers, "content-encoding");
-    String connection = uniqueHeader(headers, "connection");
-    String rawLength = uniqueHeader(headers, "content-length");
-    String transfer = uniqueHeader(headers, "transfer-encoding");
-    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-      if (location == null || location.isEmpty() || location.length() > 8192) throw new IOException("Invalid Media redirect");
-      throw new ResourceRedirect(location);
-    }
-    if (status != 200 || location != null || rawLength == null || transfer != null ||
-        headers.containsKey("content-range") || encoding != null && !encoding.equalsIgnoreCase("identity") ||
-        connection != null && !connection.equalsIgnoreCase("close")) {
-      throw new IOException("Invalid Media response framing");
-    }
-    long length = parseLength(rawLength);
-    if (length < 1 || length > maxBytes) throw new IOException("Invalid Media body length");
-    return (int)length;
-  }
-
-  private static int status(String[] lines) throws IOException {
+  static int status(String[] lines) throws IOException {
     if (lines.length < 1 || !lines[0].matches("HTTP/1\\.[01] [0-9]{3}( .*)?")) {
       throw new IOException("Invalid HTTPS response status");
     }
@@ -160,7 +131,7 @@ final class PublishedHttpsResponseReader {
     return Integer.parseInt(lines[0].substring(9, 12));
   }
 
-  private static HeaderBlock readHeaders(InputStream input, int maximumBytes) throws IOException {
+  static HeaderBlock readHeaders(InputStream input, int maximumBytes) throws IOException {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream(1024);
     int state = 0;
     while (bytes.size() < maximumBytes) {
@@ -177,7 +148,7 @@ final class PublishedHttpsResponseReader {
     throw new IOException("HTTPS response headers exceed 32 KiB");
   }
 
-  private static Map<String, List<String>> parseHeaders(String[] lines) throws IOException {
+  static Map<String, List<String>> parseHeaders(String[] lines) throws IOException {
     Map<String, List<String>> headers = new LinkedHashMap<>();
     if (lines.length - 1 > MAX_RESPONSE_HEADERS) throw new IOException("Too many HTTPS response headers");
     for (int i = 1; i < lines.length; i++) {
@@ -204,13 +175,13 @@ final class PublishedHttpsResponseReader {
     return first;
   }
 
-  private static String uniqueHeader(Map<String, List<String>> headers, String name) throws IOException {
+  static String uniqueHeader(Map<String, List<String>> headers, String name) throws IOException {
     List<String> values = headers.get(name);
     if (values != null && values.size() != 1) throw new IOException("Duplicate " + name + " header");
     return values == null || values.isEmpty() ? null : values.get(0);
   }
 
-  private static long parseLength(String value) throws IOException {
+  static long parseLength(String value) throws IOException {
     try {
       String trimmed = value.trim();
       if (!trimmed.matches("[0-9]+")) throw new IOException("Invalid HTTPS content length");
@@ -220,7 +191,7 @@ final class PublishedHttpsResponseReader {
     } catch (NumberFormatException error) { throw new IOException("Invalid HTTPS content length", error); }
   }
 
-  private static byte[] readExact(InputStream input, int length, PublishedHttpsTransport.Cancellation cancellation) throws IOException {
+  static byte[] readExact(InputStream input, int length, PublishedHttpsTransport.Cancellation cancellation) throws IOException {
     byte[] result = new byte[length];
     int offset = 0;
     while (offset < length) {
@@ -359,7 +330,7 @@ final class PublishedHttpsResponseReader {
     }
   }
 
-  private static final class HeaderBlock {
+  static final class HeaderBlock {
     final String text;
     final int size;
     HeaderBlock(String text, int size) { this.text = text; this.size = size; }

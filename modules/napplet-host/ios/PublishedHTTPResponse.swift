@@ -3,6 +3,12 @@ import Foundation
 /// Strict HTTP/1.1 response framing for a pinned, TLS-protected Blossom connection.
 /// The network owner must feed this parser in bounded chunks and enforce its own deadline.
 struct PublishedHTTPResponse {
+  static func mediaConnectionCloses(_ value: String?) -> Bool {
+    guard let value else { return true }
+    let tokens = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    return tokens.contains("close") && tokens.allSatisfy { $0 == "close" || $0 == "upgrade" }
+  }
+
   static let maximumHeaderBytes = 16 * 1024
   static let maximumFramingBytes = 64 * 1024
   static let maximumBodyBytes = 2 * 1024 * 1024
@@ -14,7 +20,7 @@ struct PublishedHTTPResponse {
   static let maximumUploadBodyBytes = 32 * 1024
   static let maximumResourceBodyBytes = 10 * 1024 * 1024
 
-  enum Failure: Error { case invalidResponse, tooLarge, resourceStatus(Int), resourcePolicy, resourceRedirect(String), uploadStatus(Int), uploadPolicy, recoveryStatus(Int), recoveryRedirect(String) }
+  enum Failure: Error { case invalidResponse, tooLarge, mediaRangesUnavailable, resourceStatus(Int), resourcePolicy, resourceRedirect(String), uploadStatus(Int), uploadPolicy, recoveryStatus(Int), recoveryRedirect(String) }
 
   let status: Int
   let headers: [String: String]
@@ -73,7 +79,7 @@ struct PublishedHTTPResponse {
     return try complete(body)
   }
 
-  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool) throws -> (Int, [String: String]) {
+  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool, additionalSingular: Set<String> = []) throws -> (Int, [String: String]) {
     guard rawHead.allSatisfy({ $0 >= 32 && $0 <= 126 || $0 == 13 || $0 == 10 }),
           let head = String(data: rawHead, encoding: .ascii) else { throw Failure.invalidResponse }
     let lines = head.components(separatedBy: "\r\n")
@@ -83,7 +89,7 @@ struct PublishedHTTPResponse {
           statusLine.dropFirst(12).allSatisfy({ $0 == " " || $0.isASCII && !$0.isNewline }),
           lines.dropFirst().allSatisfy({ !$0.isEmpty && !$0.hasPrefix(" ") && !$0.hasPrefix("\t") })
     else { throw Failure.invalidResponse }
-    let singular = Set(["content-length", "transfer-encoding", "content-encoding", "location", "connection"])
+    let singular = additionalSingular.union(["content-length", "transfer-encoding", "content-encoding", "location", "connection"])
     var headers: [String: String] = [:]
     for line in lines.dropFirst() {
       guard let colon = line.firstIndex(of: ":") else { throw Failure.invalidResponse }
@@ -192,4 +198,121 @@ protocol PublishedHTTPStreamSink: AnyObject {
   func finish() throws
   func resetResponse() throws
   func cancel()
+}
+
+/// The platform player can only read a bounded window of one immutable representation at a time.
+struct MediaHTTPRange: Sendable {
+  static let window = 256 * 1024
+  static let maximumLength = 256 * 1024 * 1024
+  static let maximumTransfer = 2 * maximumLength
+  let start: Int
+  let end: Int
+  let previous: Response?
+
+  init(start: Int, previous: Response? = nil) throws {
+    guard (0..<Self.maximumLength).contains(start) else { throw PublishedHTTPResponse.Failure.tooLarge }
+    self.start = start; end = min(start + Self.window, Self.maximumLength) - 1
+    self.previous = previous
+  }
+
+  var header: String {
+    let condition = previous?.modified.map { "If-Range: \($0)\r\n" } ?? ""
+    return "Range: bytes=\(start)-\(end)\r\n" + condition
+  }
+
+  struct Response: Sendable {
+    let total: Int
+    let tag: String?
+    let bytes: Data
+    let modified: String?
+    var effectiveURL: String?
+  }
+
+  // RFC 9110 §§8.8.2.2, 13.1.5. A date must not replace a valid weak tag.
+  // Use a conservative clock-skew allowance and accept only canonical IMF-fixdate.
+  private static func strongDate(_ headers: [String: String]) -> String? {
+    guard let modified = headers["last-modified"], let date = headers["date"],
+          modified.utf8.count == 29, date.utf8.count == 29 else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+    formatter.isLenient = false
+    guard let changed = formatter.date(from: modified), changed.timeIntervalSince1970 >= 0,
+          let served = formatter.date(from: date), served.timeIntervalSince(changed) >= 60,
+          formatter.string(from: changed) == modified, formatter.string(from: served) == date else { return nil }
+    return modified
+  }
+
+  final class Sink: PublishedHTTPStreamSink, @unchecked Sendable {
+    let idleSeconds = 5, maximumReadSize = 8 * 1024
+    private let range: MediaHTTPRange
+    private var previous: Response? { range.previous }
+    private var head = Data(), payload = Data()
+    private var expected: Int?, total = 0, tag: String?, modified: String?
+    private(set) var response: Response?
+
+    init(range: MediaHTTPRange) { self.range = range }
+
+    func append(_ chunk: Data) throws {
+      if expected == nil {
+        head.append(chunk)
+        let delimiter = Data([13, 10, 13, 10])
+        guard let split = head.range(of: delimiter) else {
+          guard head.count <= PublishedHTTPResponse.maximumHeaderBytes else { throw PublishedHTTPResponse.Failure.tooLarge }
+          return
+        }
+        guard split.lowerBound <= PublishedHTTPResponse.maximumHeaderBytes else { throw PublishedHTTPResponse.Failure.tooLarge }
+        let (status, headers) = try PublishedHTTPResponse.parseHead(head.prefix(upTo: split.lowerBound),
+          allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag", "date", "last-modified"])
+        if [301, 302, 303, 307, 308].contains(status) {
+          guard previous?.modified == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
+            throw PublishedHTTPResponse.Failure.resourcePolicy
+          }
+          throw PublishedHTTPResponse.Failure.resourceRedirect(location)
+        }
+        guard headers["location"] == nil, headers["transfer-encoding"] == nil,
+              (headers["content-encoding"]?.lowercased() ?? "identity") == "identity",
+              PublishedHTTPResponse.mediaConnectionCloses(headers["connection"]),
+              let rawLength = headers["content-length"], let length = decimal(rawLength) else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        if status == 200, previous == nil, range.start == 0, headers["content-range"] == nil,
+          (1...MediaHTTPRange.maximumLength).contains(length) { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
+        guard status == 206, let field = headers["content-range"], field.hasPrefix("bytes ") else {
+          throw PublishedHTTPResponse.Failure.invalidResponse
+        }
+        let tag = headers["etag"]
+        let parts = field.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
+        guard parts.count == 3, let start = decimal(parts[0]), let end = decimal(parts[1]), let total = decimal(parts[2]),
+              field == "bytes \(parts[0])-\(parts[1])/\(parts[2])", start == range.start,
+              total > start, total <= MediaHTTPRange.maximumLength, end == min(range.end, total - 1), length == end - start + 1,
+              previous.map({ $0.total == total && $0.tag == tag }) ?? true else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        if (previous != nil || start == 0), tag == nil || tag?.range(of: #"^[A-Za-z0-9._-]{1,126}$"#, options: .regularExpression) != nil {
+          modified = MediaHTTPRange.strongDate(headers)
+        }
+        guard previous == nil || previous?.modified == modified else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        expected = length; self.total = total; self.tag = tag
+        payload = Data(head.suffix(from: split.upperBound)); head.removeAll()
+      } else { payload.append(chunk) }
+      guard payload.count <= (expected ?? 0) else { throw PublishedHTTPResponse.Failure.tooLarge }
+    }
+
+    private func decimal<S: StringProtocol>(_ value: S) -> Int? {
+      guard (1...10).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+      return Int(value)
+    }
+
+    func finish() throws {
+      guard payload.count == expected else { throw PublishedHTTPResponse.Failure.invalidResponse }
+      guard modified != nil || tag?.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil else {
+        if range.start == 0, previous == nil { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
+        throw PublishedHTTPResponse.Failure.invalidResponse
+      }
+      response = Response(total: total, tag: tag, bytes: payload, modified: modified)
+      payload.removeAll()
+    }
+
+    func resetResponse() throws { head.removeAll(); payload.removeAll(); expected = nil; modified = nil }
+    func cancel() { head.removeAll(); payload.removeAll(); response = nil }
+  }
 }

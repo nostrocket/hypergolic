@@ -1,6 +1,6 @@
 # Intent and inter-napplet communication
 
-Verified named, root and snapshot NIP-5D handlers use [NAP-INTENT at 43cb3a4](https://github.com/napplet/naps/blob/43cb3a4e855570ec4b90b9cc05f0c721e5ad0aab/naps/NAP-INTENT.md) over the [private connection](published-open.md#guest-transport) established at launch. Legacy handlers retain their [a040914 Intent](https://github.com/napplet/naps/blob/a040914b4bbd3a5cd8a14b0f316a723c968ebfb2/naps/NAP-INTENT.md) delivery over an INC topic. The modern browser API is checked against the [SDK at efd5aa1](https://github.com/napplet/web/blob/efd5aa103359f1b150dfbb8870fa23e90fbc5540/packages/nap/src/intent/shim.ts).
+Verified named, root and snapshot NIP-5D handlers use [NAP-INTENT at 005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INTENT.md) over the [private connection](published-open.md#guest-transport) established at launch. Legacy handlers retain their [a040914 Intent](https://github.com/napplet/naps/blob/a040914b4bbd3a5cd8a14b0f316a723c968ebfb2/naps/NAP-INTENT.md) delivery over an INC topic. The modern browser API is checked against the [SDK at efd5aa1](https://github.com/napplet/web/blob/efd5aa103359f1b150dfbb8870fa23e90fbc5540/packages/nap/src/intent/shim.ts).
 
 ## Handler selection and review
 
@@ -17,7 +17,15 @@ Intent grant for modern delivery. An INC grant alone supplies only the existing
 INC operations. Public kind 31129 preferences affect local defaults only after
 the explicit Settings import described below.
 
-An explicit user default chooses its exact publisher and app. Unsupported action/convention fails without silently replacing it. Without a default, selection considers compatible role/action/convention candidates: the sole compatible handler is proposed, or the user chooses. Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
+An explicit handler or chooser request takes precedence. Otherwise the shell
+uses the user's saved default if it supports the exact intent. Next it looks
+for an installed NIP-5D named napplet matching the supplied recommendation.
+The review can select another compatible handler. When a recommendation is
+unavailable or denied, the shell offers the other compatible installed choices
+through ordinary review. Cancelling the entire invocation ends the request.
+A recommendation alone leaves the user's saved default unchanged. A
+recommendation never triggers network lookup or installation.
+ Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
 
 Every dispatch reviews the actual native-bound requester, handler/publisher and complete bounded JSON payload. A default or explicit dTag never waives this approval. The user may explicitly save a default through the chooser or Settings. Settings also clears preferences and removes registration. Removal leaves napplet data and verified artifact storage intact. Opening the napplet again restores registration. Handlers that cannot be verified are hidden from routing and their saved preferences are inactive. Verifying that handler again restores its eligible preferences. If the historical v1 catalog is corrupt or incompatible, a fresh current catalog accepts new registrations and preserves the old database for recovery.
 
@@ -80,7 +88,15 @@ The locked Kehto runtime patch selects explicit whole-operation overrides after 
 
 ## Engineering bounds and unsupported input
 
-JSON capture rejects accessors, symbols, unexpected keys/prototypes, cycles, sparse arrays, nonfinite numbers, negative zero and unsupported values. Payload limits are 32KiB UTF-8, depth32 and 2048 nodes. Identifiers, roles, topics and conventions have explicit UTF-8/length limits. Modern `invoke(uri, options)` and `open(uri, options)` transpose unique decoded query pairs into text fields. Literal plus stays plus. Fragments and handler recommendations are outside this profile. Duplicate keys, malformed escapes and mixing query sugar with an explicit payload are rejected. On the wire, each invocation must include its role, action and matching queryless convention. A malformed invocation with a usable request ID gets an unsuccessful result before review or delivery.
+JSON capture rejects accessors, symbols, unexpected keys/prototypes, cycles, sparse arrays, nonfinite numbers, negative zero and unsupported values. Payload limits are 32KiB UTF-8, depth32 and 2048 nodes. Identifiers, roles, topics and conventions have explicit UTF-8/length limits. Modern `invoke(uri, options)` and `open(uri, options)` transpose unique decoded
+query pairs into text fields. Literal plus stays plus. A bare NIP-19 `naddr`
+fragment supplies a kind 35129 recommendation for the exact publisher and
+case-sensitive identifier. The binding uses a local NIP-19 decode request
+before invocation. An explicit `handlerHint` can supply the coordinate
+instead. Duplicate query keys, malformed escapes, invalid fragments,
+query with explicit payload, and fragment with an explicit hint fail before
+invocation. On the wire, each invocation must include its role, action and
+matching queryless, fragment-free convention. A malformed invocation with a usable request ID gets an unsuccessful result before review or delivery.
 
 Catalog bounds are 64 apps per identity, 256 total and 4MiB signed events. A napplet with no advertised handler role can still open when the catalog is full. Routing admits 64 endpoints, 16 topics and 8 channels per endpoint, with terminal records included in the channel quota. Review queues are bounded to eight globally/four per generation. Native pending requests are bounded to eight globally/four per generation, and incoming routing pushes to four per generation. Intent consumption receipts are private to the binding and carry no application delivery ID. Fire-and-forget operations have no invented wire id or delivery receipt. A handler needs its approved recipient domain and a live, ready endpoint. Legacy INC dispatch also needs the approved topic.
 

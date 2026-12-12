@@ -1,13 +1,25 @@
+import {createNeighborCapability} from '../neighbor/capability.ts';
+import {cvmDirectoryReply} from '../cvm/cvm-directory-broker.ts';
+import {CVM_DIRECTORY_READ} from '../cvm/cvm-directory-bridge.ts';
+import {CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
+import type {createDirectReceiver} from '../relay/direct-receive.ts';
+import {directQueryReply, readRelayQuery} from '../relay/query-reply.ts';
+import {captureDirectPublish, DIRECT_PREPARE, DIRECT_QUERY} from '../relay/direct-contract.ts';
+import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {catalogReply, type ReadCatalog} from '../routing/catalog-read.ts';
 import {CountRequestError, unavailableCount, type CountRequest, type CountResult} from '../count/count-contract.ts';
+import type {SystemProbes} from './system-snapshot.ts';
+import {createFileWatches} from '../files/file-watches.ts';
 import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
-import {encryptedEvent} from '../security/encrypted-event.ts';
 import { RequestHistory } from './request-history.ts';
+import { allowsReviewedData } from './reviewed-data-access.ts';
 import { systemSnapshot } from './system-snapshot.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
-import {LIST_PREPARE} from '../lists/napplet-recommendations.ts';
+import {BOOKMARK_PREPARE, BOOKMARK_SUPPORT_REQUEST, parseBookmarkMutation} from '../lists/bookmarks-contract.ts';
+import {BookmarkMutationError, type createBookmarkMutations} from '../lists/bookmark-mutation.ts';
+import {LIST_PREPARE,recommendationMutation,isRecord as listRecord} from '../lists/napplet-recommendations.ts';
 import type { createCatalogRecommendations } from '../napplets/catalog-recommendation.ts';
 import type { OutboxReadService } from '../outbox/read-service.ts';
 import { outboxReadFailure, OutboxQueryError, type OutboxReadRequest } from '../outbox/query-contract.ts';
@@ -26,6 +38,8 @@ import { CAPABILITY_LIMITS, DEFERRED_IDENTITY_OPERATIONS, decodeNativeRegistrati
  * isActive is synchronous and checks native revocation and monotonic expiry, not an RN event mirror.
  * finish independently rechecks native view/generation before delivering the original reply. */
 export interface NativeCapabilityPort {
+  newInstanceId?(): string;
+  getMediaSessionCount?(sessionId:string,generation:string):Promise<0|1|null>;
   pickDeviceFile?(token: string): Promise<DeviceFile>;
   take(token: string): string | null;
   isActive(token: string): boolean;
@@ -33,7 +47,10 @@ export interface NativeCapabilityPort {
 }
 export interface CapabilityOwner {
   readonly title?: string;
+  readonly direct?: ReturnType<typeof createDirectPublications> | undefined;
+  readonly directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
   readonly readCatalog?: ReadCatalog;
+  readonly relayStatus?: SystemProbes['relays'];
   readonly diagnostics?: import('./napplet-diagnostics.ts').NappletDiagnostics;
   readonly registration: NativeRegistration;
   /** Must also check the selected identity epoch/revision and workspace session membership. */
@@ -65,21 +82,16 @@ async function operateStorage(database: ShellDatabase, registration: NativeRegis
   catch (error) { return storageFailure(request, storageError(error))!; }
   finally { binding.revoke(); }
 }
-async function readQuery(request: Extract<CapabilityRequest, {type: 'relay.query'}>, queries: RelayQueryService | undefined, pending: CapabilityReadAdmission, active: () => void): Promise<CapabilityReply> {
-  if (!queries) return queryFailure(request, 'relay query unavailable or busy')!;
-  try {
-    const events = await pending.schedule(active, signal => queries.query(request.filters, signal, active, true));
-    return {type: 'relay.query.result', id: request.id, events: events.filter(({event}) => !encryptedEvent(event.kind, event.content))};
-  }
-  catch (error) { return queryFailure(request, error instanceof CapabilityReadBusy ? 'relay query unavailable or busy' : 'relay query failed')!; }
-}
-async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadService | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void, nativeToken: string): Promise<CapabilityReply> {
+async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadService | undefined, registration: NativeRegistration, pending: CapabilityReadAdmission, active: () => void, nativeToken: string, allowAuthor: (author: string) => boolean): Promise<CapabilityReply> {
   if (!service) return outboxReadFailure(request, 'policy denied')!;
   const options = {appData:registration.appData,partialAuthorRoutes:true as const};
   try {
     if (request.type === 'outbox.getEvent') {
       if (!service.getEvent) return outboxReadFailure(request,'policy denied')!;
       const result = await pending.schedule(active,signal => service.getEvent!(request,registration.user,signal,active,nativeToken,options));
+      if (result.result && !allowAuthor(result.result.event.pubkey)) {
+        return outboxReadFailure(request, 'not found')!;
+      }
       return {type:'outbox.getEvent.result',id:request.id,...result};
     }
     if (request.type === 'outbox.resolveRelays') {
@@ -89,7 +101,7 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
       return {type:'outbox.resolveRelays.result',id:request.id,plan:{relays,source,...(missingAuthors.length ? {missingAuthors} : {})}};
     }
     const result = await pending.schedule(active, signal => service.query(request, registration.user, signal, active, nativeToken,options));
-    return {type: 'outbox.query.result', id: request.id, events: result.events, ...(result.incomplete ? {incomplete: true} : {})};
+    return {type: 'outbox.query.result', id: request.id, events: result.events.filter(({event}) => allowAuthor(event.pubkey)), ...(result.incomplete ? {incomplete: true} : {})};
   } catch (error) {
     const allowed = ['invalid filter', 'relay timeout', 'relay list unavailable', 'policy denied', 'no authors', 'not found'];
     return outboxReadFailure(request, error instanceof CapabilityReadBusy ? 'policy denied' :
@@ -125,54 +137,84 @@ function finishCapability(native: NativeCapabilityPort, token: string, response:
   try { native.finish(token, bounded); } catch { /* Native expiry retains the final denial boundary. */ }
 }
 
+function capabilityDispatcher(native: NativeCapabilityPort, expected: string, assertActive: (token: string) => void,
+  route: (payload: unknown, token: string, active: () => void) => Promise<string | null>) {
+  return async (token: string): Promise<void> => {
+    let response: string | null = null;
+    let claimed = false;
+    const active = () => assertActive(token);
+    try {
+      const raw = native.take(token);
+      if (raw === null) return;
+      claimed = true;
+      const captured = decodeNativeRequest(raw);
+      if (JSON.stringify(captured.registration) !== expected) return;
+      active();
+      response = await route(captured.request, token, active);
+    } catch { response = null; }
+    finally {
+      if (claimed) finishCapability(native, token, response, active);
+    }
+  };
+}
+
 async function fileReply(database: ShellDatabase, registration: NativeRegistration, request: Record<string,unknown>,
-  type: string, seen: RequestHistory, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
+  type: string, seen: RequestHistory, watches: ReturnType<typeof createFileWatches>, active: () => void, title: string | undefined, trace: CapabilityOwner['diagnostics'], browse?: () => Promise<DeviceFile>) {
   const id = request.id;
   if (!registration.domains.includes('fs') || registration.fixture !== 'published' || typeof id !== 'string' || !id || id.length > 128) {
     trace?.requestFailed(type, true);
     return null;
   }
-  const fields = seen.claim(id,type) ? {error:'conflict'} :
+  const watch = type === 'fs.watch' || type === 'fs.unwatch' || type === 'fs.__changes';
+  const fields = type !== 'fs.__changes' && seen.claim(id,type) ? {error:'conflict'} :
+    watch ? await watches.dispatch(request,active) :
     await dispatchFile(database, registration, request, active,browse,title).catch(() => ({error:'io-error'}));
   if ('error' in fields) trace?.requestFailed(type, false, fields.error);
   return JSON.stringify({type:type + '.result',id,...fields});
 }
 
 async function prepareList(row: Record<string,unknown>, seen: RequestHistory, pending: CapabilityReadAdmission,
-  recommendations: ReturnType<typeof createCatalogRecommendations>, active: () => void) {
-  if (Object.keys(row).length !== 4 || typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id) ||
-      typeof row.coordinate !== 'string' || row.coordinate.length > 512 || typeof row.create !== 'boolean' || seen.claim(row.id, LIST_PREPARE)) return null;
-  const {coordinate,create} = row;
-  const result = await pending.schedule(active, signal => recommendations.prepareAddition(coordinate, create, signal, active));
+  recommendations: ReturnType<typeof createCatalogRecommendations>, active: () => void, expanded: boolean) {
+  if (typeof row.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id) || seen.claim(row.id, LIST_PREPARE)) return null;
+  let result:object;
+  if (Object.keys(row).length===3 && listRecord(row.mutation)) {
+    if (!expanded) return JSON.stringify({type: LIST_PREPARE + '.result', id: row.id, error:'unsupported'});
+    const mutation=recommendationMutation(row.mutation);
+    if ('error' in mutation) return null;
+    result=await pending.schedule(active, signal=>recommendations.prepareMutation(mutation,signal,active));
+  } else {
+    const {coordinate,create}=row;
+    if (Object.keys(row).length!==4 || typeof coordinate!=='string' || coordinate.length>512 || typeof create!=='boolean') return null;
+    result=await pending.schedule(active, signal=>recommendations.prepareAddition(coordinate,create,signal,active));
+  }
   return JSON.stringify({type:LIST_PREPARE + '.result',id:row.id,result});
 }
 
-function createNeighborCapability(registration:NativeRegistration, owner:CapabilityOwner, seen:RequestHistory) {
-  let revoked = false;
-  const registered = () => { if (revoked) throw Error('revoked'); owner.assertActive(); };
-  let module: Promise<typeof import('../neighbor/broker.ts')> | undefined;
-  return {
-    revoke() { revoked = true; void module?.then(service => service.revokeNeighbor(registration)).catch(() => {}); },
-    async dispatch(row:Record<string,unknown>, type:string, active:()=>void) {
-      const trace = owner.diagnostics;
-      if (registration.fixture !== 'published' || !registration.domains.includes('neighbor') || typeof row.id !== 'string' || !row.id || row.id.length > 128) {
-        trace?.requestFailed(type, true);
-        return null;
-      }
-      if (['neighbor.create', 'neighbor.invite', 'neighbor.leave', 'neighbor.mute', 'neighbor.setOffer'].includes(type) && seen.claim(row.id, type)) {
-        trace?.requestFailed(type, false, 'denied');
-        return JSON.stringify({type:type+'.result',id:row.id,error:'denied'});
-      }
-      module ??= import('../neighbor/broker.ts');
-      const service = await module;
+async function bookmarkReply(row: Record<string, unknown>, type: string, registration: NativeRegistration, seen: RequestHistory,
+  pending: CapabilityReadAdmission, bookmarks: ReturnType<typeof createBookmarkMutations>, active: () => void) {
+  const {id} = row;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || seen.claim(id, type)) return null;
+  const base = {type: type + '.result', id};
+  if (!allowsReviewedData(registration, 'lists')) {
+    return JSON.stringify({...base, ...(type === BOOKMARK_SUPPORT_REQUEST ? {supported:false} : {error:'private-items-unsupported'})});
+  }
+  try {
+    if (type === BOOKMARK_SUPPORT_REQUEST && Object.keys(row).length === 2) {
+      const supported = await bookmarks.supported(registration.user);
       active();
-      const fields = await service.dispatchNeighbor(registration,row,active,registered,owner.title);
-      if ('error' in fields) trace?.requestFailed(type, false, fields.error);
-      return JSON.stringify({...fields,type:type + '.result',id:row.id});
-    },
-  };
+      return JSON.stringify({...base, supported});
+    }
+    if (type !== BOOKMARK_PREPARE || Object.keys(row).length !== 3 || !row.mutation ||
+      typeof row.mutation !== 'object' || Array.isArray(row.mutation)) return null;
+    const mutation = parseBookmarkMutation(row.mutation as Record<string, unknown>);
+    if ('error' in mutation) return JSON.stringify({...base, error: mutation.error});
+    const result = await pending.schedule(active, signal => bookmarks.prepare(registration.user, registration.generation, id, mutation, signal, active));
+    return JSON.stringify({...base, result});
+  } catch (error) {
+    active();
+    return JSON.stringify({...base, error: error instanceof BookmarkMutationError ? error.message : 'list-unavailable'});
+  }
 }
-
 async function readCountReply(request: CountRequest, count: RelayQueryService['count'], pending: CapabilityReadAdmission,
   token: string, active: () => void): Promise<CapabilityReply> {
   let answer: CountResult;
@@ -194,16 +236,45 @@ async function readCommonReply(request:CommonRequest, registration:NativeRegistr
   } catch { active(); return commonFailure(request,'relay-timeout')!; }
 }
 
+async function directPrepareReply(row: Record<string, unknown>, registration: NativeRegistration,
+  seen: RequestHistory, pending: CapabilityReadAdmission, active: () => void, direct: ReturnType<typeof createDirectPublications> | undefined) {
+  const {id} = row;
+  if (registration.fixture !== 'published' || !registration.domains.includes('relay') ||
+      typeof id !== 'string' || !id || id.length > 128) return null;
+  const base = {type: DIRECT_PREPARE + '.result', id};
+  try {
+    if (!allowsReviewedData(registration, 'relay') || !direct || Object.keys(row).length !== 3 || seen.claim(id, DIRECT_PREPARE)) throw Error('encrypted publication unavailable');
+    const request = captureDirectPublish(row.request, registration.user);
+    if (request.id !== id) throw Error('invalid direct-message request');
+    const event = await pending.run(active, signal => direct.prepare(registration, request, signal, active));
+    active();
+    return JSON.stringify({...base, event});
+  } catch (error) {
+    active();
+    const message = error instanceof Error && ['selected signer cannot encrypt','recipient relays unavailable'].includes(error.message)
+      ? error.message : 'encrypted publication unavailable';
+    return JSON.stringify({...base, error: message});
+  }
+}
+
 interface ReadServices {
   database: ShellDatabase;
   queries?: RelayQueryService | undefined;
   identityData?: IdentityDataPort | undefined;
   outbox?: OutboxReadService | undefined;
+  direct?: ReturnType<typeof createDirectPublications> | undefined;
+  directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
 }
 
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
-  {database, queries, identityData, outbox}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
+  {database, queries, identityData, outbox, direct, directReceiver}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
+  if (type === DIRECT_QUERY) {
+    return directQueryReply(payload as Record<string, unknown>, registration, seen, pending, active, queries, directReceiver, identityData);
+  }
+  if (type === DIRECT_PREPARE) {
+    return directPrepareReply(payload as Record<string, unknown>, registration, seen, pending, active, direct);
+  }
   const keyForReply = () => type === 'identity.getPublicKey' && registration.domains.includes('identity')
     ? identityData?.publicKey?.(registration.user,registration.epoch) ?? '' : '';
   let request: CapabilityRequest;
@@ -221,13 +292,14 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
     const reply = failure ? JSON.stringify(failure) : null;
     return reply;
   }
+  const allowAuthor = (author: string) => identityData?.allowsRelayAuthor?.(registration.user, author) ?? true;
   let result: CapabilityReply;
   if (domain === 'common') {
     result = await readCommonReply(request as CommonRequest,registration,pending,active,{queries,identity:identityData,outbox,token});
   } else if (request.type === 'count.query') {
     result = await readCountReply(request, queries?.count, pending, token, active);
-  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token);
-  else if (request.type === 'relay.query') result = await readQuery(request, queries, pending, active);
+  } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token, allowAuthor);
+  else if (request.type === 'relay.query') result = await readRelayQuery(request, queries, pending, active, allowAuthor);
   else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
   else result = await operateStorage(database, registration, request, active);
   active();
@@ -236,11 +308,18 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
 }
 
 /** One broker per registered native view. It is never passed into the WebView. */
-export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>) {
+export function createCapabilityBroker(database: ShellDatabase, native: NativeCapabilityPort, owner: CapabilityOwner, queries?: RelayQueryService, closeRelay?: (request:unknown)=>void, resources?: ResourceHost, identityData?: IdentityDataPort, outbox?: OutboxReadService, closeOutbox?: (request:unknown)=>void, recommendations?: ReturnType<typeof createCatalogRecommendations>, bookmarks?: ReturnType<typeof createBookmarkMutations>) {
   const registration = decodeNativeRegistration(owner.registration);
   const expected = JSON.stringify(registration);
   const resource = resources ? createResourceBroker(resources, owner) : null;
   const seen = new RequestHistory(CAPABILITY_LIMITS.sessionRequests);
+  let profileRead = false;
+  const probes: SystemProbes = {
+    relays:() => owner.relayStatus?.(),
+    media:async () => native.getMediaSessionCount?.(registration.sessionId,registration.generation) ?? null,
+    cache:async active => profileRead ? identityData?.profileCacheUsage?.(registration,active) ?? null : null,
+  };
+  const watches = createFileWatches(database,registration,() => native.newInstanceId?.() ?? crypto.randomUUID());
   const neighbor = createNeighborCapability(registration,owner,seen);
   let disposed = false;
   const pending = new CapabilityReadAdmission();
@@ -248,61 +327,50 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     if (disposed || !native.isActive(token)) throw new ShellStorageError('REVOKED');
     owner.assertActive();
   };
+  const dispatch = capabilityDispatcher(native, expected, assertActive, async (payload, token, active) => {
+    const trace = owner.diagnostics;
+    const row = payload as Record<string, unknown>;
+    const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+    if (type === CVM_DIRECTORY_READ) {
+      return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
+        !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;
+    }
+    if (typeof type === 'string' && type.startsWith('system.')) {
+      const result = await systemSnapshot(row, registration, database, seen, active, probes);
+      if (result && 'error' in result) trace?.requestFailed(type);
+      return result ? JSON.stringify(result) : null;
+    }
+    if (typeof type === 'string' && type.startsWith('neighbor.')) return neighbor.dispatch(row, type, active);
+    if (type === 'catalog.get') {
+      return catalogReply(row, registration.domains.includes('catalog'), registration.user,
+        seen, pending, active, owner.readCatalog, trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
+    }
+    if (typeof type === 'string' && type.startsWith('fs.')) {
+      return fileReply(database, registration, row, type, seen, watches, active, owner.title, trace,
+        native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
+    }
+    if (type === 'outbox.close' || type === 'relay.close') {
+      if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
+      if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
+      return null;
+    }
+    if (typeof type === 'string' && type.startsWith('resource.')) {
+      return (await resource?.dispatch(payload, {nativeToken: token, assertActive: active})) ?? null;
+    }
+    if (bookmarks && (type === BOOKMARK_PREPARE || type === BOOKMARK_SUPPORT_REQUEST) &&
+        ['lists','identity','relay'].every(domain => registration.domains.includes(domain))) {
+      return bookmarkReply(row, type, registration, seen, pending, bookmarks, active);
+    }
+    if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
+      return prepareList(row, seen, pending, recommendations, active, allowsReviewedData(registration, 'lists'));
+    }
+    const response = await readCapability(payload, type, registration, {database, queries, identityData, outbox, direct:owner.direct, directReceiver:owner.directReceiver}, seen, pending,
+      token, active, trace);
+    if (type === 'identity.getProfile' && response && !('error' in JSON.parse(response))) profileRead = true;
+    return response;
+  });
   return Object.freeze({
-    revoke() { disposed = true; resource?.revoke(); pending.revoke(); neighbor.revoke(); },
-    async dispatch(token: string): Promise<void> {
-      let response: string | null = null;
-      let claimed = false;
-      try {
-        const raw = native.take(token);
-        if (raw === null) return;
-        claimed = true;
-        const captured = decodeNativeRequest(raw);
-        if (JSON.stringify(captured.registration) !== expected) return;
-        assertActive(token);
-        const trace = owner.diagnostics;
-        const payload = captured.request;
-        const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
-        if (typeof type === 'string' && type.startsWith('system.')) {
-          const result = await systemSnapshot(payload as Record<string, unknown>, registration, database, seen, () => assertActive(token));
-          if (result && 'error' in result) trace?.requestFailed(type);
-          response = result ? JSON.stringify(result) : null;
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('neighbor.')) {
-          response = await neighbor.dispatch(payload as Record<string,unknown>,type,()=>assertActive(token));
-          return;
-        }
-        if (type === 'catalog.get') {
-          response = await catalogReply(payload as Record<string,unknown>, registration.domains.includes('catalog'), registration.user,
-            seen, pending, () => assertActive(token), owner.readCatalog,
-            trace ? reason => trace.requestFailed(type, reason === undefined, reason) : undefined);
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('fs.')) {
-          response = await fileReply(database, registration, payload as Record<string,unknown>, type, seen, () => assertActive(token), owner.title, trace,
-            native.pickDeviceFile ? () => native.pickDeviceFile!(token) : undefined);
-          return;
-        }
-        if (type === 'outbox.close' || type === 'relay.close') {
-          if (type === 'outbox.close' && registration.domains.includes('outbox')) closeOutbox?.(payload);
-          if (type === 'relay.close' && registration.domains.includes('relay')) closeRelay?.(payload);
-          return;
-        }
-        if (typeof type === 'string' && type.startsWith('resource.')) {
-          response = await resource?.dispatch(payload, {nativeToken: token, assertActive: () => assertActive(token)}) ?? null;
-          return;
-        }
-        if (type === LIST_PREPARE && registration.domains.includes('lists') && registration.domains.includes('relay') && recommendations) {
-          response = await prepareList(payload as Record<string,unknown>, seen, pending, recommendations, () => assertActive(token));
-          return;
-        }
-        response = await readCapability(payload, type, registration, {database, queries, identityData, outbox}, seen, pending,
-          token, () => assertActive(token), trace);
-      } catch { response = null; }
-      finally {
-        if (claimed) finishCapability(native, token, response, () => assertActive(token));
-      }
-    },
+    revoke() { disposed = true; watches.revoke(); resource?.revoke(); pending.revoke(); neighbor.revoke(); },
+    dispatch,
   });
 }
