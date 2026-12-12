@@ -296,6 +296,7 @@ final class NativeFiniteVideo {
 
   private func attach(_ row: Session, asset: AVURLAsset) {
     let item = AVPlayerItem(asset: asset), player = AVPlayer(playerItem: item)
+    if row.progressive != nil { item.preferredForwardBufferDuration = 3 }
     player.allowsExternalPlayback = false; player.volume = row.volume
     row.player = player
     if row.format == nil {

@@ -73,7 +73,17 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
         let length = min(wanted, available.bytes.count - from)
         guard length > 0 else { fail(PublishedHTTPResponse.Failure.invalidResponse); return }
         data.respond(with: available.bytes.subdata(in: from..<(from + length)))
-        if length < wanted { queue.async { self.pump() }; return }
+        if length < wanted {
+          // AVFoundation often replaces an open-ended probe with an index read
+          // just after respond(). Let its cancellation reach this serial queue
+          // before spending a network window on the superseded offset.
+          if data.requestsAllDataToEndOfResource {
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) { self.pump() }
+          } else {
+            queue.async { self.pump() }
+          }
+          return
+        }
       }
     }
     requests.removeFirst()

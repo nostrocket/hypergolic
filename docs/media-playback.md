@@ -58,6 +58,8 @@ For date-based playback the reader sends [If-Range](https://www.rfc-editor.org/r
 
 A remote audio index can span multiple windows. After the initial probe, decoder preparation for progressive audio has a 45-second wall-clock limit. Each range request still has a 10-second deadline and a 5-second idle limit. Local files retain the 10-second preparation limit.
 
+On iOS, AVFoundation can replace an open-ended read with a request for the audio index. After partially satisfying an open-ended read, the loader gives the player 20 milliseconds to cancel it before requesting the next window. Fixed-length reads continue immediately. The player requests three seconds of forward buffering for progressive audio and keeps automatic stall recovery enabled.
+
 If the initial range request returns a well-framed HTTP `200` with a known length, or a complete bounded HTTP `206` without a usable strong validator, the shell makes a fresh request for the whole file before playback. The staged file lives in an app-private temporary directory with the same 256 MiB ceiling, 300-second deadline and 10-second idle limit as finite video. The shell does not expose seek for this fallback. An interrupted sequential transfer discards the partial file. A later trusted Play can start a fresh attempt. Unknown-length finite responses are rejected.
 
 M4A can include cover art stored as metadata. The audio player does not render it or request any related URL. A moving video track, including a timed chapter image track presented by the container as video, is outside the finite audio profile.
