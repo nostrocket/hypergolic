@@ -60,6 +60,11 @@ final class MediaFileProof {
     require(MediaViewport.bottomMargin(808, 40, 130) == 130, "player covers keyboard");
     require(MediaViewport.bottomMargin(90, 0, 130) == 90, "short viewport");
     require(MediaViewport.bottomMargin(808, 0, 0) == 0, "player closed");
+    require(MediaViewport.guestHeight(1308, 0, 172) == 1136, "playing");
+    require(MediaViewport.guestHeight(1308, 0, 205) == 1103, "paused heading wraps");
+    require(MediaViewport.guestHeight(1308, 0, 295) == 1013, "large text");
+    require(MediaViewport.guestHeight(1308, 410, 205) == 898, "keyboard stays above wrapped panel");
+    require(MediaViewport.guestHeight(1308, 0, 0) == 1308, "full height after removal");
     proveIdleClock();
     proveVideoFit();
     proveRanges();

@@ -77,6 +77,11 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private val imeLocation = IntArray(2)
   private var imeMargin = 0
   private var playerMargin = 0
+  private var arrangingPlayers = false
+  private val playerLayoutChanged = OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+    // Metadata, text size and video dimensions can change outside the host layout pass.
+    if (!arrangingPlayers && !disposed) fitGuestAbovePlayers()
+  }
   private val assetLoader = WebViewAssetLoader.Builder()
     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context)).build()
 
@@ -349,10 +354,29 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     return super.onApplyWindowInsets(forwarded)
   }
 
+  override fun onViewAdded(child: View) {
+    super.onViewAdded(child)
+    if (child !== webView) child.addOnLayoutChangeListener(playerLayoutChanged)
+  }
+
+  override fun onViewRemoved(child: View) {
+    child.removeOnLayoutChangeListener(playerLayoutChanged)
+    super.onViewRemoved(child)
+  }
+
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-    super.onLayout(changed, left, top, right, bottom)
-    if (changed) refreshImeViewport()
-    finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
+    arrangingPlayers = true
+    try {
+      super.onLayout(changed, left, top, right, bottom)
+      if (changed) refreshImeViewport()
+      finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
+    } finally {
+      arrangingPlayers = false
+    }
+    fitGuestAbovePlayers()
+  }
+
+  private fun fitGuestAbovePlayers() {
     // Read final player positions after their own layout. A hidden player retains
     // its space through focus changes, and removal restores the full viewport.
     val base = height - paddingBottom
@@ -363,6 +387,15 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     playerMargin = (base - cardTop).coerceAtLeast(0)
     setImeViewportMargin(imeMargin)
+    // Expo posts a later measure for margin changes. Fit the WebView now as well
+    // so a taller card never draws over the previous guest frame.
+    val available = height - paddingTop - paddingBottom
+    val target = MediaViewport.guestHeight(available, imeMargin, playerMargin)
+    if (webView.width > 0 && webView.height != target) {
+      webView.measure(MeasureSpec.makeMeasureSpec(webView.width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY))
+      webView.layout(webView.left, webView.top, webView.right, webView.top + target)
+    }
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
