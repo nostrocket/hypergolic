@@ -8,9 +8,11 @@ import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 
 final class MediaFileProof {
   private static final int LARGE = 168_532_851;
+  private static final String AUDIO = "https://cdn.example.org/audio.m4a";
   private static final String HEAD = "HTTP/1.1 200 OK\r\n";
   private static final String[] INVALID = {
       HEAD, HEAD + "Content-Length: 3\r\nContent-Length: 3\r\n",
@@ -49,6 +51,7 @@ final class MediaFileProof {
     proveIdleClock();
     proveVideoFit();
     proveRanges();
+    proveConditionalRanges();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
@@ -98,43 +101,100 @@ final class MediaFileProof {
   }
 
   private static void proveRanges() throws IOException {
-    var range = new PublishedHttpsMediaReader.MediaHttpRange(0);
+    var range = new MediaHttpRange(0);
     String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
     String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";
-    var first = PublishedHttpsMediaReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false);
+    var first = PublishedHttpsMediaReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false, AUDIO);
     require(first.total() == 3 && first.bytes().length == 3, "bounded range body mismatch");
     String sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n";
     try {
-      PublishedHttpsMediaReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false);
+      PublishedHttpsMediaReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false, AUDIO);
       throw new AssertionError("Sequential origin must select the file fallback");
-    } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
+    } catch (MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
     String unquoted = head + "ETag: episode-v1\r\n";
     String[] noValidator = {head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
         head + "ETag: W/\"episode-v1\"\r\n", unquoted};
     for (String probe : noValidator) {
       try {
-        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false);
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false, AUDIO);
         throw new AssertionError("Initial range without a strong validator must restart as one whole file");
-      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable expected) { /* Discard the range. */ }
+      } catch (MediaHttpRange.Unavailable expected) { /* Discard the range. */ }
     }
     for (String probe : new String[] {unquoted.replace("0-2/3", "1-2/3"), unquoted.replace("Length: 3", "Length: 2"),
         unquoted.replace("0-2/3", "0-3/4").replace("Length: 3", "Length: 4"),
         unquoted.replace("0-2/3", "0-1/2").replace("Length: 3", "Length: 2")}) {
       try {
-        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false);
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false, AUDIO);
         throw new AssertionError("Invalid initial range accepted");
-      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
       catch (IOException expected) { /* Only a correctly framed initial range can select the fallback. */ }
     }
     for (String invalid : new String[] {sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
         matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
         matching + "ETag: \"episode-v1\"\r\n", matching.replace("Upgrade, close", "keep-alive, close")}) {
       try {
-        PublishedHttpsMediaReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false);
+        PublishedHttpsMediaReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false, AUDIO);
         throw new AssertionError("Invalid range accepted");
-      } catch (PublishedHttpsMediaReader.MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
       catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
     }
+  }
+
+  private static void proveConditionalRanges() throws IOException {
+    var probe = new MediaHttpRange(0);
+    var tail = new MediaHttpRange(MediaHttpRange.WINDOW);
+    String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-262143/262147\r\nContent-Length: 262144\r\n";
+    String next = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 262144-262146/262147\r\nContent-Length: 3\r\n";
+    String modified = "Wed, 22 Jul 2026 22:57:23 GMT";
+    String dates = "Last-Modified: " + modified + "\r\nDate: Wed, 22 Jul 2026 22:58:23 GMT\r\n";
+    String tag = "ETag: audio-v1\r\n";
+    String later = dates.replace("22:58:23", "22:58:30");
+    require(probe.header(null).equals("Range: bytes=0-262143\r\n"), "Probe must be unconditional");
+    for (String token : new String[]{"", tag}) {
+      var first = PublishedHttpsMediaReader.readMediaRange(response(head + dates + token,
+          new ByteArrayInputStream(new byte[MediaHttpRange.WINDOW])), probe, null, () -> false, AUDIO);
+      require(AUDIO.equals(first.effectiveUrl()) && modified.equals(first.modified()), "Lost effective URL or modification date");
+      require(tail.header(first).equals("Range: bytes=262144-524287\r\nIf-Range: " + modified + "\r\n"),
+          "Use only the strong date in the conditional request");
+      var last = PublishedHttpsMediaReader.readMediaRange(response(next + later + token,
+          new PatternInput(3)), tail, first, () -> false, AUDIO);
+      require(last.total() == 262147 && last.bytes().length == 3, "Expected bounded final window");
+      String valid = next + later + token;
+      for (String invalid : new String[] {HEAD + "Content-Length: 3\r\n", next + token,
+          valid.replace("22:57:23", "22:57:24"), valid.replace("22:58:30", "22:58:22"),
+          valid.replace("262147", "262148"), valid.replace("262144-", "262143-"),
+          valid + "Date: " + modified + "\r\n", valid + "Last-Modified: " + modified + "\r\n",
+          next + later + "ETag: audio-v2\r\n", next + later + (token.isEmpty() ? tag : ""),
+          "HTTP/1.1 302 Found\r\nLocation: https://redirect.example.org/track\r\n"}) {
+        rejectConditional(invalid, tail, first, AUDIO, 3);
+      }
+      rejectConditional(valid, tail, first, AUDIO + "?other", 3);
+      rejectConditional(valid, tail, first, AUDIO, 2);
+      rejectConditional(valid, tail, first, AUDIO, 4);
+    }
+    String tiny = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
+    for (String invalid : new String[] {dates.replace("22:58:23", "22:58:22"), dates.replace("22:57:23", "22:59:23"),
+        dates.replace("Wed", "Thu"), dates.replace("Jul", "jul"), dates.replace("GMT", "UTC"),
+        dates.replace("22 Jul", "32 Jul"), dates + "ETag: W/\"weak\"\r\n", dates + "ETag: \"\"\r\n",
+        dates + "ETag: malformed tag\r\n", dates + "ETag:\r\n", "Last-Modified: " + modified + "\r\n"}) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(tiny + invalid, new PatternInput(3)), probe, null, () -> false, AUDIO);
+        throw new AssertionError("Invalid date validator accepted");
+      } catch (MediaHttpRange.Unavailable expected) { /* Whole-file fallback is still required. */ }
+    }
+    var quoted = PublishedHttpsMediaReader.readMediaRange(response(tiny + dates + "ETag: \"v1\"\r\n",
+        new PatternInput(3)), probe, null, () -> false, AUDIO);
+    require(quoted.modified() == null && !tail.header(quoted).contains("If-Range"), "Strong ETag must take precedence");
+  }
+
+  private static void rejectConditional(String headers, MediaHttpRange tail, MediaHttpRange.Response first,
+      String url, int size) throws IOException {
+    try {
+      PublishedHttpsMediaReader.readMediaRange(response(headers, new PatternInput(size)), tail, first, () -> false, url);
+      throw new AssertionError("Invalid conditional response accepted");
+    } catch (MediaHttpRange.Unavailable | PublishedHttpsResponseReader.ResourceRedirect error) {
+      throw new AssertionError("Conditional ranges cannot redirect or fall back", error);
+    } catch (IOException expected) { /* No replacement bytes delivered. */ }
   }
 
   private static void proveIdleClock() throws IOException {

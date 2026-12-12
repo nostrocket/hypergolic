@@ -83,6 +83,9 @@ enum PublishedPinnedHTTPS {
       }
       self.resourceProfile = resourceProfile; self.recoveryProfile = recoveryProfile; self.artifactProfile = artifactProfile
       self.liveMP3Profile = liveMP3Profile
+      if let previous = mediaRange?.previous, previous.modified != nil {
+        guard previous.effectiveURL == input else { throw Failure.invalidURL }
+      }
       self.mediaRange = mediaRange
     }
 
@@ -185,13 +188,18 @@ enum PublishedPinnedHTTPS {
     operation.start(); return operation
   }
 
-  static func fetchMediaRange(_ input: String, range: MediaHTTPRange, previous: MediaHTTPRange.Response?,
+  static func fetchMediaRange(_ input: String, range: MediaHTTPRange,
       active: @escaping @Sendable () -> Bool,
       completion: @escaping @Sendable (Result<MediaHTTPRange.Response, Error>) -> Void) throws -> Operation {
-    let request = try Request(input, resourceProfile: true, mediaRange: range)
-    let sink = MediaHTTPRange.Sink(range: range, previous: previous)
+    // Only send the date to the vetted final resource. Re-resolve it for every read.
+    let request = try Request(range.previous?.effectiveURL ?? input, resourceProfile: true, mediaRange: range)
+    let sink = MediaHTTPRange.Sink(range: range)
     let operation = Operation(request: request, stream: sink, deadline: .now() + .seconds(10), active: active) { result in
-      completion(result.flatMap { sink.response.map(Result.success) ?? .failure(Failure.connection) })
+      completion(result.flatMap { source in
+        guard var response = sink.response else { return .failure(Failure.connection) }
+        if response.modified != nil { response.effectiveURL = source }
+        return .success(response)
+      })
     }
     operation.start(); return operation
   }
@@ -200,7 +208,9 @@ enum PublishedPinnedHTTPS {
   static func streamLiveMP3(_ input: String, sink: any PublishedHTTPStreamSink, deadline: DispatchTime,
       active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<Void, Error>) -> Void) throws -> Operation {
     let request = try Request(input, liveMP3Profile: true)
-    let operation = Operation(request: request, stream: sink, deadline: deadline, active: active, completion: completion)
+    let operation = Operation(request: request, stream: sink, deadline: deadline, active: active) { result in
+      completion(result.map { _ in () })
+    }
     operation.start(); return operation
   }
 
@@ -224,7 +234,7 @@ enum PublishedPinnedHTTPS {
 
   final class Operation: @unchecked Sendable {
     private var request: Request
-    private enum Output { case response(PublishedHTTPResponse), file(URL), stream }
+    private enum Output { case response(PublishedHTTPResponse), file(URL), stream(String) }
     private let deadline: DispatchTime
     private let queue = DispatchQueue(label: "org.nostrocket.hypergolic.published-https")
     private let completion: @Sendable (Result<Output, Error>) -> Void
@@ -274,11 +284,11 @@ enum PublishedPinnedHTTPS {
     }
 
     fileprivate init(request: Request, stream: any PublishedHTTPStreamSink, deadline: DispatchTime,
-        active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
       self.request=request;self.originalRequest=request;self.active=active;self.maximumBodyBytes=0;self.deadline=deadline
       self.mediaFile=nil;self.liveStream=stream;self.visited.insert(request.source)
       self.completion = { result in
-        completion(result.flatMap { guard case .stream = $0 else { return .failure(Failure.connection) };return .success(()) })
+        completion(result.flatMap { guard case .stream(let source) = $0 else { return .failure(Failure.connection) };return .success(source) })
       }
     }
 
@@ -424,7 +434,7 @@ enum PublishedPinnedHTTPS {
           if let receiver = self.liveStream {
             guard .now() < self.mediaIdleDeadline else { throw Failure.connection }
             if let data, !data.isEmpty { self.armMediaIdleTimer();try receiver.append(data) }
-            if complete { try receiver.finish();self.finish(.success(.stream)) }
+            if complete { try receiver.finish();self.finish(.success(.stream(self.request.source))) }
             else if data?.isEmpty != false { self.finish(.failure(Failure.connection)) }
             else { self.receive() }
             return

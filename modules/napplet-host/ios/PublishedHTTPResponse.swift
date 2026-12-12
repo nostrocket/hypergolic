@@ -207,24 +207,53 @@ struct MediaHTTPRange: Sendable {
   static let maximumTransfer = 2 * maximumLength
   let start: Int
   let end: Int
+  let previous: Response?
 
-  init(start: Int) throws {
+  init(start: Int, previous: Response? = nil) throws {
     guard (0..<Self.maximumLength).contains(start) else { throw PublishedHTTPResponse.Failure.tooLarge }
     self.start = start; end = min(start + Self.window, Self.maximumLength) - 1
+    self.previous = previous
   }
 
-  var header: String { "Range: bytes=\(start)-\(end)\r\n" }
+  var header: String {
+    let condition = previous?.modified.map { "If-Range: \($0)\r\n" } ?? ""
+    return "Range: bytes=\(start)-\(end)\r\n" + condition
+  }
 
-  struct Response: Sendable { let total: Int; let tag: String; let bytes: Data }
+  struct Response: Sendable {
+    let total: Int
+    let tag: String?
+    let bytes: Data
+    let modified: String?
+    var effectiveURL: String?
+  }
+
+  // RFC 9110 §§8.8.2.2, 13.1.5. A date must not replace a valid weak tag.
+  // Use a conservative clock-skew allowance and accept only canonical IMF-fixdate.
+  private static func strongDate(_ headers: [String: String]) -> String? {
+    guard let modified = headers["last-modified"], let date = headers["date"],
+          modified.utf8.count == 29, date.utf8.count == 29 else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+    formatter.isLenient = false
+    guard let changed = formatter.date(from: modified), changed.timeIntervalSince1970 >= 0,
+          let served = formatter.date(from: date), served.timeIntervalSince(changed) >= 60,
+          formatter.string(from: changed) == modified, formatter.string(from: served) == date else { return nil }
+    return modified
+  }
 
   final class Sink: PublishedHTTPStreamSink, @unchecked Sendable {
     let idleSeconds = 5, maximumReadSize = 8 * 1024
-    private let range: MediaHTTPRange, previous: Response?
+    private let range: MediaHTTPRange
+    private var previous: Response? { range.previous }
     private var head = Data(), payload = Data()
-    private var expected: Int?, total = 0, tag = ""
+    private var expected: Int?, total = 0, tag: String?, modified: String?
     private(set) var response: Response?
 
-    init(range: MediaHTTPRange, previous: Response?) { self.range = range; self.previous = previous }
+    init(range: MediaHTTPRange) { self.range = range }
 
     func append(_ chunk: Data) throws {
       if expected == nil {
@@ -236,9 +265,9 @@ struct MediaHTTPRange: Sendable {
         }
         guard split.lowerBound <= PublishedHTTPResponse.maximumHeaderBytes else { throw PublishedHTTPResponse.Failure.tooLarge }
         let (status, headers) = try PublishedHTTPResponse.parseHead(head.prefix(upTo: split.lowerBound),
-          allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag"])
+          allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag", "date", "last-modified"])
         if [301, 302, 303, 307, 308].contains(status) {
-          guard let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
+          guard previous?.modified == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
             throw PublishedHTTPResponse.Failure.resourcePolicy
           }
           throw PublishedHTTPResponse.Failure.resourceRedirect(location)
@@ -252,12 +281,16 @@ struct MediaHTTPRange: Sendable {
         guard status == 206, let field = headers["content-range"], field.hasPrefix("bytes ") else {
           throw PublishedHTTPResponse.Failure.invalidResponse
         }
-        let tag = headers["etag"] ?? ""
+        let tag = headers["etag"]
         let parts = field.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
         guard parts.count == 3, let start = decimal(parts[0]), let end = decimal(parts[1]), let total = decimal(parts[2]),
               field == "bytes \(parts[0])-\(parts[1])/\(parts[2])", start == range.start,
               total > start, total <= MediaHTTPRange.maximumLength, end == min(range.end, total - 1), length == end - start + 1,
               previous.map({ $0.total == total && $0.tag == tag }) ?? true else { throw PublishedHTTPResponse.Failure.invalidResponse }
+        if (previous != nil || start == 0), tag == nil || tag?.range(of: #"^[A-Za-z0-9._-]{1,126}$"#, options: .regularExpression) != nil {
+          modified = MediaHTTPRange.strongDate(headers)
+        }
+        guard previous == nil || previous?.modified == modified else { throw PublishedHTTPResponse.Failure.invalidResponse }
         expected = length; self.total = total; self.tag = tag
         payload = Data(head.suffix(from: split.upperBound)); head.removeAll()
       } else { payload.append(chunk) }
@@ -271,15 +304,15 @@ struct MediaHTTPRange: Sendable {
 
     func finish() throws {
       guard payload.count == expected else { throw PublishedHTTPResponse.Failure.invalidResponse }
-      guard tag.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil else {
+      guard modified != nil || tag?.range(of: #"^"[!#-~]{1,126}"$"#, options: .regularExpression) != nil else {
         if range.start == 0, previous == nil { throw PublishedHTTPResponse.Failure.mediaRangesUnavailable }
         throw PublishedHTTPResponse.Failure.invalidResponse
       }
-      response = Response(total: total, tag: tag, bytes: payload)
+      response = Response(total: total, tag: tag, bytes: payload, modified: modified)
       payload.removeAll()
     }
 
-    func resetResponse() throws { head.removeAll(); payload.removeAll(); expected = nil }
+    func resetResponse() throws { head.removeAll(); payload.removeAll(); expected = nil; modified = nil }
     func cancel() { head.removeAll(); payload.removeAll(); response = nil }
   }
 }

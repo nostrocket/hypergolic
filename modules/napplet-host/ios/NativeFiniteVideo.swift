@@ -262,7 +262,7 @@ final class NativeFiniteVideo {
     play?.isEnabled = false
     publishState(row)
     do {
-      row.operation = try PublishedPinnedHTTPS.fetchMediaRange(row.url, range: MediaHTTPRange(start: 0), previous: nil,
+      row.operation = try PublishedPinnedHTTPS.fetchMediaRange(row.url, range: MediaHTTPRange(start: 0),
         active: { probe.active && active() }) { [weak self, row] result in
           Task { @MainActor in
             row.networkActive = false; Self.releaseReservation(row)
@@ -319,8 +319,10 @@ final class NativeFiniteVideo {
         if let self, let row, self.session === row { self.publishCapabilities(row) }
       }
     }
+    // A remote movie index can span several independently bounded range reads.
+    let prepareSeconds = row.progressive == nil ? 10 : 45
     row.prepareDeadline = Task { @MainActor [weak self, weak row] in
-      try? await Task.sleep(for:.seconds(10))
+      try? await Task.sleep(for: .seconds(prepareSeconds))
       guard !Task.isCancelled, let self, let row, self.session === row, !row.prepared else { return }
       self.fail(row)
     }

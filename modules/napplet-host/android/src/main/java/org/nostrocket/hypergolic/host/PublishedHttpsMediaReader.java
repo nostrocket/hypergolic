@@ -2,8 +2,14 @@ package org.nostrocket.hypergolic.host;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.HeaderBlock;
@@ -59,6 +65,7 @@ final class PublishedHttpsMediaReader {
     static final long MAX_TRANSFER = 2 * MAX_LENGTH;
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes ([0-9]{1,10})-([0-9]{1,10})/([0-9]{1,10})");
     private static final Pattern STRONG_ETAG = Pattern.compile("\"[!#-~]{1,126}\"");
+    private static final Pattern UNQUOTED_TOKEN = Pattern.compile("[A-Za-z0-9._-]{1,126}");
     final long start;
     final long end;
 
@@ -68,7 +75,11 @@ final class PublishedHttpsMediaReader {
       this.end = Math.min(start + WINDOW, MAX_LENGTH) - 1;
     }
 
-    String header() { return "Range: bytes=" + start + "-" + end + "\r\n"; }
+    String header(Response previous) {
+      String range = "Range: bytes=" + start + "-" + end + "\r\n";
+      if (previous == null || previous.modified() == null) return range;
+      return range + "If-Range: " + previous.modified() + "\r\n";
+    }
 
     long validateLength(String contentRange, long length) throws IOException {
       Matcher match = CONTENT_RANGE.matcher(contentRange == null ? "" : contentRange);
@@ -82,11 +93,31 @@ final class PublishedHttpsMediaReader {
       return total;
     }
 
-    record Response(long total, String tag, byte[] bytes) {}
+    record Response(long total, String tag, byte[] bytes, String modified, String effectiveUrl) {}
+
+    // RFC 9110 §§8.8.2.2 and 13.1.5. Allow a conservative clock margin and
+    // never interpret a weak or unsupported quoted entity-tag as a missing tag.
+    private static String strongDate(String tag, String modified, String date) {
+      if (tag != null && !UNQUOTED_TOKEN.matcher(tag).matches()) return null;
+      if (modified == null || date == null || modified.length() != 29 || date.length() != 29) return null;
+      SimpleDateFormat imf = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
+      imf.setTimeZone(TimeZone.getTimeZone("GMT"));
+      imf.setLenient(false);
+      try {
+        Date last = imf.parse(modified);
+        Date sent = imf.parse(date);
+        if (last.getTime() >= 0 && sent.getTime() - last.getTime() >= 60_000 &&
+            modified.equals(imf.format(last)) && date.equals(imf.format(sent))) return modified;
+      } catch (ParseException invalid) { /* No usable validator. */ }
+      return null;
+    }
   }
 
   static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
-      MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation) throws IOException {
+      MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
+      String effectiveUrl) throws IOException {
+    boolean conditional = representation != null && representation.modified() != null;
+    if (conditional && !representation.effectiveUrl().equals(effectiveUrl)) throw new IOException("Media range URL changed");
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
     if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");
     String[] lines = block.text.split("\r\n", -1);
@@ -94,6 +125,7 @@ final class PublishedHttpsMediaReader {
     Map<String, List<String>> headers = parseHeaders(lines);
     String location = uniqueHeader(headers, "location");
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+      if (conditional) throw new IOException("Conditional Media range redirected");
       if (location == null || location.isEmpty() || location.length() > 8192) throw new IOException("Invalid Media redirect");
       throw new ResourceRedirect(location);
     }
@@ -110,16 +142,21 @@ final class PublishedHttpsMediaReader {
         length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable();
     if (status != 206) throw new IOException("Origin does not offer bounded Media ranges");
     long total = range.validateLength(uniqueHeader(headers, "content-range"), length);
-    if (representation != null && (representation.total() != total || !representation.tag().equals(tag))) {
+    String lastModified = uniqueHeader(headers, "last-modified");
+    String date = uniqueHeader(headers, "date");
+    boolean strongTag = tag != null && MediaHttpRange.STRONG_ETAG.matcher(tag).matches();
+    String modified = strongTag ? null : MediaHttpRange.strongDate(tag, lastModified, date);
+    if (representation != null && (representation.total() != total || !Objects.equals(representation.tag(), tag) ||
+        !Objects.equals(representation.modified(), modified))) {
       throw new IOException("Media representation changed during playback");
     }
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
-    if (tag == null || !MediaHttpRange.STRONG_ETAG.matcher(tag).matches()) {
+    if (!strongTag && (modified == null || (representation == null && range.start != 0))) {
       if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable();
-      throw new IOException("Media range requires a strong ETag");
+      throw new IOException("Media range requires a strong validator");
     }
-    return new MediaHttpRange.Response(total, tag, bytes);
+    return new MediaHttpRange.Response(total, tag, bytes, modified, effectiveUrl);
   }
 
   private static boolean mediaConnectionCloses(String value) {

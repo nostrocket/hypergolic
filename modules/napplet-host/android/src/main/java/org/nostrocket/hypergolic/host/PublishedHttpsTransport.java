@@ -125,10 +125,17 @@ public final class PublishedHttpsTransport {
       MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
     TransferIdle idle = new TransferIdle(5_000);
     Cancellation active = () -> idle.expired() || (cancellation != null && cancellation.isCancelled());
-    return fetchWithTransport(rawUrl, policy, active, InetAddress::getAllByName, DNS,
+    // A date validator is scoped to the exact resource that returned it. Resolve
+    // and pin that URL again. The reader refuses redirects on conditional reads.
+    String target = representation != null && representation.modified() != null ? representation.effectiveUrl() : rawUrl;
+    return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-        Deadline.afterMillis(10_000), 5_000, idle, range,
-        (input, abort) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled));
+        Deadline.afterMillis(10_000), 5_000, idle, range.header(representation),
+        (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
+  }
+
+  private interface RoutedReader<T> {
+    T read(InputStream input, AbortMonitor abort, String effectiveUrl) throws IOException;
   }
 
   interface ResponseReader<T> {
@@ -140,13 +147,13 @@ public final class PublishedHttpsTransport {
       HostnameVerifier hostnameVerifier, ReadProfile wireProfile, Deadline deadline, int idleMs,
       TransferIdle idle, ResponseReader<T> reader) throws IOException {
     return fetchWithTransport(rawUrl, policy, cancellation, resolver, executor, socketFactory, hostnameVerifier,
-        wireProfile, deadline, idleMs, idle, null, reader);
+        wireProfile, deadline, idleMs, idle, "", (input, abort, url) -> reader.read(input, abort));
   }
 
   private static <T> T fetchWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
       HostnameVerifier hostnameVerifier, ReadProfile wireProfile, Deadline deadline, int idleMs,
-      TransferIdle idle, MediaHttpRange range, ResponseReader<T> reader) throws IOException {
+      TransferIdle idle, String rangeHeader, RoutedReader<T> reader) throws IOException {
     if (cancellationRequested(cancellation)) throw new IOException("Request cancelled");
     AbortMonitor abort = new AbortMonitor(cancellation, deadline);
     String current = rawUrl;
@@ -165,8 +172,8 @@ public final class PublishedHttpsTransport {
           closeable.setSoTimeout(deadline.timeoutMs(idleMs));
           OutputStream output = closeable.getOutputStream();
           abort.check();
-          sendRequest(output, uri, url, wireProfile, range);
-          T result = reader.read(new DeadlineInputStream(closeable.getInputStream(), closeable, deadline, idleMs, idle), abort);
+          sendRequest(output, uri, url, wireProfile, rangeHeader);
+          T result = reader.read(new DeadlineInputStream(closeable.getInputStream(), closeable, deadline, idleMs, idle), abort, current);
           abort.check();
           return result;
         } catch (PublishedHttpsResponseReader.ResourceRedirect redirect) {
@@ -292,7 +299,7 @@ public final class PublishedHttpsTransport {
     catch (GeneralSecurityException error) { throw new IOException("Default TLS is unavailable", error); }
   }
 
-  private static void sendRequest(OutputStream output, URI uri, URL url, ReadProfile profile, MediaHttpRange range) throws IOException {
+  private static void sendRequest(OutputStream output, URI uri, URL url, ReadProfile profile, String rangeHeader) throws IOException {
     String target = requestTarget(uri);
     String host = url.getHost();
     int port = url.getPort();
@@ -304,7 +311,7 @@ public final class PublishedHttpsTransport {
         "Host: " + hostHeader + "\r\n" +
         userAgent +
         (profile == ReadProfile.LIVE_MP3 ? "Accept: audio/mpeg\r\nIcy-MetaData: 0\r\n" : "") +
-        (range == null ? "" : range.header()) +
+        rangeHeader +
         "Accept-Encoding: identity\r\n" +
         "Connection: close\r\n" +
         "\r\n";

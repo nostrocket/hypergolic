@@ -83,12 +83,12 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
 
   private func fetch(_ start: Int, retry: Bool = true) {
     do {
-      let range = try MediaHTTPRange(start: start)
+      let range = try MediaHTTPRange(start: start, previous: first)
       charged += min(MediaHTTPRange.window, (first?.total ?? MediaHTTPRange.maximumLength) - start)
       guard charged <= MediaHTTPRange.maximumTransfer else { throw PublishedHTTPResponse.Failure.tooLarge }
       revision += 1
       let expectedRevision = revision
-      operation = try PublishedPinnedHTTPS.fetchMediaRange(url, range: range, previous: first, active: { [weak self] in self?.active() ?? false }) { [weak self] result in
+      operation = try PublishedPinnedHTTPS.fetchMediaRange(url, range: range, active: { [weak self] in self?.active() ?? false }) { [weak self] result in
         guard let self else { return }
         self.queue.async {
           guard self.revision == expectedRevision else { return }

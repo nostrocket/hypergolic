@@ -326,9 +326,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (session !== row || row.file !== file || row.player != null || !canOutput(row)) return
     val player = MediaPlayer()
     row.player = player
+    // A remote movie index can span several independently bounded range reads.
+    val prepareMs = if (row.progressive != null) 45_000L else 10_000L
     main.postAtTime({
       if (session === row && row.player === player && !row.prepared) failed(row)
-    }, row, android.os.SystemClock.uptimeMillis() + 10000)
+    }, row, android.os.SystemClock.uptimeMillis() + prepareMs)
     try {
       player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
       // Only the opened private file descriptor enters the platform player.
