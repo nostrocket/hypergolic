@@ -134,3 +134,60 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
 
   deinit { discard() }
 }
+
+/// Owned by a single progressive player on its loader queue. Only completed,
+/// validated responses enter the cache. Discard all three windows on close.
+struct ProgressiveAudioWindows {
+  let first: MediaHTTPRange.Response
+  private var indexStart: Int?
+  private var index: Data?
+  private var current: (start: Int, bytes: Data)?
+  private var charged: Int
+
+  init(first: MediaHTTPRange.Response, format: String) {
+    self.first = first
+    charged = first.bytes.count
+    if format == "m4a", let end = FiniteMP4.trailingIndex(in: first.bytes, total: first.total) {
+      // A decoder may probe just before the first index box.
+      let start = max(first.bytes.count, end - 64 * 1024)
+      if first.total - start <= MediaHTTPRange.maximumIndex { indexStart = start }
+    }
+  }
+
+  func bytes(at offset: Int, wanted: Int) -> Data? {
+    let bytes: Data, from: Int
+    if offset < first.bytes.count {
+      bytes = first.bytes; from = offset
+    } else if let indexStart, offset >= indexStart, let index {
+      bytes = index; from = offset - indexStart
+    } else if let current {
+      bytes = current.bytes; from = offset - current.start
+    } else { return nil }
+    guard from >= 0, from < bytes.count, wanted > 0 else { return nil }
+    return bytes.subdata(in: from..<(from + min(wanted, bytes.count - from)))
+  }
+
+  mutating func request(at offset: Int) throws -> MediaHTTPRange {
+    guard (first.bytes.count..<first.total).contains(offset) else { throw PublishedHTTPResponse.Failure.invalidResponse }
+    let start: Int, count: Int
+    if let indexStart, offset >= indexStart {
+      start = indexStart
+      count = first.total - start
+    } else {
+      start = offset / MediaHTTPRange.window * MediaHTTPRange.window
+      count = min(MediaHTTPRange.window, (indexStart ?? first.total) - start)
+    }
+    charged += count
+    guard charged <= MediaHTTPRange.maximumTransfer else { throw PublishedHTTPResponse.Failure.tooLarge }
+    return try MediaHTTPRange(start: start, previous: first, count: count)
+  }
+
+  mutating func store(_ response: MediaHTTPRange.Response, for range: MediaHTTPRange) {
+    if range.start == indexStart { index = response.bytes }
+    else { current = (range.start, response.bytes) }
+  }
+
+  mutating func connectionFailed(_ range: MediaHTTPRange) {
+    if range.start == indexStart { indexStart = nil }
+  }
+}

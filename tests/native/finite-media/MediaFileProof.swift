@@ -129,7 +129,89 @@ struct MediaFileProof {
     }
   }
 
+  static func proveAudioWindows() throws {
+    let window = MediaHTTPRange.window, movie = 16 * window + 32, total = movie + 4 * window
+    let overlap = 64 * 1024
+    func word(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) } }
+    let type = word(16) + Data("ftypM4A ".utf8) + word(0)
+    let padding = word(8) + Data("free".utf8)
+    let sample = word(movie - 24) + Data("mdat".utf8)
+    var prefix = type + padding + sample
+    prefix.append(Data(repeating: 0, count: window - prefix.count))
+    let extended = type + word(1) + Data("mdat".utf8) + word(0) + word(movie - 16)
+    precondition(FiniteMP4.trailingIndex(in: extended, total: total) == movie)
+    func reject(_ data: Data) {
+      precondition(FiniteMP4.trailingIndex(in: data, total: total) == nil)
+    }
+    let mdat = Data("mdat".utf8)
+    reject(type + padding + word(0) + mdat)
+    reject(extended.dropLast())
+    reject(type + word(1) + mdat + word(1) + word(32))
+    reject(type + word(7) + mdat)
+    reject(type + word(total) + mdat)
+    reject(type + word(8) + Data("moov".utf8) + sample)
+    reject(type + word(16) + Data("free".utf8) + sample)
+    let modified = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let first = MediaHTTPRange.Response(total: total, tag: nil, bytes: prefix, modified: modified)
+    var cache = ProgressiveAudioWindows(first: first, format: "m4a")
+    let probe = movie - 48 * 1024
+    precondition(cache.bytes(at: 0, wanted: total) == prefix && cache.bytes(at: probe, wanted: 1) == nil)
+    let range = try cache.request(at: probe)
+    precondition(range.header == "Range: bytes=\(movie - overlap)-\(total - 1)\r\nIf-Range: \(modified)\r\n")
+    let count = total - range.start
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(range.start)-\(range.end)/\(total)\r\nContent-Length: \(count)\r\n" +
+               "Date: Sun, 06 Nov 1994 09:50:37 GMT\r\nLast-Modified: \(modified)\r\n"
+    let sink = MediaHTTPRange.Sink(range: range)
+    try sink.append(response(head))
+    let body = Data((0..<count).map { UInt8(truncatingIfNeeded: $0) })
+    for offset in stride(from: 0, to: count, by: 8192) {
+      try sink.append(body.subdata(in: offset..<min(count, offset + 8192)))
+    }
+    try sink.finish()
+    guard let tail = sink.response else { preconditionFailure("Missing index") }
+    cache.store(tail, for: range)
+    let middle = try cache.request(at: window + 1)
+    precondition(middle.start == window && middle.end == 2 * window - 1)
+    cache.store(first, for: middle)
+    for at in [probe, total - 1, movie, movie + 512] {
+      precondition(cache.bytes(at: at, wanted: total) == body.suffix(total - at))
+    }
+    precondition(cache.bytes(at: total, wanted: 1) == nil && cache.bytes(at: window, wanted: 4) == prefix.prefix(4))
+    let changed = MediaHTTPRange.Sink(range: range)
+    do {
+      try changed.append(response(head.replacingOccurrences(of: "08:49:37", with: "08:49:36")))
+      preconditionFailure("A changed index was admitted")
+    } catch PublishedHTTPResponse.Failure.invalidResponse { precondition(changed.response == nil) }
+
+    var slow = ProgressiveAudioWindows(first: first, format: "m4a")
+    let timedOut = try slow.request(at: probe)
+    slow.connectionFailed(timedOut)
+    let retry = try slow.request(at: probe)
+    precondition(retry.start <= probe && retry.end >= probe && retry.end - retry.start + 1 == window)
+    var other = ProgressiveAudioWindows(first: first, format: "mp3")
+    let ordinary = try other.request(at: probe)
+    precondition(ordinary.header == retry.header)
+    let oversized = MediaHTTPRange.Response(total: movie + MediaHTTPRange.maximumIndex, tag: nil, bytes: prefix, modified: modified)
+    var large = ProgressiveAudioWindows(first: oversized, format: "m4a")
+    let bounded = try large.request(at: probe)
+    precondition(bounded.header == ordinary.header)
+    for size in [0, MediaHTTPRange.maximumIndex + 1, count - 1] {
+      do {
+        _ = try MediaHTTPRange(start: range.start, previous: first, count: size)
+        preconditionFailure("Invalid index range admitted")
+      } catch PublishedHTTPResponse.Failure.tooLarge {}
+    }
+    // Failed attempts count against the session budget, including the larger timed-out read.
+    let remaining = (MediaHTTPRange.maximumTransfer - window - count - window) / window
+    for _ in 0..<remaining { _ = try slow.request(at: probe) }
+    do {
+      _ = try slow.request(at: probe)
+      preconditionFailure("Retry budget exceeded")
+    } catch PublishedHTTPResponse.Failure.tooLarge {}
+  }
+
   static func main() throws {
+    try proveAudioWindows()
     try proveRanges()
     try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])

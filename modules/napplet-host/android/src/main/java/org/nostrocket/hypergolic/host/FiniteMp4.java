@@ -14,7 +14,10 @@ final class FiniteMp4 {
   private static final Set<Integer> CONTAINERS = tags("moov", "trak", "mdia", "minf", "dinf", "stbl");
   private static final Set<Integer> LOCAL_CODECS = tags("avc1", "avc3", "mp4a");
   private static final Set<Integer> FORBIDDEN = tags("rmra", "mvex", "pssh", "sinf", "uuid");
-  interface ReadWindow { void read(int position, byte[] buffer, int length) throws IOException; }
+  interface ReadWindow {
+    void read(int position, byte[] buffer, int length) throws IOException;
+    default void beforeMovieIndex(int dataStart, int dataEnd) {}
+  }
   private final ReadWindow read;
   private final boolean audioOnly;
   private final int length;
@@ -100,7 +103,11 @@ final class FiniteMp4 {
       if (FORBIDDEN.contains(type) || depth == 0 && !TOP.contains(type)) return false;
       if (CONTAINERS.contains(type) && !properParent(type, parent)) return false;
       if (type == tag("moov")) { if (depth != 0 || movie) return false; movie = true; }
-      if (type == tag("mdat")) { if (depth != 0 || b.start == b.end) return false; data = true; }
+      if (type == tag("mdat")) {
+        if (depth != 0 || b.start == b.end) return false;
+        if (audioOnly && !movie && !data) read.beforeMovieIndex(b.start, b.end);
+        data = true;
+      }
       if (type == tag("mvhd")) {
         if (parent != tag("moov") || duration || !validDuration(b)) return false;
         duration = true;

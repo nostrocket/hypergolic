@@ -203,15 +203,19 @@ protocol PublishedHTTPStreamSink: AnyObject {
 /// The platform player can only read a bounded window of one immutable representation at a time.
 struct MediaHTTPRange: Sendable {
   static let window = 256 * 1024
+  static let maximumIndex = 2 * 1024 * 1024
   static let maximumLength = 256 * 1024 * 1024
   static let maximumTransfer = 2 * maximumLength
   let start: Int
   let end: Int
   let previous: Response?
 
-  init(start: Int, previous: Response? = nil) throws {
-    guard (0..<Self.maximumLength).contains(start) else { throw PublishedHTTPResponse.Failure.tooLarge }
-    self.start = start; end = min(start + Self.window, Self.maximumLength) - 1
+  init(start: Int, previous: Response? = nil, count: Int = Self.window) throws {
+    guard (0..<Self.maximumLength).contains(start), (1...Self.maximumIndex).contains(count),
+          count <= Self.window || (start >= Self.window && previous?.total == start + count) else {
+      throw PublishedHTTPResponse.Failure.tooLarge
+    }
+    self.start = start; end = min(start + count, Self.maximumLength) - 1
     self.previous = previous
   }
 

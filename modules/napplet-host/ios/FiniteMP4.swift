@@ -58,13 +58,39 @@ struct FiniteMP4 {
   private mutating func box(_ at: Int, _ end: Int) throws -> Box? {
     remaining -= 1
     guard remaining >= 0, end - at >= 8 else { return nil }
-    var size = try uint(at), header = 8
+    return Self.header(try bytes(at, count: min(16, end - at)), at: at, end: end)
+  }
+  private static func header(_ bytes: Data, at: Int, end: Int) -> Box? {
+    guard bytes.count >= 8 else { return nil }
+    func word(_ offset: Int) -> Int {
+      bytes.dropFirst(offset).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    }
+    var size = word(0), header = 8
     if size == 1 {
-      guard end - at >= 16, try uint(at + 8) == 0 else { return nil }
-      size = try uint(at + 12); header = 16
+      guard bytes.count >= 16, word(8) == 0 else { return nil }
+      size = word(12); header = 16
     } else if size == 0 { size = end - at }
     guard size >= header, size <= end - at else { return nil }
-    return Box(type: try tag(at + 4), start: at + header, end: at + size)
+    return Box(type: String(decoding: bytes.dropFirst(4).prefix(4), as: UTF8.self), start: at + header, end: at + size)
+  }
+
+  /// A scheduling hint only. Never scan sample data for an embedded box signature.
+  static func trailingIndex(in prefix: Data, total: Int) -> Int? {
+    guard prefix.count < total else { return nil }
+    var at = 0
+    for _ in 0..<64 {
+      guard at < prefix.count,
+            let box = header(prefix.dropFirst(at), at: at, end: total) else { return nil }
+      if at == 0 {
+        guard box.type == "ftyp", box.start == 8, (16...256).contains(box.end),
+              (box.end - 16) % 4 == 0 else { return nil }
+      } else if box.type == "mdat" {
+        guard box.end > box.start, box.end >= prefix.count, total - box.end >= 8 else { return nil }
+        return box.end
+      } else if !["free", "skip", "wide"].contains(box.type) { return nil }
+      at = box.end
+    }
+    return nil
   }
   private mutating func visit(_ start: Int, _ end: Int, _ depth: Int, _ parent: String, _ track: inout Track?) throws -> Bool {
     guard depth <= 6 else { return false }

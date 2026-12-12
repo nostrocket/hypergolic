@@ -5,6 +5,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +54,8 @@ final class MediaFileProof {
     proveVideoFit();
     proveRanges();
     proveConditionalRanges();
+    proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
+    proveWindowLimits();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
@@ -195,6 +199,96 @@ final class MediaFileProof {
     } catch (MediaHttpRange.Unavailable | PublishedHttpsResponseReader.ResourceRedirect error) {
       throw new AssertionError("Conditional ranges cannot redirect or fall back", error);
     } catch (IOException expected) { /* No replacement bytes delivered. */ }
+  }
+
+  private static void proveTrailingIndex(byte[] audio) throws IOException {
+    // Move the existing fixture's moov behind a sparse extended-size mdat and padding.
+    int index = 32 * 1024 * 1024 + 123, padding = 5 * MediaHttpRange.WINDOW;
+    int movieLength = audio.length - 20 - 14; // Exclude ftyp and the original small mdat.
+    byte[] prefix = new byte[MediaHttpRange.WINDOW];
+    ByteBuffer.wrap(prefix).put(audio, 0, 20).putInt(1).putInt(0x6d646174).putLong(index - 20L);
+    int probe = 64 * 1024;
+    byte[] suffix = new byte[probe + padding + movieLength];
+    ByteBuffer.wrap(suffix, probe, padding).putInt(padding).putInt(0x66726565);
+    System.arraycopy(audio, 20, suffix, probe + padding, movieLength);
+    int total = index + padding + movieLength;
+    String date = "Wed, 22 Jul 2026 22:57:23 GMT";
+    var initial = new MediaHttpRange.Response(total, null, prefix, date, AUDIO);
+    int[] requests = {0};
+    boolean[] revoked = {false};
+    var windows = new ProgressiveAudioWindows(initial, () -> revoked[0], (range, cancelled) -> {
+      ++requests[0];
+      require(range.header(initial).equals("Range: bytes=" + (index - probe) + "-" + (total - 1) +
+          "\r\nIf-Range: " + date + "\r\n"), "tail range or condition changed");
+      String headers = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + range.start + "-" + range.end +
+          "/" + total + "\r\nContent-Length: " + suffix.length + "\r\nLast-Modified: " + date +
+          "\r\nDate: Wed, 22 Jul 2026 22:58:23 GMT\r\n";
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(headers.replace("22:57:23", "22:57:22"),
+            new ByteArrayInputStream(suffix)), range, initial, cancelled, AUDIO);
+        throw new AssertionError("changed index validator accepted");
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* Never splice a replacement index into a session. */ }
+      return PublishedHttpsMediaReader.readMediaRange(response(headers, new ByteArrayInputStream(suffix)),
+          range, initial, cancelled, AUDIO).bytes();
+    });
+    require(FiniteMp4.acceptsAudio(total, windows, () -> {}), "extended mdat with a trailing movie rejected");
+    byte[] sample = new byte[8];
+    windows.read(index - probe, sample, 8);
+    windows.read(0, sample, 8);
+    windows.read(index + padding, sample, 8);
+    require(ByteBuffer.wrap(sample).getInt(4) == 0x6d6f6f76 && requests[0] == 1, "decoder refetched validated index");
+    require(windows.readAt(total - 1L, sample, 0, 8) == 1 && windows.readAt(total, sample, 0, 8) == -1, "short final read");
+    revoked[0] = true;
+    try { windows.read(index, sample, 8); throw new AssertionError("revoked cached read"); }
+    catch (IOException expected) { require(requests[0] == 1, "revocation triggered a new request"); }
+
+    var malformed = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      throw new AssertionError("malformed mdat triggered a tail request");
+    });
+    ByteBuffer.wrap(prefix).putLong(28, total);
+    require(!FiniteMp4.acceptsAudio(total, malformed, () -> {}), "out-of-file mdat accepted");
+  }
+
+  private static void proveWindowLimits() throws IOException {
+    int size = MediaHttpRange.WINDOW;
+    byte[] body = new byte[size], sample = new byte[1];
+    var initial = new MediaHttpRange.Response(20L * size, "\"v1\"", body, null, AUDIO);
+    int[] requests = {0};
+    var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      if (++requests[0] == 1) {
+        require(range.end - range.start + 1 == MediaHttpRange.MAX_TAIL, "tail exceeded bound");
+        throw new SocketTimeoutException("slow tail");
+      }
+      require(range.end - range.start + 1 == size, "expected ordinary window");
+      return body;
+    });
+    windows.beforeMovieIndex(32, 12 * size);
+    windows.read(12 * size, sample, 1);
+    require(requests[0] == 2, "failed tail did not retry as one small window");
+    int remaining = (int)((MediaHttpRange.MAX_TRANSFER - MediaHttpRange.MAX_TAIL) / size) - 2;
+    for (int i = 0; i < remaining; i++) windows.read((1 + i % 2) * size, sample, 1);
+    try { windows.read(3 * size, sample, 1); throw new AssertionError("retry not charged"); }
+    catch (IOException expected) { require(requests[0] == remaining + 2, "over-budget fetch"); }
+
+    var oversized = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      require(range.start == 11 * size && range.end == 12 * size - 1, "oversized tail coalesced");
+      return body;
+    });
+    oversized.beforeMovieIndex(32, 11 * size);
+    oversized.read(11 * size, sample, 1);
+    oversized.close();
+    try { oversized.read(0, sample, 1); throw new AssertionError("cached prefix after close"); }
+    catch (IOException expected) { /* Closing invalidates every window. */ }
+
+    requests[0] = 0;
+    var invalid = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      require(++requests[0] == 1, "retried invalid tail");
+      throw new IOException("representation changed");
+    });
+    invalid.beforeMovieIndex(32, 12 * size);
+    try { invalid.read(12 * size, sample, 1); throw new AssertionError("accepted invalid tail"); }
+    catch (IOException expected) { require(invalid.isCancelled(), "invalid representation still readable"); }
   }
 
   private static void proveIdleClock() throws IOException {

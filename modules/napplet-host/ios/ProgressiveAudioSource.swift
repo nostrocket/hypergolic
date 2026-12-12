@@ -11,13 +11,12 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
   private let permitted: @Sendable () -> Bool
   private var requests: [AVAssetResourceLoadingRequest] = []
   private var operation: PublishedPinnedHTTPS.Operation?
-  private var first: MediaHTTPRange.Response?, window: MediaHTTPRange.Response?
-  private var windowOffset = 0, charged = 0
+  private var windows: ProgressiveAudioWindows?
   private var revision = 0
 
-  init(url: String, format: String, initial: MediaHTTPRange.Response? = nil, permitted: @escaping @Sendable () -> Bool) {
+  init(url: String, format: String, initial: MediaHTTPRange.Response, permitted: @escaping @Sendable () -> Bool) {
     self.url = url; self.format = format; self.permitted = permitted
-    first = initial; charged = initial?.bytes.count ?? 0
+    windows = ProgressiveAudioWindows(first: initial, format: format)
   }
 
   func asset() -> AVURLAsset {
@@ -50,7 +49,7 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
   private func pump() {
     guard operation == nil, let request = requests.first else { return }
     guard active() else { fail(PublishedPinnedHTTPS.Failure.cancelled); return }
-    guard let first else { fetch(0); return }
+    guard let first = windows?.first else { return }
     if let info = request.contentInformationRequest {
       info.contentType = format == "m4a" ? UTType.mpeg4Audio.identifier : format == "mp3" ? UTType.mp3.identifier : "public.aac-audio"
       info.contentLength = Int64(first.total)
@@ -66,14 +65,9 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
       let remaining = first.total - offset
       let wanted = data.requestsAllDataToEndOfResource ? remaining : min(remaining, data.requestedLength - Int(current - requested))
       if wanted > 0 {
-        let start = offset / MediaHTTPRange.window * MediaHTTPRange.window
-        let available = start == 0 ? first : start == windowOffset ? window : nil
-        guard let available else { fetch(start); return }
-        let from = offset - start
-        let length = min(wanted, available.bytes.count - from)
-        guard length > 0 else { fail(PublishedHTTPResponse.Failure.invalidResponse); return }
-        data.respond(with: available.bytes.subdata(in: from..<(from + length)))
-        if length < wanted {
+        guard let bytes = windows?.bytes(at: offset, wanted: wanted) else { fetch(offset); return }
+        data.respond(with: bytes)
+        if bytes.count < wanted {
           // AVFoundation often replaces an open-ended probe with an index read
           // just after respond(). Let its cancellation reach this serial queue
           // before spending a network window on the superseded offset.
@@ -91,11 +85,9 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
     queue.async { self.pump() }
   }
 
-  private func fetch(_ start: Int, retry: Bool = true) {
+  private func fetch(_ offset: Int, retry: Bool = true) {
     do {
-      let range = try MediaHTTPRange(start: start, previous: first)
-      charged += min(MediaHTTPRange.window, (first?.total ?? MediaHTTPRange.maximumLength) - start)
-      guard charged <= MediaHTTPRange.maximumTransfer else { throw PublishedHTTPResponse.Failure.tooLarge }
+      guard let range = try windows?.request(at: offset) else { return }
       revision += 1
       let expectedRevision = revision
       operation = try PublishedPinnedHTTPS.fetchMediaRange(url, range: range, active: { [weak self] in self?.active() ?? false }) { [weak self] result in
@@ -105,14 +97,13 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
           self.operation = nil
           do {
             guard self.active() else { throw PublishedPinnedHTTPS.Failure.cancelled }
-            let response = try result.get()
-            if self.first == nil {
-              guard MediaHTTPSFile.validAudioPrefix(response.bytes, format: self.format) else { throw PublishedHTTPResponse.Failure.invalidResponse }
-              self.first = response
-            } else { self.windowOffset = start; self.window = response }
+            self.windows?.store(try result.get(), for: range)
             self.pump()
-          } catch PublishedPinnedHTTPS.Failure.connection where retry && self.active() && self.first != nil {
-            self.fetch(start, retry: false)
+          } catch PublishedPinnedHTTPS.Failure.connection where retry && self.active() {
+            // A large index can time out on a slow origin. Retry at the
+            // decoder's actual offset using the ordinary bounded window.
+            self.windows?.connectionFailed(range)
+            self.fetch(offset, retry: false)
           } catch { self.fail(error) }
         }
       }
@@ -124,7 +115,7 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
     lock.withLock { closed = true }
     for request in requests { request.finishLoading(with: error) }
     requests.removeAll()
-    first = nil; window = nil
+    windows = nil
   }
 
 }

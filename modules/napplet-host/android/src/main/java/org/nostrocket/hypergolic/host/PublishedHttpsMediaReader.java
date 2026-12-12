@@ -61,6 +61,7 @@ final class PublishedHttpsMediaReader {
       Unavailable() { super("Origin requires a sequential Media download"); }
     }
     static final int WINDOW = 256 * 1024;
+    static final int MAX_TAIL = 2 * 1024 * 1024;
     static final long MAX_LENGTH = 256L * 1024 * 1024;
     static final long MAX_TRANSFER = 2 * MAX_LENGTH;
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes ([0-9]{1,10})-([0-9]{1,10})/([0-9]{1,10})");
@@ -70,9 +71,15 @@ final class PublishedHttpsMediaReader {
     final long end;
 
     MediaHttpRange(long start) {
-      if (start < 0 || start >= MAX_LENGTH) throw new IllegalArgumentException("Invalid Media range");
+      this(start, WINDOW);
+    }
+
+    MediaHttpRange(long start, int length) {
+      if (start < 0 || start >= MAX_LENGTH || length < 1 || length > MAX_TAIL || start == 0 && length > WINDOW) {
+        throw new IllegalArgumentException("Invalid Media range");
+      }
       this.start = start;
-      this.end = Math.min(start + WINDOW, MAX_LENGTH) - 1;
+      this.end = Math.min(start + length, MAX_LENGTH) - 1;
     }
 
     String header(Response previous) {
