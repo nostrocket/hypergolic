@@ -7,8 +7,11 @@ import { NappletHashMismatchError, NappletHtmlEnvelopeError, UnsupportedNappletM
 
 /** The source receives only the verified coordinate, never untrusted encoded relay hints. */
 export type NappletLookupCoordinate = Pick<NappletCoordinate, 'kind' | 'pubkey' | 'identifier'> | Omit<NappletRoot, 'relayHints'> | NappletSnapshot;
+export type DevelopmentSnapshotReader = (eventId: string) => Promise<string | null>;
 /** Trusted transport hooks. Neither relay replies nor blob servers grant execution authority. */
 export interface PublishedArtifactSource {
+  /** Only wired in a development shell for explicit snapshot opens. */
+  readDevelopmentSnapshot?: DevelopmentSnapshotReader;
   query(coordinate: NappletLookupCoordinate, relays: readonly string[], pinnedEventId: string | null,
     signal: AbortSignal, discovery?: true): Promise<readonly unknown[]>;
   readHtml(expectedHash: string, serverHints: readonly string[], maxBytes: number,

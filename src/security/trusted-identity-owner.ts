@@ -139,7 +139,7 @@ function createIdentityReaders(blockStorage: SQLiteStorage, transition: Identity
     createZapReceiptReader(queries, createNativePublishedHttpsFetch(https)), hardBlocks);
   const readAvatar = createProfileAvatarReader(https);
   const profileAvatar = createProfileAvatarStore(identityData, readAvatar);
-  const publishedSource = loadNativePublishedArtifactSource();
+  const publishedSource = loadNativePublishedArtifactSource(developerToolsEnabled);
   const launchReviewMedia = createLaunchReviewMedia(identityData, readAvatar, publishedSource);
   return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
 }

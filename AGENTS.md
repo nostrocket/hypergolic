@@ -67,6 +67,10 @@ target `emulator-5554` explicitly in `adb`; a physical phone may be attached.
 
 ## Device test cleanup
 
+Keep exactly one Hypergolic app on each physical development phone.
+Upgrade `org.nostrocket.hypergolic.dev` in place with compatible signing.
+Never install a parallel shell for QA. Test unpublished napplets with
+[development snapshots](docs/development.md#test-a-pre-release-napplet-in-the-installed-development-shell).
 Preserve the retained app's identity and data. Use explicit disposable targets,
 accounts and fixture packages. After each physical batch, reconcile jobs and
 uncertain side effects, remove the exact temporary apps/runners and scratch, and

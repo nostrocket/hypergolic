@@ -99,6 +99,9 @@ class NappletHostModule : Module() {
     Name("HypergolicNappletHost")
     Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     registerNeighborFunctions()
+    AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
+      DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
+    }
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 import UIKit
 import ExpoModulesCore
 
@@ -172,6 +173,13 @@ public final class NappletHostModule: Module {
         return try PublishedBodyStore.shared.issue()
       }
     }.runOnQueue(.main)
+    AsyncFunction("readDevelopmentSnapshot") { (eventId: String) throws -> String? in
+      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        throw DevelopmentSnapshot.Failure.unavailable
+      }
+      return try DevelopmentSnapshot.read(eventId, in: documents)
+    }.runOnQueue(publishedBodyQueue)
     AsyncFunction("publishedBodyDatabase") { (token: String, user: String, length: Int) throws -> String in
       try PublishedBodyStore.shared.database(token, user: user, length: length)
     }.runOnQueue(publishedBodyQueue)
@@ -344,5 +352,40 @@ public final class NappletHostModule: Module {
         view.startSession(id)
       }
     }
+  }
+}
+
+// Trusted app transport only. The published loader still verifies the signed event and HTML.
+private enum DevelopmentSnapshot {
+  enum Failure: Error { case invalid, unavailable }
+  static func read(_ eventId: String, in documents: URL) throws -> String? {
+    guard eventId.utf8.count == 64, eventId.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+      throw Failure.invalid
+    }
+    let directory = Darwin.open(documents.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard directory >= 0 else { throw Failure.unavailable }
+    defer { _ = Darwin.close(directory) }
+    let fd = Darwin.openat(directory, eventId + ".napplet.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    guard fd >= 0 else {
+      if errno == ENOENT { return nil }
+      throw Failure.unavailable
+    }
+    defer { _ = Darwin.close(fd) }
+    let limit = 1024 * 1024
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+          info.st_size > 0, info.st_size <= limit else { throw Failure.invalid }
+    var bytes = Data(), buffer = [UInt8](repeating: 0, count: 8192)
+    while true {
+      let count = Darwin.read(fd, &buffer, buffer.count)
+      if count < 0 { if errno == EINTR { continue }; throw Failure.unavailable }
+      if count == 0 { break }
+      guard bytes.count + count <= info.st_size else { throw Failure.invalid }
+      bytes.append(contentsOf: buffer.prefix(count))
+    }
+    guard bytes.count == info.st_size, !bytes.contains(0), let text = String(data: bytes, encoding: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+          object["event"] is [String: Any], object["html"] is String else { throw Failure.invalid }
+    return text
   }
 }
