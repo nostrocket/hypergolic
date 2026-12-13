@@ -68,6 +68,8 @@ If the initial range request returns a well-framed HTTP `200` with a known lengt
 
 M4A can include cover art stored as metadata. The audio player does not render it or request any related URL. A moving video track, including a timed chapter image track presented by the container as video, is outside the finite audio profile.
 
+On Android a finite player failure reports the last valid sampled position in the stopped `media.state` before `media.session.ended`. This preserves progress when a suspended guest receives only the latest state. A failed decoder is never queried for its position.
+
 For foreground-only audio, native Pause or loss of foreground focus cancels outstanding reads. The next trusted Play opens a new range source and seeks to the saved position if the player supports it. Closing or revoking access releases decoder output and cancels reads. The finite MP4 and live MP3 profiles retain their existing limits.
 
 ## Locked playback and system controls

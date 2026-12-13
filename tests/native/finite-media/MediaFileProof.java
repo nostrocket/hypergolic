@@ -72,6 +72,7 @@ final class MediaFileProof {
     proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveWindowLimits();
     proveReadAhead();
+    proveFailureProgress();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
@@ -314,6 +315,23 @@ final class MediaFileProof {
       Thread.currentThread().interrupt();
       throw new IOException("interrupted proof", e);
     }
+  }
+
+  private static void proveFailureProgress() {
+    var progress = new MediaPlaybackPosition();
+    int limit = 43_200_000;
+    require(progress.seconds(null, -1, limit, 0, true) == null, "invented progress before preparation");
+    require(progress.seconds(null, -1, limit, 93000, true) == 93.0, "lost resume before preparation");
+    progress.seconds(99881, 3000000, limit, 93000, false);
+    progress.seconds(1510615, 3000000, limit, 93000, false);
+    progress.seconds(-1, 3000000, limit, 93000, false);
+    progress.seconds(4000000, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 1510.615, "final state lost locked progress");
+    progress.seconds(45000, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 45.0, "backward seek used high-water mark");
+    progress.seconds(0, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 0.0, "seek to zero lost");
+    require(new MediaPlaybackPosition().seconds(null, -1, limit, 0, true) == null, "cross-session progress");
   }
 
   private static void proveReadAhead() throws Exception {

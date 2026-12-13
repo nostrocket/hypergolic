@@ -32,6 +32,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var seekable = true
     var buffering = false
     var resumeMs = 0
+    val position = MediaPlaybackPosition()
     val limitMs get() = if (format == null) 3_600_000 else 43_200_000
     val kind get() = if (format == null) "video" else "audio"
     var networkActive = false
@@ -484,11 +485,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun state(row: Session, status: String, reason: String? = null) {
     val value = JSONObject().put("type", "media.state").put("sessionId", row.id).put("status", status).put("volume", row.volume.toDouble())
     if (reason != null) value.put("reason", reason)
-    if (row.resumeMs > 0) value.put("position", row.resumeMs / 1000.0)
-    if (row.prepared && reason != "error") row.player?.let {
-      value.put("position", it.currentPosition.coerceIn(0, row.limitMs) / 1000.0)
-      if (it.duration >= 0) value.put("duration", it.duration.coerceAtMost(row.limitMs) / 1000.0)
+    val failed = reason == "error"
+    val decoder = if (row.prepared && !failed) row.player else null
+    val duration = decoder?.duration ?: -1
+    row.position.seconds(decoder?.currentPosition, duration, row.limitMs, row.resumeMs, failed)?.let {
+      value.put("position", it)
     }
+    if (duration >= 0) value.put("duration", duration.coerceAtMost(row.limitMs) / 1000.0)
     row.systemAudio?.let { system ->
       val title = row.metadata.displayText.ifEmpty { row.hostName }
       system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
