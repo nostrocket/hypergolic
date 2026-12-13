@@ -464,12 +464,13 @@ final class MediaFileProof {
     long[] time = {0};
     var idle = new PublishedHttpsResponseReader.TransferIdle(MediaHttpsFile.IDLE_MS, () -> time[0]);
     var cancelled = new AtomicBoolean();
-    var guard = new PublishedHttpsTransport.RangeGuard(cancelled::get, idle,
-        PublishedHttpsTransport.Deadline.afterMillis(10_000));
+    var guard = new PublishedHttpsMediaReader.RangeGuard(cancelled::get, true, () -> time[0]);
     var invalid = new IOException("invalid validator");
     require(guard.failure(invalid) == invalid, "generic failure became retryable");
     time[0] += 9_000_000_000L;
     require(!idle.expired(), "idle expired before first body progress");
+    require(!guard.isCancelled(), "slow range cancelled before idle limit");
+    guard.idle.progress();
     idle.progress();
     time[0] += 9_000_000_000L;
     require(!idle.expired(), "valid progress did not extend idle time");

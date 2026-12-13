@@ -2,6 +2,7 @@ package org.nostrocket.hypergolic.host;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -13,6 +14,10 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.HeaderBlock;
+import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.TransferIdle;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.Cancellation;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.Deadline;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.RequestCancelled;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.ResourceRedirect;
 import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.parseHeaders;
 import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.parseLength;
@@ -24,6 +29,44 @@ import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.unique
 /** Reads bounded HTTP responses for one finite media representation. */
 final class PublishedHttpsMediaReader {
   private PublishedHttpsMediaReader() {}
+
+  // The abort monitor can close a stalled TLS socket before read() throws
+  // SocketTimeoutException. Remember which signal actually triggered the abort.
+  static final class RangeGuard implements Cancellation {
+    private final Cancellation owner;
+    final TransferIdle idle;
+    final Deadline deadline;
+    final int idleMs;
+    private volatile boolean timedOut;
+
+    RangeGuard(Cancellation owner, boolean conditional) {
+      this(owner, conditional, System::nanoTime);
+    }
+
+    RangeGuard(Cancellation owner, boolean conditional, java.util.function.LongSupplier clock) {
+      idleMs = 10_000;
+      idle = new TransferIdle(idleMs, clock);
+      deadline = Deadline.afterMillis(conditional ? 15_000 : 10_000);
+      this.owner = owner;
+    }
+
+    @Override public boolean isCancelled() {
+      if (owner != null && owner.isCancelled()) return true;
+      if (idle.expired() || deadline.expired()) timedOut = true;
+      return timedOut;
+    }
+
+    IOException failure(IOException cause) throws IOException {
+      PublishedHttpsTransport.checkCancellation(owner);
+      if (!timedOut) return cause;
+      // A concurrent timeout must never reclassify a rejected response.
+      if (!(cause instanceof RequestCancelled || cause instanceof java.net.SocketException ||
+          cause.getClass() == javax.net.ssl.SSLException.class)) return cause;
+      var timeout = new SocketTimeoutException("Media range timed out");
+      timeout.initCause(cause);
+      return timeout;
+    }
+  }
 
   static int readMediaLength(InputStream input, int maxBytes) throws IOException {
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);

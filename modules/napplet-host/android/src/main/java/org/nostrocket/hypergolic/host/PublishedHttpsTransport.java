@@ -123,57 +123,23 @@ public final class PublishedHttpsTransport {
   }
   static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
-    TransferIdle idle = new TransferIdle(5_000);
-    Deadline deadline = Deadline.afterMillis(10_000);
-    var active = new RangeGuard(cancellation, idle, deadline);
+    var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
     // A date validator is scoped to the exact resource that returned it. Resolve
     // and pin that URL again. The reader refuses redirects on conditional reads.
     String target = representation != null && representation.modified() != null ? representation.effectiveUrl() : rawUrl;
     try {
       return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
           defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-          deadline, 5_000, idle, range.header(representation),
+          active.deadline, active.idleMs, active.idle, range.header(representation),
           (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
     } catch (IOException failure) {
       throw active.failure(failure);
     }
   }
 
-  private static final class RequestCancelled extends IOException {
+  static final class RequestCancelled extends IOException {
     private static final long serialVersionUID = 1L;
     RequestCancelled() { super("Request cancelled"); }
-  }
-
-  // The abort monitor can close a stalled TLS socket before read() throws
-  // SocketTimeoutException. Remember which signal actually triggered the abort.
-  static final class RangeGuard implements Cancellation {
-    private final Cancellation owner;
-    private final TransferIdle idle;
-    private final Deadline deadline;
-    private volatile boolean timedOut;
-
-    RangeGuard(Cancellation owner, TransferIdle idle, Deadline deadline) {
-      this.owner = owner;
-      this.idle = idle;
-      this.deadline = deadline;
-    }
-
-    @Override public boolean isCancelled() {
-      if (owner != null && owner.isCancelled()) return true;
-      if (idle.expired() || deadline.expired()) timedOut = true;
-      return timedOut;
-    }
-
-    IOException failure(IOException cause) throws IOException {
-      checkCancellation(owner);
-      if (!timedOut) return cause;
-      // A concurrent timeout must never reclassify a rejected response.
-      if (!(cause instanceof RequestCancelled || cause instanceof java.net.SocketException ||
-          cause.getClass() == javax.net.ssl.SSLException.class)) return cause;
-      var timeout = new SocketTimeoutException("Media range timed out");
-      timeout.initCause(cause);
-      return timeout;
-    }
   }
 
   private interface RoutedReader<T> {
