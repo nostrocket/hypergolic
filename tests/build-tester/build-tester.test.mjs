@@ -8,7 +8,8 @@ import { buildTester, verifyReleasePermissions } from '../../scripts/build-teste
 
 const permissionDump = [
   'ACCESS_NETWORK_STATE', 'BLUETOOTH_ADVERTISE', 'BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN',
-  'CAMERA', 'INTERNET', 'NFC', 'USE_BIOMETRIC', 'USE_FINGERPRINT',
+  'CAMERA', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+  'INTERNET', 'NFC', 'USE_BIOMETRIC', 'USE_FINGERPRINT',
 ].map(name => `uses-permission: name='android.permission.${name}'`)
   .concat("uses-permission: name='org.example.tester.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'").join('\n');
 
@@ -116,6 +117,16 @@ test('A terminated packaging process releases its reservation for the next build
     await ended;
   }
   assert(await buildTester(f));
+});
+
+test('Release requires both playback permissions and rejects other foreground service types', () => {
+  verifyReleasePermissions(permissionDump, 'org.example.tester');
+  for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
+    const missing = permissionDump.replace(`uses-permission: name='android.permission.${permission}'`, '');
+    assert.throws(() => verifyReleasePermissions(missing, 'org.example.tester'), /Review changed Android Release permissions/);
+  }
+  const extra = permissionDump + "\nuses-permission: name='android.permission.FOREGROUND_SERVICE_MICROPHONE'";
+  assert.throws(() => verifyReleasePermissions(extra, 'org.example.tester'), /Review changed Android Release permissions/);
 });
 
 test('Final permission verifier rejects even a version-scoped unexpected request', () => {

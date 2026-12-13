@@ -152,6 +152,16 @@ jobs:
       - name: Build unsigned native runtime proof
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      - name: Verify the merged Android release permissions
+        shell: bash
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump permissions "$apk" | node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { verifyReleasePermissions } from "./scripts/build-tester.mjs";
+            import release from "./config/android-release.json" with { type: "json" };
+            verifyReleasePermissions(readFileSync(0, "utf8"), release.applicationId);
+          '
       - name: Verify the FIPS library and notices in the unsigned APK
         run: python3 -B native/fips/verify-package.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Replay Nearby invitations through the compiled Android Bluetooth codec
