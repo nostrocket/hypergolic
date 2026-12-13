@@ -35,6 +35,9 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   // window ready, with a single serialized worker and the same byte budget.
   private static final int MAX_AHEAD = 5;
   private final ArrayDeque<Window> ready = new ArrayDeque<>();
+  // Guarded by the decoder lock. A decoder can cross a window boundary,
+  // then immediately reread the end of the previous window.
+  private final ArrayDeque<Window> recent = new ArrayDeque<>();
   private Ahead next;
   private Runnable drained;
 
@@ -122,7 +125,12 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     if (position >= total) return -1;
     Window window;
     try {
-      window = windowAt(position);
+      Window previous = current;
+      window = windowAt(position, decoder);
+      if (decoder && previous != current && previous != first) {
+        if (recent.size() == MAX_AHEAD) recent.removeFirst();
+        recent.addLast(previous);
+      }
     } catch (IOException failure) {
       close();
       throw failure;
@@ -131,14 +139,17 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     int from = (int)(position - window.start);
     int length = Math.min(size, window.bytes.length - from);
     System.arraycopy(window.bytes, from, buffer, offset, length);
-    if (decoder) readAhead(window);
+    if (decoder && window == current) readAhead(window);
     return length;
   }
 
-  private Window windowAt(long position) throws IOException {
+  private Window windowAt(long position, boolean decoder) throws IOException {
     if (first.contains(position)) return first;
     if (tail != null && tail.contains(position)) return tail;
     if (current.contains(position)) return current;
+    if (decoder) {
+      for (Window window : recent) if (window.contains(position)) return window;
+    }
     long start = position / MediaHttpRange.WINDOW * MediaHttpRange.WINDOW;
     var narrow = ordinary(start);
     try {

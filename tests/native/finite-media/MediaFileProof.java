@@ -355,6 +355,7 @@ final class MediaFileProof {
       var burst = new ProgressiveAudioWindows(
           new MediaHttpRange.Response(10L * size, "\"v1\"", prefix, null, AUDIO),
           () -> false, (range, cancelled) -> {
+            if (range.start == 9L * size) return new byte[size];
             int call = burstCalls.incrementAndGet();
             if (call == 2) throw new SocketTimeoutException("slow second window");
             byte[] bytes = new byte[size];
@@ -362,6 +363,8 @@ final class MediaFileProof {
             if (call == 6) filled.countDown();
             return bytes;
           });
+      burst.beforeMovieIndex(32, 9 * size + 65536);
+      burst.read(9 * size + 65536, sample, 1);
       burst.playback(worker);
       burst.readAt(0, sample, 0, 1);
       await(filled);
@@ -370,8 +373,15 @@ final class MediaFileProof {
       var blocked = new CountDownLatch(1);
       worker.submit(() -> { await(blocked); return null; });
       try {
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= 3; i++) {
           require(burst.readAt((long)i * size, sample, 0, 1) == 1 && sample[0] == i, "wrong burst bytes");
+        }
+        require(burst.readAt(9L * size, sample, 0, 1) == 1, "index probe failed");
+        // Crossing a boundary can trigger a look-back to the previous sample.
+        // The worker is blocked, so any refetch or lost queue is observable.
+        for (int i : new int[]{2, 0, 1, 3, 4}) {
+          require(burst.readAt((long)i * size, sample, 0, 1) == 1, "decoder look-back failed");
+          require(sample[0] == (i == 0 ? prefix[0] : i), "wrong cached sample");
         }
         require(burstCalls.get() == 6, "decoder needed synchronous network");
         burst.playback(null);
