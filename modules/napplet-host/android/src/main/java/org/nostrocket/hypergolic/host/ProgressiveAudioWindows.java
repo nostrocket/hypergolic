@@ -54,6 +54,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   }
 
   private volatile boolean closed;
+  private volatile IOException readFailure;
 
   ProgressiveAudioWindows(MediaHttpRange.Response initial, PublishedHttpsTransport.Cancellation cancelled, Fetch fetch) {
     this.cancelled = cancelled;
@@ -119,6 +120,9 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   }
 
   private synchronized int copy(long position, byte[] buffer, int offset, int size, boolean decoder) throws IOException {
+    // Keep the terminal reason available to the decoder instead of masking
+    // failed validation as a cancellation on its next read.
+    if (readFailure != null) throw readFailure;
     PublishedHttpsTransport.checkCancellation(this);
     if (position < 0 || offset < 0 || size < 0 || size > buffer.length - offset) throw new IOException("Invalid Media decoder read");
     if (size == 0) return 0;
@@ -217,10 +221,13 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     } catch (SocketTimeoutException | SocketException transientFailure) {
       pending.error = transientFailure; // Retry only if the decoder reaches this window.
     } catch (IOException | RuntimeException failure) {
-      synchronized (guard) {
-        if (!pending.discarded) closed = true;
-      }
       pending.error = new IOException("Media read-ahead failed", failure);
+      synchronized (guard) {
+        if (!pending.discarded) {
+          readFailure = new IOException("Media read-ahead failed: " + failure.getClass().getSimpleName());
+          closed = true;
+        }
+      }
     } finally {
       Runnable callback;
       synchronized (guard) {

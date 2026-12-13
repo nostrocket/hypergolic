@@ -463,6 +463,11 @@ final class MediaFileProof {
   private static void proveIdleClock() throws IOException {
     long[] time = {0};
     var idle = new PublishedHttpsResponseReader.TransferIdle(MediaHttpsFile.IDLE_MS, () -> time[0]);
+    var cancelled = new AtomicBoolean();
+    var guard = new PublishedHttpsTransport.RangeGuard(cancelled::get, idle,
+        PublishedHttpsTransport.Deadline.afterMillis(10_000));
+    var invalid = new IOException("invalid validator");
+    require(guard.failure(invalid) == invalid, "generic failure became retryable");
     time[0] += 9_000_000_000L;
     require(!idle.expired(), "idle expired before first body progress");
     idle.progress();
@@ -470,6 +475,21 @@ final class MediaFileProof {
     require(!idle.expired(), "valid progress did not extend idle time");
     time[0] += 1_000_000_000L;
     require(idle.expired(), "no progress left idle open past the limit");
+    require(guard.failure(invalid) == invalid, "late clock reclassified validation failure");
+    require(guard.isCancelled(), "idle transfer was not aborted");
+    require(guard.failure(invalid) == invalid, "concurrent timeout hid a rejected response");
+    try {
+      PublishedHttpsTransport.checkCancellation(guard);
+      throw new AssertionError("stalled range stayed active");
+    } catch (IOException abort) {
+      require(guard.failure(abort) instanceof SocketTimeoutException, "idle abort lost retry");
+    }
+    var closed = new javax.net.ssl.SSLException("TLS socket closed");
+    var failure = guard.failure(closed);
+    require(failure instanceof SocketTimeoutException && failure.getCause() == closed, "idle close lost timeout");
+    cancelled.set(true);
+    try { guard.failure(failure); throw new AssertionError("timeout retried after cancellation"); }
+    catch (IOException stopped) { require(!(stopped instanceof SocketTimeoutException), "retry after revocation"); }
     try { idle.progress(); throw new AssertionError("late data revived idle transfer"); }
     catch (java.net.SocketTimeoutException expected) { require(idle.expired(), "expired transfer revived"); }
   }
