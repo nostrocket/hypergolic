@@ -13,15 +13,14 @@ import type {OutboxPublicationPlan} from '../../../../src/outbox/publication-pla
 import fixtures from './fixtures.json';
 
 const snapshot=captureEventSnapshot(fixtures.plan.event.event,fixtures.plan.event.selectedPubkey,fixtures.plan.event.destinations);
-const primary=validateSignedEvent(snapshot,fixtures.primary),ancillary=validateSignedEvent(captureEventSnapshot({kind:fixtures.list.kind,content:fixtures.list.content,tags:fixtures.list.tags,created_at:fixtures.list.created_at},primary.pubkey,snapshot.destinations),fixtures.list);
-const plan:OutboxPublicationPlan=Object.freeze<OutboxPublicationPlan>({requestId:fixtures.plan.requestId,event:snapshot,ownSource:'nip65',ancillary,
+const primary=validateSignedEvent(snapshot,fixtures.primary);
+const plan:OutboxPublicationPlan=Object.freeze<OutboxPublicationPlan>({requestId:fixtures.plan.requestId,event:snapshot,ownSource:'nip65',ancillary:null,
   requiredInboxes:[snapshot.destinations[1]!],destinations:[{relay:snapshot.destinations[0]!,sources:[{kind:'own',author:primary.pubkey}]},{relay:snapshot.destinations[1]!,sources:[{kind:'inbox',author:'a'.repeat(64)},{kind:'explicit'}]}]});
 const item:ApprovalItem=Object.freeze({id:'outbox-review-presentation',requestId:plan.requestId,event:snapshot,outbox:plan,
   origin:{generation:'presentation-only',sessionId:'outbox-review',instanceId:'outbox-review',fixture:'feed-lab',epoch:0,user:primary.pubkey,publisher:'f'.repeat(64),appId:'feed-lab',version:'e'.repeat(64),domains:['identity','outbox','relay','theme']}});
 function receipt(unknown:boolean):OutboxPublicationReceipt {
   const primaryRows=snapshot.destinations.map((relay,index)=>({relay,eventId:primary.id,status:unknown&&index===1?'unknown' as const:'accepted' as const,reason:unknown&&index===1?'relay acknowledgement unavailable':'stored'}));
-  const listRows=snapshot.destinations.map((relay,index)=>({relay,eventId:ancillary.id,status:index===1?'cancelled-before-send' as const:'rejected' as const,reason:index===1?'publication stopped before send':'blocked: fixture policy'}));
-  return captureOutboxPublicationReceipt(plan,primary,primaryRows,listRows);
+  return captureOutboxPublicationReceipt(plan,primary,primaryRows);
 }
 /** Native presentation only. No source admission, signer, protected identity or network effect. */
 function Fixture(){

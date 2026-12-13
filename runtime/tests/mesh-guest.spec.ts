@@ -6,7 +6,6 @@ import {finalizeEvent} from 'nostr-tools/pure';
 import {injectNappletNamespacePrelude} from '@kehto/shell';
 import {injectMediaFacade} from '../src/media-guest.ts';
 import {injectMeshFacade} from '../src/mesh-guest.ts';
-import {injectSupportReport} from '../src/support-report.ts';
 
 let server: Server, base: string;
 const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'">`;
@@ -20,7 +19,7 @@ test.afterAll(async () => {await new Promise<void>((resolve, reject) => server.c
 async function open(page: Page, options: {ready?: boolean; timeout?: number; html?: string; granted?: boolean} = {}): Promise<Frame> {
   const declared = options.granted === false ? [] : ['media', 'mesh'];
   // Same insertion order as renderGuest: facade executes before the installed namespace prelude.
-  const namespace = injectNappletNamespacePrelude(injectSupportReport(options.html ?? basic), {domains: declared});
+  const namespace = injectNappletNamespacePrelude(options.html ?? basic, {domains: declared});
   const html = options.granted === false ? namespace : injectMeshFacade(injectMediaFacade(namespace), {timeoutMs: options.timeout ?? 17000});
   await page.goto(base);
   await page.evaluate(({html, ready, declared}) => {

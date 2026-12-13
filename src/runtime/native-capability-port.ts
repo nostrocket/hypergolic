@@ -3,6 +3,7 @@ import type { RuntimeNativePort } from './runtime-owner';
 
 interface CapabilityModule {
   newInstanceId(): string;
+  getMediaSessionCount(sessionId:string,generation:string):Promise<0|1|null>;
   checkpointAvailable(generation: string, id: string, consume: boolean): boolean;
   takeSubscription(token:string):string|null;
   acceptSubscription(token:string):boolean;
@@ -18,7 +19,7 @@ interface CapabilityModule {
 }
 export function loadNativeCapabilityPort(): RuntimeNativePort {
   const module = requireNativeModule<CapabilityModule>('HypergolicNappletHost');
-  return Object.freeze({ pickDeviceFile:(token:string) => module.pickDeviceFile(token), checkpointAvailable: (generation: string, id: string, consume: boolean) =>
+  return Object.freeze({ getMediaSessionCount:(sessionId:string,generation:string) => module.getMediaSessionCount(sessionId,generation), pickDeviceFile:(token:string) => module.pickDeviceFile(token), checkpointAvailable: (generation: string, id: string, consume: boolean) =>
     module.checkpointAvailable(generation, id, consume), subscriptions:Object.freeze({take:(token:string)=>module.takeSubscription(token),accept:(token:string)=>module.acceptSubscription(token),
     isActive:(token:string)=>module.isSubscriptionActive(token),mayDeliver:(token:string)=>module.mayDeliverSubscription(token),
     canSend:(token:string)=>module.subscriptionCapacity(token),

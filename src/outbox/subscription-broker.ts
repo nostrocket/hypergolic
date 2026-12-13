@@ -1,10 +1,10 @@
-import {decodeNativeRegistration,decodeNativeRequest,type NativeRegistration} from '../runtime/capability-protocol.ts';
-import {createStreamDeliveryQueue,type NativeRelaySubscriptionPort} from '../runtime/relay-subscription-broker.ts';
+import {decodeNativeRegistration,decodeNativeRequest} from '../runtime/capability-protocol.ts';
+import {createStreamDeliveryQueue,type NativeRelaySubscriptionPort,type RelayEventOwner} from '../runtime/relay-subscription-broker.ts';
 import {parseOutboxSubscribe,parseOutboxClose} from './subscription-contract.ts';
 import {createOutboxSubscriptions} from './subscriptions.ts';
 /** The native-captured Outbox lane is claimed only here; another broker cannot consume its one-use snapshot. */
 export function createOutboxSubscriptionBroker(native:NativeRelaySubscriptionPort,manager:ReturnType<typeof createOutboxSubscriptions>,
-  owner:Readonly<{registration:NativeRegistration;assertActive():void}>) {
+  owner: RelayEventOwner) {
   const registration=decodeNativeRegistration(owner.registration),expected=JSON.stringify(registration),session=manager.session(owner);
   const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();let disposed=false,watcher:ReturnType<typeof setInterval>|null=null;
   const active=()=>{if(disposed)throw new Error('Outbox owner revoked');owner.assertActive();};
@@ -29,7 +29,7 @@ export function createOutboxSubscriptionBroker(native:NativeRelaySubscriptionPor
         if(tokens.has(request.subId)||!native.accept(token))throw new Error('Native admission unavailable');
         active();tokens.set(request.subId,token);const queue=createStreamDeliveryQueue(native,token,request.subId,'outbox',active,
           ()=>session.close({type:'outbox.close',id:'outbox-delivery-limit',subId:request.subId}),
-          ()=>{queues.delete(request.subId);tokens.delete(request.subId);idle();});
+          ()=>{queues.delete(request.subId);tokens.delete(request.subId);idle();},owner.allowAuthor);
         queues.set(request.subId,queue);
         session.subscribe(request,message=> {
           try {

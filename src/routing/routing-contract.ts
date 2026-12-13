@@ -72,15 +72,27 @@ export function transposeConvention(uri: string, explicitPayload: boolean): Read
 export type IntentContract = Readonly<{ convention: string; params: readonly string[] }>;
 export const namedIntentId = (publisher: string, appId: string): string => `35129:${publisher}:${appId}`;
 export type IntentBehavior = Readonly<{ focus?: boolean; newWindow?: boolean; reuse?: boolean }>;
-export type IntentRequest = Readonly<{ archetype: string; action: string; convention: string; payload?: JsonValue; handler?: string; behavior?: IntentBehavior }>;
+export type IntentHandlerHint = Readonly<{address: string; relays?: readonly string[]}>;
+export function parseIntentHandlerHint(value: unknown): IntentHandlerHint {
+  const row = routingRecord(routingPayload(value), ['address'], ['relays']);
+  const address = routingText(row.address, 1024);
+  if (!/^35129:[0-9a-f]{64}:.+$/u.test(address)) return invalid();
+  if (!owns(row, 'relays')) return Object.freeze({address});
+  if (!Array.isArray(row.relays) || row.relays.length > 8) return invalid();
+  return Object.freeze({address, relays: Object.freeze(row.relays.map(relay => routingText(relay, 256)))});
+}
+export type IntentRequest = Readonly<{ archetype: string; action: string; convention: string;
+  payload?: JsonValue; handler?: string; handlerHint?: IntentHandlerHint; behavior?: IntentBehavior }>;
 export function parseIntentRequest(value: unknown): IntentRequest {
-  const request = routingRecord(value, ['archetype', 'action', 'convention'], ['payload', 'handler', 'behavior']);
+  const request = routingRecord(value, ['archetype', 'action', 'convention'], ['payload', 'handler', 'handlerHint', 'behavior']);
   const archetype = routingRole(request.archetype), action = routingRole(request.action);
   const convention = stableConvention(request.convention);
   if (convention !== `napplet:${archetype}/${action}`) return invalid();
-  const result: { archetype: string; action: string; convention: string; payload?: JsonValue; handler?: string; behavior?: IntentBehavior } = {archetype, action, convention};
+  const result: { archetype: string; action: string; convention: string; payload?: JsonValue;
+    handler?: string; handlerHint?: IntentHandlerHint; behavior?: IntentBehavior } = {archetype, action, convention};
   if (owns(request, 'payload')) result.payload = routingPayload(request.payload);
   if (owns(request, 'handler')) result.handler = routingText(request.handler, ROUTING_LIMITS.handler);
+  if (owns(request, 'handlerHint')) result.handlerHint = parseIntentHandlerHint(request.handlerHint);
   if (owns(request, 'behavior')) {
     const behavior = routingRecord(request.behavior, [], ['focus', 'newWindow', 'reuse']);
     if (Object.values(behavior).some(value => typeof value !== 'boolean')) return invalid();

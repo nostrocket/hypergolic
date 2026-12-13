@@ -310,10 +310,61 @@ export class NativeIdentityVault implements IdentityVaultPort {
       return next;
     });
   }
+  bookmarkCryptography() {
+    const crypt = (operation: NativeVaultModule['decryptNativeBookmarksAsync'], user: string, raw: string, assertActive: () => void) =>
+      this.operation(async () => {
+        const before = this.getSnapshot();
+        assertActive();
+        if (!operation || user !== before.selectedPubkey) denied();
+        const result = await operation.call(this.module, user, raw, before.vaultId, before.revision);
+        assertActive();
+        if (this.getSnapshot() !== before || typeof result !== 'string' || result.length > 65_536) denied();
+        return result;
+      }, true);
+    return Object.freeze({
+      supported: async (user: string) => !!this.module.decryptNativeBookmarksAsync && !!this.module.encryptNativeBookmarksAsync &&
+        user === this.getSnapshot().selectedPubkey && (await this.getSigningMethods(user)).selectedMethod === 'local',
+      decrypt: (user: string, event: unknown, assertActive: () => void) =>
+        crypt(this.module.decryptNativeBookmarksAsync, user, JSON.stringify(event), assertActive),
+      encrypt: (user: string, tags: readonly (readonly string[])[], assertActive: () => void) =>
+        crypt(this.module.encryptNativeBookmarksAsync, user, JSON.stringify(tags), assertActive),
+    });
+  }
+  directMessageCryptography() {
+    const selected = (user: string, transform: (vaultId: string, revision: number) => Promise<string> | undefined, active: () => void) =>
+      this.operation(async () => {
+        const before = this.getSnapshot();
+        active();
+        if (user !== before.selectedPubkey) denied();
+        const value = await transform(before.vaultId, before.revision);
+        active();
+        if (this.getSnapshot() !== before || typeof value !== 'string' || value.length > 25_000) denied();
+        return value;
+      }, true);
+    return Object.freeze({
+      supported: async (user: string) => !!this.module.encryptNativeDirectMessageAsync && !!this.module.decryptNativeDirectMessageAsync &&
+        user === this.getSnapshot().selectedPubkey && (await this.getSigningMethods(user)).selectedMethod === 'local',
+      encrypt: (user: string, recipient: string, plaintext: string, scheme: 'nip04' | 'nip44', active: () => void) =>
+        selected(user, (id, revision) => this.module.encryptNativeDirectMessageAsync?.(user, recipient, plaintext, scheme === 'nip04', id, revision), active),
+      decrypt: (user: string, event: unknown, active: () => void) =>
+        selected(user, (id, revision) => this.module.decryptNativeDirectMessageAsync?.(user, JSON.stringify(event), id, revision), active),
+    });
+  }
+  async signApprovedDirectMessage(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
+    authority.assertActive();
+    if (snapshot.event.kind !== 4 || authority.nativeSource?.kind !== 'approval' ||
+        (await this.getSigningMethods(snapshot.selectedPubkey)).selectedMethod !== 'local') denied();
+    authority.assertActive();
+    return this.sign(snapshot, authority, ['approval']);
+  }
   signApproved(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
     if (deniedNappletPublication(snapshot.event.kind, snapshot.event.content) ||
         !['approval', 'fixture-manifest'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
     return this.sign(snapshot, authority, ['approval', 'fixture-manifest']);
+  }
+  signApprovedBookmarks(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
+    if (snapshot.event.kind !== 10003 || authority.nativeSource?.kind !== 'approval') return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
+    return this.sign(snapshot, authority, ['approval']);
   }
   signApprovedUpload(snapshot: UploadSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
     if (!['upload', 'fixture-upload'].includes(authority.nativeSource?.kind ?? '')) return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));

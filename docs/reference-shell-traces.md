@@ -4,7 +4,7 @@ The conformance check exercises selected behavior from **25 of 43 traces** at mo
 
 ## Which drafts match
 
-NIP-5D and six NAPs have identical commit pins in the model and shell. Those NAPs are **CVM, INC, Keys, Link, Media and Outbox**. Config, Identity, Intent, Notify, Relay, Resource, Shell, Storage, Theme and Upload have different draft text. The model also follows proposed changes to Shell, Identity and Intent. Common and Lists have no model trace. Display, Proof of Work and Value have no ordinary Hypergolic profile pin. [Compared revisions](../tests/reference-shell/fixtures/drafts.json) · [Hypergolic’s selected documents](../tools/conformance/specs.json)
+NIP-5D and eight NAPs have identical commit pins in the model and shell. Those NAPs are **Config, CVM, INC, Link, Media, Outbox, Relay and Resource**. Identity, Intent, Keys, Notify, Shell, Storage, Theme and Upload have different draft pins. The model also follows proposed changes to Shell, Identity and Intent. Common and Lists have no model trace. Display, Proof of Work and Value have no ordinary Hypergolic profile pin. [Compared revisions](../tests/reference-shell/fixtures/drafts.json) · [Hypergolic’s selected documents](../tools/conformance/specs.json)
 
 ## What CI compares
 
@@ -12,7 +12,7 @@ NIP-5D and six NAPs have identical commit pins in the model and shell. Those NAP
 | --- | --- |
 | `sha256` | The artifact verifier rejects the recorded bytes when the signed hash differs (step 3). A local disposable signature authenticates the upstream tags. Frame creation, the separate successful load and shell discovery are outside this case. |
 | `config` | Seven post-bootstrap steps compare registration, errors, defaults, subscriptions and a settings edit. Readable error wording can vary. |
-| `cvm` | The unsupported optional registry-list operation returns the correlated error (step 6). The model also enables server discovery. |
+| `cvm` | The retained direct CVM profile returns a correlated unsupported error for registry list (step 6). Separate directory cases exercise the new reviewed profile. |
 | `identity`, `identity-examples` | The connected public-key read matches its request ID and returns the trusted registration’s full key. The abbreviated model key is bound to a valid fixture identity. Profile and social-list results are outside these two checks. |
 | `identity-teardown` | Closing the endpoint while a follows lookup is pending aborts the read and drops its late result. The test revokes the real broker. |
 | `inc`, `inc-channel`, `inc-named` | Two distinct apps exchange topic and channel messages, including missing-target replies, bidirectional delivery and terminal notifications. Ports map to registered recipients, opaque names map consistently, and the fixture approves Hypergolic’s actual review prompt. Explicit close permits a reason. Same-app instances have a separate open issue. |
@@ -33,11 +33,12 @@ NIP-5D and six NAPs have identical commit pins in the model and shell. Those NAP
 | `nip5d` | Assumes a working transferred MessagePort. The existing Chromium and WebKit transport checks track the open handshake gap. [Issue #98](https://github.com/nostrocket/hypergolic/issues/98) |
 | `shell`, `shell-check` | Exercise the proposed compatibility operation and the model’s enabled-domain list. The selected Shell draft requires feature discovery before startup and omits the model’s proposed `shell.check` operation. Browser cases cover early discovery separately. |
 | `intent-launch`, `intent-launch-teardown` | Require the explicit launch amendment beyond the shell pin. |
-| `cvm-registry`, `media` | The model enables registry discovery and uses napplet-owned playback. The selected shell profiles implement other CVM operations and shell-owned playback. An identical draft pin can still have different enabled features. |
+| `cvm-registry` | Dedicated tests cover verified directory metadata, portable schema matching and reviewed native execution. The runner does not replay this model trace. |
+| `media` | The runner does not replay the model's playback trace. Media profiles have their own playback and device checks. |
 | `upload`, `upload-info`, `upload-refused` | The fixture enables NIP-96 and uses model-specific limits and media. Hypergolic enables Blossom and advertises NIP-96 as disabled. |
 | `resource-data`, `resource-fetch` | The model’s test MIME classifier accepts four arbitrary bytes as an octet-stream. Hypergolic’s byte classifier rejects this sample. The pinned draft requires sniffing and permits scheme-specific allowlists. |
 | `resource-redirect` | The decision is owned by native DNS and redirect policy. The shared Resource adapter sees the final fetch outcome. |
-| `relay-ciphertext` | Requires a separate review of the publishing and encrypted-event policy. The reviewed signing rule and device acceptance remain the evidence for this boundary. |
+| `relay-ciphertext` | The retained model trace is outside the selected comparison. Component and browser checks exercise reviewed NIP-04/NIP-44 sends and plaintext-only recipient queries and subscriptions. Native loopback checks cover validation of the original signed ciphertext and exact relay acknowledgement. |
 | `display`, `pow`, `value`, `value-send-refused` | Outside the ordinary shell profile. |
 
 Review this table and the pinned test vectors together when updating a draft or model revision. [Fixture provenance](../tests/reference-shell/fixtures/README.md) · [Registered comparisons](../tools/conformance/reference-cases.mjs)

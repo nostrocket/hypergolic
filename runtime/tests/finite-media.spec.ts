@@ -1,13 +1,19 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, holdShellReadiness, type Page, type Frame } from './published-wire';
 
 const generation = '4ba3bdc3-8130-4a46-b5b9-3d4087a214a6';
 const media = 'media-90c4a736-d407-472b-bf89-8b6de2abdd0d';
-async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false) {
-  const html = '<!doctype html><html><head><title>Media proof</title></head><body><p>Media proof</p></body></html>';
+const defaultPublisher = {generation, media, publisher: '1'.repeat(64), appId: 'media-test', eventId: '2'.repeat(64)};
+const localPublisher = {generation:'79e57bb8-4f36-46df-b2ac-b2e964a0e999', media:'media-72cf9777-61bc-47be-aafb-c46e791a4cee',
+  publisher:'3'.repeat(64), appId:'local-tone', eventId:'4'.repeat(64)};
+async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false, guestProfile = false, localTone = false) {
+  const publishing = localTone ? localPublisher : defaultPublisher;
+  const html = localTone ? readFileSync(new URL('./fixtures/local-media-player.html', import.meta.url), 'utf8') :
+    '<!doctype html><html><head><title>Media proof</title></head><body><p>Media proof</p></body></html>';
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const hash = digest(html);
-  await page.addInitScript(({generation, media, html, hash, version, grant, mixed, liveProfile, modern}) => {
+  await page.addInitScript(({generation, media, publisher, appId, eventId, html, hash, version, grant, mixed, liveProfile, modern, guestProfile}) => {
     if (window !== window.top) return;
     const listeners = new Set<(event:{data:string})=>void>();
     const send = (value:object) => { for (const listener of listeners) listener({data:window.nativeMessage(value)}); };
@@ -24,11 +30,18 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
       postMessage(raw:string) {
         const row = JSON.parse(raw);
         if (row.type === 'artifact.read') send({type:'artifact.chunk',sessionId:generation,sequence:0,
-          text:html,byteLength:html.length,totalBytes:html.length,publisher:'1'.repeat(64),
-          appId:'media-test',eventId:'2'.repeat(64),htmlHash:hash,version,domains,...(modern && {manifestFormat:'nip-5d'}),done:true});
-        if (row.type !== 'media' && row.type !== 'capability') return;
+          text:html,byteLength:html.length,totalBytes:html.length,publisher,
+          appId,eventId,htmlHash:hash,version,domains,...(modern && {manifestFormat:'nip-5d'}),done:true});
+        if (row.type !== 'media' && row.type !== 'capability' && row.type !== 'keys.binding') return;
         if (row.sequence !== lastSequence + 1 || row.type === 'media' && raw.length > 32 * 1024) return;
         lastSequence = row.sequence;
+        if (row.type === 'keys.binding') {
+          if (domains.includes('keys') && row.message.claim === true) {
+            const response = JSON.stringify({type:'keys.binding.result',id:row.message.lease,bound:true});
+            send({type:'capability.result',sessionId:generation,sequence:row.sequence,response});
+          }
+          return;
+        }
         if (row.type === 'capability') {
           const message = JSON.parse(row.message);
           acceptedWire.push(message.type);
@@ -47,18 +60,27 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         requests.push(row.message);
         acceptedWire.push(row.message.type);
         if (row.message.type === 'media.session.create') {
+          if (row.message.owner === 'napplet' && guestProfile) {
+            push({type:'media.session.create.result',id:row.message.id,sessionId:media,owner:'napplet'});
+            push({type:'media.controls',sessionId:media,controls:['play','pause','stop']});
+            return;
+          }
+          if (row.message.owner !== 'shell') {
+            push({type:'media.session.create.result',id:row.message.id,error:'Unsupported media owner.'});return;
+          }
           if (row.message.live === true && !liveProfile) {
             push({type:'media.session.create.result',id:row.message.id,error:'Live radio needs renewed Media access.'});return;
           }
           push({type:'media.session.create.result',id:row.message.id,sessionId:media,owner:'shell'});
           push({type:'media.state',sessionId:media,status:'paused',volume:1});
           push({type:'media.capabilities',sessionId:media,actions:['stop','volume']});
+          push({type:'media.controls',sessionId:media,controls:['play','pause','stop']});
         }
       },
     }});
-  }, {generation,media,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern});
-  await page.goto(`/assets/runtime/index.html?sessionId=${generation}&source=published`);
-  await expect(page.frameLocator('#napplet').getByText('Media proof')).toBeVisible();
+  }, {...publishing,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern,guestProfile});
+  await page.goto(`/assets/runtime/index.html?sessionId=${publishing.generation}&source=published`);
+  await expect(page.frameLocator('#napplet').getByText(localTone ? 'Start local tone' : 'Media proof')).toBeVisible();
   const guest = await (await page.locator('#napplet').elementHandle())?.contentFrame();
   if (!guest) throw new Error('Missing proof frame');
   if (!modern) await guest.evaluate(() => (window as any).napplet.shell.ready());
@@ -94,7 +116,7 @@ test('finite Media projects the signed Videos call shape and preserves late stat
   }));
   expect(result).toEqual({sessionId:media,owner:'shell'});
   const projected = await page.evaluate(() => (window as any).__mediaProof.requests);
-  expect(projected).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://video.example.org/clip.mp4'}]);
+  expect(projected).toEqual([{type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://video.example.org/clip.mp4',metadata:{mediaType:'video',artwork:{url:'https://other.example.org/art.png'}}}]);
   const snapshots = await guest.evaluate(async media => {
     const api = (window as any).napplet.media;
     const state = await new Promise(resolve => api.onState(media,resolve));
@@ -129,8 +151,9 @@ test('Media grant and exact-frame checks reject raw synthetic requests and unsup
       api.createSession({owner:'shell',source:{url:'https://public.example.org/hls',mimeType:'application/vnd.apple.mpegurl'}}),
     ]);
   });
-  expect(errors).toEqual([{error:'Unsupported media request.'},{error:'Live radio needs renewed Media access.'},{error:'Unsupported media request.'}]);
-  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://public.example.org/live',live:true}]);
+  expect(errors).toEqual([{error:'Unsupported media owner.'},{error:'Live radio needs renewed Media access.'},{error:'Unsupported media request.'}]);
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),owner:'napplet'},
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://public.example.org/live',live:true}]);
   expect(await page.evaluate(() => (window as any).__mediaProof.effects.transfers)).toBe(0);
 });
 
@@ -201,7 +224,7 @@ test('live Media projects the signed Funclet shape and publisher play cannot sub
   const guest=await open(page,true,false,true);
   const created=await guest.evaluate(()=> (window as any).napplet.media.createSession({owner:'shell',source:{url:'https://radio.example.org/stream'},metadata:{title:'Synthetic station',mediaType:'audio'},live:true,autoplay:false}));
   expect(created).toEqual({sessionId:media,owner:'shell'});
-  expect(await page.evaluate(()=>(window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),url:'https://radio.example.org/stream',live:true}]);
+  expect(await page.evaluate(()=>(window as any).__mediaProof.requests)).toEqual([{type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://radio.example.org/stream',live:true,metadata:{title:'Synthetic station',mediaType:'audio'}}]);
   await guest.evaluate(media=>(window as any).napplet.media.sendCommand(media,'play'),media);
   expect(await page.evaluate(()=>(window as any).__mediaProof.effects.transfers)).toBe(0);
   await page.evaluate(()=>(window as any).__mediaProof.nativePlay());
@@ -304,4 +327,186 @@ test('trusted review input occlusion preserves live media but blocks pointer, ed
   await expect.poll(()=>guest.evaluate(()=>(window as any).inputBlockedSeen)).toBe(true);
   await page.keyboard.press('s');
   expect(await guest.evaluate(()=>(window as any).reviewProof.actions)).toBe(2);
+});
+
+
+test('Media keeps terminal delivery and uses canonical IDs with late controls and unknown causes', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const initial = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const session = await api.createSession({owner:'shell',sessionId:'episode',source:{url:'https://video.example.org/clip.mp4'}});
+    const controls = await new Promise(resolve => api.onControls(session.sessionId, resolve));
+    api.updateSession('episode', {title:'Wrong ID'});
+    api.updateSession(session.sessionId, {title:'Updated', artist:'Guest'});
+    api.updateSession(session.sessionId, {title:'Changed'});
+    api.reportState(session.sessionId, {status:'playing'});
+    api.command(session.sessionId, {action:'pause', reason:'new-guest-reason'});
+    (window as any).mediaStates = [];
+    api.onState(session.sessionId, (state:unknown) => (window as any).mediaStates.push(state));
+    return {session, controls};
+  });
+  expect(initial).toEqual({session:{sessionId:media,owner:'shell'},controls:['play','pause','stop']});
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.slice(1))).toEqual([
+    {type:'media.session.update',sessionId:media,metadata:{title:'Updated',artist:'Guest'}},
+    {type:'media.session.update',sessionId:media,metadata:{title:'Changed'}},
+    {type:'media.command',sessionId:media,action:'pause'},
+  ]);
+  await page.evaluate(media => {
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.state',sessionId:media,status:'stopped',position:4200,reason:'future-reason'});
+    push({type:'media.session.ended',sessionId:media,reason:'future-retirement'});
+    push({type:'media.session.ended',sessionId:media,reason:'ended'});
+    push({type:'media.state',sessionId:media,status:'playing'});
+  }, media);
+  const events = await guest.evaluate(async media => {
+    const api = (window as any).napplet.media;
+    const terminal = await new Promise(resolve => api.onEnded(media, resolve));
+    api.command(media, {action:'play'});
+    return {terminal, states:(window as any).mediaStates};
+  }, media);
+  expect(events).toEqual({terminal:{sessionId:media},states:[{status:'paused',volume:1},{status:'stopped',position:4200}]});
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(4);
+});
+
+
+test('a verified napplet reports its own playback, accepts shell pause and loses output on retirement', async ({page}) => {
+  const guest = await open(page, true, false, false, true, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const session = await api.createSession({owner:'napplet',sessionId:'local',source:{url:'https://example.com/advisory'},
+      metadata:{title:'Tone'},capabilities:['play','pause']});
+    const controls = await new Promise(resolve => api.onControls(session.sessionId, resolve));
+    const button = document.createElement('button');
+    button.textContent = 'Start local tone';
+    document.body.append(button);
+    const audio = new AudioContext();
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    volume.gain.value = 0.002;
+    tone.connect(volume).connect(audio.destination);
+    (window as any).guestMediaHistory = {audio, commands: []};
+    button.addEventListener('click', async () => {
+      tone.start(); await audio.resume();
+      api.reportState(session.sessionId, {status:'playing',position:0,reason:'user'});
+      api.updateSession(session.sessionId, {title:'Playing local tone'});
+      api.reportCapabilities(session.sessionId, ['pause','stop']);
+      api.command(session.sessionId, {action:'stop'});
+    });
+    api.onCommand(session.sessionId, async (command:{action:string;reason?:string}) => {
+      (window as any).guestMediaHistory.commands.push(command);
+      if (command.action !== 'pause') return;
+      await audio.suspend();
+      api.reportState(session.sessionId, {status:'paused',reason:command.reason});
+    });
+    api.onEnded(session.sessionId, () => { tone.stop(); void audio.close(); });
+    return {session, controls};
+  });
+  expect(result).toEqual({session:{sessionId:media,owner:'napplet'},controls:['play','pause','stop']});
+  await page.evaluate(() => {
+    (window as any).__hypergolicMediaActive(true);
+    (window as any).__hypergolicInputActive(true);
+    (window as any).__hypergolicGuestOutput(true,true);
+  });
+  await guest.getByRole('button', {name:'Start local tone'}).click();
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('running');
+  await page.evaluate(media => {
+    (window as any).__hypergolicGuestOutput(false,true);
+    (window as any).__mediaProof.push({type:'media.command',sessionId:media,action:'pause',reason:'focus-lost'});
+  }, media);
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('suspended');
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'napplet',metadata:{title:'Tone'},capabilities:['play','pause']},
+    {type:'media.state',sessionId:media,status:'playing',position:0,reason:'user'},
+    {type:'media.session.update',sessionId:media,metadata:{title:'Playing local tone'}},
+    {type:'media.capabilities',sessionId:media,actions:['pause','stop']},
+    {type:'media.state',sessionId:media,status:'paused',reason:'focus-lost'},
+  ]);
+  await page.evaluate(media => {
+    (window as any).__hypergolicMediaActive(true);
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.session.ended', sessionId:media,reason:'preempted'});
+    push({type:'media.command',sessionId:media,action:'play',reason:'focus-gained'});
+  }, media);
+  await expect.poll(() => guest.evaluate(() => (window as any).guestMediaHistory.audio.state)).toBe('closed');
+  expect(await guest.evaluate(() => (window as any).guestMediaHistory.commands)).toEqual([{action:'pause',reason:'focus-lost'}]);
+});
+
+
+test('finite audio format and long-form seek cross the authenticated Media bridge', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const row = await api.createSession({owner:'shell', source:{url:'https://audio.example.org/episode',mimeType:'audio/x-m4a'},
+      metadata:{title:'Long episode',mediaType:'audio'}});
+    api.command(row.sessionId,{action:'seek',value:4200});
+    return row;
+  });
+  expect(result).toEqual({sessionId:media,owner:'shell'});
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url:'https://audio.example.org/episode',format:'m4a',metadata:{title:'Long episode',mediaType:'audio'}},
+    {type:'media.command',sessionId:media,action:'seek',value:4200},
+  ]);
+});
+
+
+test('independent shell and napplet publishers retain scoped lifecycle when output focus moves', async ({page, context}) => {
+  const shellGuest = await open(page, true, false, false, true);
+  const localPage = await context.newPage();
+  const local = await open(localPage, true, false, false, true, true, true);
+  const localId = localPublisher.media;
+  await localPage.bringToFront();
+  await localPage.evaluate(() => {
+    (window as any).__hypergolicMediaActive(true);
+    (window as any).__hypergolicInputActive(true);
+    (window as any).__hypergolicGuestOutput(true, true);
+  });
+  await local.getByRole('button', {name:'Start local tone'}).click();
+  await expect.poll(() => local.evaluate(() => (window as any).localTone.audio.state)).toBe('running');
+  expect(await local.evaluate(() => (window as any).localTone.sessionId)).toBe(localId);
+  await localPage.evaluate(({localId, generation}) => {
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.session.ended',sessionId:localId,reason:'preempted'},generation);
+    (window as any).__hypergolicGuestOutput(false,true);
+    push({type:'media.command',sessionId:localId,action:'pause',reason:'focus-lost'});
+  }, {localId,generation});
+  await expect.poll(() => local.evaluate(() => (window as any).localTone.audio.state)).toBe('suspended');
+  expect(await local.evaluate(() => (window as any).localTone.terminal)).toBeNull();
+  await local.getByRole('button', {name:'Pause local tone'}).click();
+  await localPage.evaluate(localId => {
+    (window as any).__hypergolicGuestOutput(true,true);
+    (window as any).__mediaProof.push({type:'media.command',sessionId:localId,action:'play',reason:'focus-gained'});
+  }, localId);
+  await expect.poll(() => local.evaluate(() => (window as any).localTone.commands.length)).toBe(2);
+  expect(await local.evaluate(() => (window as any).localTone.audio.state)).toBe('suspended');
+  await localPage.evaluate(localId => {
+    (window as any).__hypergolicGuestOutput(false,true);
+    (window as any).__mediaProof.push({type:'media.session.ended',sessionId:localId,reason:'preempted'});
+    (window as any).__mediaProof.push({type:'media.command',sessionId:localId,action:'play',reason:'focus-gained'});
+  }, localId);
+  await expect.poll(() => local.evaluate(() => (window as any).localTone.audio.state)).toBe('closed');
+  expect(await local.evaluate(() => (window as any).localTone.commands.length)).toBe(2);
+  await page.bringToFront();
+  const shellId = await shellGuest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const result = await api.createSession({owner:'shell',sessionId:'player',source:{url:'https://audio.example.org/episode.mp3'}});
+    (window as any).shellMediaStatuses = [];
+    api.onState(result.sessionId,(value:unknown) => (window as any).shellMediaStatuses.push(value));
+    return result.sessionId;
+  });
+  expect(shellId).toBe(media);
+  await page.evaluate(({shellId,generation}) => {
+    (window as any).__hypergolicMediaActive(false);
+    const {push} = (window as any).__mediaProof;
+    push({type:'media.state',sessionId:shellId,status:'paused',reason:'focus-lost'}, generation);
+    push({type:'media.state',sessionId:shellId,status:'playing',position:4212});
+    push({type:'media.state',sessionId:shellId,status:'stopped',reason:'ended',position:5000});
+    push({type:'media.session.ended',sessionId:shellId,reason:'user'});
+  }, {shellId,generation:localPublisher.generation});
+  const result = await shellGuest.evaluate(async shellId => {
+    const api = (window as any).napplet.media;
+    const end = await new Promise(resolve => api.onEnded(shellId,resolve));
+    return {end, states:(window as any).shellMediaStatuses};
+  }, shellId);
+  expect(result).toEqual({end:{sessionId:shellId,reason:'user'},states:[{status:'paused',volume:1},
+    {status:'playing',position:4212},{status:'stopped',reason:'ended',position:5000}]});
 });

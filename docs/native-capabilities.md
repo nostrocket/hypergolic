@@ -82,6 +82,11 @@ bounded read services. Subscriptions, publication, uploads, resources, links,
 routing and notification/configuration operations retain dedicated owner checks;
 ordinary lease admission cannot substitute for their permissions or review.
 
+Expanded data operations require the `reviewed-data-v1` profile in the trusted
+registration, in addition to the corresponding domain. Saved pins with older
+reviews keep ordinary reads, single public recommendations and ordinary reviewed
+publication. Durable retries also verify the saved Outbox review before sending.
+
 ### Deferred Outbox reads
 
 The existing bounded ordinary-read admission includes `outbox.query`,

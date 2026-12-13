@@ -1,7 +1,9 @@
 # Live relay subscriptions
 
-The selected [NAP-RELAY draft](https://github.com/napplet/naps/blob/0be8abce18beb46ca37bd4ddd042f58d30b4eedc/naps/NAP-RELAY.md) profile uses PR #2 revision
-`0be8abce18beb46ca37bd4ddd042f58d30b4eedc`. NIP-01 comparison uses
+The selected [NAP-RELAY draft](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) profile uses PR #2 revision
+`9f30b3505335a52c574ff570576687d6467021ff`. The injected
+`window.napplet.relay` signals the granted domain. Each request still requires
+its own operation policy and any applicable review. NIP-01 comparison uses
 `0046368a747c5c25ae2bec28bae0e537744c8f10`. This is a selected draft contract,
 not an interoperability claim across every SDK release or future draft.
 
@@ -90,3 +92,47 @@ The pinned [NIP-42 revision a2494f4](https://github.com/nostr-protocol/nips/blob
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.
 
 Run `pnpm run test:subscriptions` and the [native subscription guide](../tests/native/feed-subscription/README.md). Cover actual WSS history/live delivery, duplicate/flood/invalid events, explicit close, foreground switch, background/return, missed lifecycle intervals, owner/view replacement and cold restart. Preserve independent signed-event observation; diagnostic frame faults and standalone registries cannot prove whole-app protected identity or published parity.
+
+
+## Encrypted Relay messages
+
+A verified published napplet with the RELAY grant and a private message port
+can use `relay.publishEncrypted(template, recipient, encryption)`. The template
+uses kind 4 and an optional `p` tag matching one recipient other than the sending account. Hypergolic adds
+that tag if absent. The content limit is 4,096 UTF-8 bytes. The selected local
+signer supports NIP-44 by default and NIP-04 when the app explicitly selects it.
+Other signers return an error if they cannot encrypt. The shell uses the
+recipient's signed NIP-65 read relays and requires complete routing metadata.
+The review shows the message, recipient, encryption scheme and exact relays.
+Approval authorizes one signed ciphertext event. The successful publication
+result contains the signed ciphertext event after a relay acknowledges it.
+
+A RELAY subscription or query whose filters all select kind 4 requests
+encrypted message access. The verified published napplet needs the reviewed
+Relay grant and a private message port. The shell also asks for permission
+for the current account, publisher and app. Each filter is constrained to
+the selected account as sole recipient. An explicitly different recipient
+causes the request to fail. Hypergolic verifies the original signed event
+before opening it with the active local signer. Only events with exactly
+one matching recipient tag are eligible. The user can revoke remembered
+access in **Settings → Napplet access**. Close, revocation and account
+changes retire pending delivery.
+
+The existing SDK reads plaintext at `result.event.content` for subscriptions
+and `events[].event.content` for queries. The original signed ciphertext event
+stays inside the trusted runtime for verification. The result marks its
+projection as `hypergolic.relay-direct/1` and names the encryption scheme
+as `nip04` or `nip44`. The ID and signature fields identify the original
+relay event. Its signature covers the ciphertext bytes, and the projection
+carries no claim that the plaintext is independently signed.
+
+Ordinary RELAY queries and streams, OUTBOX and legacy window-message routes
+keep their public-only event results. Kind 4 reads use configured Network
+relays. Kind 13 and kind 1059 gift wraps have separate envelope formats.
+
+Run `python3 tests/native/outbox/publication/direct_owning_tls_run.py --output /tmp/hypergolic-direct-relay-proof`
+for the controlled macOS relay write, exact acknowledgement and recipient
+readback. The browser runtime tests cover plaintext-only query and subscription
+delivery, denial, and close behavior.
+
+[NAP-RELAY](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) · [NIP-04](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/04.md) · [NIP-44](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/44.md)

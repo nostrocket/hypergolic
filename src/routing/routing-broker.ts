@@ -145,30 +145,61 @@ export class RoutingBroker {
       if (!candidates.length) return failure('no handler');
       if (explicit && candidates.length !== 1) return failure('ambiguous handler');
       const preferred = catalog.defaults.find(value => value.archetype === request.archetype);
-      if (!explicit && (request.handler === 'choose' || !preferred)) candidates = candidates.filter(handler => compatible(handler, request));
+      if (!explicit) candidates = candidates.filter(handler => compatible(handler, request));
       if (!candidates.length) return failure('no handler');
-      // A saved default is used first, then its action/convention support is checked. Never silently substitute another handler.
-      const selected = request.handler === 'choose' ? null : (!explicit && preferred ? candidates.find(handler => handler.publisher === preferred.publisher && handler.appId === preferred.appId) ?? null : candidates.length === 1 ? candidates[0]! : null);
+      const chooser = request.handler === 'choose';
+      const applicableDefault = !explicit && !chooser && preferred
+        ? candidates.find(handler => handler.publisher === preferred.publisher && handler.appId === preferred.appId) : undefined;
+      const recommendation = !explicit && !chooser && !applicableDefault && request.handlerHint
+        ? candidates.find(handler => handler.manifest.kind === 35129 && handler.manifest.format === 'nip-5d' &&
+          handlerIntentId(handler) === request.handlerHint!.address) : undefined;
+      const selected = chooser ? null : applicableDefault ?? (candidates.length === 1 ? candidates[0]! : null);
       const newInstance = request.behavior?.newWindow === true || request.behavior?.reuse === false;
-      const decision = await this.reviews.ask(Object.freeze({ kind: 'intent', origin: endpoint.registration, request, candidates: Object.freeze(candidates), selected, newInstance }), active, mayReview);
-      active(); if (!decision.allow || !decision.selected) return failure('user cancelled');
-      const handler = decision.selected;
-      const latest = await this.catalog.list(this.owner(endpoint, revision, 'intent'), { signal }); active();
-      if (!latest.handlers.some(value => sameHandler(value, handler))) return failure('invoke failed');
-      if (!actions(handler, request.archetype).includes(request.action)) return failure('unsupported action');
-      const role = handler.roles.find(value => value.archetype === request.archetype);
-      if (!role) return failure('no handler');
-      const convention = request.convention;
-      if (!compatible(handler, request)) return failure('unsupported convention');
-      if (decision.remember) { const owner = this.owner(endpoint, revision, 'intent'); await this.catalog.prefer(owner, request.archetype, handler, { signal }); active(); await this.catalogChanged(owner, [request.archetype]); active(); }
-      const sessionId = await this.targets.activate(handler, request, signal, active, endpoint.registration, revision); active();
-      if (sessionId === null) return failure('handler requires focus');
-      const target = await this.waitFor(() => [...this.endpoints.values()].find(value => value.registration.sessionId === sessionId &&
-        value.registration.publisher === handler.publisher && value.registration.appId === handler.appId &&
-        value.registration.version === handler.version && (handler.manifest.kind !== 15129 || value.registration.root?.eventId === handler.eventId) && (handler.manifest.kind !== 5129 || value.registration.snapshot?.eventId === handler.eventId)) ?? null, active, signal);
-      const delivered = await this.deliver(endpoint, target, revision, request, convention, role.contracts !== undefined, active, signal);
-      const handlerId = role.contracts ? handlerIntentId(handler) : handler.appId;
-      return delivered ? Object.freeze({ ...base, convention, ok: true, handled: true, handler: handlerId, windowId: sessionId }) : failure(role.contracts ? 'handler delivery unavailable' : 'invoke failed');
+      const review = (choices: readonly CatalogHandler[], confirmed: CatalogHandler | null, suggested?: CatalogHandler) =>
+        this.reviews.ask(Object.freeze({kind:'intent', origin:endpoint.registration, request, candidates:Object.freeze(choices),
+          selected:confirmed, ...(suggested ? {recommendation:suggested} : {}), newInstance}), active, mayReview);
+      const attempt = async (decision: Awaited<ReturnType<typeof review>>) => {
+        active();
+        if (!decision.allow || !decision.selected) return {result:failure('user cancelled'), fallback:false};
+        const handler = decision.selected;
+        const owner = this.owner(endpoint, revision, 'intent');
+        const latest = await this.catalog.list(owner, {signal}); active();
+        const denied = (error: string) => ({result:failure(error), fallback:handler === recommendation});
+        if (!latest.handlers.some(value => sameHandler(value, handler))) return denied('invoke failed');
+        if (!actions(handler, request.archetype).includes(request.action)) return denied('unsupported action');
+        const role = handler.roles.find(value => value.archetype === request.archetype);
+        if (!role) return denied('no handler');
+        if (!compatible(handler, request)) return denied('unsupported convention');
+        let sessionId: string | null;
+        try {
+          sessionId = await this.targets.activate(handler, request, signal, active, endpoint.registration, revision);
+        } catch (error) {
+          active();
+          if (handler === recommendation && !(error instanceof ReviewBusyError)) return denied('invoke failed');
+          throw error;
+        }
+        active();
+        if (sessionId === null) return denied('handler requires focus');
+        const target = await this.waitFor(() => [...this.endpoints.values()].find(value => value.registration.sessionId === sessionId &&
+          value.registration.publisher === handler.publisher && value.registration.appId === handler.appId &&
+          value.registration.version === handler.version && (handler.manifest.kind !== 15129 || value.registration.root?.eventId === handler.eventId) && (handler.manifest.kind !== 5129 || value.registration.snapshot?.eventId === handler.eventId)) ?? null, active, signal);
+        if (decision.remember) {
+          await this.catalog.prefer(owner, request.archetype, handler, {signal}); active();
+          await this.catalogChanged(owner, [request.archetype]); active();
+        }
+        const delivered = await this.deliver(endpoint, target, revision, request, request.convention,
+          role.contracts !== undefined, active, signal);
+        if (!delivered) return denied(role.contracts ? 'handler delivery unavailable' : 'invoke failed');
+        const handlerId = role.contracts ? handlerIntentId(handler) : handler.appId;
+        return {result:Object.freeze({...base, ok:true, handled:true, handler:handlerId, windowId:sessionId}), fallback:false};
+      };
+      const first = await attempt(await review(candidates, selected, selected ? undefined : recommendation));
+      if (!first.fallback || !recommendation) return first.result;
+      const current = await this.catalog.list(this.owner(endpoint, revision, 'intent'), {signal}); active();
+      const others = current.handlers.filter(handler => (handler.publisher !== recommendation.publisher ||
+        handler.appId !== recommendation.appId) && compatible(handler, request));
+      if (others.length === 0) return first.result;
+      return (await attempt(await review(others, others.length === 1 ? others[0]! : null))).result;
     } catch (error) { return failure(error instanceof ReviewBusyError ? error.message : 'invoke failed'); }
   }
   private async operate(endpoint: Endpoint, revision: number, message: RoutingMessage, active: () => void, signal: AbortSignal): Promise<Readonly<Record<string, unknown>> | null> {

@@ -18,6 +18,11 @@ function id(value: unknown): value is string {
 }
 
 type Action = Readonly<{id: string; binding?: string}>;
+type RegisteredAction = {id: string; hint?: string; lease: string; binding?: string};
+export type KeysAuthority = {
+  claim(key: string, lease: string): Promise<boolean>;
+  release(key: string, lease: string): void;
+};
 function parseAction(value: unknown): Action | null {
   const action = record(value);
   if (!action || !id(action.id) || !text(action.label, 96) || !action.label.trim()) return null;
@@ -36,9 +41,8 @@ export function isKeysMessage(value: unknown): boolean {
 }
 
 /** A single verified frame owns these actions for its generation. */
-export function createKeysSession(deliver: (value: object) => void, active: () => boolean) {
-  const actions = new Map<string, Action>();
-  const bindings = new Set<string>();
+export function createKeysSession(deliver: (value: object) => void, active: () => boolean, authority: KeysAuthority) {
+  const actions = new Map<string, RegisteredAction>();
   let closed = false;
   const send = (value: object): void => { if (!closed) deliver(value); };
   const refresh = (): void => {
@@ -48,6 +52,20 @@ export function createKeysSession(deliver: (value: object) => void, active: () =
     }
     send({type: 'keys.bindings', bindings: snapshot});
   };
+
+  async function assign(action: RegisteredAction, reply: object): Promise<void> {
+    try {
+      if (action.hint && await authority.claim(action.hint, action.lease)) action.binding = action.hint;
+      if (actions.get(action.id) !== action) { send(reply); return; }
+      send({...reply, ...(action.binding ? {binding: action.binding} : {})});
+      refresh();
+    } catch {
+      if (actions.get(action.id) !== action) { send(reply); return; }
+      actions.delete(action.id);
+      if (action.hint) authority.release(action.hint, action.lease);
+      send({...reply, error: 'keybinding unavailable'});
+    }
+  }
 
   function receive(value: unknown): void {
     const message = record(value);
@@ -62,18 +80,18 @@ export function createKeysSession(deliver: (value: object) => void, active: () =
           send({...reply, error: !action ? 'invalid action' : actions.has(action.id) ? 'duplicate action ID' : 'too many actions'});
           return;
         }
-        const binding = action.binding && !bindings.has(action.binding) ? action.binding : undefined;
-        actions.set(action.id, {id: action.id, ...(binding ? {binding} : {})});
-        if (binding) bindings.add(binding);
-        send({...reply, ...(binding ? {binding} : {})});
-        refresh();
+        const registration = {id: action.id, ...(action.binding ? {hint: action.binding} : {}), lease: crypto.randomUUID()};
+        actions.set(action.id, registration);
+        void assign(registration, reply);
         return;
       }
       case 'keys.unregisterAction': {
         if (size !== 2 || !id(message.actionId)) return;
         const action = actions.get(message.actionId);
-        if (action?.binding) bindings.delete(action.binding);
-        if (actions.delete(message.actionId)) refresh();
+        if (!action) return;
+        actions.delete(action.id);
+        if (action.hint) authority.release(action.hint, action.lease);
+        refresh();
         return;
       }
       case 'keys.forward':
@@ -84,5 +102,9 @@ export function createKeysSession(deliver: (value: object) => void, active: () =
         return;
     }
   }
-  return {receive, refresh, close() { closed = true; actions.clear(); bindings.clear(); }};
+  return {receive, refresh, close() {
+    closed = true;
+    for (const action of actions.values()) if (action.hint) authority.release(action.hint, action.lease);
+    actions.clear();
+  }};
 }

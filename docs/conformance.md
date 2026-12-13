@@ -1,6 +1,8 @@
 # Shell protocol conformance
 
-Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures.
+Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures. The runtime browser report supplies separate Chromium and WebKit results for Media ownership, retirement, long-form seek and Neighbor operations. Physical playback and Bluetooth have separate acceptance checks.
+
+The published-bootstrap regression compares the first script of a verified napplet with a plain browser frame in Chromium and WebKit. It checks the guest’s global properties, the domains offered under `window.napplet`, and the pinned Outbox methods with and without an Outbox grant. A shell API injected under another global name fails the PR check. [Pinned NIP-5D namespace rule](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#security-considerations) · [Published bootstrap cases](../runtime/tests/published-bootstrap.spec.ts)
 
 ## Run locally
 
@@ -13,7 +15,7 @@ pnpm --dir runtime exec playwright install chromium webkit
 pnpm run conformance
 ```
 
-Use `pnpm run conformance --strict` to return a failure while any measured or reviewed gap is present. Use `--json report.json` or `--markdown report.md` to write a report. The default command is the same regression gate that runs on pull requests and pushes to main. Open the workflow summary for the table or download the **shell-conformance** artifact. The README issue count includes all open conformance work, including requirements with no automated case yet. [CI runs](https://github.com/nostrocket/hypergolic/actions/workflows/check.yml) · [Open conformance issues](https://github.com/nostrocket/hypergolic/issues?q=is%3Aissue%20is%3Aopen%20label%3Aconformance)
+Use `pnpm run conformance --strict` to return a failure while any measured or reviewed gap is present. Use `--json report.json` or `--markdown report.md` to write a report. The required `runtime-host` check on main waits for the browser conformance report, shared behavior suite, Android release build and iOS release build. Each job must pass, including its native regressions. Open the workflow summary for the table or download the **shell-conformance** artifact. The README issue count includes all open conformance work, including requirements with no automated case yet. [CI runs](https://github.com/nostrocket/hypergolic/actions/workflows/check.yml) · [Open conformance issues](https://github.com/nostrocket/hypergolic/issues?q=is%3Aissue%20is%3Aopen%20label%3Aconformance)
 
 ## Read a result
 
@@ -26,7 +28,7 @@ Use `pnpm run conformance --strict` to return a failure while any measured or re
 
 The rule catalog covers selected operations in the ordinary shell domains. For example, Config has separate cases for a default the user never touched and a value the user explicitly saved. Two browser results for the same defect count as one issue. Passing an individual rule gives evidence about that observation. Physical devices, operating-system signers and any untested operations retain their own acceptance requirements. [Rule catalog](../tools/conformance/rules.mjs) · [Component cases](../tools/conformance/component-cases.mjs) · [Device acceptance](testing.md)
 
-The signing check submits encrypted requests through Relay and Outbox and checks that both refuse them before review. A cleartext request exercises the ordinary path. Physical signer and relay checks have their own acceptance requirements. [Signing issue](https://github.com/nostrocket/hypergolic/issues/106)
+The signing check exercises rejection of ciphertext sent through generic Relay and Outbox publication. Separate NIP-04 and NIP-44 cases use the reviewed direct-message path. Chromium and WebKit exercise plaintext-only recipient queries and subscriptions through the Relay SDK. The trusted runtime verifies the original signed ciphertext, and the sender receives a signed publication receipt. Physical signer and relay acceptance tests are tracked separately. [Signing issue](https://github.com/nostrocket/hypergolic/issues/106)
 
 ## Follow upstream changes
 
@@ -57,6 +59,8 @@ Run the [Neighbor proof and native replays](../tools/conformance/neighbor/README
 the runtime and guest tests. Physical acceptance covers comparison on both phones, delivery in both
 directions with Wi-Fi and cellular off, loss of reachability and reconnect. Record the receiving
 guest's visible bell or message text for each direction.
+
+The Outbox and Upload regressions hold a controlled peer acknowledgement across withdrawal and regrant. A live route can complete once. A revoked route returns the owning domain’s failure with `revoked`. When bytes may have reached the peer, the trusted receipt keeps the remote outcome unknown. The Android and iOS jobs exercise their native publication owners and Upload result handling. The shared tests also exercise the two-peer Upload transfer and delayed chunk progress. [CI steps](../.github/workflows/check.yml) · [Upload transfer cases](../tests/network/upload-neighbor-receipt.test.ts) · [Pinned revocation rule](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md#shell-behavior)
 
 ## Count
 

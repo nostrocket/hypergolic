@@ -1,9 +1,11 @@
 export const DEVICE_FILE = Symbol('device file');
-type Selection = string | typeof DEVICE_FILE | null;
+type Selection = string | string[] | typeof DEVICE_FILE | null;
 export interface FileChoice {
   readonly app: string;
   readonly deviceFiles: boolean;
   readonly save: boolean;
+  readonly directory?: boolean;
+  readonly multiple?: boolean;
   readonly names: readonly string[];
   readonly suggestedName: string;
 }

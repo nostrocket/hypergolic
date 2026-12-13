@@ -8,7 +8,7 @@ test('published admission filters capabilities independently of catalogue status
   assert.deepEqual(capabilityCompatibility(['media', 'theme', 'fs', 'outbox', 'gamepad']).unsupportedDomains, []);
   assert.equal(supportForDomain('fs').status, 'available');
   assert.equal(supportForDomain('media').status, 'available');
-  assert.match(supportForDomain('media').detail, /Playlists and napplet-owned sessions are unavailable/);
+  assert.match(supportForDomain('media').detail, /napplet-owned playback and shell-owned HTTPS/);
   assert.equal(supportForDomain('resource').status, 'available');
   assert.equal(supportForDomain('shell').status, 'available');
   assert.equal(supportForDomain('storage').status, 'available');
@@ -17,7 +17,12 @@ test('published admission filters capabilities independently of catalogue status
   assert.match(supportForDomain('keys').detail, /focused napplet/);
   assert.equal(supportForDomain('gamepad').status, 'available');
   assert.match(supportForDomain('outbox').detail, /Raw Relay operations require a separate grant/);
-  assert.match(supportForDomain('relay').detail, /Encrypted publication is unavailable/);
+  assert.match(supportForDomain('relay').detail, /encrypt NIP-04 and NIP-44/);
+  assert.match(supportForDomain('identity').detail, /hard blocks and received zap receipts need separate approval/i);
+  assert.doesNotMatch(supportForDomain('identity').detail, /private bookmarks/i);
+  assert.match(supportForDomain('lists').detail, /private event bookmarks also need Identity access/i);
+  assert.match(supportForDomain('lists').detail, /add or remove batches of public napplet recommendations/);
+  assert.match(supportForDomain('outbox').detail, /retry the same signed event/);
   assert.equal(new Set(NAP_CATALOGUE.map(row => row.domain)).size, NAP_CATALOGUE.length);
   assert(NAP_CATALOGUE.every(row => /^[a-f0-9]{40}$/.test(row.revision)));
 });

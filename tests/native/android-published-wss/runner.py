@@ -9,6 +9,7 @@ HOST = ROOT / "modules/napplet-host/android/src/main/java/org/nostrocket/hypergo
 SOURCES = [
     HOST / "PublicAddressPolicy.java",
     HOST / "PublishedHttpsResponseReader.java",
+    HOST / "PublishedHttpsMediaReader.java",
     HOST / "PublishedHttpsTransport.java",
     HOST / "NativeTransportTickets.java",
     HOST / "PublishedHttpsRequestOwner.java",

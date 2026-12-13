@@ -39,7 +39,8 @@ class NappletHostModule : Module() {
     AsyncFunction("ackNeighbor") { session: String, wireKey: String, scope: String, id: String -> neighbor.acknowledge(session,wireKey,scope,id) }
     AsyncFunction("closeNeighborSession") { session: String -> neighbor.closeSession(session) }
     AsyncFunction("deleteNeighborIdentity") { account: String -> neighbor.eraseAccount(account) }
-    AsyncFunction("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
+    Function("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
+    Function("removeNeighborRoute") { registration: String, address: String -> NeighborRoutes.remove(registration,address) }
     AsyncFunction("sendNeighborUpdate") Coroutine { session: String, wireKey: String, event: String ->
       withContext(Dispatchers.IO) { neighbor.update(session,wireKey,event).get(8,java.util.concurrent.TimeUnit.SECONDS) }
     }
@@ -98,6 +99,9 @@ class NappletHostModule : Module() {
     Name("HypergolicNappletHost")
     Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     registerNeighborFunctions()
+    AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
+      DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
+    }
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
@@ -129,6 +133,12 @@ class NappletHostModule : Module() {
       ResourceHttpsRequestOwner.INSTANCE.setForeground(foreground)
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
+    AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
+      NativeFiniteVideo.controlAudio(generation, mediaId, action)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
+      NappletHostView.getMediaSessionCount(sessionId, generation)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("setWorkspaceFullscreen") { fullscreen: Boolean ->
       workspaceFullscreen = fullscreen
       updateWorkspaceBars()
@@ -373,6 +383,14 @@ class NappletHostModule : Module() {
     Function("failCommonApproval") { token:String,error:String -> ApprovalTransport.failCommon(token,error) }
     Function("prepareOutboxApproval") { token: String, plan: String -> ApprovalTransport.prepareOutbox(token, plan) }
     Function("failOutboxApproval") { token: String, error: String -> ApprovalTransport.failOutbox(token, error) }
+    Function("beginOutboxRedelivery") { token: String, user: String, epoch: Long, event: String, relays: String ->
+      OutboxPublicationOwner.beginRedelivery(token, user, epoch, event, relays)
+    }
+    Function("cancelOutboxRedelivery") { token: String -> OutboxPublicationOwner.cancelRedelivery(token) }
+    AsyncFunction("publishOutboxRedelivery") Coroutine { token: String, relay: String ->
+      val job = currentCoroutineContext()[Job]
+      withContext(Dispatchers.IO) { OutboxPublicationOwner.publishRedelivery(token, relay) { job?.isActive == true } }
+    }
     AsyncFunction("publishOutboxApproval") Coroutine { token: String, group: String, event: String, relay: String ->
       val job = currentCoroutineContext()[Job]
       withContext(Dispatchers.IO) { OutboxPublicationOwner.publish(token, group, event, relay) { job?.isActive == true } }
@@ -408,7 +426,10 @@ class NappletHostModule : Module() {
     Function("sendSubscription") { token: String, response: String -> RelaySubscriptionTransport.send(token, response) }
     Function("closeSubscription") { token: String -> RelaySubscriptionTransport.close(token) }
     AsyncFunction("synchronizeShellUser") Coroutine { user: String, epoch: Long, connected: Boolean ->
-      withContext(Dispatchers.Main.immediate) { ShellUserIdentity.synchronize(user,epoch,connected) }
+      withContext(Dispatchers.Main.immediate) {
+        OutboxPublicationOwner.synchronizeRedelivery(user,epoch,connected)
+        ShellUserIdentity.synchronize(user,epoch,connected)
+      }
     }
     Function("synchronizeRoutingOwner") { user: String, epoch: Long, available: Boolean ->
       require(RoutingTransport.synchronizeOwner(user, epoch, available)) { "Routing owner unavailable" }

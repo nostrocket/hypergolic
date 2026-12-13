@@ -50,7 +50,8 @@ function commonTargets(common:NonNullable<ApprovalItem['common']>):string{
 }
 
 function requestedAction(item: ApprovalItem): string {
-  if (item.recommendation) return 'Recommend publicly';
+  if (item.bookmarks) return item.bookmarks.action === 'add' ? 'Save private bookmarks' : 'Remove private bookmarks';
+  if (item.recommendation) return item.recommendationAction==='remove' ? 'Remove recommendations' : 'Recommend publicly';
   if (item.appData) {
     const body = item.appData.record.body;
     if (body.deleted) return 'Unpublish public record';
@@ -105,16 +106,21 @@ function NewFollowListConsent({confirmed, busy, onChange}: {confirmed: boolean; 
 
 function RecommendationDetails({item}: {item: ApprovalItem}) {
   const {styles} = useShellStyles(createStyles);
-  return <><Text style={styles.value}>{item.recommendationExcludedRelays
-            ? 'Add this napplet to your public list on the reachable Network relays for this request only.'
-            : 'Add this napplet to your public list on the selected Network relays.'}</Text>
-            <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
-            {item.recommendationExcludedRelays && <View testID="approval-recommendation-limited" style={styles.record}>
-              <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
-              <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
-              <Text style={styles.label}>Excluded from this publication</Text>
-              <Text testID="approval-recommendation-excluded" selectable style={styles.destination}>{item.recommendationExcludedRelays.join('\n')}</Text>
-            </View>}</>;
+  const action = item.recommendationAction === 'remove' ? 'Remove from your public recommendations' : 'Add to your public recommendations';
+  const relays = item.recommendationExcludedRelays;
+  const destination = relays ? 'the reachable Network relays for this request only.' : 'the selected Network relays.';
+  return (
+    <>
+      <Text style={styles.value}>{action} on {destination}</Text>
+      <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
+      {relays && <View testID="approval-recommendation-limited" style={styles.record}>
+        <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
+        <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
+        <Text style={styles.label}>Excluded from this publication</Text>
+        <Text testID="approval-recommendation-excluded" selectable style={styles.destination}>{relays.join('\n')}</Text>
+      </View>}
+    </>
+  );
 }
 
 function SecondaryActions({busy, reject, rejectItem, dismiss}: {
@@ -167,11 +173,22 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
   return <View style={styles.record}>
     <Text style={styles.label}>Event content</Text>
     {item.recommendation && <RecommendationDetails item={item}/>}
+    {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
+    {item.direct && <View>
+      <Text style={styles.label}>Encrypted for</Text>
+      <Text selectable style={styles.mono}>{item.direct.recipient}</Text>
+      <Text style={styles.value}>{item.direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
+    </View>}
+    {item.bookmarks && <View>
+      <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
+      <Text style={styles.label}>Event references</Text>
+      <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>
+    </View>}
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
     {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
-    <ReviewText testID="approval-sheet-content" style={styles.content} text={item.event.event.content}/>
+    <ReviewText testID="approval-sheet-content" style={styles.content} text={item.direct?.plaintext ?? item.event.event.content}/>
   </View>;
 }
 

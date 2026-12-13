@@ -3,7 +3,8 @@ import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
 import {base64} from '@scure/base';
 import {parseQueryFilters, selectQueryEvents, verifyQueryEvent} from '../network/relay-query-contract.ts';
 import type {NeighborCatalog} from './catalog.ts';
-import {hexKey} from './catalog-types.ts';
+import {hexKey,NeighborError} from './catalog-types.ts';
+import {UploadError} from '../uploads/upload-contract.ts';
 import type {ConnectedPeer} from './control.ts';
 import {checkContent, chunkBytes, createContentRequests, sizeOf, type Message, type SendControl} from './peer-content-rpc.ts';
 import {contentTarget, createContentService, type ContentPath, type Delivery, type Hash, type OwnContent} from './peer-content-service.ts';
@@ -73,25 +74,39 @@ export function createPeerContent(send:SendControl, random:()=>string, hash:Hash
     callbacks:{progress?:(sent:number)=>void;check?:()=>void}={}) {
     const {wireKey,scope}=path;
     const {progress,check=()=>{}}=callbacks;
-    const active=async()=>{check(); const target=await contentTarget(catalog,peer,{...path,mode:'uploadBlob'},true);check();return target;};
-    await active();
+    const route = () => contentTarget(catalog,peer,{...path,mode:'uploadBlob'},true);
+    const active=async(expectedChannel?:string)=>{
+      check();
+      const current=await route().catch(error=>{
+        if ((error instanceof NeighborError && error.code==='not found') || (error instanceof Error && error.message==='denied')) {
+          throw new UploadError('revoked');
+        }
+        throw error;
+      });
+      check();
+      if (expectedChannel!==undefined && current.channelKey!==expectedChannel) throw new UploadError('revoked');
+      return current.channelKey;
+    };
+    const initialChannel=await active();
     sizeOf(input.byteLength);
     const bytes=new Uint8Array(input);
     checkContent(await hash(bytes)===hexKey(digest));
     return requests.transfer(peer,async call=>{
-      await active();
+      await active(initialChannel);
       const opened=await call({op:'open',mode:'uploadBlob',wireKey,scope,digest,size:bytes.length});
       checkContent(opened.size===bytes.length && opened.digest===digest);
       await transferChunks(bytes.length,async(offset,end)=>{
-        await active();
+        await active(initialChannel);
         const reply=await call({op:'write',offset,data:base64.encode(bytes.subarray(offset,end))});
         checkContent(reply.offset===end);
-        check();progress?.(end);
+        await active(initialChannel);
+        progress?.(end);
         return reply.offset;
       });
-      await active();
+      await active(initialChannel);
       const reply=await call({op:'commit',offset:bytes.length});
       checkContent(reply.done===true);
+      await active(initialChannel);
     });
   }
   async function receivePeerContent(catalog:NeighborCatalog,peer:ConnectedPeer,payload:Message) {

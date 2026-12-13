@@ -2,6 +2,7 @@ import {commonFailure} from '../../src/common/common-contract';
 import {parseOutboxClose} from '../../src/outbox/subscription-contract';
 import {parseRelayClose} from '../../src/network/relay-subscription-contract';
 import {createConfigAdapter} from './config-adapter';
+import {createCountAdapter} from './count-adapter';
 import {createNotifyAdapter} from './notify-adapter';
 import { createRoutingAdapter } from './routing-adapter';
 import {createListsAdapter} from './lists-adapter';
@@ -17,9 +18,11 @@ import type {createNativeClient} from './native-client';
 import {isNativeMeshContext,type NativeMeshContext} from './mesh-native';
 import {createIdentityAdapter} from './identity-adapter';
 
+import type {CvmProfile} from '../../src/cvm/cvm-profile';
+
 export type RuntimeMetadata = Readonly<{
   manifestFormat?: 'nip-5d'; aggregateHash: string; identityHash?: string; eventId?: string; appId: string; title: string;
-  journalCheckpoint?: boolean; domains: readonly string[]; appData?:AppDataPolicy; mesh?:NativeMeshContext; legacyReadOnly?:LegacyReadOnlyContext; publishTimeoutMs?: number; published: boolean;
+  journalCheckpoint?: boolean; domains: readonly string[]; cvmProfile?: CvmProfile; appData?:AppDataPolicy; mesh?:NativeMeshContext; legacyReadOnly?:LegacyReadOnlyContext; publishTimeoutMs?: number; published: boolean;
 }>;
 
 export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<typeof createNativeClient>, captureRecipient: () => () => boolean,
@@ -29,7 +32,9 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
   const routing = createRoutingAdapter(native, captureRecipient);
   const notify = createNotifyAdapter(native, captureRecipient);
   const config = createConfigAdapter(native, captureRecipient);
-  const resource = createResourceAdapter(native, captureRecipient, Boolean(artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource')));
+  const resource = createResourceAdapter(native, captureRecipient, {
+    neighborGranted: artifact.published && artifact.domains.includes('neighbor') && artifact.domains.includes('resource'),
+  });
   const upload = createUploadAdapter(native, captureRecipient);
   const capability = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
   const relayPublish = async ({ message, send }: HostOperationContext): Promise<void> => { send({ ...await native.request(message) }); };
@@ -74,19 +79,12 @@ export function createRuntimeShellAdapter(sessionId: string, native: ReturnType<
       ...(supported.has('notify') ? {notify: {descriptor: {name: 'notify', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
       ...(supported.has('intent') ? {intent: {descriptor: {name: 'intent', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
       ...(supported.has('inc') ? {inc: {descriptor: {name: 'inc', version: '1.0.0'}, handleMessage: unavailable, onRegistered: registerRouting, onUnregistered: () => registerRouting(null)}} : {}),
-      ...(supported.has('lists') && supported.has('relay') ? {lists:createListsAdapter(native,captureRecipient)} : {}),
+      ...(supported.has('lists') && supported.has('relay') ? {lists:createListsAdapter(native,captureRecipient,supported.has('identity'))} : {}),
       ...(supported.has('link') ? {link: createLinkAdapter(native, captureRecipient)} : {}),
       ...(supported.has('upload') ? { upload: { descriptor: { name: 'upload', version: '1.0.0' }, handleMessage: unavailable } } : {}), ...(supported.has('identity') ? { identity } : {}),
       ...(supported.has('resource') ? { resource: { descriptor: { name: 'resource', version: '1.0.0' }, handleMessage: unavailable } } : {}),
       ...(supported.has('common') ? {common} : {}),
-      ...(supported.has('count') ? {count:{descriptor:{name:'count',version:'1.0.0'},
-        handleMessage(_windowId:string,message:NappletMessage,send:(value:NappletMessage)=>void) {
-          if (message.type !== 'count.query' || !('id' in message) || typeof message.id !== 'string') return;
-          const live = captureRecipient();
-          void native.request(message).then(result => {if (live()) send(result);}, () => {
-            if (live()) send({type:'count.query.result',id:message.id,ok:false,error:'count-unavailable'} as NappletMessage);
-          });
-        }}} : {}),
+      ...(supported.has('count') ? {count:createCountAdapter(native.request, captureRecipient)} : {}),
       ...(supported.has('cvm')?{cvm:{descriptor:{name:'cvm',version:'1.0.0'},handleMessage:unavailable}}:{}),
       ...(supported.has('outbox') ? {outbox: {descriptor: {name: 'outbox', version: '1.0.0'}, handleMessage: unavailable}} : {}),
       ...(supported.has('relay') ? { relay: { descriptor: { name: 'relay', version: '1.0.0' }, handleMessage: unavailable } } : {}) },

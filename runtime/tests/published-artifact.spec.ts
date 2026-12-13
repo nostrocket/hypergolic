@@ -3,6 +3,7 @@ import {tracePort} from './port-trace';
 import {SIGNED_ROUTING_ROOT} from '../../tests/native/routing/published-root';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import {naddrEncode} from 'nostr-tools/nip19';
 
 const generation = '12345678-1234-1234-1234-123456789abc';
 const html = readFileSync('fixtures/ux-lab.html');
@@ -14,7 +15,7 @@ const identity = {
   publisher: '1'.repeat(64), appId: 'published-test', eventId: '2'.repeat(64), version, htmlHash,
 };
 
-type Mode = 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
+type Mode = 'bookmark-lists' | 'neighbor-resource' | 'file-documents-legacy' | 'file-documents' | 'modern-intent' | 'modern-services' | 'early-theme' | 'modern' | 'invalid-format' | 'unicode-full-chunk' | 'normal' | 'keys-domain' | 'count-domain' | 'bad-hash' | 'wrong-byte-length' | 'replayed-sequence' | 'unknown-domain' | 'relay-domain' | 'implied-wrappers' | 'attributed-head' | 'commented-head' | 'unsafe-head-comment' | 'upload-domain' | 'all-domains' | 'outbox-domain' | 'outbox-only' | 'published-approval' | 'intent-only' | 'soy-policy' | 'soy-policy-change'
   | 'snapshot' | 'snapshot-mismatch' | 'snapshot-title-change' | 'snapshot-discovery'
   | 'root-handler' | 'root-mismatch' | 'root-publisher-mismatch' | 'root-missing-format';
 
@@ -26,7 +27,7 @@ function artifactFor(mode: Mode): Buffer {
     return bytes;
   }
   if (mode.startsWith('file-documents')) return Buffer.from('<!doctype html><html><head><title>Documents</title></head><body>Documents</body></html>');
-  if (mode === 'modern-services') return Buffer.from('<!doctype html><html><head><title>Services</title></head><body>Services</body></html>');
+  if (mode === 'modern-services' || mode === 'bookmark-lists') return Buffer.from('<!doctype html><html><head><title>Services</title></head><body>Services</body></html>');
   if (mode === 'early-theme') return Buffer.from('<!doctype html><html><head><script>window.napplet.theme.get().then(theme => document.body.textContent = theme.colors.primary)</script></head><body>Waiting</body></html>');
   if (mode === 'published-approval') return approvalHtml;
   if (mode === 'intent-only' || mode === 'modern-intent') return Buffer.from('<!doctype html><html><head><title>Intent</title></head><body><output id="deliveries"></output></body></html>');
@@ -61,7 +62,11 @@ function artifactFor(mode: Mode): Buffer {
   return html;
 }
 
-async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '') {
+type KeyBindingCall = {sequence: number; sessionId: string; message: {lease: string; key: string; claim: boolean}};
+
+async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '',
+  ownerSession = generation, reserveKey?: (request: KeyBindingCall) => boolean) {
+  if (reserveKey) await page.exposeFunction('reserveNativeKey', reserveKey);
   const artifact = artifactFor(mode);
   const artifactHash = digest(artifact);
   const artifactIdentity = {...identity,...(mode.startsWith('root-') ? {publisher:SIGNED_ROUTING_ROOT.event.pubkey,eventId:SIGNED_ROUTING_ROOT.event.id} : {}),
@@ -69,6 +74,20 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
   await page.addInitScript(({ generation, htmlBase64, htmlLength, identity, badHashVersion, mode }) => {
     if (window !== window.top) return;
     let delivery = 0;
+    const reserved = new Map<string, string>();
+    function binding({sessionId, sequence, message}: KeyBindingCall) {
+      const {key, lease, claim} = message;
+      const local = () => {
+        if (claim && !reserved.has(key)) {reserved.set(key, lease); return true;}
+        if (!claim && reserved.get(key) === lease) reserved.delete(key);
+        return false;
+      };
+      const reserveNativeKey = (window as any).reserveNativeKey;
+      const result = reserveNativeKey ? reserveNativeKey({sessionId, sequence, message}) : local();
+      void Promise.resolve(result).then(bound => {
+        if (claim) state.reply(sequence, {type:'keys.binding.result', id:lease, bound});
+      });
+    }
     const held = new Set<number>();
     const state = { requests: [] as unknown[], diagnostics: [] as unknown[],
       accountSnapshot(pubkey: string) {
@@ -118,9 +137,9 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
         type: 'artifact.chunk', sessionId: generation,
         sequence: mode === 'replayed-sequence' ? sequence + 1 : sequence,
         ...part, byteLength: mode === 'wrong-byte-length' ? part.byteLength + 1 : part.byteLength,
-        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'early-theme' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
+        ...claims, ...snapshot, ...root, ...(mode === 'file-documents' || mode === 'modern-intent' || mode === 'modern-services' || mode === 'bookmark-lists' || mode === 'early-theme' || mode === 'count-domain' || mode === 'modern' || mode === 'implied-wrappers' || mode === 'snapshot' ? {manifestFormat:'nip-5d'} :
           mode === 'invalid-format' ? {manifestFormat:'unknown'} : {}), ...((mode==='soy-policy'||mode==='soy-policy-change')?{appData:{sourceKind:35129,policy:{profile:'soy.app-data/1',scope:mode==='soy-policy-change'&&sequence>0?'f'.repeat(64):'b7890c0793a7fa9c2570c56500f403724b1a4c0e453a9194ec7200132c634f8b',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']}}}:{}),
-        domains: mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
+        domains: mode === 'bookmark-lists' ? ['identity','lists','relay'] : mode === 'neighbor-resource' ? ['neighbor','resource'] : mode.startsWith('file-documents') ? ['fs'] : mode === 'modern-services' ? ['identity','keys','outbox','resource','storage','theme'] : mode==='soy-policy'||mode==='soy-policy-change'?['identity','outbox','theme']:mode === 'intent-only' || mode === 'modern-intent' ? ['intent'] : mode === 'published-approval' ? ['identity', 'relay', 'theme'] : mode === 'unknown-domain' ? ['future-domain'] : mode === 'outbox-domain' ? ['outbox', 'relay', 'theme'] : mode === 'outbox-only' ? ['outbox', 'theme'] : mode === 'relay-domain' ? ['relay', 'theme'] : mode === 'upload-domain' ? ['upload'] : mode === 'keys-domain' ? ['keys', 'theme'] : mode === 'count-domain' ? ['count'] : mode === 'all-domains' ? ['config', 'identity', 'inc', 'intent', 'link', 'notify', 'outbox', 'relay', 'resource', 'storage', 'theme', 'upload'] : ['theme'],
       };
       if (mode.startsWith('root-')) envelope.domains = ['intent'];
       const wire = window.nativeMessage(envelope);
@@ -134,6 +153,7 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
         state.requests.push(request);
         if (request.type === 'routing-ack') held.delete(request.delivery);
         if (request.type === 'artifact.read') { emit(request.sequence); return; }
+        if (request.type === 'keys.binding') { binding(request); return; }
         if (request.type === 'ready' || request.type === 'error') state.diagnostics.push(request);
         if (request.type === 'capability') {
           const wire = JSON.parse(request.message);
@@ -150,20 +170,35 @@ async function openPublished(page: Page, mode: Mode = 'normal', extraQuery = '')
               state.reply(request.sequence,{type:wire.type + '.result',id:wire.id,...fields}));
             return;
           }
+          else if (wire.type === 'count.query') {
+            const receipt = {type:'count.query.result', id:wire.id};
+            if (wire.filters[0]['#t']?.includes('no-accuracy')) {state.reply(request.sequence, null); return;}
+            if (wire.filters[0]['#t']?.includes('closed')) response = {...receipt, ok:false, error:'relay-refused', count:99};
+            else response = {...receipt, ok:true, count:wire.options?.approximate ? 23 : 0,
+              ...(wire.options?.approximate ? {approximate:true} : {}), hll:'ab'.repeat(256),
+              relays:['wss://private-settings.example'], events:['never returned']};
+          }
           else if (wire.type === 'storage.get') response = {type:'storage.get.result', id:wire.id, value:'saved setting'};
           else if (wire.type === 'resource.info') response = {type:'resource.info.result', id:wire.id, info:{schemes:['data']}};
+          else if (mode === 'bookmark-lists' && wire.type === 'lists.bookmarksAvailable') {
+            response = {type:wire.type + '.result', id:wire.id, supported:true};
+          }
+          else if (mode === 'bookmark-lists' && wire.type === 'identity.getList') {
+            response = {type:wire.type + '.result', id:wire.id, ...(wire.listType === 'bookmarks'
+              ? {entries:['a'.repeat(64)]} : {entries:[], error:'identity list type unsupported'})};
+          }
           else if (wire.type === 'identity.getPublicKey') response = {type: 'identity.getPublicKey.result', id: wire.id, pubkey: '1'.repeat(64)};
           else if (wire.type === 'outbox.query') response = {type: 'outbox.query.result', id: wire.id, events: []};
-          else if (wire.type === 'outbox.publish') response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
+          else if (wire.type === 'outbox.publish' && wire.event?.content !== 'Reviewed ordinary publication') response = {type: 'outbox.publish.result', id: wire.id, ok: false, error: 'user rejected'};
           if (response) for (const listener of listenerSet) listener({data: JSON.stringify({type: 'capability.result', sessionId: generation, sequence: request.sequence, response: JSON.stringify(response)})});
         }
       },
     } });
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
     Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
-  }, { generation, htmlBase64: artifact.toString('base64'), htmlLength: artifact.length, identity:artifactIdentity,
+  }, { generation: ownerSession, htmlBase64: artifact.toString('base64'), htmlLength: artifact.length, identity:artifactIdentity,
     badHashVersion: awaitHashVersionPlaceholder, mode });
-  await page.goto(`/assets/runtime/index.html?sessionId=${generation}&source=published${extraQuery}`);
+  await page.goto(`/assets/runtime/index.html?sessionId=${ownerSession}&source=published${extraQuery}`);
 }
 
 // Navigation can finish before verified artifact bytes mount the guest.
@@ -222,6 +257,166 @@ test('a modern Theme guest receives its first reply over the private port withou
   expect(await page.evaluate(() => (window as any).themeTransport)).toEqual({
     windowTypes:['napplet.hello'], transferred:1, portTypes:['shell.ready', 'theme.get'],
   });
+});
+
+test('an authenticated modern guest gets one scoped Shell snapshot after other domains already work', async ({page}) => {
+  await tracePort(page, ['shell.ready','shell.init']);
+  await page.addInitScript(() => {
+    if (window !== top) {
+      window.MessageChannel = class extends MessageChannel {
+        constructor() {
+          super();
+          (window as any).sendShellReady = () => this.port1.postMessage({type:'shell.ready'});
+        }
+      };
+      return;
+    }
+    (window as any).holdReady = true;
+    window.addEventListener('message', event => {
+      if (event.source !== document.querySelector('iframe')?.contentWindow || event.data?.type !== 'napplet.hello') return;
+      event.ports[0]?.addEventListener('message', request => {
+        if ((window as any).holdReady && request.data?.type === 'shell.ready') request.stopImmediatePropagation();
+      });
+    });
+  });
+  await openPublished(page, 'modern-services');
+  const body = page.frameLocator('#napplet').locator('body');
+  await expect(body).toBeVisible();
+  const early = await body.evaluate(async () => {
+    const {shell, storage, theme} = (window as any).napplet;
+    (window as any).earlyCalls = 0;
+    shell.onReady(() => { (window as any).earlyCalls++; });
+    shell.onReady(() => { (window as any).earlyCalls += 100; }).close();
+    return {
+      supportsShell:shell.supports('shell'), supportsStorage:shell.supports('storage'), supportsRelay:shell.supports('relay'),
+      services:shell.services, primary:(await theme.get()).colors.primary, stored:await storage.getItem('example'),
+    };
+  });
+  expect(early).toMatchObject({supportsShell:true, supportsStorage:true, supportsRelay:false, services:[], stored:'saved setting'});
+  expect(early.primary).toBeTruthy();
+  const trace = () => page.evaluate(() => (window as any).portTrace);
+  expect((await trace()).replies).toEqual([]);
+  expect((await trace()).requests).toEqual([{type:'shell.ready'}]);
+  await page.evaluate(() => { (window as any).holdReady = false; });
+  const ready = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
+    (window as any).sendShellReady();
+    (window as any).sendShellReady();
+    await theme.get(); // Deliver both ready messages before checking the trace.
+    const snapshot = await shell.ready();
+    let cached: unknown;
+    shell.onReady((value: unknown) => {cached = value;});
+    return {snapshot, cached:cached === snapshot, same:await shell.ready() === snapshot, callbacks:(window as any).earlyCalls};
+  });
+  expect(ready).toMatchObject({cached:true, same:true, callbacks:1});
+  expect(ready.snapshot.capabilities.domains.slice().sort()).toEqual(['identity','keys','outbox','resource','shell','storage','theme']);
+  expect(ready.snapshot.services.slice().sort()).toEqual(['hypergolic.close-check.v1','identity','theme']);
+  expect((await trace()).requests).toHaveLength(3);
+  expect((await trace()).replies).toEqual([{type:'shell.init', ...ready.snapshot}]);
+});
+
+test('legacy path-format uses granted Theme before receiving its one retained Shell init', async ({page}) => {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    (window as any).holdReady = true;
+    window.addEventListener('message', event => {
+      if ((window as any).holdReady && event.source === document.querySelector('iframe')?.contentWindow &&
+          event.data?.type === 'shell.ready') event.stopImmediatePropagation();
+    });
+  });
+  await openPublished(page, 'normal');
+  const body = page.frameLocator('#napplet').locator('body');
+  await expect(body).toBeVisible();
+  const early = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
+    (window as any).inits = [];
+    window.addEventListener('message', event => {
+      if (event.isTrusted && event.source === parent && event.data?.type === 'shell.init') (window as any).inits.push(event.data);
+    });
+    return {theme:shell.supports('theme'), relay:shell.supports('relay'), services:shell.services,
+      colors:(await theme.get()).colors, inits:(window as any).inits};
+  });
+  expect(early).toMatchObject({theme:true, relay:false, services:[], inits:[]});
+  expect(early.colors.primary).toBeTruthy();
+  await page.evaluate(() => { (window as any).holdReady = false; });
+  const ready = await body.evaluate(async () => {
+    const {shell, theme} = (window as any).napplet;
+    parent.postMessage({type:'shell.ready'}, '*');
+    parent.postMessage({type:'shell.ready'}, '*');
+    const snapshot = await shell.ready();
+    await theme.get();
+    return {snapshot, inits:(window as any).inits};
+  });
+  const snapshot = {capabilities:{domains:['shell','theme']}, services:['theme','hypergolic.close-check.v1']};
+  expect(ready).toEqual({snapshot, inits:[{type:'shell.init', ...snapshot}]});
+});
+
+test('a Count-only guest gets scoped, correlated exact, approximate and unavailable results', async ({page}) => {
+  await openPublished(page, 'count-domain');
+  const guest = page.frameLocator('#napplet').locator('body');
+  await expect(guest).toBeVisible();
+  const filters = [{kinds:[1111], '#A':['30023:' + 'a'.repeat(64) + ':example']},
+    {kinds:[1111], '#E':['b'.repeat(64)]}];
+  const observed = await guest.evaluate(async (_, filters) => {
+    const api = (window as any).napplet;
+    const count = (tag: string, options?: {approximate: boolean}) =>
+      api.count.query([{kinds:[1], '#t':[tag]}], options);
+    return {
+      available: Boolean(api.count), relay: Boolean(api.relay), zero: await api.count.query(filters),
+      approximate: await api.count.query(filters, {approximate:true, hll:true}),
+      unavailable: await count('no-accuracy'), estimateUnavailable: await count('no-accuracy', {approximate:true}),
+      refused: await count('closed'),
+      private: await api.count.query([{kinds:[4], authors:['a'.repeat(64)]}]),
+      bounded: await api.count.query([{kinds:[1], '#t':['test'], limit:1}]),
+    };
+  }, filters);
+  expect(observed).toEqual({
+    available:true, relay:false, zero:{ok:true, count:0},
+    approximate:{ok:true, count:23, approximate:true, hll:'ab'.repeat(256)},
+    unavailable:{ok:false, error:'exact-count-unavailable'}, estimateUnavailable:{ok:false, error:'count-unavailable'},
+    refused:{ok:false, error:'relay-refused'}, private:{ok:false, error:'policy-denied'}, bounded:{ok:false, error:'unsupported-filter'},
+  });
+  const calls = await page.evaluate(() => (window as any).__publishedTest.requests
+    .filter((row: any) => row.type === 'capability').map((row: any) => JSON.parse(row.message)));
+  expect(calls.map((row: any) => row.filters)).toEqual([filters, filters,
+    [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['no-accuracy']}], [{kinds:[1], '#t':['closed']}]]);
+  expect(new Set(calls.map((row: any) => row.id)).size).toBe(5);
+});
+
+test('published bookmarks expose public reads and standard private writes', async ({page}) => {
+  await tracePort(page, ['identity.getList', 'identity.getList.result']);
+  await page.addInitScript(() => {
+    if (window === top) return;
+    window.MessageChannel = class extends MessageChannel {
+      constructor() {
+        super();
+        (window as any).sendListRequest = (message: object) => this.port1.postMessage(message);
+      }
+    };
+  });
+  await openPublished(page, 'bookmark-lists');
+  const guest = page.frameLocator('#napplet').locator('body');
+  await expect(guest).toBeVisible();
+  const result = await guest.evaluate(async () => {
+    const {shell, identity, lists} = (window as any).napplet;
+    await shell.ready();
+    const supported = await lists.supported();
+    const publicEntries = await identity.getList('bookmarks');
+    const formerCategoryError = await identity.getList('bookmarks.private.v1').then(
+      () => null, (error: Error) => error.message);
+    (window as any).sendListRequest({type:'identity.getList', id:'obsolete-visibility', listType:'bookmarks', visibility:'private'});
+    return {bookmarks:supported.find((list: {kind: number}) => list.kind === 10003), publicEntries, formerCategoryError};
+  });
+  expect(result).toEqual({
+    bookmarks:{kind:10003, type:'bookmarks', addressable:false, supportedItemTypes:['event'], privateItems:true},
+    publicEntries:['a'.repeat(64)], formerCategoryError:'identity list type unsupported',
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).portTrace.replies.find((reply: any) => reply.id === 'obsolete-visibility')))
+    .toEqual({type:'identity.getList.result', id:'obsolete-visibility', entries:[], error:'invalid-request'});
+  const reads = await page.evaluate(() => (window as any).__publishedTest.requests
+    .filter((row: any) => row.type === 'capability').map((row: any) => JSON.parse(row.message))
+    .filter((row: any) => row.type === 'identity.getList').map(({listType, visibility}: any) => ({listType, visibility})));
+  expect(reads).toEqual([{listType:'bookmarks'}, {listType:'bookmarks.private.v1'}]);
 });
 
 test('a modern guest can answer a close check and retires on later window traffic', async ({page}) => {
@@ -649,6 +844,49 @@ test('verified Intent-only guest invokes modern URIs through the existing native
   expect(requests).toEqual([normalized, normalized]);
 });
 
+for (const mode of ['intent-only','modern-intent'] as const) {
+  test(`Intent normalizes signed address hints in the ${mode} binding`, async ({page}) => {
+    await openPublished(page, mode);
+    const output = page.frameLocator('#napplet').locator('#deliveries');
+    await expect(output).toBeAttached();
+    const pubkey = '1'.repeat(64), identifier = 'Case:Preserved', relays = ['wss://relay.example'];
+    const hint = {address:`35129:${pubkey}:${identifier}`, relays};
+    const fragment = naddrEncode({kind:35129,pubkey,identifier,relays});
+    const root = naddrEncode({kind:15129,pubkey,identifier:''});
+    const outcomes = await output.evaluate(async (_, {fragment, root, hint}) => {
+      const {intent} = (window as any).napplet;
+      const normalized = [
+        await intent.invoke(`napplet:napptest/open?text=a+b&empty=#${fragment}`),
+        await intent.open(`napplet:napptest/open#${fragment}`, {payload:{explicit:true}}),
+        await intent.invoke('napplet:napptest/open', {handler:'choose', handlerHint:hint}),
+      ];
+      const rejected = [];
+      for (const invoke of [
+        () => intent.invoke(`napplet:napptest/open#${root}`),
+        () => intent.invoke(`napplet:napptest/open#${fragment}a`),
+        () => intent.invoke(`napplet:napptest/open#${fragment}`, {handlerHint:hint}),
+        () => intent.invoke(`napplet:napptest/open?text=%XX#${fragment}`),
+        () => intent.invoke(`napplet:napptest/open?text=x#${fragment}`, {payload:{explicit:true}}),
+        () => intent.invoke('napplet:napptest/open', {handlerHint:{address:'35129:short:app'}}),
+      ]) {
+        try {await invoke(); rejected.push(false);} catch {rejected.push(true);}
+      }
+      return {normalized, rejected};
+    }, {fragment, root, hint});
+    expect(outcomes.normalized.every((result: any) => result.ok)).toBe(true);
+    expect(outcomes.rejected).toEqual([true,true,true,true,true,true]);
+    const native = await page.evaluate(() => (window as any).__publishedTest.requests
+      .filter((value: any) => value.type === 'capability').map((value: any) => JSON.parse(value.message).message)
+      .filter((value: any) => value.type === 'intent.invoke').map((value: any) => value.request));
+    const convention = {archetype:'napptest', action:'open', convention:'napplet:napptest/open'};
+    expect(native).toEqual([
+      {...convention, handlerHint:hint, payload:{text:'a+b', empty:''}},
+      {...convention, handlerHint:hint, payload:{explicit:true}},
+      {...convention, handler:'choose', handlerHint:hint},
+    ]);
+  });
+}
+
 test('modern Intent buffers deliveries and returns credits on its one bootstrap port', async ({page}) => {
   await page.addInitScript(() => {
     if (window !== top) return;
@@ -839,6 +1077,49 @@ test('Keys dispatches real focused hardware shortcuts and scopes its action list
   await expect(page.locator('#napplet')).toHaveCount(0);
 });
 
+test('Keys leaves a competing guest unbound and releases its full snapshot for a new registration', async ({context}) => {
+  const first = await context.newPage();
+  const second = await context.newPage();
+  const held = new Map<string, string>();
+  const reserve = ({sessionId, message:{key, lease, claim}}: KeyBindingCall) => {
+    const owner = sessionId + ':' + lease;
+    if (!claim) {
+      if (held.get(key) === owner) held.delete(key);
+      return false;
+    }
+    if (held.has(key)) return false;
+    held.set(key, owner);
+    return true;
+  };
+  await openPublished(first, 'keys-domain', '', generation, reserve);
+  await openPublished(second, 'keys-domain', '', '12345678-1234-1234-1234-123456789abd', reserve);
+  const a = (await publishedGuest(first)).locator('body');
+  const b = (await publishedGuest(second)).locator('body');
+  await a.evaluate(() => {
+    window.addEventListener('message', event => {
+      if (event.isTrusted && event.source === parent && event.data?.type === 'keys.bindings') {
+        document.body.dataset.bindings = JSON.stringify(event.data.bindings);
+      }
+    });
+  });
+  const register = (body: typeof a, id: string, key: string) => body.evaluate(async (_, {id, key}) => {
+    const {actionId, binding} = await (window as any).napplet.keys.registerAction({id, label:id, defaultKey:key});
+    return {actionId, ...(binding === undefined ? {} : {binding})};
+  }, {id, key});
+  expect(await register(a, 'first', 'p')).toEqual({actionId:'first', binding:'P'});
+  expect(await register(a, 'other', 'q')).toEqual({actionId:'other', binding:'Q'});
+  expect(await register(b, 'second', 'P')).toEqual({actionId:'second'});
+  await b.evaluate(() => (window as any).napplet.keys.unregisterAction('second'));
+  expect(await register(b, 'second', 'p')).toEqual({actionId:'second'});
+  await a.evaluate(() => (window as any).napplet.keys.unregisterAction('first'));
+  await expect.poll(() => held.has('P')).toBe(false);
+  expect(held.has('Q')).toBe(true);
+  await expect(a).toHaveAttribute('data-bindings', JSON.stringify([{actionId:'other', key:'Q'}]));
+  await b.evaluate(() => (window as any).napplet.keys.unregisterAction('second'));
+  expect(await register(b, 'second', 'p')).toEqual({actionId:'second', binding:'P'});
+  expect(await register(b, 'other', 'q')).toEqual({actionId:'other'});
+});
+
 test('Keys preserves typing in closed shadow editors and captures ordinary body fallback', async ({page}) => {
   await openPublished(page, 'keys-domain');
   const guest = await publishedGuest(page);
@@ -987,7 +1268,7 @@ test('ungranted Keys remains absent and raw requests get no reply', async ({page
 test('application-data native chunk context reaches actual runtime and cached guest onReady without Relay inference',async({page})=>{
   await openPublished(page,'soy-policy');const frame=await publishedGuest(page);
   const result=await frame.evaluate(async()=>{const api=(window as any).napplet.shell;const ready=await api.ready();let cached:any;api.onReady((value:any)=>{cached=value;});return {ready,cached};});
-  expect(result.ready.capabilities.domains).toEqual(['identity','theme','outbox']);expect(result.ready.capabilities.appData).toMatchObject({profile:'soy.app-data/1',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']});expect(result.cached).toEqual(result.ready);
+  expect(result.ready.capabilities.domains).toEqual(['shell','identity','theme','outbox']);expect(result.ready.capabilities.appData).toMatchObject({profile:'soy.app-data/1',maxContentBytes:3072,relays:['wss://relay.damus.io'],defaultRelays:['wss://relay.damus.io']});expect(result.cached).toEqual(result.ready);
 });
 test('application-data policy changes across native artifact chunks reject mount before guest startup',async({page})=>{
   await openPublished(page,'soy-policy-change');await expect(page.getByRole('alert')).toHaveText('The napplet could not be loaded.');await expect(page.locator('#napplet')).toHaveCount(0);
@@ -1000,7 +1281,13 @@ test(`published documents persist through ${mode} and preserve revision precondi
   const disk = new DiskSQLite();
   const database = await openShellDatabase(disk,'android');
   try {
-    await page.exposeFunction('fileOperation',(request:Record<string,unknown>) => database.document!(registration(),request));
+    const {dispatchFile} = await import('../../src/files/file-broker.ts');
+    const {createFileWatches} = await import('../../src/files/file-watches.ts');
+    const owner = {...registration(),fixture:'published',domains:['fs'],generation:'files',epoch:1,sessionId:'files',fsProfile:'documents-tree-v1' as const};
+    const watches = createFileWatches(database,owner,() => crypto.randomUUID());
+    await page.exposeFunction('fileOperation',(request:Record<string,unknown>) =>
+      ['fs.watch','fs.unwatch','fs.__changes'].includes(String(request.type))
+        ? watches.dispatch(request,() => {}) : dispatchFile(database,owner,request,() => {}));
     await openPublished(page,mode);
     const ui = page.frameLocator('#napplet');
     if (mode === 'file-documents' && process.env.HYPERGOLIC_NOTEPAD_ARTIFACT) {
@@ -1039,6 +1326,21 @@ test(`published documents persist through ${mode} and preserve revision precondi
         files:(await api.fs.list('/Documents')).map((entry:any) => entry.name),text:atob((await api.fs.read(path)).data),stale};
     });
     expect(result).toEqual({supported:true,roots:['/Documents'],files:['Example.txt'],text:'edited',stale:'conflict'});
+    const changed = await guest.evaluate(async () => {
+      const fs = (window as any).napplet.fs;
+      const root = '/Documents/projects', changes: {watchId:string;path:string}[] = [];
+      const listener = fs.onChanged((change:{watchId:string;path:string}) => changes.push(change));
+      const watchId = await fs.watch('/Documents',{recursive:true});
+      await fs.mkdir(root + '/one',{recursive:true});
+      await fs.move(root + '/one',root + '/two');
+      await fs.remove(root,true);
+      const deadline = Date.now() + 5000;
+      while (!changes.length && Date.now() < deadline) await new Promise(r => setTimeout(r,50));
+      await fs.unwatch(watchId);
+      listener.close();
+      return changes.some(event => event.watchId === watchId && event.path.startsWith('/Documents'));
+    });
+    expect(changed).toBe(true);
   } finally { await database.close();disk.cleanup(); }
 });
 }
@@ -1090,4 +1392,40 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
     await expect.poll(()=>guest.evaluate(()=>(window as any).outcome)).toEqual(kind==='valid'?{mime:'application/octet-stream',text:source}:kind.endsWith('revoked')?'revoked':'decode-failed');
   }
   expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
+});
+
+test('modern Outbox accepts the standard publish result and exposes no delivery extension',async({page})=>{
+  await openPublished(page,'modern-services');
+  await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Services');
+  const guest=(await (await page.locator('#napplet').elementHandle())?.contentFrame())!;
+  const result = await guest.evaluate(async()=>{
+    const guest = window as any;
+    const event = {kind:1,created_at:1791158400,tags:[],content:'Unsupported publish options'};
+    return {global:typeof guest.hypergolicOutboxDelivery, publish:await guest.napplet.outbox.publish(event,{deliveryId:'unsupported-id'})};
+  });
+  expect(result).toMatchObject({global:'undefined',publish:{ok:false}});
+  await guest.evaluate(()=>{
+    const guest = window as any;
+    void guest.napplet.outbox.publish({kind:1,created_at:1791158400,tags:[],content:'Reviewed ordinary publication'},{toOutbox:true})
+      .then((receipt:unknown)=>{guest.publishReceipt=receipt;});
+  });
+  const calls=()=>page.evaluate(()=>(window as any).__publishedTest.requests
+    .filter((row:any)=>row.type==='capability')
+    .map((row:any)=>({sequence:row.sequence,request:JSON.parse(row.message)}))
+    .filter((row:any)=>row.request.type.startsWith('outbox.')));
+  await expect.poll(async()=> (await calls()).length).toBe(1);
+  const [publish] = await calls();
+  expect(publish.request).toMatchObject({type:'outbox.publish',options:{toOutbox:true}});
+  expect(publish.request.options).not.toHaveProperty('deliveryId');
+  await page.evaluate(({sequence,request})=>{
+    const reply=(window as any).__publishedTest.reply;
+    reply(sequence,{type:'outbox.publish.result',id:request.id,ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
+  },publish);
+  await expect.poll(()=>guest.evaluate(()=>(window as any).publishReceipt)).toMatchObject({ok:false,error:'publication result unknown',eventId:'a'.repeat(64)});
+  await guest.evaluate(()=>{
+    parent.postMessage({type:'outbox.deliveryStatus',id:'obsolete-status',deliveryId:'unsupported-id'},'*');
+    parent.postMessage({type:'outbox.cancelDelivery',id:'obsolete-cancellation',deliveryId:'unsupported-id'},'*');
+  });
+  await expect(page.getByRole('alert')).toHaveText('The napplet could not be loaded.');
+  expect(await calls()).toHaveLength(1);
 });

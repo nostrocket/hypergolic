@@ -50,16 +50,15 @@ export async function observeResourceSvg() {
     assert.equal(unsupported.error, 'decode-failed');
     assert.equal(raster.ok, true);
     assert.equal(raster.mime, 'image/png');
-    assert.equal(raster.blob.type, raster.mime);
-    assert.deepEqual(Buffer.from(await raster.blob.arrayBuffer()), Buffer.from(png, 'base64'));
+    assert.equal(raster.blob, png);
     if (!illustration.ok) {
       assert.equal(illustration.error, 'decode-failed');
       assert.equal('blob' in illustration, false);
       return false;
     }
     assert.equal(illustration.mime, 'image/png');
-    assert.equal(illustration.blob.type, illustration.mime);
-    const bytes = new Uint8Array(await illustration.blob.arrayBuffer());
+    const bytes = Buffer.from(illustration.blob, 'base64');
+    assert.equal(bytes.toString('base64'), illustration.blob);
     assert.equal(classifyResourceBytes(bytes), illustration.mime);
     const page = await browser.newPage();
     const pixels = await page.evaluate(async url => {

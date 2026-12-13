@@ -4,7 +4,7 @@ import argparse,json,subprocess
 from pathlib import Path
 from evidence import ROOT,sha,sources,product
 PACKAGE='org.nostrocket.hypergolic.outboxreviewfixture'
-EXPECTED={'presentation-only-launch','exact-event-identity','exact-destinations-origins','existing-list-review','exact-primary-template','primary-success-independent-list','separate-list-rejected-cancelled','required-inbox-unknown-failure'}
+EXPECTED={'presentation-only-launch','exact-event-identity','exact-destinations-origins','exact-primary-template','primary-success','required-inbox-unknown-failure'}
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--device',required=True)
 for name in ['build','app','output']:p.add_argument('--'+name,type=Path,required=True)
 a=p.parse_args();a.output=a.output.resolve();a.output.mkdir(parents=True,exist_ok=False)

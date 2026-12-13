@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.DeadlineInputStream;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.TransferIdle;
+import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
@@ -120,6 +121,31 @@ public final class PublishedHttpsTransport {
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
         deadline, idleMs, idle, reader);
   }
+  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
+    var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
+    // A date validator is scoped to the exact resource that returned it. Resolve
+    // and pin that URL again. The reader refuses redirects on conditional reads.
+    String target = representation != null && representation.modified() != null ? representation.effectiveUrl() : rawUrl;
+    try {
+      return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
+          defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+          active.deadline, active.idleMs, active.idle, range.header(representation),
+          (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
+    } catch (IOException failure) {
+      throw active.failure(failure);
+    }
+  }
+
+  static final class RequestCancelled extends IOException {
+    private static final long serialVersionUID = 1L;
+    RequestCancelled() { super("Request cancelled"); }
+  }
+
+  private interface RoutedReader<T> {
+    T read(InputStream input, AbortMonitor abort, String effectiveUrl) throws IOException;
+  }
+
   interface ResponseReader<T> {
     T read(InputStream input, AbortMonitor abort) throws IOException;
   }
@@ -128,7 +154,15 @@ public final class PublishedHttpsTransport {
       HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
       HostnameVerifier hostnameVerifier, ReadProfile wireProfile, Deadline deadline, int idleMs,
       TransferIdle idle, ResponseReader<T> reader) throws IOException {
-    if (cancellationRequested(cancellation)) throw new IOException("Request cancelled");
+    return fetchWithTransport(rawUrl, policy, cancellation, resolver, executor, socketFactory, hostnameVerifier,
+        wireProfile, deadline, idleMs, idle, "", (input, abort, url) -> reader.read(input, abort));
+  }
+
+  private static <T> T fetchWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
+      HostnameVerifier hostnameVerifier, ReadProfile wireProfile, Deadline deadline, int idleMs,
+      TransferIdle idle, String rangeHeader, RoutedReader<T> reader) throws IOException {
+    if (cancellationRequested(cancellation)) throw new RequestCancelled();
     AbortMonitor abort = new AbortMonitor(cancellation, deadline);
     String current = rawUrl;
     java.util.Set<String> visited = new java.util.HashSet<>();
@@ -146,8 +180,8 @@ public final class PublishedHttpsTransport {
           closeable.setSoTimeout(deadline.timeoutMs(idleMs));
           OutputStream output = closeable.getOutputStream();
           abort.check();
-          sendRequest(output, uri, url, wireProfile);
-          T result = reader.read(new DeadlineInputStream(closeable.getInputStream(), closeable, deadline, idleMs, idle), abort);
+          sendRequest(output, uri, url, wireProfile, rangeHeader);
+          T result = reader.read(new DeadlineInputStream(closeable.getInputStream(), closeable, deadline, idleMs, idle), abort, current);
           abort.check();
           return result;
         } catch (PublishedHttpsResponseReader.ResourceRedirect redirect) {
@@ -273,7 +307,7 @@ public final class PublishedHttpsTransport {
     catch (GeneralSecurityException error) { throw new IOException("Default TLS is unavailable", error); }
   }
 
-  private static void sendRequest(OutputStream output, URI uri, URL url, ReadProfile profile) throws IOException {
+  private static void sendRequest(OutputStream output, URI uri, URL url, ReadProfile profile, String rangeHeader) throws IOException {
     String target = requestTarget(uri);
     String host = url.getHost();
     int port = url.getPort();
@@ -285,6 +319,7 @@ public final class PublishedHttpsTransport {
         "Host: " + hostHeader + "\r\n" +
         userAgent +
         (profile == ReadProfile.LIVE_MP3 ? "Accept: audio/mpeg\r\nIcy-MetaData: 0\r\n" : "") +
+        rangeHeader +
         "Accept-Encoding: identity\r\n" +
         "Connection: close\r\n" +
         "\r\n";
@@ -328,7 +363,7 @@ public final class PublishedHttpsTransport {
     catch (RuntimeException failure) { throw new IOException("Cancellation state unavailable", failure); }
   }
   static void checkCancellation(Cancellation cancellation) throws IOException {
-    if (cancellationRequested(cancellation)) throw new IOException("Request cancelled");
+    if (cancellationRequested(cancellation)) throw new RequestCancelled();
   }
 
   static final class Deadline {
@@ -381,7 +416,7 @@ public final class PublishedHttpsTransport {
         closeSocket();
         throw new SocketTimeoutException("Published napplet HTTPS request timed out");
       }
-      if (cancellationRequested(cancellation)) { closeSocket(); throw new IOException("Request cancelled"); }
+      if (cancellationRequested(cancellation)) { closeSocket(); throw new RequestCancelled(); }
     }
     boolean isCancelled() {
       try { return cancellationRequested(cancellation); }

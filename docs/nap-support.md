@@ -56,8 +56,8 @@ grant. Expanded details state concrete limits. Focused Keys and [foreground fini
 Media](media-playback.md) have bounded profiles. FS provides scoped documents and a shared device file picker. Gamepad provides focus-scoped controller input under the [pinned draft](https://github.com/napplet/naps/blob/0b28f77e3dfa0f07dd7c0f9d61a7090ee99f3a5e/naps/NAP-GAMEPAD.md). Selected
 Outbox operations use the reviewed Outbox grant. Raw Relay uses its own grant.
 
-The advisory schema-v2 report names its scope and is separate from standard
-permission discovery and native enforcement. Without that report, standard
+The bundled diagnostic packages the reviewed profile as JSON in its verified HTML.
+It reads per-napplet permissions through standard discovery. Without that report, standard
 discovery means Available/Not offered **for this napplet**. Incomplete or failed
 discovery remains Unknown; late readiness refreshes the display. A timeout or
 withheld permission is not proof that the shell lacks an implementation.
@@ -138,4 +138,4 @@ complete conformance. Full Phase 2/3 acceptance remains open; see [testing](test
 
 A napplet granted Count can call `window.napplet.count.query(filters, options?)` independently of Relay access. Hypergolic sends one NIP-45 COUNT request to the first configured network relay. Several filters form one OR query. The mobile profile accepts up to four filters with explicit public kinds and a tag, event ID or author constraint. It declines filter limits and broad or private queries.
 
-An exact result requires the relay to explicitly report `approximate: false`. NIP-45 allows an estimate to omit its accuracy marker. An exact request receives `exact-count-unavailable` in that case. A relay-certified zero is a successful count. Estimates carry an uncertainty marker. A caller can request a 256-byte HLL sketch when the relay supplies one. The result omits relay addresses and event payloads. [NAP-Count draft](https://github.com/napplet/naps/blob/9353a0c6c02c595f7e65ebd6df3802a7a45fc6bf/naps/NAP-COUNT.md) · [NIP-45](https://github.com/nostr-protocol/nips/blob/master/45.md)
+An exact result requires the relay to explicitly report `approximate: false`. NIP-45 allows an estimate to omit its accuracy marker. An exact request receives `exact-count-unavailable` in that case. A relay-certified zero is a successful count. Estimates carry an uncertainty marker. A caller can request a 256-byte HLL sketch when the relay supplies one. The runtime uses the query's accuracy options for transport failures as well as relay replies. The result omits relay addresses and event payloads, including information supplied alongside a count by a relay. Network relay preferences stay private. [NAP-Count draft](https://github.com/napplet/naps/blob/9353a0c6c02c595f7e65ebd6df3802a7a45fc6bf/naps/NAP-COUNT.md) · [NIP-45](https://github.com/nostr-protocol/nips/blob/master/45.md)

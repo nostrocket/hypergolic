@@ -1,4 +1,5 @@
-import {browserOutcome} from './neighbor.mjs';
+import {browserOutcome} from './browser-cases.mjs';
+import {bootstrapBrowserCases, bootstrapFixture} from './bootstrap.mjs';
 import reviewedDrafts from '../../tests/reference-shell/fixtures/drafts.json' with {type: 'json'};
 import pinnedSpecs from './specs.json' with {type: 'json'};
 import {referenceCases} from './reference-cases.mjs';
@@ -56,10 +57,22 @@ test('a changed shell draft pin requires reviewing its reference trace decisions
 test('a Neighbor browser observation requires one executed passing test in the requested engine', () => {
   const title='observed', test={projectName:'chromium',expectedStatus:'passed',status:'expected',results:[{status:'passed'}]};
   const report=tests=>({suites:[{file:'neighbor-management.spec.ts',specs:[{title,tests}]}]});
-  assert.equal(browserOutcome(report([test]),'chromium',[title]),true);
-  assert.equal(browserOutcome(report([{...test,status:'unexpected',results:[{status:'failed'}]}]),'chromium',[title]),false);
-  assert.throws(()=>browserOutcome(report([test]),'webkit',[title]));
-  assert.throws(()=>browserOutcome(report([test,test]),'chromium',[title]));
-  assert.throws(()=>browserOutcome(report([{...test,results:[{status:'skipped'}]}]),'chromium',[title]));
-  assert.throws(()=>browserOutcome({...report([test]),errors:[{message:'browser unavailable'}]},'chromium',[title]));
+  assert.equal(browserOutcome(report([test]),'chromium',[title],'neighbor-management.spec.ts'),true);
+  assert.equal(browserOutcome(report([{...test,status:'unexpected',results:[{status:'failed'}]}]),'chromium',[title],'neighbor-management.spec.ts'),false);
+  assert.throws(()=>browserOutcome(report([test]),'webkit',[title],'neighbor-management.spec.ts'));
+  assert.throws(()=>browserOutcome(report([test,test]),'chromium',[title],'neighbor-management.spec.ts'));
+  assert.throws(()=>browserOutcome(report([{...test,results:[{status:'skipped'}]}]),'chromium',[title],'neighbor-management.spec.ts'));
+  assert.throws(()=>browserOutcome({...report([test]),errors:[{message:'browser unavailable'}]},'chromium',[title],'neighbor-management.spec.ts'));
+});
+
+test('published bootstrap evidence requires every grant case in the requested engine', () => {
+  const titles = bootstrapBrowserCases[0][3];
+  const fixtureReport = (selected, projectName, status) => ({suites:[{file:bootstrapFixture,
+    specs:selected.map(title => ({title,tests:[{projectName,expectedStatus:'passed',
+      status:status === 'passed' ? 'expected' : 'unexpected',results:[{status}]}]}))}]});
+  for (const engine of ['chromium', 'webkit']) {
+    assert.equal(browserOutcome(fixtureReport(titles,engine,'passed'),engine,titles,bootstrapFixture),true);
+    assert.equal(browserOutcome(fixtureReport(titles,engine,'failed'),engine,titles,bootstrapFixture),false);
+    assert.throws(() => browserOutcome(fixtureReport(titles.slice(1),engine,'passed'),engine,titles,bootstrapFixture), /Missing executed/);
+  }
 });

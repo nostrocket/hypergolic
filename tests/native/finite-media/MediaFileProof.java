@@ -5,12 +5,21 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 
 final class MediaFileProof {
   private static final int LARGE = 168_532_851;
+  private static final String AUDIO = "https://cdn.example.org/audio.m4a";
   private static final String HEAD = "HTTP/1.1 200 OK\r\n";
   private static final String[] INVALID = {
       HEAD, HEAD + "Content-Length: 3\r\nContent-Length: 3\r\n",
@@ -46,14 +55,34 @@ final class MediaFileProof {
   }
 
   public static void main(String[] args) throws Exception {
+    require(MediaViewport.bottomMargin(808, 0, 130) == 130, "home row behind player");
+    require(MediaViewport.bottomMargin(808, 320, 130) == 320, "keyboard covers player");
+    require(MediaViewport.bottomMargin(808, 40, 130) == 130, "player covers keyboard");
+    require(MediaViewport.bottomMargin(90, 0, 130) == 90, "short viewport");
+    require(MediaViewport.bottomMargin(808, 0, 0) == 0, "player closed");
+    require(MediaViewport.guestHeight(1308, 0, 172) == 1136, "playing");
+    require(MediaViewport.guestHeight(1308, 0, 205) == 1103, "paused heading wraps");
+    require(MediaViewport.guestHeight(1308, 0, 295) == 1013, "large text");
+    require(MediaViewport.guestHeight(1308, 410, 205) == 898, "keyboard stays above wrapped panel");
+    require(MediaViewport.guestHeight(1308, 0, 0) == 1308, "full height after removal");
     proveIdleClock();
     proveVideoFit();
+    proveRanges();
+    proveConditionalRanges();
+    proveLeadingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
+    proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
+    proveWindowLimits();
+    proveReadAhead();
+    proveFailureProgress();
     File destination = Path.of(args[0], "java-video.mp4").toFile();
     for (int i = 1; i < args.length; i++) {
       File file = new File(args[i]);
       int[] windows = {0};
       boolean valid = FiniteMp4.accepts(file, () -> windows[0]++);
       require(valid == file.getName().startsWith("ok-"), file.getName());
+      if (file.getName().startsWith("audio-")) {
+        require(FiniteMp4.acceptsAudio(file, () -> {}) == file.getName().startsWith("audio-ok-"), file.getName());
+      }
       if (file.getName().equals("ok-mdat-before-moov")) require(windows[0] <= 3, "large mdat was not skipped");
     }
 
@@ -93,16 +122,419 @@ final class MediaFileProof {
     System.out.println("Android bounded 161 MiB copy passed on a 24 MiB Java heap, with malformed, expiry and cancellation cases.");
   }
 
+  private static void proveRanges() throws IOException {
+    var range = new MediaHttpRange(0);
+    String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
+    String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";
+    var first = PublishedHttpsMediaReader.readMediaRange(response(matching, new PatternInput(3)), range, null, () -> false, AUDIO);
+    require(first.total() == 3 && first.bytes().length == 3, "bounded range body mismatch");
+    String sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n";
+    try {
+      PublishedHttpsMediaReader.readMediaRange(response(sequential, new PatternInput(3)), range, null, () -> false, AUDIO);
+      throw new AssertionError("Sequential origin must select the file fallback");
+    } catch (MediaHttpRange.Unavailable expected) { /* Initial request only. */ }
+    String unquoted = head + "ETag: episode-v1\r\n";
+    String[] noValidator = {head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
+        head + "ETag: W/\"episode-v1\"\r\n", unquoted};
+    for (String probe : noValidator) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false, AUDIO);
+        throw new AssertionError("Initial range without a strong validator must restart as one whole file");
+      } catch (MediaHttpRange.Unavailable expected) { /* Discard the range. */ }
+    }
+    for (String probe : new String[] {unquoted.replace("0-2/3", "1-2/3"), unquoted.replace("Length: 3", "Length: 2"),
+        unquoted.replace("0-2/3", "0-3/4").replace("Length: 3", "Length: 4"),
+        unquoted.replace("0-2/3", "0-1/2").replace("Length: 3", "Length: 2")}) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(probe, new PatternInput(3)), range, null, () -> false, AUDIO);
+        throw new AssertionError("Invalid initial range accepted");
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* Only a correctly framed initial range can select the fallback. */ }
+    }
+    for (String invalid : new String[] {sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+        matching.replace("0-2/3", "1-2/3"), matching.replace("0-2/3", "0-2/*"), matching.replace("206", "200"),
+        matching + "ETag: \"episode-v1\"\r\n", matching.replace("Upgrade, close", "keep-alive, close")}) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(invalid, new PatternInput(3)), range, first, () -> false, AUDIO);
+        throw new AssertionError("Invalid range accepted");
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* No bytes cross a failing range boundary. */ }
+    }
+  }
+
+  private static void proveConditionalRanges() throws IOException {
+    var probe = new MediaHttpRange(0);
+    var tail = new MediaHttpRange(MediaHttpRange.WINDOW);
+    String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-262143/262147\r\nContent-Length: 262144\r\n";
+    String next = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 262144-262146/262147\r\nContent-Length: 3\r\n";
+    String modified = "Wed, 22 Jul 2026 22:57:23 GMT";
+    String dates = "Last-Modified: " + modified + "\r\nDate: Wed, 22 Jul 2026 22:58:23 GMT\r\n";
+    String tag = "ETag: audio-v1\r\n";
+    String later = dates.replace("22:58:23", "22:58:30");
+    require(probe.header(null).equals("Range: bytes=0-262143\r\n"), "Probe must be unconditional");
+    for (String token : new String[]{"", tag}) {
+      var first = PublishedHttpsMediaReader.readMediaRange(response(head + dates + token,
+          new ByteArrayInputStream(new byte[MediaHttpRange.WINDOW])), probe, null, () -> false, AUDIO);
+      require(AUDIO.equals(first.effectiveUrl()) && modified.equals(first.modified()), "Lost effective URL or modification date");
+      require(tail.header(first).equals("Range: bytes=262144-524287\r\nIf-Range: " + modified + "\r\n"),
+          "Use only the strong date in the conditional request");
+      var last = PublishedHttpsMediaReader.readMediaRange(response(next + later + token,
+          new PatternInput(3)), tail, first, () -> false, AUDIO);
+      require(last.total() == 262147 && last.bytes().length == 3, "Expected bounded final window");
+      String valid = next + later + token;
+      for (String invalid : new String[] {HEAD + "Content-Length: 3\r\n", next + token,
+          valid.replace("22:57:23", "22:57:24"), valid.replace("22:58:30", "22:58:22"),
+          valid.replace("262147", "262148"), valid.replace("262144-", "262143-"),
+          valid + "Date: " + modified + "\r\n", valid + "Last-Modified: " + modified + "\r\n",
+          next + later + "ETag: audio-v2\r\n", next + later + (token.isEmpty() ? tag : ""),
+          "HTTP/1.1 302 Found\r\nLocation: https://redirect.example.org/track\r\n"}) {
+        rejectConditional(invalid, tail, first, AUDIO, 3);
+      }
+      rejectConditional(valid, tail, first, AUDIO + "?other", 3);
+      rejectConditional(valid, tail, first, AUDIO, 2);
+      rejectConditional(valid, tail, first, AUDIO, 4);
+    }
+    String tiny = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
+    for (String invalid : new String[] {dates.replace("22:58:23", "22:58:22"), dates.replace("22:57:23", "22:59:23"),
+        dates.replace("Wed", "Thu"), dates.replace("Jul", "jul"), dates.replace("GMT", "UTC"),
+        dates.replace("22 Jul", "32 Jul"), dates + "ETag: W/\"weak\"\r\n", dates + "ETag: \"\"\r\n",
+        dates + "ETag: malformed tag\r\n", dates + "ETag:\r\n", "Last-Modified: " + modified + "\r\n"}) {
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(tiny + invalid, new PatternInput(3)), probe, null, () -> false, AUDIO);
+        throw new AssertionError("Invalid date validator accepted");
+      } catch (MediaHttpRange.Unavailable expected) { /* Whole-file fallback is still required. */ }
+    }
+    var quoted = PublishedHttpsMediaReader.readMediaRange(response(tiny + dates + "ETag: \"v1\"\r\n",
+        new PatternInput(3)), probe, null, () -> false, AUDIO);
+    require(quoted.modified() == null && !tail.header(quoted).contains("If-Range"), "Strong ETag must take precedence");
+  }
+
+  private static void rejectConditional(String headers, MediaHttpRange tail, MediaHttpRange.Response first,
+      String url, int size) throws IOException {
+    try {
+      PublishedHttpsMediaReader.readMediaRange(response(headers, new PatternInput(size)), tail, first, () -> false, url);
+      throw new AssertionError("Invalid conditional response accepted");
+    } catch (MediaHttpRange.Unavailable | PublishedHttpsResponseReader.ResourceRedirect error) {
+      throw new AssertionError("Conditional ranges cannot redirect or fall back", error);
+    } catch (IOException expected) { /* No replacement bytes delivered. */ }
+  }
+
+  private static void proveLeadingIndex(byte[] audio) throws IOException {
+    int size = MediaHttpRange.WINDOW, padding = 3 * size;
+    byte[] prefix = new byte[size];
+    int movieLength = audio.length - 20 - 14;
+    ByteBuffer.wrap(prefix).put(audio, 0, 20).putInt(movieLength + padding).putInt(0x6d6f6f76)
+        .putInt(padding).putInt(0x66726565);
+    byte[] index = new byte[padding];
+    ByteBuffer.wrap(index, 2 * size + 28, movieLength).put(audio, 28, movieLength - 8)
+        .putInt(13 * size - 20 - padding - movieLength).putInt(0x6d646174);
+    var initial = new MediaHttpRange.Response(13L * size, "\"v1\"", prefix, null, AUDIO);
+    var calls = new AtomicInteger();
+    var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      calls.incrementAndGet();
+      if (range.start == size && range.end == 4L * size - 1) return index;
+      require(range.start >= 4L * size, "refetched leading index");
+      return new byte[size];
+    });
+    require(FiniteMp4.acceptsAudio(initial.total(), windows, () -> {}), "leading movie rejected");
+    byte[] sample = new byte[1];
+    for (int i = 4; i <= 11; i++) windows.readAt((long)i * size, sample, 0, 1);
+    int before = calls.get();
+    for (int i : new int[]{3, 1, 2, 11}) windows.readAt((long)i * size, sample, 0, 1);
+    require(before == 9 && calls.get() == before, "index probe displaced active audio");
+  }
+
+  private static void proveTrailingIndex(byte[] audio) throws IOException {
+    // Move the existing fixture's moov behind a sparse extended-size mdat and padding.
+    int index = 32 * 1024 * 1024 + 123, padding = 5 * MediaHttpRange.WINDOW;
+    int movieLength = audio.length - 20 - 14; // Exclude ftyp and the original small mdat.
+    byte[] prefix = new byte[MediaHttpRange.WINDOW];
+    ByteBuffer.wrap(prefix).put(audio, 0, 20).putInt(1).putInt(0x6d646174).putLong(index - 20L);
+    int probe = 64 * 1024;
+    byte[] suffix = new byte[probe + padding + movieLength];
+    ByteBuffer.wrap(suffix, probe, padding).putInt(padding).putInt(0x66726565);
+    System.arraycopy(audio, 20, suffix, probe + padding, movieLength);
+    int total = index + padding + movieLength;
+    String date = "Wed, 22 Jul 2026 22:57:23 GMT";
+    var initial = new MediaHttpRange.Response(total, null, prefix, date, AUDIO);
+    int[] requests = {0};
+    boolean[] revoked = {false};
+    var windows = new ProgressiveAudioWindows(initial, () -> revoked[0], (range, cancelled) -> {
+      ++requests[0];
+      require(range.header(initial).equals("Range: bytes=" + (index - probe) + "-" + (total - 1) +
+          "\r\nIf-Range: " + date + "\r\n"), "tail range or condition changed");
+      String headers = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + range.start + "-" + range.end +
+          "/" + total + "\r\nContent-Length: " + suffix.length + "\r\nLast-Modified: " + date +
+          "\r\nDate: Wed, 22 Jul 2026 22:58:23 GMT\r\n";
+      try {
+        PublishedHttpsMediaReader.readMediaRange(response(headers.replace("22:57:23", "22:57:22"),
+            new ByteArrayInputStream(suffix)), range, initial, cancelled, AUDIO);
+        throw new AssertionError("changed index validator accepted");
+      } catch (MediaHttpRange.Unavailable unexpected) { throw new AssertionError(unexpected); }
+      catch (IOException expected) { /* Never splice a replacement index into a session. */ }
+      return PublishedHttpsMediaReader.readMediaRange(response(headers, new ByteArrayInputStream(suffix)),
+          range, initial, cancelled, AUDIO).bytes();
+    });
+    require(FiniteMp4.acceptsAudio(total, windows, () -> {}), "extended mdat with a trailing movie rejected");
+    byte[] sample = new byte[8];
+    windows.read(index - probe, sample, 8);
+    windows.read(0, sample, 8);
+    windows.read(index + padding, sample, 8);
+    require(ByteBuffer.wrap(sample).getInt(4) == 0x6d6f6f76 && requests[0] == 1, "decoder refetched validated index");
+    require(windows.readAt(total - 1L, sample, 0, 8) == 1 && windows.readAt(total, sample, 0, 8) == -1, "short final read");
+    revoked[0] = true;
+    try { windows.read(index, sample, 8); throw new AssertionError("revoked cached read"); }
+    catch (IOException expected) { require(requests[0] == 1, "revocation triggered a new request"); }
+
+    var malformed = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      throw new AssertionError("malformed mdat triggered a tail request");
+    });
+    ByteBuffer.wrap(prefix).putLong(28, total);
+    require(!FiniteMp4.acceptsAudio(total, malformed, () -> {}), "out-of-file mdat accepted");
+  }
+
+  private static void proveWindowLimits() throws IOException {
+    int size = MediaHttpRange.WINDOW;
+    byte[] body = new byte[size], sample = new byte[1];
+    var initial = new MediaHttpRange.Response(20L * size, "\"v1\"", body, null, AUDIO);
+    int[] requests = {0};
+    var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      if (++requests[0] == 1) {
+        require(range.end - range.start + 1 == MediaHttpRange.MAX_TAIL, "tail exceeded bound");
+        throw new SocketTimeoutException("slow tail");
+      }
+      require(range.end - range.start + 1 == size, "expected ordinary window");
+      return body;
+    });
+    windows.beforeMovieIndex(32, 12 * size);
+    windows.read(12 * size, sample, 1);
+    require(requests[0] == 2, "failed tail did not retry as one small window");
+    int remaining = (int)((MediaHttpRange.MAX_TRANSFER - MediaHttpRange.MAX_TAIL) / size) - 2;
+    for (int i = 0; i < remaining; i++) windows.read((1 + i % 2) * size, sample, 1);
+    try { windows.read(3 * size, sample, 1); throw new AssertionError("retry not charged"); }
+    catch (IOException expected) { require(requests[0] == remaining + 2, "over-budget fetch"); }
+
+    var oversized = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      require(range.start == 11 * size && range.end == 12 * size - 1, "oversized tail coalesced");
+      return body;
+    });
+    oversized.beforeMovieIndex(32, 11 * size);
+    oversized.read(11 * size, sample, 1);
+    oversized.close();
+    try { oversized.read(0, sample, 1); throw new AssertionError("cached prefix after close"); }
+    catch (IOException expected) { /* Closing invalidates every window. */ }
+
+    requests[0] = 0;
+    var invalid = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      require(++requests[0] == 1, "retried invalid tail");
+      throw new IOException("representation changed");
+    });
+    invalid.beforeMovieIndex(32, 12 * size);
+    try { invalid.read(12 * size, sample, 1); throw new AssertionError("accepted invalid tail"); }
+    catch (IOException expected) { require(invalid.isCancelled(), "invalid representation still readable"); }
+  }
+
+  private static void await(CountDownLatch gate) throws IOException {
+    try {
+      if (!gate.await(5, TimeUnit.SECONDS)) throw new AssertionError("read-ahead did not settle");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted proof", e);
+    }
+  }
+
+  private static void proveFailureProgress() {
+    var progress = new MediaPlaybackPosition();
+    int limit = 43_200_000;
+    require(progress.seconds(null, -1, limit, 0, true) == null, "invented progress before preparation");
+    require(progress.seconds(null, -1, limit, 93000, true) == 93.0, "lost resume before preparation");
+    progress.seconds(99881, 3000000, limit, 93000, false);
+    progress.seconds(1510615, 3000000, limit, 93000, false);
+    progress.seconds(-1, 3000000, limit, 93000, false);
+    progress.seconds(4000000, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 1510.615, "final state lost locked progress");
+    progress.seconds(45000, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 45.0, "backward seek used high-water mark");
+    progress.seconds(0, 3000000, limit, 93000, false);
+    require(progress.seconds(null, -1, limit, 93000, true) == 0.0, "seek to zero lost");
+    require(new MediaPlaybackPosition().seconds(null, -1, limit, 0, true) == null, "cross-session progress");
+  }
+
+  private static void proveReadAhead() throws Exception {
+    int size = MediaHttpRange.WINDOW;
+    byte[] prefix = new byte[size], sample = new byte[1];
+    var initial = new MediaHttpRange.Response(size + 17L, "\"v1\"", prefix, null, AUDIO);
+    var attempts = new AtomicInteger();
+    var worker = Executors.newSingleThreadExecutor();
+    try {
+      var began = new CountDownLatch(1);
+      var finish = new CountDownLatch(1);
+      var source = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        attempts.incrementAndGet();
+        require(range.start == size && range.end == size + 16L, "speculated outside representation");
+        began.countDown();
+        await(finish);
+        byte[] bytes = new byte[17];
+        bytes[0] = 42;
+        return bytes;
+      });
+      source.readAt(0, sample, 0, 1); // Decoder preparation.
+      source.playback(worker);
+      source.read(0, sample, 1); // MP4 validation.
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 0, "read-ahead before a playing decoder read");
+      source.readAt(0, sample, 0, 1);
+      await(began);
+      require(source.readAt(size - 1, sample, 0, 1) == 1, "current window waited for network");
+      finish.countDown();
+      require(source.readAt(size, sample, 0, 1) == 1 && sample[0] == 42, "prefetched bytes lost");
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 1, "duplicate fetch or read-ahead beyond EOF");
+      source.close();
+
+      // A decoder burst can consume four windows before another connection
+      // completes. Make a timeout on the second one recover before the burst.
+      var burstCalls = new AtomicInteger();
+      var filled = new CountDownLatch(1);
+      var burst = new ProgressiveAudioWindows(
+          new MediaHttpRange.Response(10L * size, "\"v1\"", prefix, null, AUDIO),
+          () -> false, (range, cancelled) -> {
+            if (range.start == 9L * size) return new byte[size];
+            int call = burstCalls.incrementAndGet();
+            if (call == 2) throw new SocketTimeoutException("slow second window");
+            byte[] bytes = new byte[size];
+            bytes[0] = (byte)(range.start / size);
+            if (call == 6) filled.countDown();
+            return bytes;
+          });
+      burst.beforeMovieIndex(32, 9 * size + 65536);
+      burst.read(9 * size + 65536, sample, 1);
+      burst.playback(worker);
+      burst.readAt(0, sample, 0, 1);
+      await(filled);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(burstCalls.get() == 6, "unbounded speculative work");
+      var blocked = new CountDownLatch(1);
+      worker.submit(() -> { await(blocked); return null; });
+      try {
+        for (int i = 1; i <= 3; i++) {
+          require(burst.readAt((long)i * size, sample, 0, 1) == 1 && sample[0] == i, "wrong burst bytes");
+        }
+        require(burst.readAt(9L * size, sample, 0, 1) == 1, "index probe failed");
+        // Crossing a boundary can trigger a look-back to the previous sample.
+        // The worker is blocked, so any refetch or lost queue is observable.
+        for (int i : new int[]{2, 0, 1, 3, 4}) {
+          require(burst.readAt((long)i * size, sample, 0, 1) == 1, "decoder look-back failed");
+          require(sample[0] == (i == 0 ? prefix[0] : i), "wrong cached sample");
+        }
+        require(burstCalls.get() == 6, "decoder needed synchronous network");
+        burst.playback(null);
+      } finally { blocked.countDown(); }
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      burst.readAt(5L * size, sample, 0, 1);
+      require(burstCalls.get() == 7, "paused session reused speculative bytes");
+      burst.close();
+
+      var longer = new MediaHttpRange.Response(5L * size, "\"v1\"", prefix, null, AUDIO);
+      for (String action : new String[]{"pause", "seek", "close", "revoke"}) {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var drained = new CountDownLatch(1);
+        var revoked = new AtomicBoolean();
+        var observed = new AtomicBoolean();
+        var windows = new ProgressiveAudioWindows(longer, revoked::get, (range, cancelled) -> {
+          if (range.start == 3L * size) return prefix;
+          require(range.start == size, "unexpected extra fetch");
+          started.countDown();
+          await(release);
+          observed.set(cancelled.isCancelled());
+          return prefix;
+        });
+        windows.playback(worker);
+        windows.readAt(0, sample, 0, 1);
+        await(started);
+        switch (action) {
+          case "pause" -> windows.playback(null);
+          case "seek" -> windows.readAt(3L * size, sample, 0, 1);
+          case "close" -> require(windows.close(drained::countDown) && drained.getCount() == 1, "early reservation release");
+          case "revoke" -> revoked.set(true);
+          default -> throw new AssertionError(action);
+        }
+        release.countDown();
+        worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        require(observed.get(), action + " did not cancel read-ahead");
+        if (action.equals("close")) await(drained);
+        if (action.equals("pause") || action.equals("seek")) {
+          require(!windows.isCancelled(), "obsolete fetch retired the player");
+          windows.playback(null);
+          windows.readAt(0, sample, 0, 1);
+        } else {
+          try { windows.readAt(0, sample, 0, 1); throw new AssertionError("cached read after " + action); }
+          catch (IOException expected) { /* No stale or cached data after teardown. */ }
+        }
+        windows.close();
+      }
+
+      attempts.set(0);
+      var changed = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        attempts.incrementAndGet();
+        throw new IOException("representation changed");
+      });
+      changed.playback(worker);
+      changed.readAt(0, sample, 0, 1);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      try { changed.readAt(size, sample, 0, 1); throw new AssertionError("changed prefetch accepted"); }
+      catch (IOException expected) { require(attempts.get() == 1 && changed.isCancelled(), "changed prefetch retried"); }
+
+      attempts.set(0);
+      var slow = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        if (attempts.incrementAndGet() == 1) throw new SocketTimeoutException("slow read-ahead");
+        return new byte[17];
+      });
+      slow.playback(worker);
+      slow.readAt(0, sample, 0, 1);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(attempts.get() == 1, "retried unused window");
+      slow.readAt(size, sample, 0, 1);
+      require(attempts.get() == 2, "missing on-demand retry");
+      slow.close();
+    } finally {
+      worker.shutdownNow();
+      require(worker.awaitTermination(5, TimeUnit.SECONDS), "leaked read-ahead worker");
+    }
+  }
+
   private static void proveIdleClock() throws IOException {
     long[] time = {0};
     var idle = new PublishedHttpsResponseReader.TransferIdle(MediaHttpsFile.IDLE_MS, () -> time[0]);
+    var cancelled = new AtomicBoolean();
+    var guard = new PublishedHttpsMediaReader.RangeGuard(cancelled::get, true, () -> time[0]);
+    var invalid = new IOException("invalid validator");
+    require(guard.failure(invalid) == invalid, "generic failure became retryable");
     time[0] += 9_000_000_000L;
     require(!idle.expired(), "idle expired before first body progress");
+    require(!guard.isCancelled(), "slow range cancelled before idle limit");
+    guard.idle.progress();
     idle.progress();
     time[0] += 9_000_000_000L;
     require(!idle.expired(), "valid progress did not extend idle time");
     time[0] += 1_000_000_000L;
     require(idle.expired(), "no progress left idle open past the limit");
+    require(guard.failure(invalid) == invalid, "late clock reclassified validation failure");
+    require(guard.isCancelled(), "idle transfer was not aborted");
+    require(guard.failure(invalid) == invalid, "concurrent timeout hid a rejected response");
+    try {
+      PublishedHttpsTransport.checkCancellation(guard);
+      throw new AssertionError("stalled range stayed active");
+    } catch (IOException abort) {
+      require(guard.failure(abort) instanceof SocketTimeoutException, "idle abort lost retry");
+    }
+    var closed = new javax.net.ssl.SSLException("TLS socket closed");
+    var failure = guard.failure(closed);
+    require(failure instanceof SocketTimeoutException && failure.getCause() == closed, "idle close lost timeout");
+    cancelled.set(true);
+    try { guard.failure(failure); throw new AssertionError("timeout retried after cancellation"); }
+    catch (IOException stopped) { require(!(stopped instanceof SocketTimeoutException), "retry after revocation"); }
     try { idle.progress(); throw new AssertionError("late data revived idle transfer"); }
     catch (java.net.SocketTimeoutException expected) { require(idle.expired(), "expired transfer revived"); }
   }

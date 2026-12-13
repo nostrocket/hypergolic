@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 private final class Transfer: @unchecked Sendable {
@@ -12,7 +13,229 @@ struct MediaFileProof {
   static let head = "HTTP/1.1 200 OK\r\n"
   static func response(_ raw: String) -> Data { Data((raw + "\r\n").utf8) }
 
+  static func proveRanges() throws {
+    let range = try MediaHTTPRange(start: 0)
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
+    let matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n"
+    let first = MediaHTTPRange.Sink(range: range)
+    try first.append(response(matching) + Data([1, 2, 3])); try first.finish()
+    precondition(first.response?.total == 3 && first.response?.bytes == Data([1, 2, 3]))
+    let sequential = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n"
+    let fallback = MediaHTTPRange.Sink(range: range)
+    do {
+      try fallback.append(response(sequential) + Data([1, 2, 3]))
+      preconditionFailure("Sequential origin must select the file fallback")
+    } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(fallback.response == nil) }
+    let unquoted = head + "ETag: episode-v1\r\n"
+    let noValidator = [head, head + "ETag:\r\n", head + "ETag: \"\"\r\n",
+                       head + "ETag: W/\"episode-v1\"\r\n", unquoted]
+    for probe in noValidator {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Initial range without a strong validator must restart as one whole file")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { precondition(sink.response == nil) }
+    }
+    for probe in [unquoted.replacingOccurrences(of: "0-2/3", with: "1-2/3"),
+                  unquoted.replacingOccurrences(of: "Length: 3", with: "Length: 2"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-3/4").replacingOccurrences(of: "Length: 3", with: "Length: 4"),
+                  unquoted.replacingOccurrences(of: "0-2/3", with: "0-1/2").replacingOccurrences(of: "Length: 3", with: "Length: 2")] {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(probe) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid initial range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Malformed probe selected fallback") }
+      catch { precondition(sink.response == nil) }
+    }
+    let invalid = [sequential, head, unquoted, head + "ETag: W/\"episode-v1\"\r\n", head + "ETag: \"episode-v2\"\r\n",
+      matching.replacingOccurrences(of: "0-2/3", with: "1-2/3"), matching.replacingOccurrences(of: "0-2/3", with: "0-2/*"),
+      matching.replacingOccurrences(of: "206", with: "200"), matching + "ETag: \"episode-v1\"\r\n", matching.replacingOccurrences(of: "Upgrade, close", with: "keep-alive, close")]
+    for invalid in invalid {
+      let sink = MediaHTTPRange.Sink(range: try MediaHTTPRange(start: 0, previous: first.response))
+      do {
+        try sink.append(response(invalid) + Data([1, 2, 3])); try sink.finish()
+        preconditionFailure("Invalid range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable { preconditionFailure("Later range selected fallback") }
+      catch { precondition(sink.response == nil) }
+    }
+  }
+
+  static func proveConditionalRanges() throws {
+    let modified = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let dates = "Date: Sun, 06 Nov 1994 08:50:37 GMT\r\nLast-Modified: \(modified)\r\n"
+    let token = "ETag: unquoted-1\r\n"
+    let probe = try MediaHTTPRange(start: 0)
+    let prefix = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes "
+    let small = prefix + "0-2/3\r\nContent-Length: 3\r\n"
+    let tail = prefix + "262144-262146/262147\r\nContent-Length: 3\r\n"
+    let bytes = Data([1, 2, 3])
+    precondition(probe.header == "Range: bytes=0-262143\r\n")
+
+    func reject(_ raw: String, _ range: MediaHTTPRange, fallback: Bool = false) throws {
+      let sink = MediaHTTPRange.Sink(range: range)
+      do {
+        try sink.append(response(raw) + bytes)
+        try sink.finish()
+        preconditionFailure("Invalid conditional range accepted")
+      } catch PublishedHTTPResponse.Failure.mediaRangesUnavailable {
+        precondition(fallback)
+      } catch PublishedHTTPResponse.Failure.invalidResponse {
+        precondition(!fallback)
+      } catch PublishedHTTPResponse.Failure.resourcePolicy {
+        precondition(!fallback)
+      }
+      precondition(sink.response == nil)
+    }
+
+    for tag in ["", token, "ETag: \"strong-tag\"\r\n"] {
+      let first = MediaHTTPRange.Sink(range: probe)
+      try first.append(response(prefix + "0-262143/262147\r\nContent-Length: 262144\r\n" + dates + tag))
+      for _ in 0..<32 { try first.append(Data(repeating: 42, count: 8192)) }
+      try first.finish()
+      guard let initial = first.response else { preconditionFailure("First window missing") }
+      let range = try MediaHTTPRange(start: 262144, previous: initial)
+      let condition = tag.contains("\"") ? "" : "If-Range: \(modified)\r\n"
+      precondition(range.header == "Range: bytes=262144-524287\r\n" + condition)
+      let last = MediaHTTPRange.Sink(range: range)
+      try last.append(response(tail + tag + dates.replacingOccurrences(of: "08:50", with: "08:51")) + bytes)
+      try last.finish()
+      precondition(last.response?.bytes == bytes)
+      if condition.isEmpty { continue }
+      for wrong in [tag, tag + dates.replacingOccurrences(of: "08:49:37", with: "08:49:36"),
+                    tag + dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
+                    tag + dates + "Date: Sun, 06 Nov 1994 08:50:37 GMT\r\n",
+                    tag + dates + "Last-Modified: \(modified)\r\n",
+                    dates + "ETag: changed\r\n", dates + "ETag: \"strong-tag\"\r\n",
+                    dates + (tag.isEmpty ? token : "")] {
+        try reject(tail + wrong, range)
+      }
+      try reject("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n" + dates + tag, range)
+      try reject("HTTP/1.1 302 Found\r\nLocation: https://other.example.org/audio\r\n", range)
+      try reject(tail.replacingOccurrences(of: "/262147", with: "/262148") + tag + dates, range)
+    }
+
+    try reject(tail + dates, MediaHTTPRange(start: 262144))
+    for invalid in ["ETag: W/\"weak\"\r\n", "ETag: W/weak\r\n", "ETag: \"\"\r\n", "ETag:\r\n",
+                    "ETag: \"unterminated\r\n", "ETag: multiple, tokens\r\n"] {
+      try reject(small + dates + invalid, probe, fallback: true)
+    }
+    for invalid in ["Date: \(modified)\r\n", "Last-Modified: \(modified)\r\n",
+                    dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
+                    dates.replacingOccurrences(of: "08:49:37", with: "08:51:37"),
+                    dates.replacingOccurrences(of: "Sun", with: "Mon"),
+                    dates.replacingOccurrences(of: "Nov", with: "nov"),
+                    dates.replacingOccurrences(of: "06 Nov", with: "31 Nov"),
+                    dates.replacingOccurrences(of: "GMT", with: "UTC")] {
+      try reject(small + token + invalid, probe, fallback: true)
+    }
+  }
+
+  static func proveAudioWindows() throws {
+    let window = MediaHTTPRange.window, movie = 16 * window + 32, total = movie + 4 * window
+    let overlap = 64 * 1024
+    func word(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) } }
+    let type = word(16) + Data("ftypM4A ".utf8) + word(0)
+    let padding = word(8) + Data("free".utf8)
+    let sample = word(movie - 24) + Data("mdat".utf8)
+    var prefix = type + padding + sample
+    prefix.append(Data(repeating: 0, count: window - prefix.count))
+    let extended = type + word(1) + Data("mdat".utf8) + word(0) + word(movie - 16)
+    precondition(FiniteMP4.trailingIndex(in: extended, total: total) == movie)
+    func reject(_ data: Data) {
+      precondition(FiniteMP4.trailingIndex(in: data, total: total) == nil)
+    }
+    let mdat = Data("mdat".utf8)
+    reject(type + padding + word(0) + mdat)
+    reject(extended.dropLast())
+    reject(type + word(1) + mdat + word(1) + word(32))
+    reject(type + word(7) + mdat)
+    reject(type + word(total) + mdat)
+    reject(type + word(8) + Data("moov".utf8) + sample)
+    reject(type + word(16) + Data("free".utf8) + sample)
+    let modified = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let first = MediaHTTPRange.Response(total: total, tag: nil, bytes: prefix, modified: modified)
+    var cache = ProgressiveAudioWindows(first: first, format: "m4a")
+    let probe = movie - 48 * 1024
+    precondition(cache.bytes(at: 0, wanted: total) == prefix && cache.bytes(at: probe, wanted: 1) == nil)
+    let range = try cache.request(at: probe)
+    precondition(range.header == "Range: bytes=\(movie - overlap)-\(total - 1)\r\nIf-Range: \(modified)\r\n")
+    let count = total - range.start
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(range.start)-\(range.end)/\(total)\r\nContent-Length: \(count)\r\n" +
+               "Date: Sun, 06 Nov 1994 09:50:37 GMT\r\nLast-Modified: \(modified)\r\n"
+    let sink = MediaHTTPRange.Sink(range: range)
+    try sink.append(response(head))
+    let body = Data((0..<count).map { UInt8(truncatingIfNeeded: $0) })
+    for offset in stride(from: 0, to: count, by: 8192) {
+      try sink.append(body.subdata(in: offset..<min(count, offset + 8192)))
+    }
+    try sink.finish()
+    guard let tail = sink.response else { preconditionFailure("Missing index") }
+    cache.store(tail, for: range)
+    let middle = try cache.request(at: window + 1)
+    precondition(middle.start == window && middle.end == 2 * window - 1)
+    cache.store(first, for: middle)
+    for at in [probe, total - 1, movie, movie + 512] {
+      precondition(cache.bytes(at: at, wanted: total) == body.suffix(total - at))
+    }
+    precondition(cache.bytes(at: total, wanted: 1) == nil && cache.bytes(at: window, wanted: 4) == prefix.prefix(4))
+    // Replacement requests revisit recent, validated bytes without another transfer.
+    for number in 2...6 {
+      let next = try cache.request(at: number * window)
+      let bytes = Data(repeating: UInt8(number), count: window)
+      cache.store(.init(total: total, tag: nil, bytes: bytes, modified: modified), for: next)
+    }
+    precondition(cache.bytes(at: window, wanted: 1) == nil)
+    for number in 2...6 {
+      precondition(cache.bytes(at: number * window + window - 1, wanted: 2) == Data([UInt8(number)]))
+    }
+    precondition(cache.bytes(at: 0, wanted: window) == prefix)
+    precondition(cache.bytes(at: movie, wanted: 1) == body.subdata(in: overlap..<(overlap + 1)))
+    let changed = MediaHTTPRange.Sink(range: range)
+    do {
+      try changed.append(response(head.replacingOccurrences(of: "08:49:37", with: "08:49:36")))
+      preconditionFailure("A changed index was admitted")
+    } catch PublishedHTTPResponse.Failure.invalidResponse { precondition(changed.response == nil) }
+
+    var slow = ProgressiveAudioWindows(first: first, format: "m4a")
+    let timedOut = try slow.request(at: probe)
+    slow.connectionFailed(timedOut)
+    let retry = try slow.request(at: probe)
+    precondition(retry.start <= probe && retry.end >= probe && retry.end - retry.start + 1 == window)
+    var other = ProgressiveAudioWindows(first: first, format: "mp3")
+    let ordinary = try other.request(at: probe)
+    precondition(ordinary.header == retry.header)
+    let oversized = MediaHTTPRange.Response(total: movie + MediaHTTPRange.maximumIndex, tag: nil, bytes: prefix, modified: modified)
+    var large = ProgressiveAudioWindows(first: oversized, format: "m4a")
+    let bounded = try large.request(at: probe)
+    precondition(bounded.header == ordinary.header)
+    for size in [0, MediaHTTPRange.maximumIndex + 1, count - 1] {
+      do {
+        _ = try MediaHTTPRange(start: range.start, previous: first, count: size)
+        preconditionFailure("Invalid index range admitted")
+      } catch PublishedHTTPResponse.Failure.tooLarge {}
+    }
+    // Failed attempts count against the session budget, including the larger timed-out read.
+    let remaining = (MediaHTTPRange.maximumTransfer - window - count - window) / window
+    for _ in 0..<remaining { _ = try slow.request(at: probe) }
+    do {
+      _ = try slow.request(at: probe)
+      preconditionFailure("Retry budget exceeded")
+    } catch PublishedHTTPResponse.Failure.tooLarge {}
+  }
+
   static func main() throws {
+    let host = CGRect(x: 0, y: 0, width: 390, height: 808)
+    let player = CGRect(x: 0, y: 678, width: 390, height: 130)
+    let guest = Viewport.guestViewport(in: host, cards: [player])
+    let home = CGRect(x: 28, y: guest.maxY - 52, width: 110, height: 48)
+    let play = CGRect(x: 32, y: 756, width: 165, height: 48)
+    precondition(guest.maxY == player.minY && !home.intersects(play))
+    precondition(Viewport.guestViewport(in: host, cards: [.zero]) == host)
+    precondition(Viewport.guestViewport(in: host, cards: []) == host)
+    precondition(Viewport.guestViewport(in: host, cards: [player, host]).height == 0)
+    try proveAudioWindows()
+    try proveRanges()
+    try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")
@@ -22,6 +245,10 @@ struct MediaFileProof {
       var windows = 0
       let valid = FiniteMP4.accepts(url) { windows += 1 }
       precondition(valid == url.lastPathComponent.hasPrefix("ok-"), url.lastPathComponent)
+      if url.lastPathComponent.hasPrefix("audio-") {
+        let audio = FiniteMP4.accepts(url, audioOnly: true, check: {})
+        precondition(audio == url.lastPathComponent.hasPrefix("audio-ok-"), url.lastPathComponent)
+      }
       if url.lastPathComponent == "ok-mdat-before-moov" { precondition(windows <= 3, "large mdat was not skipped") }
     }
     let invalid = [

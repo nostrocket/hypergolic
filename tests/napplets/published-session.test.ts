@@ -650,7 +650,7 @@ test('changed update access needs a second review before any new native session'
     async () => true, async request => { assert.deepEqual(request.domains, ['cvm', 'relay', 'theme']); return true; });
   assert(withCvm);
   const registration = JSON.parse(JSON.parse(withCvm.hostInput).configuration);
-  assert.equal(registration.cvmProfile, 'free-foreground-v1');
+  assert.equal(registration.cvmProfile, 'directory-free-v2');
   assert.ok(registration.domains.includes('cvm'));
   opened.revoke(); accepted.revoke(); withCvm.revoke();
 });
@@ -846,4 +846,62 @@ test('nearby update review stays offline, uses normal version grants, and fences
   ready.assertUpdateSource!();access=false;
   assert.throws(()=>ready.assertUpdateSource!(),/revoked/);
   ready.revoke();opened.revoke();
+});
+
+test('development snapshots enter ordinary signature, HTML, consent, cache and transfer checks', async t => {
+  const {database, sqlite} = await setup(t);
+  const html = new TextDecoder().decode(getEmbeddedTestHtmlBytes());
+  const hash = createHash('sha256').update(html).digest('hex');
+  const event = finalizeEvent({kind: 5129, created_at: 1_800_000_000, content: 'Private preview',
+    tags: [['x', hash], ['R', 'theme']]}, new Uint8Array(32).fill(41));
+  const link = neventEncode({id: event.id, kind: 5129, author: event.pubkey});
+  const calls: string[] = [];
+  let reads = 0, publicQueries = 0;
+  const valid = JSON.stringify({event, html});
+  let file: string | null = valid;
+  const service = createPublishedSessionCoordinator({
+    database, sqlite, native: {...native(calls), beginPublishedSnapshot(_id, publisher, id) {
+      assert.equal(id, event.id);
+      assert.equal(publisher, event.pubkey);
+      calls.push('snapshot');
+      return 'upload';
+    }}, newInstanceId: () => SESSION,
+    identity: {sessionAuthority: () => ({user: USER, epoch: 3, assertActive() {}}),
+      getSnapshot: () => ({session: {epoch: 3}})} as PublishedSessionDependencies['identity'],
+    lookupRelays: () => ['wss://relay.example.org'],
+    source: {
+      readDevelopmentSnapshot: async id => {reads++; assert.equal(id, event.id); return file;},
+      query: async () => {publicQueries++; return [];},
+      readHtml: async () => assert.fail('local previews never download HTML'),
+    },
+  });
+  const open = (review: () => Promise<boolean>) => service.openLink(link, new AbortController().signal, review);
+  const unexpected = async () => assert.fail('unverified artifact requested access');
+  for (file of ['{', JSON.stringify({event, html, extra: true}), JSON.stringify({event, html: html + ' '}),
+    JSON.stringify({event: {...event, sig: '0'.repeat(128)}, html}), valid + ' '.repeat(1024 * 1024)]) {
+    await assert.rejects(open(unexpected));
+  }
+  assert.equal(publicQueries, 0);
+  assert.equal(calls.length, 0);
+  file = null;
+  await assert.rejects(open(unexpected), {code: 'PUBLISHED_NOT_FOUND'});
+  await assert.rejects(service.openLink(LINK, new AbortController().signal, unexpected));
+  assert.equal(publicQueries, 2);
+  assert.equal(reads, 6);
+  file = valid;
+  await assert.rejects(open(async () => false));
+  assert.equal(calls.length, 0);
+  const opened = await service.openLink(link, new AbortController().signal, async request => {
+    assert.deepEqual(request.domains, ['theme']); return true;
+  });
+  assert.equal(opened.descriptor.eventId, event.id);
+  assert.equal(opened.descriptor.appId, snapshotAppKey(event.id));
+  assert.ok(calls.includes('finish'));
+  opened.revoke();
+  file = null;
+  const reopened = await service.reopenPinned(opened.descriptor, new AbortController().signal, unexpected);
+  assert.equal(reopened.descriptor.eventId, event.id);
+  assert.equal(publicQueries, 2);
+  assert.equal(reads, 8);
+  reopened.revoke();
 });

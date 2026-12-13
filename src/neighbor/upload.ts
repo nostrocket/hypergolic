@@ -1,7 +1,7 @@
 import type {ApprovalOrigin} from '../security/approval-service.ts';
 import {UploadError} from '../uploads/upload-contract.ts';
 import type {NeighborCatalog} from './catalog.ts';
-import {NEARBY, NeighborError, type NeighborOwner} from './catalog-types.ts';
+import {NEARBY, type NeighborOwner} from './catalog-types.ts';
 import type {ConnectedPeer} from './control.ts';
 
 type Address = {origin:ApprovalOrigin; destination:string; assertActive():void};
@@ -19,26 +19,16 @@ export function createNeighborUploads(open:()=>Promise<NeighborCatalog>, connect
   checkRegistration:(origin:ApprovalOrigin)=>void):NeighborUploadPort {
   function scope(target:Address) {
     const {user,publisher,appId}=target.origin;
-    const assertActive=()=>{target.assertActive();checkRegistration(target.origin);};
+    const assertActive=()=>{
+      target.assertActive();
+      try {checkRegistration(target.origin);} catch {throw new UploadError('revoked');}
+    };
     assertActive();return {user,publisher,appId,assertActive};
   }
   return {
     async review(target,revoked) {
       const owner=scope(target),catalog=await open();
-      let watching=true, resolved=false;
-      const unsubscribe=catalog.onChange(owner,event=>{
-        if(event.change!=='removed')return;
-        void catalog.resolve(owner,target.destination).catch(error=>{
-          if(watching && resolved && error instanceof NeighborError && error.code==='not found')revoked();
-        });
-      });
-      const stop=()=>{watching=false;unsubscribe();};
-      try {
-        const label=await catalog.destinationLabel(owner,target.destination);
-        resolved=true;
-        return {label,stop};
-      }
-      catch(error){stop();throw error;}
+      return catalog.reviewUploadDestination(owner,target.destination,revoked);
     },
     async put(upload) {
       const owner=scope(upload),catalog=await open();
@@ -61,13 +51,25 @@ export function createNeighborUploads(open:()=>Promise<NeighborCatalog>, connect
       const transferNext=async():Promise<void>=>{
         const peer=peers.shift();
         if(!peer)return;
-        const active=()=>{owner.assertActive();peer.owner.assertActive();};
-        active();
+        let retired=false;
+        const active=()=>{
+          owner.assertActive();
+          if (retired) throw new UploadError('revoked');
+          peer.owner.assertActive();
+        };
         const checked={...peer,owner:{user:owner.user,assertActive:active}};
+        let stop:(()=>void)|undefined;
         try {
-          await send(catalog,checked,{wireKey:route.wireKey,scope:route.peerKey?'peer':'neighborhood'},upload.digest,upload.bytes,{progress,check:active});
+          stop=await catalog.watchUploadPeer(owner,upload.destination,peer,()=>{retired=true;});
+          active();
+          await send(catalog,checked,{wireKey:route.wireKey,scope:route.peerKey?'peer':'neighborhood'},upload.digest,upload.bytes,
+            {progress:sent=>{active();progress(sent);},check:active});
+          active();
           confirmed=true;
-        } catch {owner.assertActive();}
+        } catch (error) {
+          owner.assertActive();
+          if (route.peerKey && (retired || error instanceof UploadError && error.code==='revoked')) throw new UploadError('revoked');
+        } finally {stop?.();}
         await transferNext();
       };
       await Promise.all([transferNext(),transferNext()]);

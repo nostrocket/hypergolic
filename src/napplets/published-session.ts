@@ -7,6 +7,7 @@ import type { SQLiteModule, TrustedApp, TrustedUser } from '../storage/ports.ts'
 import type {CatalogHandler} from '../routing/routing-catalog.ts';
 import { conflictsWithPublishedRevision, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
 import { requestFirstOpenConsent, type NappletConsentReview } from './first-open-consent.ts';
+import { developmentSnapshotSource } from './development-snapshot.ts';
 import { createPublishedRevisionReads } from './published-revision-reads.ts';
 import { PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
 import { openPublishedArtifactCache } from './published-artifact-cache.ts';
@@ -104,7 +105,9 @@ async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
     finally { await cache.close(); }
   }
   const cacheHit = Boolean(selected && artifact);
-  if (!artifact) artifact = await ports.revisions.load(link, { source: ports.source,
+  const local = !artifact && ports.source.readDevelopmentSnapshot
+    ? await developmentSnapshotSource(link, ports.source.readDevelopmentSnapshot, active) : null;
+  if (!artifact) artifact = await ports.revisions.load(link, { source: local ?? ports.source,
     lookupRelays: ports.lookupRelays(), signal, assertActive: active,
     ...(selected ? { pinnedEventId: selected.eventId! } : {}) }, authority);
   try { active(); return {artifact, cacheHit}; }

@@ -30,9 +30,11 @@ async function plaintext(link: HashtreeObject, ports: Ports) {
 }
 
 export async function readHashtree(reference: HashtreeReference, ports: Ports) {
-  // Nhash carries no object type. An empty path is a direct raw-file request.
   let bytes = await plaintext(reference, ports);
-  let type = reference.path.length ? 2 : 0;
+  // References carry no type. Canonical root manifests start with {l and end with their t marker.
+  const manifest = bytes.length >= 7 && bytes[0] === 0x82 && bytes[1] === 0xa1 && bytes[2] === 0x6c &&
+    bytes.at(-3) === 0xa1 && bytes.at(-2) === 0x74;
+  let type = reference.path.length ? 2 : manifest && (bytes.at(-1) === 1 || bytes.at(-1) === 2) ? bytes.at(-1)! : 0;
   let expectedSize: number | undefined;
   for (const segment of reference.path) {
     if (type === 3) throw new ResourceError('unsupported-scheme');
@@ -48,19 +50,24 @@ export async function readHashtree(reference: HashtreeReference, ports: Ports) {
     if (expectedSize !== undefined && bytes.length !== expectedSize) throw new ResourceError('decode-failed');
     return bytes;
   }
-  if (type !== 1 || expectedSize === undefined) throw new ResourceError('unsupported-scheme');
-  const result = new Uint8Array(expectedSize);
+  if (type === 2 || type === 3) throw new ResourceError('invalid-request');
+  const links = readHashtreeManifest(bytes, 1);
+  const size = links.reduce((total, link) => total + link.size, 0);
+  if (!Number.isSafeInteger(size) || size > RESOURCE_LIMITS.fileBytes) throw new ResourceError('too-large');
+  if (expectedSize !== undefined && size !== expectedSize) throw new ResourceError('decode-failed');
+  const result = new Uint8Array(size);
   let offset = 0;
-  async function append(manifest: Uint8Array, size: number, depth: number): Promise<void> {
+  async function append(links: ReturnType<typeof readHashtreeManifest>, depth: number): Promise<void> {
     if (depth > 8) throw new ResourceError('too-large');
-    const links = readHashtreeManifest(manifest, 1);
-    if (links.reduce((total, link) => total + link.size, 0) !== size) throw new ResourceError('decode-failed');
     async function appendLink(index: number): Promise<void> {
       const link = links[index];
       if (!link) return;
       const chunk = await plaintext(link, ports);
-      if (link.type === 1) await append(chunk, link.size, depth + 1);
-      else {
+      if (link.type === 1) {
+        const children = readHashtreeManifest(chunk, 1);
+        if (children.reduce((total, child) => total + child.size, 0) !== link.size) throw new ResourceError('decode-failed');
+        await append(children, depth + 1);
+      } else {
         if (chunk.length !== link.size || chunk.length > result.length - offset) throw new ResourceError('decode-failed');
         result.set(chunk, offset);
         offset += chunk.length;
@@ -69,8 +76,8 @@ export async function readHashtree(reference: HashtreeReference, ports: Ports) {
     }
     await appendLink(0);
   }
-  await append(bytes, expectedSize, 1);
+  await append(links, 1);
   ports.active();
-  if (offset !== expectedSize) throw new ResourceError('decode-failed');
+  if (offset !== size) throw new ResourceError('decode-failed');
   return result;
 }

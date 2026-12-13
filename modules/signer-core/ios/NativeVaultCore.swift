@@ -301,6 +301,44 @@ actor NativeVaultCore {
     guard current(), committed.revision == record.revision else { throw NativeVaultFailure.readback }
     return try committed.publicSnapshot()
   }
+  func bookmarkContent(user: String, input: String, encrypt: Bool, vaultID: String, revision: UInt64,
+    current: @Sendable () -> Bool) async throws -> String {
+    try begin(); defer { busy = false }
+    var (record, _) = try await readRecord(try store()); defer { record.clear() }
+    try record.assertExpected(vaultID: vaultID, revision: revision)
+    guard current(), record.selectedPubkey == user,
+      let identity = record.identities.first(where: { $0.pubkey == user }),
+      identity.selectedMethod == .local, let secret = identity.secret else { throw NativeVaultFailure.signerUnsupported }
+    let key = try NativeVaultKey(secret: secret.data); defer { key.destroy() }
+    var output: Data
+    if encrypt {
+      guard input.utf8.count <= 65_536, let tags = try JSONSerialization.jsonObject(with: Data(input.utf8)) as? [[String]],
+        tags.count <= 256, tags.allSatisfy({ !$0.isEmpty }) else { throw NativeVaultFailure.invalidInput }
+      output = try key.encrypt(peer: user, plaintext: Data(input.utf8))
+    } else {
+      guard input.utf8.count <= 65_536 else { throw NativeVaultFailure.invalidInput }
+      let event = try NativeNostrSignedEvent(json: input, peer: user, maximumBytes: 65_536).event
+      guard event.kind == 10003, !event.content.isEmpty else { throw NativeVaultFailure.signerResponseInvalid }
+      output = try key.decryptAuthenticated(peer: user, payload: Data(event.content.utf8))
+    }
+    defer { output.resetBytes(in: 0..<output.count) }
+    guard current(), output.count <= 65_536, let value = String(data: output, encoding: .utf8) else { throw NativeVaultFailure.stale }
+    return value
+  }
+  func directMessage(user: String, input: String, recipient: String?, legacy: Bool, vaultID: String, revision: UInt64,
+    current: @Sendable () -> Bool) async throws -> String {
+    try begin(); defer { busy = false }
+    var (record, _) = try await readRecord(try store()); defer { record.clear() }
+    try record.assertExpected(vaultID: vaultID, revision: revision)
+    guard current(), record.selectedPubkey == user,
+      let identity = record.identities.first(where: { $0.pubkey == user }),
+      identity.selectedMethod == .local, let secret = identity.secret else { throw NativeVaultFailure.signerUnsupported }
+    let key = try NativeVaultKey(secret: secret.data); defer { key.destroy() }
+    let output = if let recipient { try NativeDirectMessage.encrypt(key: key, recipient: recipient, content: input, legacy: legacy) }
+      else { try NativeDirectMessage.decrypt(key: key, user: user, json: input) }
+    guard current() else { throw NativeVaultFailure.stale }
+    return output
+  }
   func sign(event: ExactSignerEvent, vaultID: String, revision: UInt64, current: @escaping @Sendable () -> Bool,
     deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(120)), dispatch: @escaping @Sendable (@Sendable () -> Void) throws -> Void = { $0() },
     state: NativeNip46DispatchState = NativeNip46DispatchState(), handoff: NativeNip46Handoff? = nil) async throws -> String {

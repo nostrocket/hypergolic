@@ -9,6 +9,7 @@ export const IDENTITY_DATA_DATABASE = 'hypergolic-public-identity-v1.db';
 const TABLE = 'CREATE TABLE identity_cache (user TEXT NOT NULL, cache_key TEXT NOT NULL, fetched_at INTEGER NOT NULL CHECK (fetched_at >= 0), payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 262144), PRIMARY KEY (user, cache_key)) WITHOUT ROWID';
 export type IdentityCacheRecord = Readonly<{ fetchedAt: number; events: readonly NostrEvent[] }>;
 export interface IdentityCache {
+  profileUsage?(user:string, assertActive:() => void):Promise<number>;
   read(user: string, key: IdentityCacheKey, assertActive: () => void, signal: AbortSignal): Promise<IdentityCacheRecord | null>;
   write(user: string, key: IdentityCacheKey, record: IdentityCacheRecord, assertActive: () => void, signal: AbortSignal): Promise<void>;
   close(): Promise<void>;
@@ -37,6 +38,18 @@ export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android
     });
   } catch (error) { await connection.abort(); throw error; }
   return Object.freeze({
+    async profileUsage(input: string, assertActive: () => void) {
+      const user = publicKey(input), lease = connection.lease(assertActive);
+      try {
+        return await lease.submit(undefined,async check => {
+          const rows = await connection.access(check).all<{bytes:number}>(
+            "SELECT length(CAST(payload AS BLOB)) AS bytes FROM identity_cache WHERE user = ? AND cache_key = 'profile'",user);
+          const bytes = rows[0]?.bytes ?? 0;
+          if (!integer(bytes) || bytes > IDENTITY_LIMITS.bundleBytes) return fail('CORRUPT_STORAGE');
+          return Math.ceil(bytes / 4096) * 4096;
+        });
+      } finally { lease.revoke(); }
+    },
     async read(input: string, inputKey: IdentityCacheKey, assertActive: () => void, signal: AbortSignal) {
       const user = publicKey(input), key = cacheKey(inputKey), lease = connection.lease(assertActive);
       try { return await lease.submit({ signal }, async check => {

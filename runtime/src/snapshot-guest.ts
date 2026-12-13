@@ -14,7 +14,7 @@ export function snapshotMethods(domain: string): Readonly<Record<string,string>>
 export function installSnapshotFacade(wire: GuestBindingTransport | undefined, domain: string, newId: () => string,
   fields: Readonly<Record<string,string>>) {
   const host = window.parent;
-  const guest = window as Window & {napplet?: {shell?: {ready(): Promise<unknown>}}};
+  const guest = window as Window & {napplet?: object};
   type Pending = {type:string; field:string; timer:number; resolve(value: unknown):void; reject(error:Error):void};
   const pending = new Map<string, Pending>();
   let closed = false;
@@ -40,7 +40,7 @@ export function installSnapshotFacade(wire: GuestBindingTransport | undefined, d
       const failed = () => { if (pending.delete(id)) reject(Error('unavailable')); };
       const timer = window.setTimeout(failed, 28_000);
       pending.set(id, {type, field, timer, resolve, reject});
-      void Promise.resolve(guest.napplet?.shell?.ready()).then(() => {
+      void Promise.resolve().then(() => {
         if (!pending.has(id)) return;
         const request = method === 'scope' ? {type,id,name} : {type,id};
         if (wire) wire.send(request); else host.postMessage(request, '*');

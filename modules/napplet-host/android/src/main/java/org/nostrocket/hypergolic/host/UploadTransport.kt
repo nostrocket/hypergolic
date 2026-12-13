@@ -271,8 +271,7 @@ internal object UploadTransport {
     val success = result != null && result.optString("status") == "complete" && captured != null && UploadWire.sameCompletion(result, captured)
     val approved = leases.finish(token)
     val terminal = if (success && approved) captured!! else if (result != null && result.optString("status") != "complete") {
-      val uncertain = leases.wasDispatched(token) && result.optString("error") !in setOf("server rejected", "file too large", "quota exceeded")
-      if (uncertain) UploadWire.status(publicId, "failed", "outcome unknown") else result
+      UploadWire.failedCompletion(result, publicId, rail, leases.wasDispatched(token))
     } else UploadWire.status(publicId, "failed", if (leases.wasDispatched(token)) "outcome unknown" else "policy denied")
     main.post {
       if (pending[token]?.uploadId == publicId) deliver(token, terminal)

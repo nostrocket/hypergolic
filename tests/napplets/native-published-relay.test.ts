@@ -118,6 +118,7 @@ test('a relay failure does not cancel a sibling that can still return the signed
   const hit = event('published');
   slow.resolve([eventFrame(sub, hit), eose(sub)]);
   assert.deepEqual(await pending, [hit]);
+  assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB]);
   assert.deepEqual(fixture.cancelled, []);
 });
 
@@ -349,11 +350,19 @@ test('ordinary lookup reports absence only after every selected relay completes 
   const query = (port: NativePublishedRelayPort) => createNativePublishedRelayLookup(port)
     .query(coordinate, [relayA, relayB], null, new AbortController().signal);
   assert.deepEqual(await query(empty.port), []);
+  assert.deepEqual(empty.calls.map(call => call.url), [relayA, relayB]);
+  const recovered = harness((_url, _request, sub, index) => {
+    if (index === 0) throw new Error('first connection failed');
+    return [eose(sub)];
+  });
+  assert.deepEqual(await query(recovered.port), []);
+  assert.deepEqual(recovered.calls.map(call => call.url), [relayA, relayB, relayA]);
   const partial = harness((url, _request, sub) => {
     if (url === relayA) throw new Error('unavailable');
     return [eose(sub)];
   });
   await assert.rejects(query(partial.port), NativePublishedRelayError);
+  assert.deepEqual(partial.calls.map(call => call.url), [relayA, relayB, relayA]);
 });
 
 test('rejects when every selected relay fails', async () => {
@@ -502,4 +511,56 @@ test('a catalog retry accepts a verified response that takes longer than two sec
   t.mock.timers.tick(2_100);
   assert.deepEqual(await result, [signed]);
   assert.deepEqual(fixture.cancelled, [fixture.calls[1]!.id]);
+});
+
+test('named Open retries only a timed-out Lookup relay with the original exact query and a longer connection budget', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const signed = event('named');
+  const fixture = harness((url, _wire, sub) => url === relayA ? [eose(sub)] :
+    new Promise(resolve => setTimeout(() => resolve([eventFrame(sub, signed), eose(sub)]), 2_650)));
+  const result = createNativePublishedRelayLookup(fixture.port)
+    .query(coordinate, [relayA, relayB], null, new AbortController().signal).catch(error => error);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB, relayB]);
+  const [first, retry] = fixture.calls.slice(1);
+  assert.equal(retry!.requestText, first!.requestText);
+  assert.notEqual(retry!.id, first!.id);
+  t.mock.timers.tick(2_650);
+  assert.deepEqual(await result, [signed]);
+  assert.deepEqual(fixture.cancelled, [first!.id]);
+});
+
+test('aborting a named Open during its retry cancels the fresh native operation and discards its late reply', async () => {
+  const controller = new AbortController();
+  const late = deferred<string[]>();
+  const fixture = harness((_url, _wire, _sub, index) => {
+    if (index === 0) throw new Error('first connection failed');
+    return late.promise;
+  });
+  const rejected = assert.rejects(createNativePublishedRelayLookup(fixture.port)
+    .query(coordinate, [relayA], null, controller.signal), NativePublishedRelayError);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(fixture.calls.length, 2);
+  controller.abort();
+  await rejected;
+  const retry = fixture.calls[1]!;
+  assert.deepEqual(fixture.cancelled, [retry.id]);
+  late.resolve([eventFrame(retry.subscriptionId, event('late')), eose(retry.subscriptionId)]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(fixture.calls.length, 2);
+});
+
+test('only an unpinned named Open retries a failed ordinary lookup', async () => {
+  const id = 'cd'.repeat(32);
+  for (const [target, pin, expected] of [
+    [coordinate, null, 2], [coordinate, id, 1],
+    [{kind: 15129, pubkey: coordinate.pubkey, identifier: ''}, null, 1], [{kind: 5129, eventId: id}, null, 1],
+  ] as const) {
+    const fixture = harness(() => { throw new Error('unavailable'); });
+    await assert.rejects(createNativePublishedRelayLookup(fixture.port)
+      .query(target, [relayA], pin, new AbortController().signal), NativePublishedRelayError);
+    assert.equal(fixture.calls.length, expected);
+  }
 });

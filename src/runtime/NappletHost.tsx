@@ -1,4 +1,6 @@
 import {randomUUID} from 'expo-crypto';
+import {ShellAudioContext} from '../shell/ShellAudioContext';
+import type {ShellAudioEvent} from '../shell/shell-audio';
 import { UnavailableBundledVersion } from '../shell/fixtures';
 import { FailedPinUpdate } from '../shell/UpdatePublishedNapplet';
 import { PublishedLaunchReview } from '../shell/PublishedLaunchReview';
@@ -25,7 +27,7 @@ interface Props extends ViewProps {
   gameControls?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<HostEvent>) => void;
 }
-type NativeEvent = HostEvent | NativeCapabilityEvent | NativeZoomReply;
+type NativeEvent = HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
 interface NativeProps extends ViewProps {
   ref?: Ref<object>;
   zoomReset?: string;
@@ -61,6 +63,7 @@ function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Pr
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id) return;
+    if (message.type === 'shell-audio') return;
     if (zoomReply(message)) return;
     if (message.type === 'capability') { liveBinding?.receive(message); return; }
     if (message.type === 'ready' && message.generation) zoomReady(message.generation);
@@ -108,9 +111,13 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   const [pinned] = useState(() => session);
   const [attempt, setAttempt] = useState(0);
   const [binding, setBinding] = useState<PublishedRuntimeBinding | null>(null);
+  const audio = useContext(ShellAudioContext);
   const [ready, setReady] = useState<PublishedRuntimeBinding | null>(null);
   const [review, setReview] = useState<NappletConsentReview | null>(null);
   const [error, setError] = useState(false);
+  useLayoutEffect(() => {
+    if (binding && !error) return () => audio?.clear(binding);
+  }, [audio, binding, error]);
   const checkpoint = binding?.checkpoint;
   const checkpointCommand = useSyncExternalStore(checkpoint?.subscribe ?? noCheckpointSubscription, checkpoint?.getSnapshot ?? noCheckpoint);
   const isRestoring = checkpoint?.restoring() === true;
@@ -149,6 +156,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id || !binding) return;
+    if (message.type === 'shell-audio') { audio?.receive(binding, message); return; }
     if (zoomReply(message)) return;
     if (message.type === 'capability') { binding.receive(message); return; }
     if (message.type === 'ready' && message.generation) {
@@ -171,7 +179,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       clearZoomTarget(); binding.revoke(); setError(true);
     }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);
-  }, [binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
+  }, [audio, binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
   if (NativeHost === null) return <Text>Napplet execution is available in the Android and iOS builds.</Text>;
   return <View style={[props.style, styles.container]}>
     {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}

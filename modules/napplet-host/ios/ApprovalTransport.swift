@@ -238,16 +238,41 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   /// Native revocation and exact EVENT enqueue share this lock.
   func sendOutbox(_ token: String, operation: NativeOutboxPlan.Send, send: () -> Void) throws {
     try lock.withLock {
-      guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
-        authority.isApproved(approval), row.outboxPlan?.owns(operation) == true, !operation.wasAttempted,
-        ContinuousClock.now < operation.deadline else { throw NativeOutboxPlan.Failure.revoked }
+      guard outboxSendLiveLocked(token, operation: operation), !operation.wasAttempted else {
+        throw NativeOutboxPlan.Failure.revoked
+      }
       rows[token]?.publicationDispatched = true
       operation.markAttempted(); send()
     }
   }
+  private func outboxSendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
+    guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
+      authority.isApproved(approval), row.outboxPlan?.owns(operation) == true else { return false }
+    return ContinuousClock.now < operation.deadline
+  }
+  private func nearbySendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
+    guard let route = operation.neighbor, outboxSendLiveLocked(token, operation: operation) else { return false }
+    return NativeNeighborRoutes.shared.current(route)
+  }
+  func enqueueNearbyOutbox(_ token: String, operation: NativeOutboxPlan.Send, enqueue: () -> Bool) -> Bool {
+    lock.withLock {
+      guard nearbySendLiveLocked(token, operation: operation), !operation.wasAttempted, enqueue() else { return false }
+      rows[token]?.publicationDispatched = true
+      operation.markAttempted()
+      return true
+    }
+  }
+  /// The same approval row and route revision must still own the handoff when a peer ACK arrives.
+  func finishNearbyOutbox(_ token: String, operation: NativeOutboxPlan.Send, acknowledged: Bool,
+    report: () -> Bool) -> Bool {
+    lock.withLock {
+      guard nearbySendLiveLocked(token, operation: operation) else { return false }
+      return !acknowledged || (operation.wasAttempted && report())
+    }
+  }
   func failOutbox(_ token: String, error: String) {
     let deliveries: [Delivery] = lock.withLock {
-      guard let row = rows[token], isOutbox(row) || appDataClaim(row) == true else { return [] }
+      guard let row = rows[token], isOutbox(row) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(requestType(row)) || appDataClaim(row) == true else { return [] }
       rows.removeValue(forKey: token)
       if let approval = row.approval { _ = authority.cancel(approval) } else { _ = authority.cancel(row.request) }
       guard sessionLiveLocked(row) else { return [] }
@@ -258,13 +283,13 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   private func requestType(_ row:Row)->String{
     guard let envelope=try? NativeOutboxPlan.object(row.snapshot),let raw=envelope["request"] as? String,let request=try? NativeOutboxPlan.object(raw) else{return ""};return request["type"] as? String ?? ""
   }
-  private func resultType(_ row:Row)->String{let type=requestType(row);return NativeCommonPlan.operations.contains(type) ? type+".result" : isOutbox(row) ? "outbox.publish.result":"relay.publish.result"}
+  private func resultType(_ row:Row)->String{let type=requestType(row);return NativeCommonPlan.operations.contains(type) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(type) || isOutbox(row) ? type + ".result" : "relay.publish.result"}
   private func appDataClaim(_ row:Row)->Bool?{
     guard let envelope=try? NativeOutboxPlan.object(row.snapshot),let raw=envelope["request"] as? String,
       let request=try? NativeOutboxPlan.object(raw) else{return nil}
     return NativeAppDataPolicy.claims(request)
   }
-  private func requiresPlan(_ row:Row)->Bool{isOutbox(row)||NativeCommonPlan.operations.contains(requestType(row))||appDataClaim(row) != false}
+  private func requiresPlan(_ row:Row)->Bool{isOutbox(row) || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(requestType(row)) || NativeCommonPlan.operations.contains(requestType(row)) || appDataClaim(row) != false}
   private func isOutbox(_ row: Row) -> Bool {
     guard let envelope = try? JSONSerialization.jsonObject(with: Data(row.snapshot.utf8)) as? [String: Any],
       let raw = envelope["request"] as? String,

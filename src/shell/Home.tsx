@@ -1,4 +1,5 @@
 import { OwnerContext } from './IdentityOwnerContext';
+import { HomePlayer } from './AudioControls';
 import { useContext, useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -70,7 +71,8 @@ function GridMark() {
   </View>;
 }
 
-export function Home({workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover}: {
+export function Home({workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover, onAudioOpen}: {
+  onAudioOpen(id: string): void;
   workspace: Workspace; disabled: boolean; onOpen(pin: NappletDescriptor): void;
   onUnpin(pin: NappletDescriptor): RemovedHomePin | undefined; onUndo(removed: RemovedHomePin): boolean;
   onOverview(): void; onDiscover(): void;
@@ -111,6 +113,7 @@ export function Home({workspace, disabled, onOpen, onUnpin, onUndo, onOverview, 
         </ShellPressable>
       </View>}
     </ScrollView>
+    {!editing && <HomePlayer disabled={disabled} onOpen={onAudioOpen} />}
     {removed && <View style={styles.notice}>
       <Text style={styles.noticeText}>{removed.pin.title} unpinned</Text>
       <ShellPressable accessibilityRole="button" disabled={disabled} testID="home-undo" onPress={undo} style={styles.undo}>

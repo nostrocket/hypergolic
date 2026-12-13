@@ -16,6 +16,7 @@ import { parentRoom, roomTitles, type SettingsRoom } from './settings-directory'
 import {FixturePublisherLab} from './FixturePublisherLab';
 import {NotificationSettings} from './NotificationSettings';
 import { RoutingSettings } from './RoutingSettings';
+import {HardBlockSettings} from './HardBlockSettings';
 import {IdentityListSettings} from './IdentityListSettings';
 import { UploadSettings } from './UploadSettings';
 import { ResourceSettings } from './ResourceSettings';
@@ -217,7 +218,7 @@ function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<
 function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onImport}: {
   session: IdentitySession; onBackup(): void; onCloseBackup(): void; onDelete(pubkey: string): void; onPublic(): void; onImport(): void;
 }) {
-  const {transition, formatNpub, actions} = useIdentityOwner();
+  const {transition, formatNpub, actions, hardBlocks} = useIdentityOwner();
   const {styles} = useShellStyles(createStyles);
   return <>
     <SavedIdentities session={session} transition={transition} format={formatNpub} canDelete={Boolean(actions)} onDelete={onDelete} />
@@ -226,6 +227,7 @@ function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onI
       <Action title="Read-only public profile" testID="settings-public-identity" onPress={onPublic} />
       <Action title="Import identity" testID="settings-import-identity" onPress={onImport} />
     </View>
+    {hardBlocks && <HardBlockSettings key={session.epoch} service={hardBlocks} session={session} />}
     <SignerSettings transition={transition} session={session} actions={actions} format={formatNpub}
       onBackup={onBackup} onCloseBackup={onCloseBackup} />
   </>;

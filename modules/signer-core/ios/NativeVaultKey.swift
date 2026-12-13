@@ -74,6 +74,20 @@ final class NativeVaultKey: @unchecked Sendable {
       return output.bytes.withUnsafeBytes { Data($0) }
     }
   }
+  func withNip04Key<T>(peer: String, use: (Data) throws -> T) throws -> T {
+    try lock.withLock {
+      guard let pointer, NativeVaultRecord.isPoint(peer), let peerBytes = Self.hexBytes(peer) else { throw NativeVaultFailure.denied }
+      var secret = Data(count: 32)
+      defer { secret.resetBytes(in: 0..<secret.count) }
+      let success = secret.withUnsafeMutableBytes { output in
+        peerBytes.withUnsafeBytes { peerKey in
+          hypergolic_signer_shared_x(pointer, peerKey.bindMemory(to: UInt8.self).baseAddress, output.bindMemory(to: UInt8.self).baseAddress)
+        }
+      }
+      guard success == 1 else { throw NativeVaultFailure.signerResponseInvalid }
+      return try use(secret)
+    }
+  }
   static func hexBytes(_ text: String) -> Data? {
     guard text.utf8.count % 2 == 0, text.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
     var bytes = Data(); bytes.reserveCapacity(text.utf8.count / 2)

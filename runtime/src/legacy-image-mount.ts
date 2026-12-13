@@ -23,7 +23,7 @@ export function createLegacyImageMount(frame: HTMLIFrameElement, source: Window,
           resolve({...reply, type: reply.type.replace(/^legacy\.image\./, 'resource.')} as NappletMessage), reject);
       }, 128);
     });
-  }}, () => alive);
+  }}, () => alive, {legacyImage: true});
   const cancel = (id: string): void => {
     pending.delete(id); completions.drop(id);
     void adapter({message: {type: 'resource.cancel', id}, send() {}});

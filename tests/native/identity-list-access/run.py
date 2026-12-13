@@ -9,7 +9,7 @@ files=[java,swift,suite+'IdentityListAccessProof.java',suite+'IdentityListAccess
 def hashes():return {f:hashlib.sha256((ROOT/f).read_bytes()).hexdigest() for f in files}
 r={'kind':'native-identity-list-access-logic-v1','sourceBefore':hashes(),'status':'running','results':[]}
 try:
- commands=[['javac','-Xlint:all','-Werror','-d',str(a.output),str(ROOT/java),str(ROOT/(suite+'IdentityListAccessProof.java'))],['java','-cp',str(a.output),'IdentityListAccessProof'],['xcrun','swiftc','-swift-version','6','-warnings-as-errors','-parse-as-library',str(ROOT/swift),str(ROOT/(suite+'IdentityListAccessProof.swift')),'-o',str(a.output/'swift-proof')],[str(a.output/'swift-proof')]]
+ commands=[['javac','-Xlint:all','-Werror','-d',str(a.output),str(ROOT/java),str(ROOT/(suite+'IdentityListAccessProof.java'))],['java','-cp',str(a.output),'IdentityListAccessProof'],['xcrun','swiftc','-module-cache-path',str(a.output/'swift-cache'),'-swift-version','6','-warnings-as-errors','-parse-as-library',str(ROOT/swift),str(ROOT/(suite+'IdentityListAccessProof.swift')),'-o',str(a.output/'swift-proof')],[str(a.output/'swift-proof')]]
  for cmd in commands:
   result=subprocess.run(cmd,text=True,capture_output=True);r['results'].append({'command':cmd,'exitCode':result.returncode,'stdout':result.stdout,'stderr':result.stderr});print(result.stdout,end='');assert result.returncode==0,result.stderr
  r['sourceAfter']=hashes();assert r['sourceBefore']==r['sourceAfter'];r['status']='passed'

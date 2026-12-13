@@ -1,8 +1,8 @@
-import {immutableHashtreeReference, type HashtreeReference} from './hashtree-reference.ts';
+import {immutableHashtreeReference, mutableHashtreeRoot, type HashtreeAddress} from './hashtree-reference.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 
-export const RESOURCE_SPEC = '8c0645d32ceb159bc3e8bcec1107a92862b7e86a';
+export const RESOURCE_SPEC = 'ae5b9c64ab8a4d8909f288829a01e99d6bd713bc';
 export const RESOURCE_LIMITS = Object.freeze({ fileBytes: 10 * 1024 * 1024, urls: 8, urlBytes: 8192,
   dataUrlBytes: 64 * 1024, blossomServers: 4, blossomHints: 16, blossomHintBytes: 512, sessionConcurrent: 2, processConcurrent: 4, perMinute: 60,
   sessionCacheBytes: 30 * 1024 * 1024, processCacheBytes: 50 * 1024 * 1024,
@@ -23,7 +23,7 @@ export type ResourceRequest = Readonly<{ type: 'resource.info'; id: string }> | 
 export type ResourceBytes = Readonly<{ bytes: Uint8Array<ArrayBuffer>; mime: string; updateHash?:string; revalidate?: () => Promise<void> }>;
 export type ResourceURL = Readonly<{ scheme: 'https'; url: string }>
   | Readonly<{ scheme: 'blossom'; hash: string; servers?: readonly string[]; neighborhoods?: readonly string[] }>
-  | Readonly<{scheme: 'htree'; reference: HashtreeReference}>
+  | Readonly<{scheme: 'htree'} & HashtreeAddress>
   | Readonly<{ scheme: 'nostr'; reference: string }>
   | Readonly<{ scheme: 'data'; url: string }>;
 const fail = (code: ResourceErrorCode = 'invalid-request'): never => { throw new ResourceError(code); };
@@ -165,9 +165,13 @@ export function parseResourceURL(value: string): ResourceURL {
   if (value.startsWith('https:')) return Object.freeze({ scheme: 'https', url: publicResourceHttps(value) });
   if (value.startsWith('data:')) return Object.freeze({ scheme: 'data', url: value });
   if (value.startsWith('blossom:')) return blossomURL(value);
-  if (value.startsWith('htree://nhash1') || value.startsWith('nhash1')) {
-    try { return {scheme: 'htree', reference: immutableHashtreeReference(value)}; }
+  if (value.startsWith('hashtree:') || value.startsWith('htree://nhash1') || value.startsWith('nhash1')) {
+    try { return {scheme:'htree', kind:'immutable', reference:immutableHashtreeReference(value)}; }
     catch { return fail('decode-failed'); }
+  }
+  if (value.startsWith('htree://')) {
+    try { return {scheme:'htree', kind:'mutable', reference:mutableHashtreeRoot(value)}; }
+    catch { return fail('invalid-request'); }
   }
   if (value.startsWith('nostr:')) {
     const reference = value.slice(6);
@@ -185,6 +189,6 @@ export function resourceFailure(value: unknown, error: ResourceErrorCode): Reado
   } catch { return null; }
 }
 export function resourceInfo(blossom = true, nostr = true, hashtree = false) {
-  return Object.freeze({ schemes: Object.freeze(['https', 'blossom', 'nostr', 'data', 'htree'].map(scheme =>
-    Object.freeze({ scheme, enabled: scheme === 'blossom' ? blossom : scheme === 'nostr' ? nostr : (scheme !== 'htree' || hashtree) }))), maxBytes: RESOURCE_LIMITS.fileBytes, maxUrls: RESOURCE_LIMITS.urls });
+  return Object.freeze({ schemes: Object.freeze(['https', 'blossom', 'nostr', 'data', 'htree', 'hashtree'].map(scheme =>
+    Object.freeze({ scheme, enabled: scheme === 'blossom' ? blossom : scheme === 'nostr' ? nostr : (!['htree','hashtree'].includes(scheme) || hashtree) }))), maxBytes: RESOURCE_LIMITS.fileBytes, maxUrls: RESOURCE_LIMITS.urls });
 }

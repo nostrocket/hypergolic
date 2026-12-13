@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 import UIKit
 import ExpoModulesCore
 
@@ -32,8 +33,11 @@ public final class NappletHostModule: Module {
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
-    AsyncFunction("setNeighborRoutes") { (registration: String, rows: String) async throws in
-      try await MainActor.run { try NativeNeighborRoutes.shared.replace(registration, rows: rows) }
+    Function("setNeighborRoutes") { (registration: String, rows: String) throws in
+      try NativeNeighborRoutes.shared.replace(registration, rows: rows)
+    }
+    Function("removeNeighborRoute") { (registration: String, address: String) throws in
+      try NativeNeighborRoutes.shared.remove(registration, address: address)
     }
     AsyncFunction("sendNeighborControl") { (session: String, payload: String) async throws in
       try await neighbor.control(session, payload: payload)
@@ -43,6 +47,12 @@ public final class NappletHostModule: Module {
     }
     AsyncFunction("sendNeighborEvent") { (session: String, wire: String, scope: String, event: String) async throws in
       try await neighbor.forward(session, wireKey: wire, scope: scope, event: event)
+    }
+    AsyncFunction("controlAudio") { (generation: String, mediaId: String, action: String) async in
+      await NativeFiniteVideo.controlAudio(generation: generation, mediaId: mediaId, action: action)
+    }
+    AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
+      await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
     }
     AsyncFunction("neighborStatus") { () -> [String:String] in neighbor.status() }
     AsyncFunction("joinNeighbor") { (invite: String, account: String) async throws in try await neighbor.join(invite, account: account) }
@@ -62,7 +72,9 @@ public final class NappletHostModule: Module {
     }
     OnCreate {
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
-      OutboxPublicationOwner.shared.configureNearby { session, id, frame, ack in neighbor.enqueue(session,event:id,frame:frame,acknowledged:ack) }
+      OutboxPublicationOwner.shared.configureNearby(send: { route, id, frame, ack in
+        neighbor.enqueue(route, event: id, frame: frame, acknowledged: ack)
+      }, report: { route, frame in neighbor.reportPublished(route, frame: frame) })
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
       RoutingTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRoutingLifecycle", payload: ["snapshot": snapshot]) }
@@ -164,6 +176,13 @@ public final class NappletHostModule: Module {
         return try PublishedBodyStore.shared.issue()
       }
     }.runOnQueue(.main)
+    AsyncFunction("readDevelopmentSnapshot") { (eventId: String) throws -> String? in
+      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        throw DevelopmentSnapshot.Failure.unavailable
+      }
+      return try DevelopmentSnapshot.read(eventId, in: documents)
+    }.runOnQueue(publishedBodyQueue)
     AsyncFunction("publishedBodyDatabase") { (token: String, user: String, length: Int) throws -> String in
       try PublishedBodyStore.shared.database(token, user: user, length: length)
     }.runOnQueue(publishedBodyQueue)
@@ -219,6 +238,7 @@ public final class NappletHostModule: Module {
     AsyncFunction("synchronizeShellUser") { (user: String, epoch: Double, connected: Bool) async throws in
       guard user.utf8.count == 64, user.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
         let number = UInt64(exactly:epoch), number <= 9_007_199_254_740_991 else { throw NSError(domain:"HypergolicShellUser",code:1) }
+      OutboxPublicationOwner.shared.synchronizeRedelivery(user: user, epoch: number, connected: connected)
       await ShellUserIdentity.shared.synchronize(user,epoch:number,connected:connected)
     }
     Function("synchronizeRoutingOwner") { (user: String, epoch: Double, available: Bool) throws in
@@ -258,6 +278,14 @@ public final class NappletHostModule: Module {
     Function("failCommonApproval") { (token:String,error:String) in ApprovalTransport.registry.failCommon(token,error:error) }
     Function("prepareOutboxApproval") { (token: String, plan: String) -> Bool in ApprovalTransport.registry.prepareOutbox(token, raw: plan) }
     Function("failOutboxApproval") { (token: String, error: String) in ApprovalTransport.registry.failOutbox(token, error: error) }
+    Function("beginOutboxRedelivery") { (token: String, user: String, epoch: Double, event: String, relays: String) throws -> Bool in
+      guard let exactEpoch = UInt64(exactly: epoch) else { return false }
+      return try OutboxPublicationOwner.shared.beginRedelivery(token: token, user: user, epoch: exactEpoch, event: event, relays: relays)
+    }
+    Function("cancelOutboxRedelivery") { (token: String) in OutboxPublicationOwner.shared.cancelRedelivery(token) }
+    AsyncFunction("publishOutboxRedelivery") { (token: String, relay: String) async throws -> String in
+      try await OutboxPublicationOwner.shared.publishRedelivery(token: token, relay: relay)
+    }
     AsyncFunction("publishOutboxApproval") { (token: String, group: String, event: String, relay: String) async throws -> String in
       try await OutboxPublicationOwner.shared.publish(token: token, group: group, event: event, relay: relay)
     }
@@ -327,5 +355,40 @@ public final class NappletHostModule: Module {
         view.startSession(id)
       }
     }
+  }
+}
+
+// Trusted app transport only. The published loader still verifies the signed event and HTML.
+private enum DevelopmentSnapshot {
+  enum Failure: Error { case invalid, unavailable }
+  static func read(_ eventId: String, in documents: URL) throws -> String? {
+    guard eventId.utf8.count == 64, eventId.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+      throw Failure.invalid
+    }
+    let directory = Darwin.open(documents.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard directory >= 0 else { throw Failure.unavailable }
+    defer { _ = Darwin.close(directory) }
+    let fd = Darwin.openat(directory, eventId + ".napplet.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    guard fd >= 0 else {
+      if errno == ENOENT { return nil }
+      throw Failure.unavailable
+    }
+    defer { _ = Darwin.close(fd) }
+    let limit = 1024 * 1024
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+          info.st_size > 0, info.st_size <= limit else { throw Failure.invalid }
+    var bytes = Data(), buffer = [UInt8](repeating: 0, count: 8192)
+    while true {
+      let count = Darwin.read(fd, &buffer, buffer.count)
+      if count < 0 { if errno == EINTR { continue }; throw Failure.unavailable }
+      if count == 0 { break }
+      guard bytes.count + count <= info.st_size else { throw Failure.invalid }
+      bytes.append(contentsOf: buffer.prefix(count))
+    }
+    guard bytes.count == info.st_size, !bytes.contains(0), let text = String(data: bytes, encoding: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+          object["event"] is [String: Any], object["html"] is String else { throw Failure.invalid }
+    return text
   }
 }

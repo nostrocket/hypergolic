@@ -285,8 +285,7 @@ import Network
     let terminal: [String: Any]
     if success && approved { terminal = captured! }
     else if let result, result["status"] as? String != "complete" {
-      let definitive = ["server rejected", "file too large", "quota exceeded"].contains(result["error"] as? String ?? "")
-      terminal = leases.wasDispatched(token) && !definitive ? UploadWire.status(publicId, "failed", error: "outcome unknown", rail: review.rail) : result
+      terminal = UploadWire.failedCompletion(result, id: publicId, rail: review.rail, dispatched: leases.wasDispatched(token))
     } else { terminal = UploadWire.status(publicId, "failed", error: leases.wasDispatched(token) ? "outcome unknown" : "policy denied", rail: review.rail) }
     guard let encoded = try? UploadWire.json(terminal) else { return }
     Task { @MainActor in

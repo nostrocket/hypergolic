@@ -93,11 +93,18 @@ export const observations = {
   'neighbor-policy': () => replayNeighbor('policy'),
   'neighbor-encounter': () => replayNeighbor('encounter'),
   'resource-svg-output': observeResourceSvg,
-  'keys-registration': () => {
+  'keys-registration': async () => {
     const sent = [];
-    const session = createKeysSession(message => sent.push(message), () => true);
-    session.receive({type:'keys.registerAction', id:'request', action:{id:'search', label:'Search'}});
-    return sent.some(m => m.type === 'keys.registerAction.result' && m.id === 'request' && m.actionId === 'search' && !m.error);
+    const session = createKeysSession(message => sent.push(message), () => true,
+      {claim: async key => key === 'S', release() {}});
+    try {
+      session.receive({type:'keys.registerAction', id:'request', action:{id:'search', label:'Search', defaultKey:'s'}});
+      await Promise.resolve();
+      const result = sent.find(message => message.type === 'keys.registerAction.result');
+      return result?.id === 'request' && result.actionId === 'search' && result.binding === 'S' && !result.error &&
+        sent.some(message => message.type === 'keys.bindings' && message.bindings.length === 1 &&
+          message.bindings[0].actionId === 'search' && message.bindings[0].key === 'S');
+    } finally {session.close();}
   },
   'media-destroy': () => {
     const sessionId = 'media-' + randomUUID();

@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix="published-https-proof-") as temp:
     ], check=True, capture_output=True)
     subprocess.run([
         JAVAC, "-Xlint:all", "-Werror", "-d", str(out), str(SOURCE), str(POLICY), str(RESPONSE_READER),
+        str(RESPONSE_READER.with_name("PublishedHttpsMediaReader.java")),
         str(PROOF), str(Path(__file__).with_name("PublishedHttpsTlsProof.java")),
     ], check=True)
     subprocess.run([

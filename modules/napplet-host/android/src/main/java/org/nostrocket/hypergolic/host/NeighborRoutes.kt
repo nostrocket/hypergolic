@@ -19,7 +19,7 @@ internal object NeighborRoutes {
   private val hex = Regex("[0-9a-f]{64}")
   private val id = Regex("[A-Za-z0-9_-]{1,80}")
   private val address = Regex("neighborhood://[0-9a-f]{64}")
-  private val tables = mutableMapOf<Scope, Map<String, Entry>>()
+  private val tables = mutableMapOf<Scope, MutableMap<String, Entry>>()
   @Volatile var currentPeer: () -> Peer? = { null }
 
   fun wireKey(value: String): Boolean = value == "nearby" || hex.matches(value)
@@ -63,6 +63,13 @@ internal object NeighborRoutes {
     val scope = owner(JSONObject(registration))
     try { replace(scope, routes) } catch (error: Exception) { tables.remove(scope); throw error }
   }
+  @Synchronized fun remove(registration: String, destination: String) {
+    require(registration.toByteArray().size in 1..32768 && address.matches(destination))
+    val scope = owner(JSONObject(registration))
+    val entries = tables[scope] ?: return
+    entries.remove(destination)
+    if (entries.isEmpty()) tables.remove(scope)
+  }
   private fun replace(scope: Scope, routes: String) {
     require(routes.toByteArray().size in 2..262144)
     val rows = JSONArray(routes)
@@ -98,6 +105,16 @@ internal object NeighborRoutes {
   fun live(lease: Lease): Boolean = live(lease, currentPeer())
   @Synchronized fun live(lease: Lease, current: Peer?): Boolean =
     current == lease.peer && tables[lease.entry.owner]?.get(lease.entry.address) === lease.entry
+
+  fun confirm(lease: Lease, accepted: () -> Unit): Boolean {
+    // Carrier reads can take the link lock. Capture the peer before taking the route lock.
+    val peer = currentPeer()
+    return synchronized(this) {
+      if (!live(lease, peer)) return@synchronized false
+      accepted()
+      true
+    }
+  }
 
   @Synchronized fun allowsForward(wireKey: String, peer: Peer): Boolean =
     !peer.encounterOnly && tables.values.any { entries -> entries.values.any {

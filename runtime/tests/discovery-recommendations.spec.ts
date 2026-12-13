@@ -95,3 +95,21 @@ for(const mode of ['success','null'])test(`packaged public Recommend uses native
   expect(writes[0].event.tags).toEqual([...previous.tags,['a',target]]);
   expect(writes[0].event.content).toBe(previous.content);
 });
+
+test('ordinary Lists guest removes a batch with a single confirmed replacement and returns the exact counts',async({page})=>{
+  const second='35129:'+account+':other';
+  const previous=finalizeEvent({kind:30267,created_at:Math.floor(Date.now()/1000)-20,content:'opaque private content',
+    tags:[['d','napplets'],['a',coordinate],['a',second],['title','Our apps']]},key);
+  const native=createCatalogRecommendations(account,{destinations:()=>['wss://relay.example.com'],
+    async queryDetailed(){return {events:[{event:JSON.parse(JSON.stringify(previous))}],incomplete:false};}} as never,async()=>true);
+  const items=[coordinate,second,coordinate].map(value=>({coordinate:value,publicOnly:true}));
+  const prepared=await native.prepareMutation({action:'remove',items,create:false,metadata:[]},new AbortController().signal,()=>{});
+  const resultEvent=finalizeEvent({...prepared.event as typeof event},key);
+  const guest=await setup(page,'success','napplet-discovery',{prepared,app:previous,signed:resultEvent});
+  const result=await guest.evaluate((values:string[])=>(window as any).napplet.lists.remove({kind:30267,identifier:'napplets'},
+    values.map(value=>({itemType:'address',value,visibility:'public'}))),items.map(item=>item.coordinate));
+  expect(result).toMatchObject({ok:true,eventId:resultEvent.id,removed:2,skipped:1});
+  const writes=await page.evaluate(()=>(window as any).recommendTest.calls.filter((row:any)=>row.type==='relay.publish'));
+  expect(writes).toHaveLength(1);
+  expect(writes[0].event).toMatchObject({content:previous.content,tags:[['d','napplets'],['title','Our apps']]});
+});

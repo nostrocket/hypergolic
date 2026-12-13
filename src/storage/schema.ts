@@ -10,8 +10,11 @@ export const VERSION_4_TABLES = Object.freeze({
   workspaces: 'CREATE TABLE workspaces (user TEXT PRIMARY KEY NOT NULL, revision INTEGER NOT NULL CHECK (revision >= 0), payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 524288)) WITHOUT ROWID',
   access_grants: `CREATE TABLE access_grants (${owner}, revision INTEGER NOT NULL CHECK (revision >= 0), domains TEXT NOT NULL CHECK (length(CAST(domains AS BLOB)) <= 16384), support_review TEXT NOT NULL CHECK (length(CAST(support_review AS BLOB)) <= 16384), PRIMARY KEY (user, publisher, app)) WITHOUT ROWID`,
 });
-export const TABLES = Object.freeze({...VERSION_4_TABLES,
+export const VERSION_5_TABLES = Object.freeze({...VERSION_4_TABLES,
   documents: `CREATE TABLE documents (${owner}, name TEXT NOT NULL, bytes BLOB NOT NULL, revision INTEGER NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY (user, publisher, app, name)) WITHOUT ROWID`,
+});
+export const TABLES = Object.freeze({...VERSION_5_TABLES,
+  document_directories: `CREATE TABLE document_directories (${owner}, name TEXT NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY (user, publisher, app, name)) WITHOUT ROWID`,
 });
 const VERSION_3_TABLES = Object.freeze({...VERSION_4_TABLES, access_grants: TABLES.access_grants.replace(', support_review TEXT NOT NULL CHECK (length(CAST(support_review AS BLOB)) <= 16384)', '')});
 const VERSION_2_TABLES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(Object.entries(VERSION_4_TABLES).filter(([name]) => name !== 'access_grants')));
@@ -44,7 +47,7 @@ export async function configure(db: SQLiteConnection, platform: 'android' | 'ios
 }
 export async function schema(db: SQLiteConnection): Promise<void> {
   const version = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
-  if (version.length !== 1 || ![0, 1, 2, 3, 4, 5].includes(version[0]!.user_version)) fail('CORRUPT_STORAGE');
+  if (version.length !== 1 || ![0, 1, 2, 3, 4, 5, 6].includes(version[0]!.user_version)) fail('CORRUPT_STORAGE');
   let objects = await db.getAllAsync<{ type: string; name: string; sql: string }>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
   if (version[0]!.user_version === 0 && objects.length === 0) {
     // All definitions are fixed source constants, created on this same transaction/connection.
@@ -81,10 +84,14 @@ export async function schema(db: SQLiteConnection): Promise<void> {
     await db.execAsync('PRAGMA user_version = 4');
     objects = await db.getAllAsync<{ type: string; name: string; sql: string }>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
     if (!matches(objects, VERSION_4_TABLES)) fail('CORRUPT_STORAGE');
-  } else if (![4,5].includes(version[0]!.user_version) || !matches(objects, version[0]!.user_version === 5 ? TABLES : VERSION_4_TABLES)) fail('CORRUPT_STORAGE');
+  } else if (![4,5,6].includes(version[0]!.user_version) || !matches(objects, version[0]!.user_version === 6 ? TABLES : version[0]!.user_version === 5 ? VERSION_5_TABLES : VERSION_4_TABLES)) fail('CORRUPT_STORAGE');
   if (version[0]!.user_version < 5) {
     await db.execAsync(TABLES.documents);
     await db.execAsync('PRAGMA user_version = 5');
+  }
+  if (version[0]!.user_version < 6) {
+    await db.execAsync(TABLES.document_directories);
+    await db.execAsync('PRAGMA user_version = 6');
   }
   const failures = await db.getAllAsync('PRAGMA foreign_key_check');
   if (failures.length !== 0) fail('CORRUPT_STORAGE');

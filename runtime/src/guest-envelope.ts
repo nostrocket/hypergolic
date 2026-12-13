@@ -1,7 +1,8 @@
 import {listHeader} from '../../src/lists/napplet-recommendations';
 import { outboxReadFailure } from '../../src/outbox/query-contract';
+import { captureOutboxPublishOptions } from '../../src/outbox/publication-contract';
 import { resourceFailure } from '../../src/resources/resource-contract';
-import { IDENTITY_OPERATIONS, identityFailure, queryFailure, storageFailure } from '../../src/runtime/capability-protocol';
+import { IDENTITY_OPERATIONS, identityFailure, parseCapabilityRequest, queryFailure, storageFailure } from '../../src/runtime/capability-protocol';
 import {COMMON_OPERATIONS,parseCommonRequest,commonFailure} from '../../src/common/common-contract';
 import {parseOutboxSubscribe,parseOutboxClose} from '../../src/outbox/subscription-contract';
 import {parseConfigMessage} from '../../src/presentation/config-contract';
@@ -30,6 +31,7 @@ export function quotaReply(value: unknown, domains: readonly string[], error: 'q
 
   if (type === 'catalog.get' || ['system.naps','system.services','system.relays','system.eventCache','system.media','system.nappletStorage','system.scopes','system.scope'].includes(type)) return {type:type + '.result', id, error};
   if (type.startsWith('neighbor.')) return {type: type + '.result', id, error: error === 'quota-exceeded' ? 'denied' : 'invalid'};
+  if (type === 'intent.__decodeAddress') return {type:type + '.result', id, error};
   if (type === 'count.query') return {type:'count.query.result',id,ok:false,error:error === 'quota-exceeded' ? 'too-expensive' : 'invalid-filter'};
   if (type.startsWith('fs.')) return {type:type + '.result',id,error};
   if (type === 'relay.subscribe' || type === 'outbox.subscribe') {
@@ -74,6 +76,9 @@ export function validEnvelope(value: unknown): boolean {
   if (typeof message.type === 'string' && message.type.startsWith('notify.')) {try {parseNotifyMessage(value); return true;} catch {return false;}}
   if (typeof message.type === 'string' && (message.type.startsWith('intent.') || message.type.startsWith('inc.'))) { try { parseRoutingMessage(value); return true; } catch { return false; } }
   if (listHeader(value)) { try { return new TextEncoder().encode(JSON.stringify(value)).length <= 4096; } catch {return false;} }
+  if (message.type === 'identity.getList') {
+    try { parseCapabilityRequest(value); return true; } catch { return false; }
+  }
   if (message.type === 'link.open') return linkRequestId(value) !== null;
   if (typeof message.type === 'string' && message.type.startsWith('upload.')) {
     try { parseUploadRequest(value); return true; } catch { return false; }
@@ -84,7 +89,9 @@ export function validEnvelope(value: unknown): boolean {
   }
   if (message.type === 'shell.ready') return keys.length === 1;
   if (typeof message.type === 'string' && privilegedRequests.has(message.type)) {
-    try { return typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 128
+    try {
+      if (message.type === 'outbox.publish') captureOutboxPublishOptions(message);
+      return typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 128
       && new TextEncoder().encode(JSON.stringify(value)).length <= 2 * 1024 * 1024; }
     catch { return false; }
   }

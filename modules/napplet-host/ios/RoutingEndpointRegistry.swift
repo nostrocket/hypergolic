@@ -57,10 +57,12 @@ final class RoutingEndpointRegistry: @unchecked Sendable {
   func coversInput(_ generation: String, blocked: Bool) -> Bool {
     lock.withLock { blocked || reviewGeneration == generation }
   }
-  private func active(_ generation: String) -> Bool {
+  func retainsMediaEndpoint(_ generation: String) -> Bool { lock.withLock { currentEndpoint(generation) } }
+  private func currentEndpoint(_ generation: String) -> Bool {
     guard let endpoint = endpoints[generation] else { return false }
-    return counter < Self.max && foreground && ownerAvailable && endpoint.ready && endpoint.epoch == ownerEpoch && endpoint.user == ownerUser
+    return counter < Self.max && ownerAvailable && endpoint.ready && endpoint.epoch == ownerEpoch && endpoint.user == ownerUser
   }
+  private func active(_ generation: String) -> Bool { foreground && currentEndpoint(generation) }
   func mayDeliver(_ generation: String, domain: String) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard active(generation), let endpoint = endpoints[generation] else { return false }

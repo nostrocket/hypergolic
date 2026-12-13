@@ -126,6 +126,7 @@ public enum NativeSigningSourceFacade {
   }
   /// Native method/account transitions revoke pending sources independently of JS lifecycle delivery.
   public static func revokeAll() {
+    OutboxPublicationOwner.shared.revokeRedelivery()
     ApprovalTransport.registry.cancelAllSigningSources()
     UploadTransport.leases.revokeAll()
     FixtureReleaseTransport.shared.cancel()

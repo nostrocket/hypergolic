@@ -1,19 +1,16 @@
 import {captureEventSnapshot, type EventSnapshot} from '../security/event-snapshot.ts';
-import {validateSignedEvent, type VerifiedSignedEvent} from '../security/signed-event.ts';
 import {normalizeRelayUrl, type RelaySettingsSnapshot} from '../network/relay-settings.ts';
 import {QUERY_LIMITS, RelayQueryBusyError} from '../network/relay-query-contract.ts';
 import {publicKey} from '../storage/codec.ts';
 import type {OutboxAuthorResolution, OutboxAuthorResolver} from './author-resolver.ts';
 import {OUTBOX_LIST_LIMITS, parseOutboxRelayList} from './relay-list.ts';
-import {assertOutboxEventFrameFits, OutboxPublicationError, parseOutboxPublish, type OutboxPublishRequest} from './publication-contract.ts';
+import {OutboxPublicationError, parseOutboxPublish, type OutboxPublishRequest} from './publication-contract.ts';
 
 export type OutboxDestinationSource=Readonly<{kind:'own'|'network-fallback'|'inbox'|'explicit';author?:string}>;
 export type OutboxPublicationPlan=Readonly<{requestId:string;event:EventSnapshot;
   destinations:readonly Readonly<{relay:string;sources:readonly OutboxDestinationSource[]}>[];
-  requiredInboxes:readonly string[];ownSource:'nip65'|'network-fallback'|'skipped';ancillary:VerifiedSignedEvent|null}>;
-/** App-only policy is selected by the shell; D-09 selects omit when own routing is skipped. */
-export type OutboxPublicationPolicy=Readonly<{ancillaryWhenOutboxSkipped:'lookup'|'omit'}>;
-function assemble(request:OutboxPublishRequest,user:string,network:readonly string[],results:ReadonlyMap<string,OutboxAuthorResolution|null>,includeAncillary:boolean):OutboxPublicationPlan {
+  requiredInboxes:readonly string[];ownSource:'nip65'|'network-fallback'|'skipped';ancillary:null}>;
+function assemble(request:OutboxPublishRequest,user:string,network:readonly string[],results:ReadonlyMap<string,OutboxAuthorResolution|null>):OutboxPublicationPlan {
   const union=new Map<string,OutboxDestinationSource[]>(),required=new Set<string>();
   function add(relays:readonly string[],source:OutboxDestinationSource):void {
     for(const input of relays){const relay=normalizeRelayUrl(input),sources=union.get(relay)??[];
@@ -38,15 +35,13 @@ function assemble(request:OutboxPublishRequest,user:string,network:readonly stri
   const event=captureEventSnapshot(request.event,user,[...union.keys()]);
   const destinations=Object.freeze([...union.entries()].map(([,sources],index)=>Object.freeze({relay:event.destinations[index]!,sources:Object.freeze(sources)})));
   const requiredInboxes=Object.freeze([...union.keys()].flatMap((relay,index)=>required.has(relay)?[event.destinations[index]!]:[]));
-  const ancillary=includeAncillary&&ownList ? validateSignedEvent(captureEventSnapshot({kind:ownList.event.kind,content:ownList.event.content,tags:ownList.event.tags,created_at:ownList.event.created_at},user,event.destinations),ownList.event) : null;
-  if(ancillary)assertOutboxEventFrameFits(ancillary,user);
-  return Object.freeze({requestId:request.id,event,destinations,requiredInboxes,ownSource,ancillary});
+  return Object.freeze({requestId:request.id,event,destinations,requiredInboxes,ownSource,ancillary:null});
 }
 /** Resolution captures the event/settings before await and has no signer, send or guest admission path. */
 export function createOutboxPublicationPlanner(resolver:OutboxAuthorResolver,settings:()=>RelaySettingsSnapshot,
-  policy:OutboxPublicationPolicy,timeoutMs:number=QUERY_LIMITS.timeoutMs) {
-  if(!['lookup','omit'].includes(policy.ancillaryWhenOutboxSkipped)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>QUERY_LIMITS.timeoutMs)throw new OutboxPublicationError();
-  const ancillaryWhenSkipped=policy.ancillaryWhenOutboxSkipped;let pending=0;
+  timeoutMs:number=QUERY_LIMITS.timeoutMs) {
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>QUERY_LIMITS.timeoutMs)throw new OutboxPublicationError();
+  let pending=0;
   return Object.freeze({async plan(input:unknown,userInput:string,signal:AbortSignal,assertActive:()=>void):Promise<OutboxPublicationPlan>{
     const user=publicKey(userInput),request=parseOutboxPublish(input,user);
     if(pending>=QUERY_LIMITS.concurrent)throw new OutboxPublicationError('publication resolution busy');
@@ -58,7 +53,7 @@ export function createOutboxPublicationPlanner(resolver:OutboxAuthorResolver,set
     let rejectCancelled!:()=>void;const cancelled=new Promise<never>((_,reject)=>{rejectCancelled=()=>reject(new OutboxPublicationError('publication resolution cancelled'));});
     controller.signal.addEventListener('abort',rejectCancelled,{once:true});
     async function resolve():Promise<OutboxPublicationPlan>{
-      const authors=[...new Set([...(request.options.toOutbox||ancillaryWhenSkipped==='lookup'?[user]:[]),...request.options.toInboxes])];
+      const authors=[...new Set([...(request.options.toOutbox?[user]:[]),...request.options.toInboxes])];
       const results=new Map<string,OutboxAuthorResolution|null>();
       async function worker(index:number):Promise<void>{
         if(index>=authors.length)return;active();const author=authors[index]!;
@@ -70,7 +65,7 @@ export function createOutboxPublicationPlanner(resolver:OutboxAuthorResolver,set
         }
         active();return worker(index+2);
       }
-      await Promise.all([worker(0),worker(1)]);active();const plan=assemble(request,user,network,results,request.options.toOutbox||ancillaryWhenSkipped==='lookup');active();return plan;
+      await Promise.all([worker(0),worker(1)]);active();const plan=assemble(request,user,network,results);active();return plan;
     }
     try {const plan=await Promise.race([resolve(),cancelled]);active();return plan;}
     finally {clearTimeout(timer);signal.removeEventListener('abort',stop);controller.signal.removeEventListener('abort',rejectCancelled);controller.abort();pending--;}

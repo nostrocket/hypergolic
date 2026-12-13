@@ -6,6 +6,8 @@ import {RelayQueryBusyError} from '../../src/network/relay-query-contract.ts';
 import {test} from 'node:test';
 import {finalizeEvent,getPublicKey} from 'nostr-tools/pure';
 import {parseOutboxPublish,outboxPublishFailure} from '../../src/outbox/publication-contract.ts';
+import {parseOutboxEvent,parseOutboxQuery} from '../../src/outbox/query-contract.ts';
+import {parseOutboxSubscribe} from '../../src/outbox/subscription-contract.ts';
 import {createOutboxPublicationPlanner} from '../../src/outbox/publication-plan.ts';
 import {parseOutboxRelayList} from '../../src/outbox/relay-list.ts';
 import type {OutboxAuthorResolver,OutboxAuthorResolution} from '../../src/outbox/author-resolver.ts';
@@ -16,9 +18,9 @@ const inbox=list(recipientKey,[['r','wss://inbox.nostr.net','read'],['r','wss://
 const event={kind:1,created_at:2,content:'review exactly',tags:[['p',recipient]]};
 const request={type:'outbox.publish',id:'publish-1',event};
 const signal=()=>new AbortController().signal;
-function setup(resolve:OutboxAuthorResolver['resolve']=async(_user,author)=>({list:author===user?own:inbox,source:'cache',incomplete:false}),policy:'lookup'|'omit'='omit',timeoutMs=15000){
+function setup(resolve:OutboxAuthorResolver['resolve']=async(_user,author)=>({list:author===user?own:inbox,source:'cache',incomplete:false}),timeoutMs=15000){
  const calls:string[]=[],network=['wss://fallback.nostr.net'];
- const planner=createOutboxPublicationPlanner({async resolve(...args){calls.push(args[1]);assert.equal(args[2],'publication');return resolve(...args);}},()=>({networkRelays:network,lookupRelays:['wss://lookup.nostr.net']}),{ancillaryWhenOutboxSkipped:policy},timeoutMs);
+ const planner=createOutboxPublicationPlanner({async resolve(...args){calls.push(args[1]);assert.equal(args[2],'publication');return resolve(...args);}},()=>({networkRelays:network,lookupRelays:['wss://lookup.nostr.net']}),timeoutMs);
  return {planner,calls,network};
 }
 test('publication parser freezes exact template/options and never infers p-tag inbox recipients',()=>{
@@ -27,16 +29,27 @@ test('publication parser freezes exact template/options and never infers p-tag i
  assert.deepEqual(parsed.options.toInboxes,[recipient]);assert.equal(parsed.event.content,event.content);assert.equal(parsed.event.tags[0]?.[1],recipient);assert.deepEqual(parsed.options.relays,['wss://explicit.nostr.net']);
  assert.ok(Object.isFrozen(parsed.event.tags[0]));assert.deepEqual(parseOutboxPublish(request,user).options.toInboxes,[]);
 });
+test('standard publish options remain separate from read timeouts',()=>{
+ const options = {toOutbox:false,toInboxes:[recipient],relays:['wss://explicit.nostr.net']};
+ assert.deepEqual(parseOutboxPublish({...request,options},user).options,options);
+ assert.throws(()=>parseOutboxPublish({...request,options:{...options,timeoutMs:321}},user));
+ assert.throws(()=>parseOutboxPublish({...request,options:{...options,deliveryId:'obsolete-guest-id'}},user));
+ const timed = {timeoutMs:321};
+ const filters = [{kinds:[1]}];
+ assert.equal(parseOutboxEvent({type:'outbox.getEvent',id:'read',eventId:'b'.repeat(64),options:timed}).options.timeoutMs,321);
+ assert.equal(parseOutboxQuery({type:'outbox.query',id:'query',filters,options:timed}).options.timeoutMs,321);
+ assert.equal(parseOutboxSubscribe({type:'outbox.subscribe',id:'subscribe',subId:'live',filters,options:timed}).options.timeoutMs,321);
+});
 test('malformed publication options, guest authority, auth events and accessors fail before resolution',async()=>{
  const h=setup();let invoked=false;
  for(const input of [{...request,user},{...request,options:{toOutbox:1}},{...request,options:{toInboxes:[recipient.slice(1)]}},{...request,options:{relays:['wss://127.0.0.1']}},{...request,options:{relays:Array(1)}},{...request,event:{...event,pubkey:user}},{...request,event:{...event,kind:22242}},{...request,event:{...event,kind:24242}},{...request,event:{...event,kind:27235}},{...request,options:{get relays(){invoked=true;return [];}}}])await assert.rejects(h.planner.plan(input,user,signal(),()=>{}));
  assert.equal(invoked,false);assert.equal(h.calls.length,0);
  assert.deepEqual(outboxPublishFailure(request,'required inbox unavailable'),{type:'outbox.publish.result',id:request.id,ok:false,error:'required inbox unavailable'});
 });
-test('complete own writes, required inbox reads and explicit union receive immutable source labels and separate exact ancillary event',async()=>{
+test('complete own writes, required inbox reads and explicit union receive immutable source labels for one event',async()=>{
  const h=setup(),plan=await h.planner.plan({...request,options:{toInboxes:[recipient],relays:['wss://own.nostr.net','wss://explicit.nostr.net']}},user,signal(),()=>{});
  assert.deepEqual(plan.event.destinations,['wss://own.nostr.net/','wss://inbox.nostr.net/','wss://explicit.nostr.net/']);assert.deepEqual(plan.requiredInboxes,['wss://inbox.nostr.net/']);
- assert.deepEqual(plan.destinations[0]?.sources,[{kind:'own',author:user},{kind:'explicit'}]);assert.equal(plan.ownSource,'nip65');assert.deepEqual(plan.ancillary,own.event);assert.notEqual(plan.ancillary?.id,plan.event.hash);assert.ok(Object.isFrozen(plan.ancillary?.tags));
+ assert.deepEqual(plan.destinations[0]?.sources,[{kind:'own',author:user},{kind:'explicit'}]);assert.equal(plan.ownSource,'nip65');assert.equal(plan.ancillary,null);
 });
 test('missing or incomplete required inbox blocks review effects even when own/explicit destinations exist',async()=>{
  for(const result of [null,{list:inbox,source:'nip65' as const,incomplete:true},{list:list(recipientKey,[]),source:'cache' as const,incomplete:false}]){
@@ -55,17 +68,17 @@ test('oversized verified own or required inbox routes deny publication without f
  await assert.rejects(h.planner.plan(request,user,signal(),()=>{}),/policy denied/);
  await assert.rejects(h.planner.plan({...request,options:{toOutbox:false,toInboxes:[recipient]}},user,signal(),()=>{}),/policy denied/);
 });
-test('missing own list uses labelled Network fallback and does not invent an ancillary list',async()=>{
+test('missing own list uses labelled Network fallback',async()=>{
  const h=setup(async()=>{throw Error('offline');}),plan=await h.planner.plan(request,user,signal(),()=>{});
  assert.equal(plan.ownSource,'network-fallback');assert.deepEqual(plan.event.destinations,['wss://fallback.nostr.net/']);assert.deepEqual(plan.destinations[0]?.sources,[{kind:'network-fallback',author:user}]);assert.equal(plan.ancillary,null);
 });
-test('signed empty own list revokes older destinations and can be reviewed exactly with Network fallback',async()=>{
+test('signed empty own list revokes older destinations with Network fallback',async()=>{
  const empty=list(ownKey,[]),h=setup(async()=>({list:empty,source:'cache',incomplete:false})),plan=await h.planner.plan(request,user,signal(),()=>{});
- assert.equal(plan.ownSource,'network-fallback');assert.deepEqual(plan.ancillary,empty.event);assert.deepEqual(plan.event.destinations,['wss://fallback.nostr.net/']);
+ assert.equal(plan.ownSource,'network-fallback');assert.equal(plan.ancillary,null);assert.deepEqual(plan.event.destinations,['wss://fallback.nostr.net/']);
 });
-test('explicit-only publication has no own routing requirement; app-only ancillary policy controls extra discovery',async()=>{
+test('explicit-only publication skips own relay discovery',async()=>{
  const input={...request,options:{toOutbox:false,relays:['wss://explicit.nostr.net']}};
- for(const policy of ['omit','lookup'] as const){const h=setup(undefined,policy),plan=await h.planner.plan(input,user,signal(),()=>{});assert.equal(plan.ownSource,'skipped');assert.deepEqual(plan.event.destinations,['wss://explicit.nostr.net/']);assert.deepEqual(h.calls,policy==='omit'?[]:[user]);assert.equal(plan.ancillary?.id??null,policy==='omit'?null:own.event.id);}
+ const h=setup(),plan=await h.planner.plan(input,user,signal(),()=>{});assert.equal(plan.ownSource,'skipped');assert.deepEqual(plan.event.destinations,['wss://explicit.nostr.net/']);assert.deepEqual(h.calls,[]);
 });
 test('skipping own outbox does not bypass a required inbox for the selected identity',async()=>{
  const h=setup(),plan=await h.planner.plan({...request,options:{toOutbox:false,toInboxes:[user]}},user,signal(),()=>{});
@@ -82,11 +95,11 @@ test('mutation while resolving cannot change captured event, options or fallback
  input.event.content='changed';input.event.tags[0]![1]='f'.repeat(64);input.options.relays[0]='wss://changed.nostr.net';h.network[0]='wss://changed.nostr.net';finish({list:null,source:'nip65',incomplete:false});const plan=await pending;
  assert.equal(plan.event.event.content,event.content);assert.equal(plan.event.event.tags[0]?.[1],recipient);assert.deepEqual(plan.event.destinations,['wss://fallback.nostr.net/','wss://explicit.nostr.net/']);
 });
-test('discovered list is authenticated again before review; mutable resolver output cannot alter ancillary event',async()=>{
+test('discovered list is authenticated again before review',async()=>{
  const bad=JSON.parse(JSON.stringify(own));bad.event.content='forged';const h=setup(async()=>({list:bad,source:'cache',incomplete:false}));await assert.rejects(h.planner.plan(request,user,signal(),()=>{}));
 });
 test('total deadline and abort prevent late resolution from producing a review',async()=>{
- let finish!:(r:OutboxAuthorResolution)=>void;const h=setup(async()=>new Promise(resolve=>{finish=resolve;}),'omit',10);await assert.rejects(h.planner.plan(request,user,signal(),()=>{}),/cancelled/);finish({list:own,source:'cache',incomplete:false});
+ let finish!:(r:OutboxAuthorResolution)=>void;const h=setup(async()=>new Promise(resolve=>{finish=resolve;}),10);await assert.rejects(h.planner.plan(request,user,signal(),()=>{}),/cancelled/);finish({list:own,source:'cache',incomplete:false});
  const aborted=new AbortController();aborted.abort();await assert.rejects(h.planner.plan(request,user,aborted.signal,()=>{}),/cancelled/);
 });
 test('owner revocation after discovery prevents immutable review creation',async()=>{
@@ -96,7 +109,7 @@ test('metadata resolution uses at most two workers and rejects a third concurren
  let pending=0,maximum=0;const authors=Array.from({length:7},(_,i)=>getPublicKey(new Uint8Array(32).fill(i+40)));
  const h=setup(async()=>{pending++;maximum=Math.max(maximum,pending);await new Promise(resolve=>setTimeout(resolve,3));pending--;return {list:null,source:'cache',incomplete:false};});
  await assert.rejects(h.planner.plan({...request,options:{toInboxes:authors}},user,signal(),()=>{}));assert.equal(maximum,2);assert.equal(h.calls.length,8);
- const slow=setup(async()=>new Promise(()=>{}),'omit',10);const first=slow.planner.plan(request,user,signal(),()=>{}),second=slow.planner.plan(request,user,signal(),()=>{});await assert.rejects(slow.planner.plan(request,user,signal(),()=>{}),/busy/);await Promise.all([assert.rejects(first),assert.rejects(second)]);
+ const slow=setup(async()=>new Promise(()=>{}),10);const first=slow.planner.plan(request,user,signal(),()=>{}),second=slow.planner.plan(request,user,signal(),()=>{});await assert.rejects(slow.planner.plan(request,user,signal(),()=>{}),/busy/);await Promise.all([assert.rejects(first),assert.rejects(second)]);
 });
 
 test('8 KiB EVENT frame boundary counts signature overhead, escaping and UTF-8 before discovery',async()=>{
@@ -109,10 +122,12 @@ test('8 KiB EVENT frame boundary counts signature overhead, escaping and UTF-8 b
   const denied=setup();await assert.rejects(denied.planner.plan({...request,event:{...base,content}},user,signal(),()=>{}),/publication frame too large/);assert.deepEqual(denied.calls,[]);
  }
 });
-test('oversized existing signed relay list blocks review rather than silently dropping approved redistribution',async()=>{
+test('a verified relay list too large to publish still provides routing',async()=>{
  const event=finalizeEvent({kind:10002,created_at:1,content:'x'.repeat(8192),tags:[['r','wss://own.nostr.net','write']]},ownKey);
  const big=parseOutboxRelayList(JSON.parse(JSON.stringify(event)),user),h=setup(async()=>({list:big,source:'cache',incomplete:false}));
- await assert.rejects(h.planner.plan(request,user,signal(),()=>{}),/publication frame too large/);
+ const plan=await h.planner.plan(request,user,signal(),()=>{});
+ assert.deepEqual(plan.event.destinations,['wss://own.nostr.net/']);
+ assert.equal(plan.ancillary,null);
 });
 
 test('local routing contention cannot select Network fallback', async () => {
@@ -135,7 +150,7 @@ test('Lean outbox preserves the explicit destination and acknowledged event in t
   assert.deepEqual(calls, []);
   const outcomes = ack.input.reply.acks.map(([relay, accepted]: [string, boolean]) =>
     ({relay: new URL(relay).href, eventId: event.id, status: accepted ? 'accepted' : 'rejected', reason: ''}));
-  const receipt = captureOutboxPublicationReceipt(plan, event, outcomes, null);
+  const receipt = captureOutboxPublicationReceipt(plan, event, outcomes);
   const relays = Object.fromEntries(Object.entries(expected.relays).map(([url, accepted]) => [new URL(url).href, accepted]));
   assert.deepEqual(receipt.response, {...expected, relays, event, eventId: event.id});
 });

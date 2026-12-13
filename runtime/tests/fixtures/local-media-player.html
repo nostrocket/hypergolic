@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head><title>Local tone player</title></head>
+<body>
+  <button id="start" disabled>Start local tone</button>
+  <button id="pause" disabled>Pause local tone</button>
+  <script>
+    (async () => {
+      const media = window.napplet.media;
+      const session = await media.createSession({owner: 'napplet', sessionId: 'player',
+        metadata: {title: 'Local tone', mediaType: 'audio'}, capabilities: ['play', 'pause']});
+      if (session.error) throw new Error(session.error);
+      const {sessionId} = session;
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      gain.gain.value = 0;
+      tone.connect(gain).connect(audio.destination);
+      const history = {sessionId, commands: [], terminal: null, audio};
+      window.localTone = history;
+      let started = false;
+      let interrupted = false;
+      const play = async reason => {
+        if (!started) { tone.start(); started = true; }
+        await audio.resume();
+        media.reportState(sessionId, {status: 'playing', reason});
+      };
+      const pause = async reason => {
+        if (reason === 'user') interrupted = false;
+        await audio.suspend();
+        media.reportState(sessionId, {status: 'paused', reason});
+      };
+      media.onCommand(sessionId, async command => {
+        history.commands.push(command);
+        if (command.action === 'pause') {
+          interrupted = command.reason === 'focus-lost';
+          await pause(command.reason);
+        } else if (command.action === 'play' && (command.reason !== 'focus-gained' || interrupted)) {
+          interrupted = false;
+          await play(command.reason);
+        }
+      });
+      media.onEnded(sessionId, result => {
+        history.terminal = result;
+        interrupted = false;
+        if (started) tone.stop();
+        void audio.close();
+      });
+      const start = document.querySelector('#start');
+      start.onclick = () => play('user');
+      start.disabled = false;
+      const stop = document.querySelector('#pause');
+      stop.onclick = () => pause('user');
+      stop.disabled = false;
+    })();
+  </script>
+</body>
+</html>

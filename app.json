@@ -2,7 +2,7 @@
   "expo": {
     "name": "Hypergolic",
     "slug": "hypergolic",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "icon": "./assets/brand/app-icon.png",
     "platforms": [
       "android",
@@ -22,7 +22,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.VIBRATE"
       ],
-      "versionCode": 5
+      "versionCode": 6
     },
     "ios": {
       "bundleIdentifier": "org.nostrocket.hypergolic.dev",

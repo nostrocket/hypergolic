@@ -1,4 +1,5 @@
 import {readHashtree, type HashtreeDecrypt} from './hashtree-read.ts';
+import {resolveHashtreeRoot} from './hashtree-root.ts';
 import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
 import {UPDATE_RESOURCE_MS, updateResourceMime} from './resource-update.ts';
 import { RequestHistory } from '../runtime/request-history.ts';
@@ -172,7 +173,16 @@ async function resolve(resolvers: ResourceResolvers, active: Active, target: Res
   }
   if (target.scheme === 'blossom') return readVerified(target.hash);
   if (!resolvers.decryptHashtree) throw new ResourceError('unsupported-scheme');
-  return readHashtree(target.reference, {read: readVerified, decrypt: resolvers.decryptHashtree, active: check});
+  const ports = {read:readVerified, decrypt:resolvers.decryptHashtree, active:check};
+  if (target.kind === 'immutable') return readHashtree(target.reference, ports);
+  let resolved: Awaited<ReturnType<typeof resolveHashtreeRoot>> | undefined;
+  try {
+    resolved = await resolveHashtreeRoot(target.reference, resolvers.query, signal, check);
+    return await readHashtree(resolved, ports);
+  } finally {
+    resolved?.key?.fill(0);
+    target.reference.secret?.fill(0);
+  }
 }
 async function readReservedResource(signal: AbortSignal, authority: ResourceAuthority, active: Active, release: () => void,
   read: (signal: AbortSignal, extend: (remaining: number) => void) => Promise<ResourceBytes>, publish: (value: ResourceBytes) => ResourceBytes): Promise<ResourceBytes> {
@@ -289,9 +299,11 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         if (usesStorageServers && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');
         }
-        const key = target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
-        const hit = cache.get(key);
-        if (hit) { cache.delete(key); hit.used = ++process.revision; cache.set(key, hit); return charge(hit.value); }
+        // Mutable pointers are resolved on every request. No cache key retains a link secret.
+        const key = target.scheme === 'htree' && target.kind === 'mutable' ? null
+          : target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
+        const hit = key === null ? undefined : cache.get(key);
+        if (key !== null && hit) { cache.delete(key); hit.used = ++process.revision; cache.set(key, hit); return charge(hit.value); }
         const release = await admission.acquire(signal, () => active(signal, authority));
         try {
           active(signal, authority);
@@ -301,8 +313,8 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
               throw new ResourceError('blocked-by-policy');
             }
           }
-          const admittedHit = cache.get(key);
-          if (admittedHit) {
+          const admittedHit = key === null ? undefined : cache.get(key);
+          if (key !== null && admittedHit) {
             cache.delete(key); admittedHit.used = ++process.revision; cache.set(key, admittedHit);
             const value = charge(admittedHit.value); release(); return value;
           }
@@ -315,6 +327,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           }, prepared => {
           const value = Object.freeze({bytes:new Uint8Array(prepared.bytes), mime:prepared.mime});
           const result = charge(value);
+          if (key === null) return result;
           const previous = cache.get(key);
           if (previous) { cacheBytes -= previous.value.bytes.length; process.cacheBytes -= previous.value.bytes.length; cache.delete(key); }
           cache.set(key, { value, used: ++process.revision }); cacheBytes += value.bytes.byteLength; process.cacheBytes += value.bytes.byteLength;

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-test('bundled Support napplet reads live report, filters, expands and has no file/media authority', async ({page}, testInfo) => {
+test('bundled Support napplet reads its packaged profile, filters, expands and has no file/media authority', async ({page}, testInfo) => {
   await page.addInitScript(() => {
     if (window !== window.top) return;
     (window as any).HypergolicHost = {postMessage: () => undefined};
@@ -18,8 +18,14 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
   await expect(frame.locator('li[data-domain="outbox"] .support')).toHaveText('✓Available');
   await expect(frame.locator('.legend')).toContainText('not full conformance');
   await frame.locator('li[data-domain="relay"] summary').click();
-  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('Encrypted publication is unavailable');
-  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('Shell-reported');
+  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('encrypt NIP-04 and NIP-44 kind 4 messages');
+  await expect(frame.locator('li[data-domain="relay"] .detail')).toContainText('Packaged availability');
+  for (const [domain, detail] of [['identity', 'received zap receipts need separate approval'],
+      ['lists', 'add or remove batches of public napplet recommendations'], ['outbox', 'retry the same signed event']] as const) {
+    const row = frame.locator(`li[data-domain="${domain}"]`);
+    await row.locator('summary').click();
+    await expect(row.locator('.detail')).toContainText(detail);
+  }
   await frame.getByLabel('Find a NAP').fill('fs');
   await expect(frame.locator('#naps > li')).toHaveCount(1);
   await frame.locator('summary').click();
@@ -35,10 +41,10 @@ test('bundled Support napplet reads live report, filters, expands and has no fil
     const target = window as any;
     await target.napplet.shell.ready();
     return {fs: target.napplet.shell.supports('fs'), media: target.napplet.shell.supports('media'),
-      identity: target.napplet.shell.supports('identity'), domains: Object.isFrozen(target.hypergolicSupportReport.domains),
-      bridge: typeof target.HypergolicHost, writable: Object.getOwnPropertyDescriptor(window, 'hypergolicSupportReport')?.writable};
+      identity: target.napplet.shell.supports('identity'), bridge: typeof target.HypergolicHost,
+      hasReportAPI: 'hypergolicSupportReport' in window};
   });
-  expect(result).toEqual({fs: false, media: false, identity: false, domains: true, bridge: 'undefined', writable: false});
+  expect(result).toEqual({fs: false, media: false, identity: false, bridge: 'undefined', hasReportAPI: false});
 });
 
 test('the bundled support page follows appearance changes and keeps filters reachable at large text', async ({page}) => {
@@ -79,7 +85,7 @@ test('fallback discovery reports scoped availability without claiming global abs
     (window as any).napplet = {shell: {ready: () => Promise.resolve({}), supports: (domain: string) => domain === 'theme'}};
   });
   await page.goto('about:blank');
-  await page.setContent(readFileSync('fixtures/nap-support.html', 'utf8'));
+  await page.setContent(readFileSync('../napplets/nap-support/dist/index.html', 'utf8'));
   await expect(page.locator('#host')).toContainText('Availability for this napplet');
   await expect(page.locator('li[data-domain="theme"] .support')).toHaveText('✓Available');
   await expect(page.locator('li[data-domain="shell"] .support')).toHaveText('✓Available');
@@ -93,7 +99,7 @@ test('fallback discovery reports scoped availability without claiming global abs
 });
 
 test('missing or failed discovery is Unknown and never grouped as unavailable', async ({page}) => {
-  await page.setContent(readFileSync('fixtures/nap-support.html', 'utf8'));
+  await page.setContent(readFileSync('../napplets/nap-support/dist/index.html', 'utf8'));
   await expect(page.locator('#host')).toContainText('No shell environment');
   await expect(page.locator('li[data-domain="fs"] .support')).toHaveText('?Unknown');
   await page.getByRole('button', {name: 'Unavailable', exact: true}).click();
@@ -104,7 +110,7 @@ test('missing or failed discovery is Unknown and never grouped as unavailable', 
     (window as any).napplet = {shell: {ready: () => Promise.reject(new Error('no environment')), supports: () => false}};
   });
   await page.goto('about:blank');
-  await page.setContent(readFileSync('fixtures/nap-support.html', 'utf8'));
+  await page.setContent(readFileSync('../napplets/nap-support/dist/index.html', 'utf8'));
   await expect(page.locator('#host')).toContainText('discovery failed');
   await expect(page.locator('li[data-domain="fs"] .support')).toHaveText('?Unknown');
 });
@@ -115,7 +121,7 @@ test('a late handshake replaces Unknown rather than leaving a false absence resu
     (window as any).napplet = {shell: {ready: () => new Promise(resolve => {(window as any).finishSupportDiscovery = resolve;}), supports: () => false}};
   });
   await page.goto('about:blank');
-  await page.setContent(readFileSync('fixtures/nap-support.html', 'utf8'));
+  await page.setContent(readFileSync('../napplets/nap-support/dist/index.html', 'utf8'));
   await expect(page.locator('li[data-domain="fs"] .support')).toHaveText('?Unknown');
   await expect(page.locator('#host')).toContainText('has not completed', {timeout: 6000});
   await page.evaluate(() => (window as any).finishSupportDiscovery({}));

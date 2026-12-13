@@ -3,15 +3,15 @@
 A napplet with a reviewed `system` grant can call eight methods on
 `window.napplet.system`. Each call produces a fresh, correlated result through
 the current native session. The host independently checks the session and its
-grants before delivering the result. [Pinned NAP-SYSTEM draft](https://github.com/napplet/naps/blob/b896ed2d49e432211d2851633162b5c3071cb9d4/naps/NAP-SYSTEM.md)
+grants before delivering the result. [Pinned NAP-SYSTEM draft](https://github.com/napplet/naps/blob/43a112db9d1c22aaa644939a673d126d31fca8a6/naps/NAP-SYSTEM.md)
 
 | Method | Hypergolic response |
 | --- | --- |
 | `naps()` | Shell and granted domains visible to this registration. |
 | `services()` | Availability of the serving capability broker. |
-| `relays()` | Transport health is unavailable. The error result carries an empty array. |
-| `eventCache()` | Cache measurements are unavailable. The error result carries unknown health. |
-| `media()` | Availability according to this registration's media grant. Live device health is unknown. |
+| `relays()` | The guest’s explicitly selected relay subscriptions, with observed connectivity and read status. Implicit network defaults and other guests’ subscriptions are private. |
+| `eventCache()` | After this guest reads its connected account’s public identity profile, reports the persistent profile cache usage rounded up to 4 KiB. |
+| `media()` | The native player count for this session and generation with a Media grant. Output hardware health is omitted. |
 | `nappletStorage()` | With storage access, usage of the caller's shared storage for this version, rounded up to 4 KiB. Reports the per-namespace quota and persistence. |
 | `scopes()` | The storage and media scopes and their availability for this caller. |
 | `scope(name)` | Scoped storage measurements or media availability. Other names return `unknown scope`. |

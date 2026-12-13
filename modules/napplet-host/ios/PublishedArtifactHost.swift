@@ -49,11 +49,12 @@ final class PublishedArtifactReadOwner {
   private let manifestFormat: String?
   private let appData: String?
   private let legacyReadOnly: String?
+  private let cvmProfile: String?
   private var bytes: Data?
   private var offset = 0
   private var nextSequence = 0
 
-  init(claimed: PublishedArtifactRegistry.ClaimedArtifact, domains: Set<String>, manifestFormat: String? = nil, appData: String? = nil, legacyReadOnly: String? = nil) {
+  init(claimed: PublishedArtifactRegistry.ClaimedArtifact, domains: Set<String>, manifestFormat: String? = nil, appData: String? = nil, legacyReadOnly: String? = nil, cvmProfile: String? = nil) {
     claims = claimed.claims
     generation = claimed.viewGeneration
     totalBytes = claimed.htmlBytes.count
@@ -61,6 +62,7 @@ final class PublishedArtifactReadOwner {
     self.domains = domains.sorted()
     self.appData = appData
     self.legacyReadOnly = legacyReadOnly
+    self.cvmProfile = cvmProfile
     bytes = claimed.htmlBytes
   }
 
@@ -80,6 +82,7 @@ final class PublishedArtifactReadOwner {
       "version": claims.aggregateHash, "htmlHash": claims.htmlHash, "done": done,
       "domains": domains
     ]
+    if let cvmProfile { response["cvmProfile"] = cvmProfile }
     if let manifestFormat { response["manifestFormat"] = manifestFormat }
     if let snapshot = claims.snapshot { response["snapshot"] = snapshot.wire }
     if let root = claims.root { response["root"] = root.wire }

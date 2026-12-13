@@ -64,12 +64,20 @@ final class NativeSigningKey implements AutoCloseable {
       return sink.toByteArray();
     }
   }
+  /** AES input stays within the native signer module. The caller wipes it after use. */
+  synchronized byte[] nip04Key(String peer) {
+    if (handle == 0 || !validPublicKey(peer)) throw new NativeSignerCore.Denied();
+    byte[] secret = sharedX(handle, decodeHex(peer));
+    if (secret == null) throw new NativeSignerCore.Denied();
+    return secret;
+  }
   @Override public synchronized void close() {
     if (handle != 0) { destroy(handle); handle = 0; }
   }
   private static native boolean validPoint(byte[] pubkey);
   private static native boolean verifyDigest(byte[] pubkey, byte[] digest, byte[] signature);
   private static native int transportCrypt(long handle, byte[] peer, byte[] input, boolean encrypting, java.io.OutputStream sink);
+  private static native byte[] sharedX(long handle, byte[] peer);
   private static native long generate();
   private static native byte[] publicKey(long handle);
   private static native byte[] sign(long handle, byte[] digest);

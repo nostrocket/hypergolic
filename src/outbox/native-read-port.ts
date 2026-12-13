@@ -16,6 +16,6 @@ export function loadNativeOutboxReadService(cache: OutboxRelayListCache, setting
   const verifier = createNativeEventVerifier(requireNativeModule<PublicVerificationModule>('HypergolicSignerCore'),()=>native.newInstanceId());
   const discovery = createNativeRelayQuery(native, () => settings().lookupRelays);
   const resolver=createOutboxAuthorResolver(cache,discovery);
-  const publication=createOutboxPublicationPlanner(resolver,settings,{ancillaryWhenOutboxSkipped:'omit'});
+  const publication=createOutboxPublicationPlanner(resolver,settings);
   return Object.freeze({...createOutboxReadService(resolver,native,settings,Date.now,verifier),publication,appData:createNativeAppDataPlanner(native,settings,publication,verifier),common:createNativeCommonSocialPlanner(native,resolver,settings,publication,signer)});
 }

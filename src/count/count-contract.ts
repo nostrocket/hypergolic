@@ -4,8 +4,10 @@ import { text, utf8Bytes } from '../storage/codec.ts';
 
 export type CountOptions = Readonly<{approximate: boolean; hll: boolean}>;
 export type CountRequest = Readonly<{type: 'count.query'; id: string; filters: readonly QueryFilter[]; options: CountOptions}>;
+const errors = ['invalid-filter', 'unsupported-filter', 'too-expensive', 'exact-count-unavailable',
+  'count-unavailable', 'relay-refused', 'policy-denied', 'timeout', 'unsupported'] as const;
 export type CountResult = Readonly<{ok: true; count: number; approximate?: true; hll?: string}>
-  | Readonly<{ok: false; error: 'invalid-filter' | 'unsupported-filter' | 'too-expensive' | 'exact-count-unavailable' | 'count-unavailable' | 'relay-refused' | 'policy-denied' | 'timeout'}>;
+  | Readonly<{ok: false; error: typeof errors[number]}>;
 
 type Failure = Extract<CountResult,{ok:false}>;
 export class CountRequestError extends Error {
@@ -58,6 +60,24 @@ export function readCountReply(frame: unknown, subscription: string, options: Co
       (Object.hasOwn(body,'approximate') && typeof body.approximate !== 'boolean')) return unavailableCount(options);
   const estimated = body.approximate !== false;
   if (estimated && !options.approximate) return {ok:false,error:'exact-count-unavailable'};
-  const hll = options.hll && typeof body.hll === 'string' && /^[0-9a-f]{512}$/i.test(body.hll) ? body.hll.toLowerCase() : undefined;
-  return {ok:true,count:body.count,...(estimated ? {approximate:true} : {}),...(hll ? {hll} : {})};
+  return success(body.count, estimated, body.hll, options);
+}
+
+function success(count: number, approximate: boolean, sketch: unknown, options: CountOptions): CountResult {
+  const hll = options.hll && typeof sketch === 'string' && /^[0-9a-f]{512}$/i.test(sketch) ? sketch.toLowerCase() : undefined;
+  return {ok:true, count, ...(approximate ? {approximate:true} : {}), ...(hll ? {hll} : {})};
+}
+
+/** Enforce the guest-visible result and accuracy options after crossing the native boundary. */
+export function projectCountResult(input: unknown, request: CountRequest): CountResult {
+  const {id, options} = request;
+  if (!record(input) || input.type !== 'count.query.result' || input.id !== id) return unavailableCount(options);
+  if (input.ok === false) {
+    const error = errors.find(value => value === input.error);
+    return error ? {ok:false, error} : unavailableCount(options);
+  }
+  const {count, approximate} = input;
+  if (input.ok !== true || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 ||
+      (approximate !== undefined && approximate !== true) || (approximate && !options.approximate)) return unavailableCount(options);
+  return success(count, approximate === true, input.hll, options);
 }

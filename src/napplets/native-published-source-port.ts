@@ -7,11 +7,12 @@ import { createNativePublishedArtifactSource } from './published-source.ts';
 import type { PublishedArtifactSource } from './loader.ts';
 
 /** Trusted app-side composition for published artifact lookup; never pass this port to a napplet WebView. */
-export function loadNativePublishedArtifactSource(): PublishedArtifactSource {
+export function loadNativePublishedArtifactSource(development = false): PublishedArtifactSource {
   const nativePort = requireNativeModule<NativePublishedArtifactHttpsPort & NativePublishedRelayPort & NativePublishedBodyPort & {
+    readDevelopmentSnapshot(eventId: string): Promise<string | null>;
     retainDownloadedPublishedBody(operation: string, token: string, hash: string): Promise<number>;
   }>('HypergolicNappletHost');
-  return createNativePublishedArtifactSource({
+  const source = createNativePublishedArtifactSource({
     async readVerifiedBody(url, hash, maxBytes, signal) {
       const token = await nativePort.createPublishedBodyToken();
       let id: string | undefined;
@@ -41,4 +42,6 @@ export function loadNativePublishedArtifactSource(): PublishedArtifactSource {
     relayLookup: createNativePublishedRelayLookup(nativePort),
     fetchPublicHttps: createNativePublishedArtifactHttpsFetch(nativePort),
   });
+  if (!development) return source;
+  return Object.freeze({...source, readDevelopmentSnapshot: (id: string) => nativePort.readDevelopmentSnapshot(id)});
 }

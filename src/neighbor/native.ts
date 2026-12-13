@@ -30,7 +30,8 @@ interface NeighborModule {
   closeNeighborSession(session:string):Promise<void>;
   closeNeighbor():Promise<void>;
   ackNeighbor(session:string,wireKey:string,scope:NeighborDelivery,id:string):Promise<void>;
-  setNeighborRoutes(registration:string,routes:string):Promise<void>;
+  setNeighborRoutes(registration:string,routes:string):void;
+  removeNeighborRoute(registration:string,address:string):void;
   sendNeighborControl(session:string,packet:string):Promise<void>;
   sendNeighborUpdate(session:string,wireKey:string,eventJson:string):Promise<boolean>;
   sendNeighborEvent(session:string,wireKey:string,scope:NeighborDelivery,event:string):Promise<void>;
@@ -54,6 +55,7 @@ export const neighborLink={
   close:()=>native().closeNeighbor(),
   acknowledge:(session:string,wireKey:string,scope:NeighborDelivery,id:string)=>native().ackNeighbor(session,wireKey,scope,id),
   setRoutes:(registration:string,routes:string)=>native().setNeighborRoutes(registration,routes),
+  removeRoute:(registration:string,address:string)=>native().removeNeighborRoute(registration,address),
   control:(session:string,payload:object)=>native().sendNeighborControl(session,JSON.stringify(payload)),
   update:(session:string,wire:string,event:string)=>native().sendNeighborUpdate(session,wire,event),
   forward:(session:string,wireKey:string,scope:NeighborDelivery,event:string)=>native().sendNeighborEvent(session,wireKey,scope,event),

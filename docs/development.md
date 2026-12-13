@@ -286,3 +286,51 @@ node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 and
 SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
+
+## Test a pre-release napplet in the installed development shell
+
+Use one Hypergolic installation per device (`org.nostrocket.hypergolic.dev`).
+Upgrade it in place with the same signing identity. Use a disposable test account.
+For a private Studio build, export the HTML and its unsigned kind 35129 manifest
+with a matching `x` hash. From this checkout, prepare a fresh directory and run
+
+```sh
+out=$(mktemp -d)
+node scripts/prepare-development-snapshot.mjs index.html unsigned.json "$out"
+file=$(find "$out" -name '*.napplet.json')
+```
+
+The command prints a standard `nevent` and writes one file (at most 1 MiB).
+It signs a [kind 5129 snapshot](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#manifest)
+with a disposable local key, preserving the HTML bytes and capability requests.
+It drops the named coordinate and server hints. Nothing is published.
+Each run has a fresh identity and separate storage. Reuse the same file and link
+for recovery tests.
+
+Copy the file to the development app. For the Android emulator, use
+
+```sh
+dir=/sdcard/Android/data/org.nostrocket.hypergolic.dev/files
+adb -s emulator-5554 shell mkdir -p "$dir"
+adb -s emulator-5554 push "$file" "$dir/"
+adb -s emulator-5554 shell sha256sum "$dir/$(basename "$file")"
+shasum -a 256 "$file"
+```
+
+For a physical Android device substitute the verified phone serial. For an
+iPhone set `DEVICE` to the connected device identifier and run
+
+```sh
+xcrun devicectl device copy to --device "$DEVICE" --domain-type appDataContainer \
+  --domain-identifier org.nostrocket.hypergolic.dev --source "$file" \
+  --destination "Documents/$(basename "$file")"
+```
+
+Confirm the copy before pasting the printed link into Settings → Open a napplet.
+A missing file allows an ordinary public lookup of that event ID. A malformed
+file fails locally. Review the signer, HTML hash and requested permissions.
+The file supplies only the event and bytes. Normal verification, consent,
+cache and isolation still apply. An opened napplet can use its permitted network
+access. This exercises neither public relay and blob delivery nor named updates.
+After testing remove only the staged file and any disposable test workspace
+entry you created. Cached copies can reopen independently of the file.

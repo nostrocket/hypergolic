@@ -1,4 +1,5 @@
 import { type Ref } from 'react';
+import { AudioButton } from './AudioControls';
 import { StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
 import { Image } from 'expo-image';
 import { ShellPressable as Pressable } from './ShellPressable';
@@ -7,6 +8,8 @@ import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 
 export type { ShellIdentity } from './ShellAvatar';
 interface Props {
+  focusedId?: string;
+  onAudioOpen?(id: string): void;
   caller?: string; onReturn?(): void;
   title: string; identity?: ShellIdentity; compact?: boolean; wallpaper?: boolean; disabled?: boolean;
   onSettings(): void; onHome?(): void; onOverview?(): void; onMenu?(): void; menuAnchor?: Ref<ViewInstance>;
@@ -57,7 +60,7 @@ function HeaderTitle({title, overview, onMenu, menuAnchor, disabled}: {
   </View>;
 }
 
-export function Header({ caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor }: Props) {
+export function Header({ caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor, onAudioOpen, focusedId }: Props) {
   const { styles } = useShellStyles(createStyles, wallpaper);
   const { fontScale } = useWindowDimensions();
   const canReturn = compact && caller && onReturn;
@@ -72,6 +75,7 @@ export function Header({ caller, onReturn, title, identity, compact = false, wal
         {!separateReturn && returnButton}
         <NavigationButton onPress={onHome ?? onOverview} home={Boolean(onHome)} surface={surface} disabled={disabled} />
         <HeaderTitle title={surface === 'overview' ? 'All napplets' : title} overview={surface === 'overview'} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />
+        <AudioButton focusedId={focusedId} hidden={wallpaper} disabled={disabled} onOpen={onAudioOpen} />
         <AccountSettingsButton identity={identity} surface={surface} disabled={disabled} onPress={onSettings} />
       </View>
     </View>

@@ -5,10 +5,11 @@ struct FiniteMP4 {
   private let file: FileHandle
   private let length: Int
   private let check: () throws -> Void
+  private let audioOnly: Bool
   private var window = Data()
   private var origin = -1
   private var remaining = 4096
-  private var movie = false, duration = false, data = false, video = false
+  private var movie = false, duration = false, data = false, video = false, audio = false
   private static let brands = Set(["isom", "iso2", "mp41", "mp42", "avc1", "M4V "])
   private static let top = Set(["ftyp", "moov", "mdat", "free", "skip", "wide"])
   private static let containers = Set(["moov", "trak", "mdia", "minf", "dinf", "stbl"])
@@ -17,18 +18,20 @@ struct FiniteMP4 {
   private struct Box { let type: String; let start: Int; let end: Int }
   private struct Track { var references = false; var descriptions = false }
 
-  static func accepts(_ url: URL, check: @escaping () throws -> Void) -> Bool {
+  static func accepts(_ url: URL, audioOnly: Bool = false, check: @escaping () throws -> Void) -> Bool {
     do {
       let file = try FileHandle(forReadingFrom: url)
       defer { try? file.close() }
       let end = try file.seekToEnd()
       guard (24...UInt64(MediaHTTPSFile.maximumBytes)).contains(end) else { return false }
-      var profile = FiniteMP4(file: file, length: Int(end), check: check)
+      var profile = FiniteMP4(file: file, length: Int(end), check: check, audioOnly: audioOnly)
       guard let first = try profile.box(0, Int(end)), first.type == "ftyp", first.start == 8,
-        (16...256).contains(first.end), (first.end - 16) % 4 == 0,
-        brands.contains(try profile.tag(8)) else { return false }
+        (16...256).contains(first.end), (first.end - 16) % 4 == 0 else { return false }
+      let brand = try profile.tag(8)
+      guard brands.contains(brand) || audioOnly && brand == "M4A " else { return false }
       var track: Track?
-      return try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data && profile.video
+      return try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data &&
+        (audioOnly ? profile.audio && !profile.video : profile.video)
     } catch { return false }
   }
   static func validDimensions(_ width: Double, _ height: Double) -> Bool {
@@ -55,13 +58,39 @@ struct FiniteMP4 {
   private mutating func box(_ at: Int, _ end: Int) throws -> Box? {
     remaining -= 1
     guard remaining >= 0, end - at >= 8 else { return nil }
-    var size = try uint(at), header = 8
+    return Self.header(try bytes(at, count: min(16, end - at)), at: at, end: end)
+  }
+  private static func header(_ bytes: Data, at: Int, end: Int) -> Box? {
+    guard bytes.count >= 8 else { return nil }
+    func word(_ offset: Int) -> Int {
+      bytes.dropFirst(offset).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    }
+    var size = word(0), header = 8
     if size == 1 {
-      guard end - at >= 16, try uint(at + 8) == 0 else { return nil }
-      size = try uint(at + 12); header = 16
+      guard bytes.count >= 16, word(8) == 0 else { return nil }
+      size = word(12); header = 16
     } else if size == 0 { size = end - at }
     guard size >= header, size <= end - at else { return nil }
-    return Box(type: try tag(at + 4), start: at + header, end: at + size)
+    return Box(type: String(decoding: bytes.dropFirst(4).prefix(4), as: UTF8.self), start: at + header, end: at + size)
+  }
+
+  /// A scheduling hint only. Never scan sample data for an embedded box signature.
+  static func trailingIndex(in prefix: Data, total: Int) -> Int? {
+    guard prefix.count < total else { return nil }
+    var at = 0
+    for _ in 0..<64 {
+      guard at < prefix.count,
+            let box = header(prefix.dropFirst(at), at: at, end: total) else { return nil }
+      if at == 0 {
+        guard box.type == "ftyp", box.start == 8, (16...256).contains(box.end),
+              (box.end - 16) % 4 == 0 else { return nil }
+      } else if box.type == "mdat" {
+        guard box.end > box.start, box.end >= prefix.count, total - box.end >= 8 else { return nil }
+        return box.end
+      } else if !["free", "skip", "wide"].contains(box.type) { return nil }
+      at = box.end
+    }
+    return nil
   }
   private mutating func visit(_ start: Int, _ end: Int, _ depth: Int, _ parent: String, _ track: inout Track?) throws -> Bool {
     guard depth <= 6 else { return false }
@@ -97,7 +126,7 @@ struct FiniteMP4 {
     let scale = try uint(at + (version == 0 ? 12 : 20))
     let ticks = try bytes(at + (version == 0 ? 16 : 24), count: version == 0 ? 4 : 8)
       .reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-    return scale > 0 && ticks > 0 && ticks <= UInt64(scale) * 3600
+    return scale > 0 && ticks > 0 && ticks <= UInt64(scale) * (audioOnly ? 43200 : 3600)
   }
   private static func properParent(_ type: String, _ parent: String) -> Bool {
     switch type {
@@ -124,7 +153,7 @@ struct FiniteMP4 {
           let dimensions = try uint(entry.start + 24)
           guard Self.validDimensions(Double(dimensions >> 16), Double(dimensions & 0xffff)) else { return false }
           video = true
-        }
+        } else { audio = true }
       }
       at = entry.end
     }

@@ -84,7 +84,7 @@ test('v2 database migrates to v4 without changing retained app data', async t =>
   assert.equal(await controlPort.selectedVersion(), hex(3));
   assert.equal(await controlPort.readAccessGrant(), null);
   const migrated = sqlite.raw();
-  assert.equal(migrated.prepare('PRAGMA user_version').get()!['user_version'], 5);
+  assert.equal(migrated.prepare('PRAGMA user_version').get()!['user_version'], 6);
   assert.equal(migrated.prepare('SELECT count(*) AS n FROM app_versions').get()!['n'], 1);
   assert.equal(migrated.prepare('SELECT count(*) AS n FROM selected_versions').get()!['n'], 1);
   migrated.close(); sqlite.connections.delete(migrated);

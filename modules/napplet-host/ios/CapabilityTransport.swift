@@ -34,6 +34,7 @@ struct CapabilityConfiguration {
   let appData:String?
   let mediaProfile:String?
   let commonProfile:String?
+  private let reviewedData: Bool
   let cvmProfile:String?
   let legacyReadOnly:LegacyReadOnlyContext?
   let publisher: String
@@ -43,7 +44,7 @@ struct CapabilityConfiguration {
     enum Invalid: Error { case configuration }
     guard raw.utf8.count <= 8192, let bytes = raw.data(using: .utf8),
       var value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-      Set(value.keys).subtracting(["commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
+      Set(value.keys).subtracting(["dataAccessProfile","fsProfile","commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
       else { throw Invalid.configuration }
     for name in ["sessionId", "instanceId", "fixture"] {
       guard let text = value[name] as? String, text.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { throw Invalid.configuration }
@@ -104,11 +105,20 @@ struct CapabilityConfiguration {
     default: throw Invalid.configuration
     }
     if fixture != "published" && Set(domains) != expected { throw Invalid.configuration }
+    let reviewedData = value["dataAccessProfile"]
+    if let reviewedData {
+      guard reviewedData as? String == "reviewed-data-v1", fixture == "published",
+        !expected.isDisjoint(with: ["identity", "lists", "outbox", "relay"]) else { throw Invalid.configuration }
+    }
+    self.reviewedData = reviewedData != nil
+    if let profile = value["fsProfile"] {
+      guard profile as? String == "documents-tree-v1", fixture == "published", domains.contains("fs") else { throw Invalid.configuration }
+    }
     if let profile = value["resourceProfile"] {
       guard profile as? String == "hashtree-read-v1", ["published", "resource-lab"].contains(fixture), domains.contains("resource") else { throw Invalid.configuration }
     }
     if let profile = value["mediaProfile"] {
-      guard profile as? String == "finite-live-mp3-v1", fixture == "published", expected.contains("media") else { throw Invalid.configuration }
+      guard let profile = profile as? String, ["finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1"].contains(profile), fixture == "published", expected.contains("media") else { throw Invalid.configuration }
     }
     self.mediaProfile = value["mediaProfile"] as? String
     value["generation"] = generation
@@ -121,9 +131,10 @@ struct CapabilityConfiguration {
       guard profile as? String=="social-v1",fixture=="published",expected.contains("common"),expected.contains("identity"),!expected.isDisjoint(with:["relay","outbox"]) else{throw Invalid.configuration}
       self.commonProfile="social-v1"
     }else{self.commonProfile=nil}
-    if let profile=value["cvmProfile"] {
-      guard profile as? String == "free-foreground-v1", fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
-      self.cvmProfile = "free-foreground-v1"
+    if let rawProfile = value["cvmProfile"] {
+      guard let profile = rawProfile as? String, ["free-foreground-v1", "directory-free-v2"].contains(profile),
+        fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
+      self.cvmProfile = profile
     } else { self.cvmProfile = nil }
     if let profile = value["legacyReadOnly"] {
       guard let fields = profile as? [String: Any] else { throw Invalid.configuration }
@@ -141,6 +152,12 @@ struct CapabilityConfiguration {
     fixture == "published" && sessionId == claimSession && publisher == claimPublisher
       && appId == claimAppId && version == claimVersion
   }
+  func allowsCvmDirectory(_ request: [String: Any]) -> Bool {
+    guard cvmProfile == "directory-free-v2", request["type"] as? String == "cvm.directory", Set(request.keys) == Set(["type", "id", "operation", "timeoutMs"]),
+      let operation = request["operation"] as? [String: Any], let type = operation["type"] as? String else { return false }
+    return ["cvm.discover", "cvm.registry.list", "cvm.registry.describe", "cvm.registry.has"].contains(type)
+  }
+
   func request(_ message: String) throws -> String {
     let value = ["registration": try JSONSerialization.jsonObject(with: Data(snapshot.utf8)), "request": message] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
@@ -150,6 +167,8 @@ struct CapabilityConfiguration {
     switch type {
     case "relay.subscribe", "relay.publish": domains.contains("relay")
     case "outbox.subscribe", "outbox.publish": domains.contains("outbox")
+    case NativeOutboxPlan.directPublish: reviewedData && domains.contains("relay")
+    case NativeOutboxPlan.bookmarkPublish: reviewedData && domains.isSuperset(of: ["identity", "lists", "relay"])
     default: false
     }
   }
@@ -158,7 +177,7 @@ struct CapabilityConfiguration {
     guard let data = message.data(using: .utf8),
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let type = value["type"] as? String,
-      type == "relay.publish" || type == "outbox.publish" || allowsCommonSocial(type) else { return (false, nil) }
+      type == "relay.publish" || type == "outbox.publish" || [NativeOutboxPlan.bookmarkPublish, NativeOutboxPlan.directPublish].contains(type) || allowsCommonSocial(type) else { return (false, nil) }
     guard allowsRelayOperation(type) || allowsCommonSocial(type), let id = value["id"] as? String, (1...128).contains(id.utf8.count) else { return (true, nil) }
     return (true, id)
   }
@@ -185,6 +204,7 @@ enum CapabilityTransport {
   #if canImport(UIKit)
   nonisolated static let lifecycle = CapabilityLifecycle()
   nonisolated static func foreground(_ value: Bool, retainingUpload: String? = nil) {
+    OutboxPublicationOwner.shared.redeliveryForeground(value)
     RoutingTransport.shared.foreground(value)
     LinkTransport.foreground(value)
     UploadTransport.foreground(value, retaining: retainingUpload)

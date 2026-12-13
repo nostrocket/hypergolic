@@ -41,3 +41,30 @@ test('validates defaults, enums, draft/version metadata and required snapshots w
  expectCode({type:'object',properties:{count:{type:'integer',default:'invalid'}}},'invalid-schema');expectCode({type:'object',properties:{choice:{type:'string',enum:['x','x']}}},'invalid-schema');
  expectCode({...base,required:['unknown']},'invalid-schema');const schema=captureConfigSchema({type:'object',properties:{token:{type:'string','x-napplet-secret':true}},required:['token']});assert.deepEqual(resolveConfigValues(schema,{}),{});assert.equal(configValuesConform(schema,{}),false);
 });
+
+test('declared string and array sizes can exceed the earlier bounds inside the JSON envelope', () => {
+  const words = Array.from({length: 300}, () => 'word');
+  const text = 'x'.repeat(5000);
+  const schema = captureConfigSchema({type:'object', properties:{
+    words:{type:'array', items:{type:'string'}, minItems:300, maxItems:1_000_000, default:words},
+    text:{type:'string', minLength:5000, maxLength:1_000_000, default:text},
+  }});
+  assert.deepEqual(resolveConfigValues(schema, {}), {words, text});
+  assert.equal(configValuesConform(schema, {words, text:'short'}), false);
+  assert.equal(configValuesConform(schema, {words:words.slice(1), text}), false);
+  assert.equal(configValuesConform(schema, {words, text:'x'.repeat(32_769)}), false);
+  assert.equal(configValuesConform(schema, {words:new Array(2049).fill('x'), text}), false);
+});
+
+test('each nested property selects its nearest declared default with per-field ancestor fallback', () => {
+  const schema = captureConfigSchema({type:'object', default:{parent:{nested:{count:2, title:'root'}}}, properties:{
+    parent:{type:'object', default:{nested:{count:3}}, properties:{
+      nested:{type:'object', default:{enabled:true}, properties:{
+        count:{type:'integer'}, title:{type:'string'}, enabled:{type:'boolean'},
+      }},
+    }},
+  }});
+  assert.deepEqual(resolveConfigValues(schema, {}), {parent:{nested:{count:3, title:'root', enabled:true}}});
+  assert.deepEqual(resolveConfigValues(schema, {parent:{nested:{title:'choice'}}}),
+    {parent:{nested:{count:3, title:'choice', enabled:true}}});
+});

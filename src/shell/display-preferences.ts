@@ -8,7 +8,7 @@ type DisplayState = Readonly<{fullWidth: boolean; busy: boolean; error: string}>
 
 export function createDisplayPreferences(storage: DisplayStore) {
   const listeners = new Set<() => void>();
-  let state: DisplayState = {fullWidth: false, busy: true, error: ''};
+  let state: DisplayState = {fullWidth: true, busy: true, error: ''};
   let started = false;
 
   function update(next: DisplayState) {
@@ -16,8 +16,8 @@ export function createDisplayPreferences(storage: DisplayStore) {
     for (const listener of listeners) listener();
   }
   async function read() {
-    try { update({fullWidth: await storage.getItemAsync(key) === 'on', busy: false, error: ''}); }
-    catch { update({fullWidth: false, busy: false, error: 'Could not read the display setting.'}); }
+    try { update({fullWidth: await storage.getItemAsync(key) !== 'off', busy: false, error: ''}); }
+    catch { update({...state, busy: false, error: 'Could not read the display setting.'}); }
   }
   return {
     getSnapshot: () => state,

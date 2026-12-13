@@ -22,7 +22,7 @@ pnpm --dir napplets/discovery run build
 node scripts/import-discovery.mjs --check napplets/discovery/dist/index.html
 ```
 
-For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-host CI job below its portable catalog check. Sync its source and exact
+For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
 dependencies, run the guest tests, then import the new build and regenerate
 the native runtime. The importer records the HTML SHA-256 and aggregate version.
 
@@ -66,6 +66,8 @@ empty state names reachable relays and offers Refresh. Search covers the
 publications loaded so far. [Relay query](relay-query.md) · [Outbox routing](outbox-routing.md)
 
 ## Details and public recommendations
+
+NAP-LISTS accepts up to 16 public napplet addresses per add or remove request. The shell reports changed and skipped items, preserves unrelated tags and encrypted content, and reviews one signed replacement against the current relay revision. A removal from a list with encrypted content requires explicit public visibility. The shell can set a title, description and image when creating the list.
 
 The list and details screen retrieve artwork by its signed hash. Discover can try up to four publisher-declared HTTPS mirrors through the Resource service, then the configured Blossom servers. It checks the image format, size, dimensions and hash before displaying it. Open passes the publication address to the shell with NAP-LINK. Native review names the verified app and publisher, the resolved revision, and requested access. After opening, use the shell menu to pin or unpin the napplet on Home. Pinning is local to the account.
 
