@@ -58,7 +58,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private val webView = WebView(context)
   private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) },
     { configuration?.mediaProfile in setOf("owners-progressive-audio-v1", "owners-background-audio-v1") },
-    { RoutingTransport.backgroundMediaAllowed(generation) }) {
+    { RoutingTransport.backgroundMediaAllowed(generation) }, { acceptsControllerInput() }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
@@ -390,7 +390,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     var cardTop = base
     for (index in 0 until childCount) {
       val child = getChildAt(index)
-      if (child !== webView && child.height > 0) cardTop = minOf(cardTop, child.top)
+      if (child !== webView && !finiteVideo.isApproval(child) && child.height > 0) cardTop = minOf(cardTop, child.top)
     }
     playerMargin = (base - cardTop).coerceAtLeast(0)
     setImeViewportMargin(imeMargin)
@@ -414,7 +414,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
 
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
-    updateInputActivity()
+    updateInputActivity(isVisible)
   }
 
   override fun onAttachedToWindow() {
@@ -515,6 +515,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   }
   private fun updateInputActivity(visible: Boolean = isShown && windowVisibility == View.VISIBLE) {
     if (!disposed && loaded) {
+      finiteVideo.approvalFocusChanged(visible)
       val allowed = active && !inputBlocked && mediaForeground
       if (allowed && restoreEditorFocus && ready && webView.hasWindowFocus() && !webView.hasFocus()) webView.requestFocus()
       val gamepadFocused = allowed && visible && hasWindowFocus()

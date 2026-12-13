@@ -19,13 +19,14 @@ export function WorkspaceHeader({ caller, onReturn, fullscreen, exitPlacement, o
   menuAnchor: Ref<ViewInstance>; onSettings(): void; onHome(): void; onOverview(): void; onMenu(): void;
 }) {
   const { isDark, styles } = useShellStyles(createStyles);
-  const compact = !overview && focused !== undefined;
+  const activeCard = overview ? undefined : focused;
+  const compact = activeCard !== undefined;
   return <>
     <StatusBar hidden={Platform.OS === 'ios' ? fullscreen : undefined} barStyle={isDark ? 'light-content' : 'dark-content'} />
     {fullscreen && exitPlacement && <ShellPressable testID="fullscreen-overview" accessibilityRole="button" disabled={disabled}
       accessibilityLabel={caller ? `Back to ${caller}` : undefined} onPress={caller ? onReturn : onOverview} style={[styles.exit, exitPlacement !== 'header' && styles.overlay, styles[exitPlacement]]}><Text numberOfLines={1} style={styles.label}>{caller ? `‹ Back to ${caller}` : 'All napplets'}</Text></ShellPressable>}
     {!fullscreen && <Header title={overview ? 'Hypergolic' : focused?.title ?? 'Hypergolic'} identity={identity} disabled={disabled}
       caller={caller} onReturn={onReturn} compact={compact} wallpaper={home} menuAnchor={menuAnchor} onSettings={onSettings} onHome={onHome}
-      onAudioOpen={onAudioOpen} onOverview={compact ? onOverview : undefined} onMenu={compact ? onMenu : undefined} />}
+      focusedId={activeCard?.id} onAudioOpen={onAudioOpen} onOverview={compact ? onOverview : undefined} onMenu={compact ? onMenu : undefined} />}
   </>;
 }

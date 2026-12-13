@@ -141,9 +141,10 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     super.layoutSubviews()
     finiteVideo.layout(); liveRadio.layout(); guestMedia.layout()
     guard let webView else { return }
-    // The host's only siblings of the guest are bottom-docked native players.
-    // Keep the space while backgrounded so a focus change cannot shift guest input.
-    let cards = subviews.filter { $0 !== webView }.map(\.frame)
+    // Only docked players reserve space. Hiding a pending approval on blur
+    // must leave both the guest height and the positions of its controls intact.
+    let approval = finiteVideo.approvalOverlay
+    let cards = subviews.filter { $0 !== webView && $0 !== approval }.map(\.frame)
     webView.frame = Self.guestViewport(in: bounds, cards: cards)
   }
 

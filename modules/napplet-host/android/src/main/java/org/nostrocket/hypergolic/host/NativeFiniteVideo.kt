@@ -1,6 +1,10 @@
 package org.nostrocket.hypergolic.host
 
 import android.content.Context
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.PathShape
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -15,6 +19,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,9 +28,113 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Only the validated network origin and shell-owned copy appear in this consent surface. */
+private class AudioApproval(context: Context, hostName: String, approve: () -> Unit, cancel: () -> Unit) : LinearLayout(context) {
+  private val density = resources.displayMetrics.density
+  private fun dp(value: Int) = (value * density + 0.5f).toInt()
+  private val surface = context.getColor(R.color.hg_shell_surface)
+  private val ink = context.getColor(R.color.hg_shell_text)
+  private val tip = View(context)
+  val hint = TextView(context)
+  val play = Button(context)
+  private val arm = Runnable { if (isShown) play.isEnabled = true }
+
+  init {
+    orientation = VERTICAL
+    visibility = INVISIBLE
+    // Absorb taps on the margins, arrow and disabled action instead of passing them to the WebView.
+    isClickable = true
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    clipChildren = false
+    tip.background = ShapeDrawable(PathShape(Path().apply {
+      moveTo(0f, 12f); lineTo(11f, 0f); lineTo(22f, 12f); close()
+    }, 22f, 12f)).apply { paint.color = surface }
+    addView(tip, LayoutParams(dp(22), dp(12)))
+    val content = LinearLayout(context).apply {
+      orientation = VERTICAL
+      setPadding(dp(14), dp(11), dp(14), dp(6))
+    }
+    content.addView(TextView(context).apply {
+      text = "Play from $hostName?"
+      textDirection = TEXT_DIRECTION_LTR
+      textSize = 16f
+      setTextColor(ink)
+      hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+    })
+    hint.text = "Plays while locked · Up to 256 MiB"
+    hint.textSize = 13f
+    hint.setTextColor(context.getColor(R.color.hg_shell_muted))
+    hint.setPadding(0, dp(4), 0, dp(5))
+    hint.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    content.addView(hint)
+    val dismiss = Button(context).apply {
+      text = "Cancel"
+      contentDescription = "Cancel"
+      isAllCaps = false
+      setTextColor(ink)
+      background = null
+      filterTouchesWhenObscured = true
+      setOnClickListener { cancel() }
+    }
+    play.apply {
+      text = "▶︎  Play"
+      contentDescription = "Play audio"
+      isAllCaps = false
+      isEnabled = false
+      setTextColor(context.getColor(R.color.hg_shell_on_accent))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(28).toFloat()
+        setColor(context.getColor(R.color.hg_shell_accent))
+      }
+      filterTouchesWhenObscured = true
+      setOnClickListener { approve() }
+    }
+    val actions = LinearLayout(context)
+    val stacked = resources.configuration.fontScale > 1.25f || resources.configuration.screenWidthDp < 260
+    actions.orientation = if (stacked) VERTICAL else HORIZONTAL
+    for (button in listOf(dismiss, play)) {
+      button.minHeight = dp(48)
+      button.textSize = 15f
+      button.setPadding(dp(4), dp(4), dp(4), dp(4))
+      actions.addView(button, if (stacked) LayoutParams(-1, -2) else LayoutParams(0, -2, 1f))
+    }
+    content.addView(actions)
+    // A long host or enlarged text can scroll without eliding the origin or clipping the actions.
+    addView(ScrollView(context).apply {
+      background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(surface) }
+      elevation = dp(8).toFloat()
+      clipToOutline = true
+      addView(content)
+    }, LayoutParams(-1, -2))
+  }
+
+  fun setFocusedOffer(focused: Boolean) {
+    if (focused == (visibility == VISIBLE)) return
+    visibility = if (focused) VISIBLE else INVISIBLE
+    play.removeCallbacks(arm)
+    play.isEnabled = false
+    if (focused) play.postDelayed(arm, 700)
+  }
+
+  fun place(host: View) {
+    val inset = dp(8)
+    val width = minOf(dp(256), host.width - 2 * inset).coerceAtLeast(1)
+    measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(host.height, MeasureSpec.AT_MOST))
+    val right = host.width - inset
+    layout(right - width, 0, right, measuredHeight)
+    val location = IntArray(2)
+    host.getLocationInWindow(location)
+    val speaker = host.rootView.width - dp(80) - location[0] - left
+    val margin = minOf(dp(30), width / 2)
+    tip.x = (speaker.coerceIn(margin, width - margin) - tip.width / 2).toFloat()
+  }
+}
+
 /** Main-thread player owner. A publisher can request a card; only the card can start its fetch. */
 internal class NativeFiniteVideo(private val host: LinearLayout, private val generation: String,
-  private val permit: () -> String?, private val allowProgressive: () -> Boolean, private val backgroundPermit: () -> Boolean, private val allowed: () -> Boolean) {
+  private val permit: () -> String?, private val allowProgressive: () -> Boolean, private val backgroundPermit: () -> Boolean,
+  private val inputFocused: () -> Boolean, private val allowed: () -> Boolean) {
   private class Session(val id: String, val url: String, val hostName: String, val format: String?, val metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     @Volatile var consent: String? = null
     var progressive: ProgressiveAudioSource? = null
@@ -144,6 +253,16 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun show(row: Session) {
+    if (row.format != null && backgroundPermit()) {
+      val approval = AudioApproval(host.context, row.hostName,
+        { trustedPlay(row) }, { if (session === row) retire("user") })
+      panel = approval
+      host.addView(approval, LinearLayout.LayoutParams(-2, -2))
+      layout()
+      approvalFocusChanged()
+      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "approval"))
+      return
+    }
     val controls = LinearLayout(host.context).apply { orientation = LinearLayout.VERTICAL; background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 16 * resources.displayMetrics.density; setColor(context.getColor(R.color.hg_shell_surface)) } }
     val heading = TextView(host.context).apply { text = offer(row); setTextColor(context.getColor(R.color.hg_shell_text)); maxLines = 3 }
     val actions = LinearLayout(host.context).apply { orientation = if (resources.configuration.fontScale > 1.25f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
@@ -153,17 +272,6 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     play.backgroundTintList = android.content.res.ColorStateList.valueOf(host.context.getColor(R.color.hg_shell_accent))
     play.setTextColor(host.context.getColor(R.color.hg_shell_on_accent))
     stop.isAllCaps = false
-    if (row.format != null && backgroundPermit()) {
-      val inset = (16 * host.resources.displayMetrics.density).toInt()
-      controls.setPadding(inset, inset, inset, inset / 2)
-      stop.text = "Cancel"
-      stop.background = null
-      stop.setTextColor(host.context.getColor(R.color.hg_shell_accent))
-      heading.textSize = 16f
-      actions.gravity = Gravity.CENTER
-      play.isEnabled = false
-      play.postDelayed({ if (session === row && row.systemAudio == null) play.isEnabled = true }, 700)
-    }
     actions.addView(play); actions.addView(stop)
     val title = TextView(host.context).apply {
       text = row.metadata.displayText
@@ -177,9 +285,19 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     layout()
   }
 
+  fun isApproval(view: View) = view is AudioApproval
+
+  fun approvalFocusChanged(visible: Boolean = true) {
+    (panel as? AudioApproval)?.setFocusedOffer(visible && inputFocused() && allowed() && backgroundPermit())
+  }
+
   fun layout() {
     val controls = panel ?: return
     if (host.width <= 0 || host.height <= 0) return
+    if (controls is AudioApproval) {
+      controls.place(host)
+      return
+    }
     session?.let { row ->
       val size = row.videoSize?.fit(host.width, (host.height * 55L / 100).toInt()) ?: FiniteVideoSize(1, 1)
       row.view?.let { video ->
@@ -197,13 +315,20 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun trustedPlay(row: Session) {
     if (session !== row || !allowed() || panel?.isShown != true) return
+    val approval = panel as? AudioApproval
+    if (approval != null && (!approval.play.isEnabled || !inputFocused() || !backgroundPermit())) return
     if (row.started) {
       if (row.systemAudio == null) row.consent = null
       pause(row, "user"); return
     }
     if (row.fetching != null) return
     val receipt = permit() ?: return
-    if (!MediaPlaybackReservation.acquire(row)) { label?.text = MediaPlaybackReservation.hint(); return }
+    if (!MediaPlaybackReservation.acquire(row)) {
+      val hint = MediaPlaybackReservation.hint()
+      label?.text = hint
+      approval?.hint?.text = hint
+      return
+    }
     row.reserved = true
     row.consent = receipt
     if (row.format != null) {
@@ -538,7 +663,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   fun focusChanged() {
     val row = session ?: return
     val focused = allowed()
-    panel?.visibility = if (focused) View.VISIBLE else View.INVISIBLE
+    if (panel is AudioApproval) approvalFocusChanged()
+    else panel?.visibility = if (focused) View.VISIBLE else View.INVISIBLE
     if (row.systemAudio != null) {
       if (!backgroundPermit()) retire("policy")
       return
@@ -581,6 +707,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
   }
   private fun removeCard() {
+    (panel as? AudioApproval)?.setFocusedOffer(false)
     panel?.let(host::removeView)
     panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
     host.requestLayout()

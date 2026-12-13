@@ -103,13 +103,23 @@ function Speaker({track, disabled, onOpen}: ControlsProps & {track: ShellTrack})
   </>;
 }
 
-export function AudioButton({hidden, disabled, onOpen}: {hidden: boolean; disabled: boolean; onOpen?: (id: string) => void}) {
-  const track = useTrack();
+function ApprovalSpeaker() {
+  const {styles, colors} = useShellStyles(createStyles);
+  return <View testID="audio-approval-speaker" style={styles.indicator} accessible accessibilityLabel="Audio approval">
+    <View style={[styles.badge, styles.active]}><AudioIcon name="speaker" color={colors.accent} /></View>
+  </View>;
+}
+
+export function AudioButton({hidden, disabled, onOpen, focusedId}: {hidden: boolean; disabled: boolean; onOpen?: (id: string) => void; focusedId?: string}) {
+  const audio = useContext(ShellAudioContext) ?? empty;
+  const track = useSyncExternalStore(audio.subscribe, audio.getHeaderSnapshot);
   if (!track || hidden || !onOpen) return null;
+  if (track.status === 'approval') return track.sessionId === focusedId ? <ApprovalSpeaker /> : null;
   return <Speaker key={track.mediaId} track={track} disabled={disabled} onOpen={onOpen} />;
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  indicator: {width: 44, alignItems: 'center'},
   button: {alignItems: 'center', justifyContent: 'center'},
   badge: {width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raised},
   active: {backgroundColor: colors.accent + '20'},

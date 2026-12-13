@@ -2,6 +2,109 @@ import AVFoundation
 import CoreFoundation
 import UIKit
 
+/// A real native hit target above the web view. Only the verified HTTPS host
+/// identifies the source here, so guest metadata cannot move the Play button.
+private final class AudioApproval: UIView {
+  let notice = UILabel()
+  private let scroll = UIScrollView()
+  private let content = UIStackView()
+  private let actions = UIStackView()
+  private let arrow = UIView()
+  private let surface = UIColor(named: "ShellSurface") ?? UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor(red: 0.17, green: 0.16, blue: 0.15, alpha: 1)
+      : UIColor(red: 1, green: 0.99, blue: 0.96, alpha: 1)
+  }
+
+  init(source: String, play: UIButton, cancel: UIButton) {
+    super.init(frame: .zero)
+    layer.shadowColor = UIColor.black.cgColor
+    layer.shadowOffset = CGSize(width: 0, height: 4)
+    layer.shadowRadius = 10
+    layer.shadowOpacity = 0.22
+    arrow.backgroundColor = surface
+    arrow.bounds.size = CGSize(width: 16, height: 16)
+    arrow.transform = CGAffineTransform(rotationAngle: .pi / 4)
+    addSubview(arrow)
+    scroll.contentInsetAdjustmentBehavior = .never
+    scroll.backgroundColor = surface
+    scroll.layer.cornerRadius = 18
+    scroll.clipsToBounds = true
+    addSubview(scroll)
+    scroll.addSubview(content)
+
+    let question = UILabel(), policy = UILabel()
+    question.text = "Play from \(source)?"
+    question.font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 16, weight: .medium))
+    question.lineBreakMode = .byWordWrapping
+    policy.text = "Plays while locked · Up to 256 MiB"
+    policy.font = .preferredFont(forTextStyle: .footnote)
+    policy.textColor = .secondaryLabel
+    notice.font = .preferredFont(forTextStyle: .footnote)
+    content.axis = .vertical
+    content.spacing = 6
+    for label in [question, policy, notice] {
+      label.adjustsFontForContentSizeCategory = true
+      label.numberOfLines = 0
+      content.addArrangedSubview(label)
+    }
+    cancel.accessibilityIdentifier = "audio-cancel"
+    cancel.setTitle("Cancel", for: .normal)
+    cancel.setTitleColor(.label, for: .normal)
+    play.accessibilityIdentifier = "audio-approve"
+    play.accessibilityLabel = "Play audio"
+    var style = UIButton.Configuration.filled()
+    style.title = "Play"
+    style.image = UIImage(systemName: "play.fill")
+    style.imagePadding = 8
+    style.cornerStyle = .capsule
+    style.baseBackgroundColor = UIColor(named: "ShellAccent") ?? UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.96, green: 0.63, blue: 0.29, alpha: 1)
+        : UIColor(red: 0.67, green: 0.28, blue: 0.03, alpha: 1)
+    }
+    style.baseForegroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+    play.configuration = style
+    actions.distribution = .fillEqually
+    actions.spacing = 8
+    for button in [cancel, play] {
+      button.titleLabel?.font = .preferredFont(forTextStyle: .callout)
+      button.titleLabel?.adjustsFontForContentSizeCategory = true
+      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      actions.addArrangedSubview(button)
+    }
+    content.addArrangedSubview(actions)
+    NotificationCenter.default.addObserver(self, selector: #selector(resize),
+      name: UIContentSizeCategory.didChangeNotification, object: nil)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("Use init(source:play:cancel:)") }
+
+  @objc private func resize() { superview?.setNeedsLayout() }
+
+  func place(in host: UIView) {
+    let bounds = host.bounds
+    guard bounds.width > 48, bounds.height > 24 else { frame = .zero; return }
+    let scale = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17
+    let width = min(bounds.width - 16, ceil(246 * max(1, scale)))
+    let inner = width - 28
+    notice.isHidden = notice.text?.isEmpty != false
+    actions.axis = inner < 206 * scale ? .vertical : .horizontal
+    let size = content.systemLayoutSizeFitting(CGSize(width: inner, height: 0),
+      withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+    let height = ceil(size.height) + 22
+    frame = CGRect(x: bounds.maxX - width - 8, y: bounds.minY, width: width, height: min(height + 11, bounds.height - 8))
+    // Align to the header speaker even when the napplet uses an inset viewport.
+    let tip = host.window.map { host.convert(CGPoint(x: $0.bounds.maxX - $0.safeAreaInsets.right - 76, y: 0), from: $0).x }
+    arrow.center = CGPoint(x: max(28, min(width - 28, (tip ?? bounds.maxX - 76) - frame.minX)), y: 11)
+    scroll.frame = CGRect(x: 0, y: 11, width: width, height: frame.height - 11)
+    content.frame = CGRect(x: 14, y: 12, width: inner, height: ceil(size.height))
+    scroll.contentSize = CGSize(width: width, height: height)
+    scroll.isScrollEnabled = height > scroll.bounds.height
+  }
+}
+
 /// Only the native offer can start a transfer. The shell can control approved audio.
 @MainActor
 final class NativeFiniteVideo {
@@ -80,6 +183,7 @@ final class NativeFiniteVideo {
   }
 
   var hasSession:Bool { session != nil }
+  var approvalOverlay: UIView? { panel as? AudioApproval }
   func receive(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
     if request["type"] as? String == "media.session.create" { create(request, push: push); return }
     guard let row = session, request["sessionId"] as? String == row.id else { return }
@@ -155,24 +259,34 @@ final class NativeFiniteVideo {
   }
 
   private func show(_ row: Session) {
+    let play = UIButton(type: .system), close = UIButton(type: .system)
+    play.addAction(UIAction { [weak self, weak row] _ in if let row { self?.trustedPlay(row) } }, for: .touchUpInside)
+    close.addAction(UIAction { [weak self, weak row] _ in if self?.session === row { self?.retire("user") } }, for: .touchUpInside)
+    self.play = play; stop = close
+    play.isEnabled = false
+    if row.format != nil && backgroundPermit() {
+      let approval = AudioApproval(source: row.host, play: play, cancel: close)
+      panel = approval; heading = approval.notice
+      host?.addSubview(approval)
+      onAudio?(["mediaId": row.id, "status": "approval"])
+    } else {
+      showDock(row, play: play, close: close)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self, weak row, weak play] in
+      guard let self, let row, self.session === row else { return }
+      play?.isEnabled = true
+    }
+    host?.setNeedsLayout()
+  }
+
+  private func showDock(_ row: Session, play: UIButton, close: UIButton) {
     let card = UIView(); card.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
     card.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     card.layer.cornerRadius = 16; card.clipsToBounds = true
     let picture = UIView(); picture.backgroundColor = .black
     let title = UILabel(); title.text = offer(row); title.textColor = UIColor(named: "ShellText") ?? .label; title.font = .preferredFont(forTextStyle: .body); title.adjustsFontForContentSizeCategory = true; title.numberOfLines = 3
-    let play = UIButton(type: .system); play.setTitle("Play \(row.kind)", for: .normal)
-    play.addAction(UIAction { [weak self, weak row] _ in if let row { self?.trustedPlay(row) } }, for: .touchUpInside)
-    let close = UIButton(type: .system); close.setTitle(closeTitle(row), for: .normal)
-    if row.format != nil && backgroundPermit() {
-      var style = UIButton.Configuration.filled()
-      style.title = "Play audio"
-      style.image = UIImage(systemName: "play.fill")
-      style.imagePadding = 8
-      style.cornerStyle = .capsule
-      play.configuration = style
-      close.setTitle("Cancel", for: .normal)
-    }
-    close.addAction(UIAction { [weak self, weak row] _ in if self?.session === row { self?.retire("user") } }, for: .touchUpInside)
+    play.setTitle("Play \(row.kind)", for: .normal)
+    close.setTitle(closeTitle(row), for: .normal)
     let buttons = UIStackView(arrangedSubviews: [play, close]); buttons.axis = .horizontal; buttons.distribution = .fillEqually
     buttons.spacing = 8
     let details = UILabel()
@@ -187,39 +301,31 @@ final class NativeFiniteVideo {
       content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
       content.topAnchor.constraint(equalTo: card.topAnchor, constant: 8), content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
       buttons.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)])
-    panel = card; self.picture = picture; heading = title; mediaTitle = details; self.play = play; stop = close
-    play.isEnabled = false
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self, weak row, weak play] in
-      guard let self, let row, self.session === row else { return }
-      play?.isEnabled = true
-    }
-    host?.setNeedsLayout()
+    panel = card; self.picture = picture; heading = title; mediaTitle = details
   }
 
   func layout() {
     guard let host, let panel else { return }
+    if let approval = panel as? AudioApproval { approval.place(in: host); return }
     let playing = session?.prepared == true && session?.format == nil
     let detailsHeight = mediaTitle?.isHidden == false ? (mediaTitle?.font.lineHeight ?? 20) + 4 : 0
-    var height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
-    if let row = session, row.format != nil, backgroundPermit() {
-      height = ceil(panel.systemLayoutSizeFitting(CGSize(width: host.bounds.width, height: 0),
-        withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
-    }
+    let height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
     panel.frame = CGRect(x:0, y:max(0, host.bounds.height - height), width:host.bounds.width, height:min(height, host.bounds.height))
     panel.layoutIfNeeded()
     if let picture { session?.layer?.frame = picture.bounds }
   }
 
   private func trustedPlay(_ row: Session) {
-    guard session === row, allowed(), panel?.window != nil, panel?.isHidden == false else { return }
+    guard session === row, allowed(), panel?.window != nil, panel?.isHidden == false, play?.isEnabled == true else { return }
     if let status = row.player?.timeControlStatus, status != .paused {
       if row.systemAudio == nil { row.consent = nil }
       pause(row, reason:"user"); return
     }
     if row.fetch != nil { return }
     guard let receipt = permit() else { return }
-    if row.player == nil && Self.download != nil { heading?.text = "Previous video is stopping. Try Play again."; return }
-    guard MediaPlaybackReservation.shared.acquire(row) else { heading?.text = MediaPlaybackReservation.shared.hint;return }
+    if approvalOverlay != nil && !backgroundPermit() { retire("policy"); return }
+    if row.player == nil && Self.download != nil { heading?.text = "Previous video is stopping. Try Play again."; host?.setNeedsLayout(); return }
+    guard MediaPlaybackReservation.shared.acquire(row) else { heading?.text = MediaPlaybackReservation.shared.hint; host?.setNeedsLayout(); return }
     row.reserved = true
     row.consent = receipt; row.playWhenReady = true
     if row.player != nil { if row.prepared { resume(row) }; return }
@@ -438,8 +544,11 @@ final class NativeFiniteVideo {
       releasePlayer(row)
       row.prepared = false
     } else { row.player?.pause() }
-    play?.isEnabled = true; play?.setTitle("Play \(row.kind)", for: .normal)
-    stop?.setTitle(closeTitle(row), for:.normal); heading?.text = row.file == nil ? offer(row) : row.host
+    // A focus change or guest pause cannot bypass the pending offer's tap delay.
+    if approvalOverlay == nil {
+      play?.isEnabled = true; play?.setTitle("Play \(row.kind)", for: .normal)
+      stop?.setTitle(closeTitle(row), for:.normal); heading?.text = row.file == nil ? offer(row) : row.host
+    }
     publishState(row, reason: reason); publishCapabilities(row)
   }
   private func seekable(_ row: Session) -> Bool {

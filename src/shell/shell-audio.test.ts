@@ -9,6 +9,32 @@ function state(audio: ShellAudioEvent['audio']): ShellAudioEvent {
   return {type: 'shell-audio', generation: 'live', sessionId: 'card', audio};
 }
 
+test('a pending source marks its own header without offering playback controls on Home', () => {
+  const audio = new ShellAudio();
+  const offer = state({mediaId: track.mediaId, status: 'approval'});
+  audio.receive(host, {...offer, generation: 'old'});
+  assert.equal(audio.getHeaderSnapshot(), null);
+  audio.receive(host, offer);
+  assert.deepEqual(audio.getHeaderSnapshot(), {...offer.audio, sessionId: 'card'});
+  assert.equal(audio.getSnapshot(), null);
+  audio.receive(host, state({mediaId: track.mediaId, status: 'retired'}));
+  assert.equal(audio.getHeaderSnapshot(), null);
+  audio.receive(host, offer);
+  audio.receive(host, state({...track, status: 'buffering'}));
+  assert.equal(audio.getSnapshot()?.status, 'buffering');
+  assert.equal(audio.getHeaderSnapshot(), audio.getSnapshot());
+});
+
+test('an old cancellation cannot dismiss the new source prompt', () => {
+  const audio = new ShellAudio();
+  audio.receive(host, state({mediaId: 'new', status: 'approval'}));
+  audio.receive(host, state({mediaId: 'old', status: 'retired'}));
+  assert.equal(audio.getHeaderSnapshot()?.mediaId, 'new');
+  audio.clear(host);
+  assert.equal(audio.getHeaderSnapshot(), null);
+  assert.equal(audio.getSnapshot(), null);
+});
+
 test('Home targets the originating card and reflects native progress, pause and resume', () => {
   const audio = new ShellAudio();
   const statuses: (string | undefined)[] = [];

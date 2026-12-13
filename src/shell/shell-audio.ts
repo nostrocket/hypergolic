@@ -6,9 +6,10 @@ type Track = Readonly<{
 }>;
 export type ShellAudioEvent = Readonly<{
   type: 'shell-audio'; sessionId: string; generation: string;
-  audio: Track | {mediaId: string; status: 'retired'};
+  audio: Track | {mediaId: string; status: 'retired'} | {mediaId: string; status: 'approval'};
 }>;
 export type ShellTrack = Track & {sessionId: string; generation: string; progress: number; playing: boolean};
+type HeaderAudio = ShellTrack | Readonly<{status: 'approval'; sessionId: string; mediaId: string}>;
 
 export function audioInitials(name: string): string {
   return name.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
@@ -16,15 +17,17 @@ export function audioInitials(name: string): string {
 
 /** Scoped to the mounted shell. Native owns playback, including while the guest sleeps. */
 export class ShellAudio {
-  private current: ShellTrack | null = null;
+  private current: HeaderAudio | null = null;
   private owner: object | null = null;
   private readonly listeners = new Set<() => void>();
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
-  getSnapshot = () => this.current;
-  private publish(value: ShellTrack | null, owner: object | null) {
+  getHeaderSnapshot = () => this.current;
+  // Only the native prompt can grant consent. Home must not offer controls before then.
+  getSnapshot = () => this.current?.status === 'approval' ? null : this.current;
+  private publish(value: HeaderAudio | null, owner: object | null) {
     this.current = value;
     this.owner = owner;
     for (const listener of this.listeners) listener();
@@ -38,6 +41,10 @@ export class ShellAudio {
     catch { this.clear(owner); return; }
     if (audio.status === 'retired') {
       if (this.current?.mediaId === audio.mediaId) this.clear(owner);
+      return;
+    }
+    if (audio.status === 'approval') {
+      this.publish({...audio, sessionId}, owner);
       return;
     }
     const ratio = audio.position / audio.duration;
