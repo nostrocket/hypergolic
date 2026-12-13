@@ -16,6 +16,21 @@ test('only a focused portrait napplet can reclaim both side gutters', () => {
   }
 });
 
+test('portrait defaults to full width before and after the first read, even if storage is unavailable', async () => {
+  for (const unavailable of [false, true]) {
+    const store = createDisplayPreferences({
+      async getItemAsync() { if (unavailable) throw Error('offline'); return null; },
+      async setItemAsync() { assert.fail('reading the default should not persist a choice'); },
+    });
+    assert.equal(store.getSnapshot().fullWidth, true);
+    await new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe(() => { unsubscribe(); resolve(); });
+    });
+    assert.equal(store.getSnapshot().fullWidth, true);
+    assert.equal(Boolean(store.getSnapshot().error), unavailable);
+  }
+});
+
 test('a device-wide setting survives a fresh store, retains the saved value on failure, and can be restored', async () => {
   const values = new Map<string,string>();
   let fail = false;
@@ -32,15 +47,15 @@ test('a device-wide setting survives a fresh store, retains the saved value on f
     return store;
   }
   const first = await open();
-  assert.equal(first.getSnapshot().fullWidth, false);
-  await first.setFullWidth(true);
+  await first.setFullWidth(false);
   const reopened = await open();
-  assert.equal(reopened.getSnapshot().fullWidth, true);
+  assert.equal(reopened.getSnapshot().fullWidth, false);
   fail = true;
-  await reopened.setFullWidth(false);
-  assert.equal(reopened.getSnapshot().fullWidth, true);
+  await reopened.setFullWidth(true);
+  assert.equal(reopened.getSnapshot().fullWidth, false);
   assert.ok(reopened.getSnapshot().error);
   fail = false;
-  await reopened.setFullWidth(false);
-  assert.equal((await open()).getSnapshot().fullWidth, false);
+  await reopened.setFullWidth(true);
+  assert.equal(values.get('full-width-portrait'), 'on');
+  assert.equal((await open()).getSnapshot().fullWidth, true);
 });
