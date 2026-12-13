@@ -4,6 +4,8 @@ import type { WorkspaceViews } from './workspace-views';
 import { useOverviewSwipe } from './useOverviewSwipe';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { Home } from './Home';
+import { ShellAudioContext } from './ShellAudioContext';
+import { ShellAudio } from './shell-audio';
 import { homeVisible, isPinned } from './pins';
 import { useHomeNavigation } from './useHomeNavigation';
 import { developerToolsEnabled } from '../config/build-info';
@@ -146,6 +148,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const lastCloseId = useRef<string | null>(null);
   const overview = useRef<OverviewHandle>(null);
   const identityKey = identity?.npub;
+  const [audio] = useState(() => new ShellAudio());
   const {closeChecks, closeCheck, receiveHostEvent, requestClose: checkClose} = useCloseChecks({
     workspace: current, blocked, identity: identityKey, lifetime: runtime,
     pendingApprovals, canCloseWithoutWarning, onClean: closeSession, onWarning: setClosingId, onHostEvent,
@@ -256,13 +259,14 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     <SafeAreaView {...fullscreenExit.handlers} style={styles.screen} edges={['top', 'right', 'bottom', 'left']}>
       <WorkspaceBackdrop home={homeVisible(workspace)} overview={workspace.overview} />
       <ReviewFocus sessionId={workspace.focusedId} overview={workspace.overview} busy={busy} dragging={handleDragging} blocked={blocked} settings={obscured} closing={closingId !== null} />
+      <ShellAudioContext value={audio}>
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
         <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
-          menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} />
+          menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} onAudioOpen={focusSession} />
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin}
+        <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
@@ -270,6 +274,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
           onHandleEnd={onHandleEnd} />
         </PublishedUpdateContext>
       </View>
+      </ShellAudioContext>
       <WorkspaceFullscreenContext value={fullscreen}>{footer}</WorkspaceFullscreenContext>
       <DiscoveryAccessReview review={discovery.review} decide={discovery.decide} />
       {panel}

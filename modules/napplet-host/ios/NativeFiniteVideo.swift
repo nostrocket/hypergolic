@@ -2,7 +2,7 @@ import AVFoundation
 import CoreFoundation
 import UIKit
 
-/// Main-actor owner of an optional shell-only finite video card.
+/// Only the native offer can start a transfer. The shell can control approved audio.
 @MainActor
 final class NativeFiniteVideo {
   @MainActor private final class Session {
@@ -66,6 +66,7 @@ final class NativeFiniteVideo {
   private let generation: String
   private let permit: @Sendable () -> String?
   private var session: Session?
+  var onAudio: (([String: Any]) -> Void)?
   private var panel: UIView?, picture: UIView?, heading: UILabel?, mediaTitle: UILabel?, play: UIButton?, stop: UIButton?
   private var created = 0
   private static weak var active: NativeFiniteVideo?
@@ -136,6 +137,23 @@ final class NativeFiniteVideo {
     row.push(["type":"media.controls", "sessionId":row.id, "controls":["play", "pause", "stop"]])
   }
 
+  static func controlAudio(generation: String, mediaId: String, action: String) {
+    guard let owner = active, owner.generation == generation, let row = owner.session,
+          row.id == mediaId, row.systemAudio != nil else { return }
+    switch action {
+    case "play": owner.systemCommand(row, action: .play)
+    case "pause": owner.systemCommand(row, action: .pause)
+    case "stop": owner.systemCommand(row, action: .stop)
+    default: break
+    }
+  }
+
+  private func removeCard() {
+    panel?.removeFromSuperview()
+    panel = nil; picture = nil; heading = nil; mediaTitle = nil; play = nil; stop = nil
+    host?.setNeedsLayout()
+  }
+
   private func show(_ row: Session) {
     let card = UIView(); card.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
     card.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
@@ -145,8 +163,18 @@ final class NativeFiniteVideo {
     let play = UIButton(type: .system); play.setTitle("Play \(row.kind)", for: .normal)
     play.addAction(UIAction { [weak self, weak row] _ in if let row { self?.trustedPlay(row) } }, for: .touchUpInside)
     let close = UIButton(type: .system); close.setTitle(closeTitle(row), for: .normal)
+    if row.format != nil && backgroundPermit() {
+      var style = UIButton.Configuration.filled()
+      style.title = "Play audio"
+      style.image = UIImage(systemName: "play.fill")
+      style.imagePadding = 8
+      style.cornerStyle = .capsule
+      play.configuration = style
+      close.setTitle("Cancel", for: .normal)
+    }
     close.addAction(UIAction { [weak self, weak row] _ in if self?.session === row { self?.retire("user") } }, for: .touchUpInside)
     let buttons = UIStackView(arrangedSubviews: [play, close]); buttons.axis = .horizontal; buttons.distribution = .fillEqually
+    buttons.spacing = 8
     let details = UILabel()
     details.text = row.metadata.displayText; details.isHidden = row.metadata.displayText.isEmpty
     details.textColor = UIColor(named: "ShellText") ?? .label
@@ -172,7 +200,11 @@ final class NativeFiniteVideo {
     guard let host, let panel else { return }
     let playing = session?.prepared == true && session?.format == nil
     let detailsHeight = mediaTitle?.isHidden == false ? (mediaTitle?.font.lineHeight ?? 20) + 4 : 0
-    let height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
+    var height = 106 + detailsHeight + (playing ? min(host.bounds.width * 9 / 16, host.bounds.height * 0.55) : 0)
+    if let row = session, row.format != nil, backgroundPermit() {
+      height = ceil(panel.systemLayoutSizeFitting(CGSize(width: host.bounds.width, height: 0),
+        withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
+    }
     panel.frame = CGRect(x:0, y:max(0, host.bounds.height - height), width:host.bounds.width, height:min(height, host.bounds.height))
     panel.layoutIfNeeded()
     if let picture { session?.layer?.frame = picture.bounds }
@@ -197,6 +229,7 @@ final class NativeFiniteVideo {
           row.systemAudio = try NativeSystemAudio { [weak self, weak row] action in
             if let self, let row { self.systemCommand(row, action: action) }
           }
+          removeCard()
         } catch { fail(row); return }
       }
       startAudio(row, format: format, receipt: receipt); return
@@ -246,7 +279,7 @@ final class NativeFiniteVideo {
 
   private func offer(_ row: Session) -> String {
     if row.format == nil { return "\(row.host) · Play downloads up to 256 MiB" }
-    if backgroundPermit() { return "\(row.host) · Plays while locked · up to 256 MiB" }
+    if backgroundPermit() { return "\(row.host)\nPlays while locked · Up to 256 MiB" }
     return "\(row.host) · Play streams finite audio up to 256 MiB"
   }
 
@@ -430,6 +463,9 @@ final class NativeFiniteVideo {
     if let current = row.player?.currentTime().seconds, current.isFinite, current >= 0 { state["position"] = min(current, row.limit) }
     else if row.resumeTime > 0 { state["position"] = row.resumeTime }
     if let system = row.systemAudio {
+      onAudio?(["mediaId": row.id, "host": row.host, "title": row.metadata.title,
+                "artist": row.metadata.artist, "status": status,
+                "position": state["position"] ?? 0, "duration": state["duration"] ?? 0])
       let title = row.metadata.displayText.isEmpty ? row.host : row.metadata.displayText
       system.update(title: title, status: status, duration: duration(row), position: state["position"] as? Double,
         seekable: row.prepared && seekable(row))
@@ -492,7 +528,8 @@ final class NativeFiniteVideo {
     row.systemAudio?.close(); row.systemAudio = nil
     Self.releaseReservation(row)
     if let file = row.file { try? FileManager.default.removeItem(at:file) }
-    panel?.removeFromSuperview(); panel = nil; picture = nil; heading = nil; mediaTitle = nil; play = nil; stop = nil
+    removeCard()
+    if row.format != nil { onAudio?(["mediaId": row.id, "status": "retired"]) }
     if let reason { row.push(["type":"media.session.ended", "sessionId":row.id, "reason":reason]) }
   }
   private func releasePlayer(_ row: Session) {

@@ -15,6 +15,9 @@ internal class NativeMediaMetadata(initial: JSONObject?) {
     }
   }
 
+  val title get() = fields["title"].orEmpty()
+  val artist get() = (fields["artist"] ?: fields["album"]).orEmpty()
+
   val displayText: String
     get() = listOf("title", "artist", "album").mapNotNull(fields::get).filter(String::isNotBlank).joinToString(" · ")
 }

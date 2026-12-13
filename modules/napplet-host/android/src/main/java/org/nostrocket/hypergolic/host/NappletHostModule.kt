@@ -133,6 +133,9 @@ class NappletHostModule : Module() {
       ResourceHttpsRequestOwner.INSTANCE.setForeground(foreground)
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
+    AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
+      NativeFiniteVideo.controlAudio(generation, mediaId, action)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
       NappletHostView.getMediaSessionCount(sessionId, generation)
     }.runOnQueue(Queues.MAIN)

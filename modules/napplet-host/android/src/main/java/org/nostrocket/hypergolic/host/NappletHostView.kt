@@ -62,6 +62,13 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
+  init {
+    finiteVideo.onAudio = { state ->
+      configuration?.sessionId?.let { id ->
+        onHostEvent(mapOf("type" to "shell-audio", "generation" to generation, "sessionId" to id, "audio" to state))
+      }
+    }
+  }
   private val liveRadio = NativeLiveRadio(this, generation, { if (configuration?.mediaProfile != null) LiveMP3Owner.PROFILE else null }, { configuration?.snapshot },
     { RoutingTransport.liveMediaRevision(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&

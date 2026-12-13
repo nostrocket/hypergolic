@@ -48,6 +48,9 @@ public final class NappletHostModule: Module {
     AsyncFunction("sendNeighborEvent") { (session: String, wire: String, scope: String, event: String) async throws in
       try await neighbor.forward(session, wireKey: wire, scope: scope, event: event)
     }
+    AsyncFunction("controlAudio") { (generation: String, mediaId: String, action: String) async in
+      await NativeFiniteVideo.controlAudio(generation: generation, mediaId: mediaId, action: action)
+    }
     AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
       await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
     }

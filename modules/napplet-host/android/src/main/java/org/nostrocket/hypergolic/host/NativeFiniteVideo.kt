@@ -66,6 +66,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
   private var session: Session? = null
   private var created = 0
+  var onAudio: ((Map<String, Any>) -> Unit)? = null
   private var panel: LinearLayout? = null
   private var label: TextView? = null
   private var mediaTitle: TextView? = null
@@ -152,6 +153,17 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     play.backgroundTintList = android.content.res.ColorStateList.valueOf(host.context.getColor(R.color.hg_shell_accent))
     play.setTextColor(host.context.getColor(R.color.hg_shell_on_accent))
     stop.isAllCaps = false
+    if (row.format != null && backgroundPermit()) {
+      val inset = (16 * host.resources.displayMetrics.density).toInt()
+      controls.setPadding(inset, inset, inset, inset / 2)
+      stop.text = "Cancel"
+      stop.background = null
+      stop.setTextColor(host.context.getColor(R.color.hg_shell_accent))
+      heading.textSize = 16f
+      actions.gravity = Gravity.CENTER
+      play.isEnabled = false
+      play.postDelayed({ if (session === row && row.systemAudio == null) play.isEnabled = true }, 700)
+    }
     actions.addView(play); actions.addView(stop)
     val title = TextView(host.context).apply {
       text = row.metadata.displayText
@@ -198,6 +210,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       if (row.systemAudio == null && backgroundPermit()) {
         row.systemAudio = NativeSystemAudio.start(host.context, row.id) { action, position -> systemCommand(row, action, position) }
         if (row.systemAudio == null) { failed(row); return }
+        removeCard()
       }
       startAudio(row, receipt); return
     }
@@ -224,7 +237,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun offer(row: Session) = when {
     row.format == null -> "${row.hostName} · Play downloads up to 256 MiB"
-    backgroundPermit() -> "${row.hostName} · Plays while locked · up to 256 MiB"
+    backgroundPermit() -> "${row.hostName}\nPlays while locked · Up to 256 MiB"
     else -> "${row.hostName} · Play streams finite audio up to 256 MiB"
   }
 
@@ -493,6 +506,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
     if (duration >= 0) value.put("duration", duration.coerceAtMost(row.limitMs) / 1000.0)
     row.systemAudio?.let { system ->
+      onAudio?.invoke(mapOf("mediaId" to row.id, "host" to row.hostName, "title" to row.metadata.title,
+        "artist" to row.metadata.artist, "status" to status, "position" to value.optDouble("position", 0.0),
+        "duration" to value.optDouble("duration", 0.0)))
       val title = row.metadata.displayText.ifEmpty { row.hostName }
       system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
         (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && canSeek(row)))
@@ -560,8 +576,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     releasePlayer(row)
     row.systemAudio?.close(); row.systemAudio = null
     releaseReservation(row); row.file?.delete()
-    panel?.let(host::removeView); panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
+    removeCard()
+    if (row.format != null) onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
+  }
+  private fun removeCard() {
+    panel?.let(host::removeView)
+    panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
+    host.requestLayout()
   }
   private fun releaseReservation(row: Session) {
     if (row.reserved && row.retired && !row.networkActive && row.player == null && !row.releaseUncertain) {
@@ -574,6 +596,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     private val commandFields = setOf("type", "sessionId", "action", "value", "reason")
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "hypergolic-finite-video").apply { isDaemon = true } }
     private var active: NativeFiniteVideo? = null
+    fun controlAudio(generation: String, mediaId: String, action: String) {
+      val owner = active?.takeIf { it.generation == generation } ?: return
+      val row = owner.session?.takeIf { it.id == mediaId && it.systemAudio != null } ?: return
+      when (action) {
+        "play", "pause", "stop" -> owner.systemCommand(row, action, 0)
+      }
+    }
     private var downloading = false
     private val swept = AtomicBoolean()
     fun removeAbandonedDownload(cache: File) {

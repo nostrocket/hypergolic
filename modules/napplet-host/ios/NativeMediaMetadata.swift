@@ -15,6 +15,9 @@ struct NativeMediaMetadata {
     }
   }
 
+  var title: String { fields["title"] ?? "" }
+  var artist: String { fields["artist"] ?? fields["album"] ?? "" }
+
   var displayText: String {
     ["title", "artist", "album"].compactMap { fields[$0] }.filter {
       !$0.trimmingCharacters(in: .whitespaces).isEmpty

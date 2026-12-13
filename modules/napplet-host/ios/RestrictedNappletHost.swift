@@ -75,7 +75,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private var inputBlocked = false
   private lazy var finiteVideo: NativeFiniteVideo = {
     let generation = self.generation
-    return NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) },
+    let player = NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) },
       allowProgressive: { [weak self] in ["owners-progressive-audio-v1", "owners-background-audio-v1"].contains(self?.configuration?.mediaProfile ?? "") },
       backgroundPermit: { RoutingTransport.shared.backgroundMediaAllowed(generation) }) { [weak self] in
       guard let self else { return false }
@@ -83,6 +83,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         self.configuration?.domains.contains("media") == true && self.webView?.url == self.expectedURL &&
         UIApplication.shared.applicationState == .active
     }
+    player.onAudio = { [weak self] state in
+      guard let self, let sessionId = self.configuration?.sessionId else { return }
+      self.onEvent?(["type": "shell-audio", "generation": generation, "sessionId": sessionId, "audio": state])
+    }
+    return player
   }()
   private lazy var liveRadio: NativeLiveRadio = {
     let generation = self.generation

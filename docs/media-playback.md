@@ -76,7 +76,11 @@ For foreground-only audio, native Pause or loss of foreground focus cancels outs
 
 ## Locked playback and system controls
 
-`owners-background-audio-v1` requires renewed Media access. Only a shell-owned finite audio session can keep playing outside the active card or while the screen is locked. Its first native Play starts an Android media-playback foreground service and media session, or an iOS playback audio session and Now Playing controls. Native controls support pause, play, stop, and seek when the player reports it can seek. System Stop retires the current session. iOS displays the controls made available by the operating system, and the shell card also closes the player.
+`owners-background-audio-v1` requires renewed Media access. Only a shell-owned finite audio session can keep playing outside the active card or while the screen is locked. Its first native Play starts an Android media-playback foreground service and media session, or an iOS playback audio session and Now Playing controls. Native controls support pause, play, stop, and seek when the player reports it can seek. System Stop retires the current session.
+
+The source offer shows the hostname, locked playback and size limit. Cancel retires the request. Once approved, the offer leaves the layout and the napplet regains the full viewport, including while paused. The speaker in the visible workspace header opens audio controls. Home shows the same controls above All napplets. Tap the title or initials to return to the owning napplet. The initials use local metadata without fetching artwork.
+
+These shell controls reflect native playback state even while the owning guest is suspended. Play, pause and stop target the current approved media ID and renderer generation. They cannot approve another source. The foreground-only audio, video, live radio and napplet-owned profiles retain their existing controls.
 
 Calls and disconnected audio routes pause output. Restoring focus does not automatically restart playback. Output stays tied to the originating card and account. Card closure, renderer destruction, account change, or revoked access stops playback and cancels reads. Native state is retained while the guest is suspended. The host delivers its latest state and capabilities, and any retirement, when the guest resumes. Natural completion leaves the session usable and reports `stopped` with reason `ended`. A new item still needs its own source approval.
 
