@@ -3,6 +3,7 @@ package org.nostrocket.hypergolic.host;
 import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.util.ArrayDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -30,6 +31,10 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   // take the decoder lock, so closing cannot wait behind a network read.
   private final Object guard = new Object();
   private Executor playing;
+  // MediaPlayer can request a megabyte in a burst. Keep a burst plus one
+  // window ready, with a single serialized worker and the same byte budget.
+  private static final int MAX_AHEAD = 5;
+  private final ArrayDeque<Window> ready = new ArrayDeque<>();
   private Ahead next;
   private Runnable drained;
 
@@ -38,9 +43,11 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     final CountDownLatch done = new CountDownLatch(1);
     volatile boolean discarded;
     boolean demanded;
+    boolean retried;
     Window result;
     IOException error;
-    Ahead(MediaHttpRange range) { this.range = range; }
+    final long limit;
+    Ahead(MediaHttpRange range, long limit) { this.range = range; this.limit = limit; }
   }
 
   private volatile boolean closed;
@@ -61,6 +68,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     synchronized (guard) {
       closed = true;
       playing = null;
+      ready.clear();
       if (next == null) return false;
       next.discarded = true;
       if (next.done.getCount() == 0) { next = null; return false; }
@@ -79,6 +87,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
 
   void discardAhead() {
     synchronized (guard) {
+      ready.clear();
       if (next == null || next.demanded) return;
       next.discarded = true;
       if (next.done.getCount() == 0) next = null;
@@ -157,19 +166,43 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     long start = window.start + window.bytes.length;
     synchronized (guard) {
       if (playing == null || closed) return;
-      if (next != null && next.range.start != start) discardAhead();
-      if (next != null || start >= total || current.contains(start) || tail != null && tail.contains(start)) return;
-      var pending = new Ahead(ordinary(start));
-      if (charged.get() + pending.range.end - start + 1 > MediaHttpRange.MAX_TRANSFER) return;
-      next = pending;
-      try { playing.execute(() -> fetchAhead(pending)); }
-      catch (RejectedExecutionException unavailable) { next = null; }
+      long expected = ready.isEmpty() ? (next == null ? start : next.range.start) : ready.getFirst().start;
+      if (expected != start) discardAhead();
+      if (current.contains(start)) return;
+      fill(start, tail == null ? total : tail.start);
     }
+  }
+
+  // Caller holds guard. The worker never needs the decoder lock.
+  private void fill(long start, long limit) {
+    if (playing == null || closed || next != null || ready.size() >= MAX_AHEAD) return;
+    if (!ready.isEmpty()) {
+      Window last = ready.getLast();
+      start = last.start + last.bytes.length;
+    }
+    if (start >= limit) return;
+    int length = (int)Math.min(MediaHttpRange.WINDOW, limit - start);
+    if (charged.get() + length > MediaHttpRange.MAX_TRANSFER) return;
+    var pending = new Ahead(new MediaHttpRange(start, length), limit);
+    next = pending;
+    try { playing.execute(() -> fetchAhead(pending)); }
+    catch (RejectedExecutionException unavailable) { next = null; }
   }
 
   private void fetchAhead(Ahead pending) {
     try {
-      pending.result = download(pending.range, () -> pending.discarded || isCancelled());
+      PublishedHttpsTransport.Cancellation active = () -> pending.discarded || isCancelled();
+      try {
+        pending.result = download(pending.range, active);
+      } catch (SocketTimeoutException | SocketException transientFailure) {
+        // Recover while the decoder still has buffered audio. An empty queue
+        // instead leaves the retry for the decoder's next request.
+        synchronized (guard) {
+          if (ready.isEmpty() || pending.discarded || closed || playing == null) throw transientFailure;
+          pending.retried = true;
+        }
+        pending.result = download(pending.range, active);
+      }
     } catch (SocketTimeoutException | SocketException transientFailure) {
       pending.error = transientFailure; // Retry only if the decoder reaches this window.
     } catch (IOException | RuntimeException failure) {
@@ -182,6 +215,11 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
       synchronized (guard) {
         pending.done.countDown();
         if (pending.discarded) next = null;
+        else if (!pending.demanded && pending.result != null && !closed) {
+          ready.addLast(pending.result);
+          next = null;
+          fill(pending.range.end + 1, pending.limit);
+        }
         callback = drained;
         drained = null;
       }
@@ -192,6 +230,12 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   private Window consumeAhead(long start) throws IOException {
     Ahead pending;
     synchronized (guard) {
+      while (!ready.isEmpty() && ready.getFirst().start < start) ready.removeFirst();
+      if (!ready.isEmpty()) {
+        if (ready.getFirst().start == start) return ready.removeFirst();
+        discardAhead();
+        return null;
+      }
       pending = next;
       if (pending == null || pending.discarded) return null;
       if (pending.range.start != start) { discardAhead(); return null; }
@@ -205,7 +249,10 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
     synchronized (guard) { next = null; }
     PublishedHttpsTransport.checkCancellation(this);
-    if (pending.error != null) throw pending.error;
+    if (pending.error != null) {
+      if (pending.retried) throw new IOException("Media retry exhausted", pending.error);
+      throw pending.error;
+    }
     return pending.result;
   }
 

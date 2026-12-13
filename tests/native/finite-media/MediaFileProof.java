@@ -348,6 +348,39 @@ final class MediaFileProof {
       require(attempts.get() == 1, "duplicate fetch or read-ahead beyond EOF");
       source.close();
 
+      // A decoder burst can consume four windows before another connection
+      // completes. Make a timeout on the second one recover before the burst.
+      var burstCalls = new AtomicInteger();
+      var filled = new CountDownLatch(1);
+      var burst = new ProgressiveAudioWindows(
+          new MediaHttpRange.Response(10L * size, "\"v1\"", prefix, null, AUDIO),
+          () -> false, (range, cancelled) -> {
+            int call = burstCalls.incrementAndGet();
+            if (call == 2) throw new SocketTimeoutException("slow second window");
+            byte[] bytes = new byte[size];
+            bytes[0] = (byte)(range.start / size);
+            if (call == 6) filled.countDown();
+            return bytes;
+          });
+      burst.playback(worker);
+      burst.readAt(0, sample, 0, 1);
+      await(filled);
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      require(burstCalls.get() == 6, "unbounded speculative work");
+      var blocked = new CountDownLatch(1);
+      worker.submit(() -> { await(blocked); return null; });
+      try {
+        for (int i = 1; i <= 4; i++) {
+          require(burst.readAt((long)i * size, sample, 0, 1) == 1 && sample[0] == i, "wrong burst bytes");
+        }
+        require(burstCalls.get() == 6, "decoder needed synchronous network");
+        burst.playback(null);
+      } finally { blocked.countDown(); }
+      worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+      burst.readAt(5L * size, sample, 0, 1);
+      require(burstCalls.get() == 7, "paused session reused speculative bytes");
+      burst.close();
+
       var longer = new MediaHttpRange.Response(5L * size, "\"v1\"", prefix, null, AUDIO);
       for (String action : new String[]{"pause", "seek", "close", "revoke"}) {
         var started = new CountDownLatch(1);
