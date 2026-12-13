@@ -16,6 +16,7 @@ final class FiniteMp4 {
   private static final Set<Integer> FORBIDDEN = tags("rmra", "mvex", "pssh", "sinf", "uuid");
   interface ReadWindow {
     void read(int position, byte[] buffer, int length) throws IOException;
+    default void leadingMovieIndex(int start, int end) {}
     default void beforeMovieIndex(int dataStart, int dataEnd) {}
   }
   private final ReadWindow read;
@@ -102,7 +103,11 @@ final class FiniteMp4 {
       int type = b.type;
       if (FORBIDDEN.contains(type) || depth == 0 && !TOP.contains(type)) return false;
       if (CONTAINERS.contains(type) && !properParent(type, parent)) return false;
-      if (type == tag("moov")) { if (depth != 0 || movie) return false; movie = true; }
+      if (type == tag("moov")) {
+        if (depth != 0 || movie) return false;
+        if (audioOnly && !data) read.leadingMovieIndex(b.start, b.end);
+        movie = true;
+      }
       if (type == tag("mdat")) {
         if (depth != 0 || b.start == b.end) return false;
         if (audioOnly && !movie && !data) read.beforeMovieIndex(b.start, b.end);

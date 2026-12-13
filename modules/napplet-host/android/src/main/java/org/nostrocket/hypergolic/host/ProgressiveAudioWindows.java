@@ -24,8 +24,8 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
   private final Fetch fetch;
   private final long total;
   private final Window first;
-  private Window current, tail;
-  private MediaHttpRange pendingTail;
+  private Window current, leading, tail;
+  private MediaHttpRange pendingLeading, pendingTail;
   private final AtomicLong charged;
   // Decoder reads are serialized on this. Playback controls and the worker never
   // take the decoder lock, so closing cannot wait behind a network read.
@@ -98,6 +98,18 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
   }
 
+  // The extractor revisits sample tables throughout playback. Keep a small
+  // leading index separate from the rolling audio queue, just like a tail index.
+  @Override public void leadingMovieIndex(int start, int end) {
+    int prefix = first.bytes.length;
+    if (start > prefix || end <= prefix || end > total) return;
+    int size = MediaHttpRange.WINDOW;
+    long aligned = Math.min(total, ((long)end + size - 1) / size * size);
+    if (aligned - prefix <= MediaHttpRange.MAX_TAIL) {
+      pendingLeading = new MediaHttpRange(prefix, (int)(aligned - prefix));
+    }
+  }
+
   @Override public void beforeMovieIndex(int dataStart, int dataEnd) {
     // Only plan a tail when the first window contains the mdat header. Leave
     // room for decoder probes just before the movie index, without rereading the prefix.
@@ -131,7 +143,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     try {
       Window previous = current;
       window = windowAt(position, decoder);
-      if (decoder && previous != current && previous != first) {
+      if (decoder && previous != current && previous != first && previous != leading) {
         if (recent.size() == MAX_AHEAD) recent.removeFirst();
         recent.addLast(previous);
       }
@@ -149,6 +161,7 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
 
   private Window windowAt(long position, boolean decoder) throws IOException {
     if (first.contains(position)) return first;
+    if (leading != null && leading.contains(position)) return leading;
     if (tail != null && tail.contains(position)) return tail;
     if (current.contains(position)) return current;
     if (decoder) {
@@ -157,6 +170,12 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     long start = position / MediaHttpRange.WINDOW * MediaHttpRange.WINDOW;
     var narrow = ordinary(start);
     try {
+      if (pendingLeading != null && position <= pendingLeading.end) {
+        var range = pendingLeading;
+        pendingLeading = null;
+        leading = current = download(range, this);
+        return leading;
+      }
       if (pendingTail != null && position >= pendingTail.start) {
         var range = pendingTail;
         pendingTail = null;

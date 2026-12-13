@@ -69,6 +69,7 @@ final class MediaFileProof {
     proveVideoFit();
     proveRanges();
     proveConditionalRanges();
+    proveLeadingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveWindowLimits();
     proveReadAhead();
@@ -216,6 +217,31 @@ final class MediaFileProof {
     } catch (MediaHttpRange.Unavailable | PublishedHttpsResponseReader.ResourceRedirect error) {
       throw new AssertionError("Conditional ranges cannot redirect or fall back", error);
     } catch (IOException expected) { /* No replacement bytes delivered. */ }
+  }
+
+  private static void proveLeadingIndex(byte[] audio) throws IOException {
+    int size = MediaHttpRange.WINDOW, padding = 3 * size;
+    byte[] prefix = new byte[size];
+    int movieLength = audio.length - 20 - 14;
+    ByteBuffer.wrap(prefix).put(audio, 0, 20).putInt(movieLength + padding).putInt(0x6d6f6f76)
+        .putInt(padding).putInt(0x66726565);
+    byte[] index = new byte[padding];
+    ByteBuffer.wrap(index, 2 * size + 28, movieLength).put(audio, 28, movieLength - 8)
+        .putInt(13 * size - 20 - padding - movieLength).putInt(0x6d646174);
+    var initial = new MediaHttpRange.Response(13L * size, "\"v1\"", prefix, null, AUDIO);
+    var calls = new AtomicInteger();
+    var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+      calls.incrementAndGet();
+      if (range.start == size && range.end == 4L * size - 1) return index;
+      require(range.start >= 4L * size, "refetched leading index");
+      return new byte[size];
+    });
+    require(FiniteMp4.acceptsAudio(initial.total(), windows, () -> {}), "leading movie rejected");
+    byte[] sample = new byte[1];
+    for (int i = 4; i <= 11; i++) windows.readAt((long)i * size, sample, 0, 1);
+    int before = calls.get();
+    for (int i : new int[]{3, 1, 2, 11}) windows.readAt((long)i * size, sample, 0, 1);
+    require(before == 9 && calls.get() == before, "index probe displaced active audio");
   }
 
   private static void proveTrailingIndex(byte[] audio) throws IOException {
