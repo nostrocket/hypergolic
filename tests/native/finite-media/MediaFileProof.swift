@@ -178,6 +178,18 @@ struct MediaFileProof {
       precondition(cache.bytes(at: at, wanted: total) == body.suffix(total - at))
     }
     precondition(cache.bytes(at: total, wanted: 1) == nil && cache.bytes(at: window, wanted: 4) == prefix.prefix(4))
+    // Replacement requests revisit recent, validated bytes without another transfer.
+    for number in 2...6 {
+      let next = try cache.request(at: number * window)
+      let bytes = Data(repeating: UInt8(number), count: window)
+      cache.store(.init(total: total, tag: nil, bytes: bytes, modified: modified), for: next)
+    }
+    precondition(cache.bytes(at: window, wanted: 1) == nil)
+    for number in 2...6 {
+      precondition(cache.bytes(at: number * window + window - 1, wanted: 2) == Data([UInt8(number)]))
+    }
+    precondition(cache.bytes(at: 0, wanted: window) == prefix)
+    precondition(cache.bytes(at: movie, wanted: 1) == body.subdata(in: overlap..<(overlap + 1)))
     let changed = MediaHTTPRange.Sink(range: range)
     do {
       try changed.append(response(head.replacingOccurrences(of: "08:49:37", with: "08:49:36")))

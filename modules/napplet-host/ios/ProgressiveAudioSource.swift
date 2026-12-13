@@ -47,7 +47,9 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
   private func active() -> Bool { lock.withLock { !closed } && permitted() }
 
   private func pump() {
-    guard operation == nil, let request = requests.first else { return }
+    // A replacement probe or seek may already be satisfied by validated bytes,
+    // even while an older request is finishing on the network.
+    guard let request = requests.first else { return }
     guard active() else { fail(PublishedPinnedHTTPS.Failure.cancelled); return }
     guard let first = windows?.first else { return }
     if let info = request.contentInformationRequest {
@@ -65,7 +67,10 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
       let remaining = first.total - offset
       let wanted = data.requestsAllDataToEndOfResource ? remaining : min(remaining, data.requestedLength - Int(current - requested))
       if wanted > 0 {
-        guard let bytes = windows?.bytes(at: offset, wanted: wanted) else { fetch(offset); return }
+        guard let bytes = windows?.bytes(at: offset, wanted: wanted) else {
+          if operation == nil { fetch(offset) }
+          return
+        }
         data.respond(with: bytes)
         if bytes.count < wanted {
           // AVFoundation often replaces an open-ended probe with an index read
@@ -103,7 +108,11 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
             // A large index can time out on a slow origin. Retry at the
             // decoder's actual offset using the ordinary bounded window.
             self.windows?.connectionFailed(range)
-            self.fetch(offset, retry: false)
+            if let data = self.requests.first?.dataRequest, data.currentOffset == Int64(offset) {
+              self.fetch(offset, retry: false)
+            } else {
+              self.pump()
+            }
           } catch { self.fail(error) }
         }
       }

@@ -136,12 +136,13 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
 }
 
 /// Owned by a single progressive player on its loader queue. Only completed,
-/// validated responses enter the cache. Discard all three windows on close.
+/// validated responses enter the cache. Discard all windows on close.
 struct ProgressiveAudioWindows {
   let first: MediaHTTPRange.Response
   private var indexStart: Int?
   private var index: Data?
-  private var current: (start: Int, bytes: Data)?
+  // AVFoundation can revisit recent audio while replacing a loading request.
+  private var recent: [(start: Int, bytes: Data)] = []
   private var charged: Int
 
   init(first: MediaHTTPRange.Response, format: String) {
@@ -160,7 +161,7 @@ struct ProgressiveAudioWindows {
       bytes = first.bytes; from = offset
     } else if let indexStart, offset >= indexStart, let index {
       bytes = index; from = offset - indexStart
-    } else if let current {
+    } else if let current = recent.last(where: { offset >= $0.start && offset - $0.start < $0.bytes.count }) {
       bytes = current.bytes; from = offset - current.start
     } else { return nil }
     guard from >= 0, from < bytes.count, wanted > 0 else { return nil }
@@ -184,7 +185,11 @@ struct ProgressiveAudioWindows {
 
   mutating func store(_ response: MediaHTTPRange.Response, for range: MediaHTTPRange) {
     if range.start == indexStart { index = response.bytes }
-    else { current = (range.start, response.bytes) }
+    else {
+      recent.removeAll { $0.start == range.start }
+      if recent.count == 5 { recent.removeFirst() }
+      recent.append((range.start, response.bytes))
+    }
   }
 
   mutating func connectionFailed(_ range: MediaHTTPRange) {

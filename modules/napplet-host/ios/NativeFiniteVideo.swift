@@ -388,7 +388,11 @@ final class NativeFiniteVideo {
     row.playWhenReady = true
     // Progressive audio already has validated bytes at startup. Avoid waiting
     // for several more network windows before playing the available samples.
-    if row.progressive != nil { player.playImmediately(atRate: 1) }
+    if row.progressive != nil {
+      player.playImmediately(atRate: 1)
+      // Ask for more headroom only after starting with the prepared samples.
+      player.currentItem?.preferredForwardBufferDuration = 60
+    }
     else { player.play() }
     play?.setTitle("Pause \(row.kind)", for: .normal); publishState(row); publishCapabilities(row)
   }
