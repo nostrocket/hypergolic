@@ -286,9 +286,10 @@ class NappletHostModule : Module() {
         val result = org.json.JSONObject()
         if (generation == null) result.put("ok", false).put("error", "blocked-by-policy")
         else try {
+          val authority = ResourceHttpsRequestOwner.ReadAuthority(
+            { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true })
           val length = ResourceHttpsRequestOwner.INSTANCE.fetch(operationId, token, generation, url,
-            { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true },
-            appContext.reactContext?.packageName == "org.nostrocket.hypergolic.dev")
+            authority, appContext.reactContext?.packageName == "org.nostrocket.hypergolic.dev")
           result.put("ok", true).put("length", length)
         } catch (error: ResourceHttpsRequestOwner.Failure) { result.put("ok", false).put("error", error.code) }
         catch (_: Exception) { result.put("ok", false).put("error", "network-error") }

@@ -56,10 +56,12 @@ public final class ResourceHttpsRequestOwner {
   public void setForeground(boolean value) {
     synchronized (lock) { foreground = value; if (!value) revokeAllLocked(); }
   }
+  record ReadAuthority(Active lease, Active job) {}
   public int fetch(String id, String token, String generation, String url, Active lease, Active job) throws IOException {
-    return fetch(id, token, generation, url, lease, job, false);
+    return fetch(id, token, generation, url, new ReadAuthority(lease, job), false);
   }
-  public int fetch(String id, String token, String generation, String url, Active lease, Active job, boolean preview) throws IOException {
+  int fetch(String id, String token, String generation, String url, ReadAuthority authority, boolean preview) throws IOException {
+    Active lease = authority.lease(), job = authority.job();
     if (!validId(id) || token == null || generation == null || lease == null || job == null) throw new Failure("invalid-request");
     final Operation operation = new Operation(token, generation, lease);
     synchronized (lock) {

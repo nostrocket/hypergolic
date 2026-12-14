@@ -34,7 +34,7 @@ internal object IndependentAudioSave {
     lateinit var foreground: MediaDownloadService.Job
     @Volatile var aborted: State? = null
     @Volatile var initialized = false
-    @Volatile var status = Status(0, 0, 0, true)
+    @Volatile var status = Status(0, 0, 0, wifiOnly)
     var retries = 0
   }
 
