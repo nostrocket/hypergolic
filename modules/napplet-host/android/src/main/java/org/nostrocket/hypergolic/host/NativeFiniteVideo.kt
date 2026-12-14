@@ -220,6 +220,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var revision = ""
     var index = 0
     var mode = "play"
+    var independentSave = false
+    var independentStarted = false
     var download: MediaDownloadService.Job? = null
     val transfer get() = mode != "play"
     var waiting = false
@@ -258,6 +260,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (host.context.packageName != "org.nostrocket.hypergolic.dev" || row.format == null || !backgroundPermit()) return false
     row.mode = raw.optString("mode")
     row.revision = raw.optString("revision")
+    if (raw.has("independent")) {
+      val scope = config() ?: return false
+      if (raw.opt("independent") != true || row.mode !in setOf("wifi", "save") ||
+          !RoutingTransport.offlineSaveReviewAvailable(generation, scope) || !IndependentAudioSave.available(scope)) return false
+      row.independentSave = true
+    }
     val items = raw.optJSONArray("items") ?: return false
     if (!row.revision.matches(Regex("[a-f0-9]{32}")) || row.mode !in setOf("play","wifi","save","remove") ||
         items.length() !in 1..4 || row.mode == "remove" && items.length() != 1) return false
@@ -369,7 +377,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
             } else failed(row)
             return@post
           }
-          if (!installDownload(staged, target)) { staged.delete(); failed(row); return@post }
+          if (!OfflineAudioFiles.install(staged, target)) { staged.delete(); failed(row); return@post }
           row.saved = true; row.downloadPercent = -1
           processTransfer(row)
         }
@@ -442,6 +450,44 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     disk.execute { runCatching { record.save(index, millis, System.currentTimeMillis()) } }
   }
 
+  private var saveStatusPending = false
+  private fun saveStatus(request: JSONObject, cancel: Boolean, push: (JSONObject) -> Unit) {
+    val id = request.opt("id") as? String ?: return
+    val revision = request.opt("revision") as? String ?: return
+    val grant = permit() ?: return
+    val scope = config() ?: return
+    if (saveStatusPending || host.context.packageName != "org.nostrocket.hypergolic.dev" ||
+        !allowed() || !RoutingTransport.offlineSaveReviewAvailable(generation, scope) ||
+        request.length() != 3 || !requestId.matches(id) || !revision.matches(Regex("[a-f0-9]{32}"))) return
+    fun reply(status: IndependentAudioSave.Status?) {
+      RoutingTransport.withOfflineSaveReview(generation, scope) {
+        if (!allowed() || grant != permit()) return@withOfflineSaveReview
+        if (status == null) {
+          push(JSONObject().put("type", "media.experimental.unavailable").put("id", id))
+        } else {
+          val state = status.terminal?.name?.lowercase(java.util.Locale.ROOT) ?: "working"
+          push(JSONObject().put("type", "media.experimental.saveStatus.result").put("id", id).put("revision", revision)
+            .put("state", state).put("completed", status.completed).put("index", status.index))
+        }
+      }
+    }
+    if (cancel) {
+      val stopped = RoutingTransport.withOfflineSaveReview(generation, scope) {
+        val review = session?.takeIf { it.independentSave && !it.independentStarted && it.revision == revision }
+        if (review != null) {
+          retire("user")
+          IndependentAudioSave.Status(0, 0, 0, false, OfflineSaveReceipt.State.CANCELLED)
+        } else IndependentAudioSave.cancelFromGuest(scope, revision)
+      }
+      if (stopped != null) { reply(stopped); return }
+    }
+    saveStatusPending = true
+    IndependentAudioSave.fetchStatus(host.context, scope, revision) {
+      saveStatusPending = false
+      reply(it)
+    }
+  }
+
   fun hasSession() = session != null
   fun receive(request: JSONObject, push: (JSONObject) -> Unit) {
     if (request.opt("type") == "media.experimental.feedBase") {
@@ -454,7 +500,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       return
     }
-    if (request.opt("type") == "media.experimental.recover") { recover(request, push); return }
+    when (request.opt("type")) {
+      "media.experimental.recover" -> { recover(request, push); return }
+      "media.experimental.saveStatus" -> { saveStatus(request, false, push); return }
+      "media.experimental.cancelSave" -> { saveStatus(request, true, push); return }
+    }
     if (request.opt("type") == "media.session.create") { create(request, push); return }
     val row = session ?: return
     if (request.opt("sessionId") != row.id) return
@@ -541,15 +591,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun locateDownload(row: Session) {
     if (row.format != null && backgroundPermit()) {
       config()?.let { scope ->
-        val key = java.security.MessageDigest.getInstance("SHA-256")
-        for (field in listOf(scope.user, scope.publisher, scope.appId, row.url)) {
-          val bytes = field.toByteArray(Charsets.UTF_8)
-          key.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
-          key.update(bytes)
-        }
-        val name = key.digest().joinToString("") { "%02x".format(it) }
-        val directory = File(host.context.noBackupFilesDir, "offline-media-v1")
-        row.offlineTarget = File(directory, name)
+        row.offlineTarget = OfflineAudioFiles.target(host.context, scope, row.url)
         row.saved = row.offlineTarget?.isFile == true
       }
     }
@@ -563,7 +605,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         "remove" -> "Remove saved audio"
         "wifi" -> "Save on Wi-Fi only · up to 256 MiB each"
         else -> "Save offline · up to 256 MiB each"
-      }) + (if (row.mode == "remove") "" else "\nContinues in background while this card stays open") + "\n" + summary
+      }) + (when {
+        row.mode == "remove" -> ""
+        row.independentSave -> "\nContinues after closing this card for up to 30 minutes. Interrupted Wi-Fi copies may retry twice. Cancel from Home or the download notice."
+        else -> "\nContinues in background while this card stays open"
+      }) + "\n" + summary
       row.plan.size > 1 -> "Play in order, including while locked · up to 256 MiB each\n$summary"
       row.saved -> "Saved offline · Plays while locked"
       row.format == null -> "Downloads video · Up to 256 MiB"
@@ -639,8 +685,26 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       if (row.systemAudio == null) row.consent = null
       pause(row, "user"); return
     }
-    if (row.fetching != null) return
+    if (row.fetching != null || row.independentStarted) return
     val receipt = permit() ?: return
+    if (row.independentSave) {
+      val scope = config() ?: return
+      val sources = row.plan.mapIndexed { index, entry ->
+        IndependentAudioSave.Source(entry.url, if (index == 0) row.format ?: return else "detect")
+      }
+      row.consent = receipt
+      if (!backgroundPermit() || !IndependentAudioSave.start(host.context, generation, scope, row.revision, row.id,
+          row.mode == "wifi", sources) { status -> reportIndependentSave(row, status) }) {
+        row.consent = null
+        approval?.busy("Another offline save or access change is in progress. Try again.")
+        return
+      }
+      row.independentStarted = true
+      removeCard()
+      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
+      state(row, "buffering")
+      return
+    }
     if (!MediaPlaybackReservation.acquire(row)) {
       val hint = MediaPlaybackReservation.hint()
       label?.text = hint
@@ -697,6 +761,22 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
   }
 
+  private fun reportIndependentSave(row: Session, status: IndependentAudioSave.Status) {
+    if (session !== row) return
+    val scope = config()
+    if (scope == null || !RoutingTransport.offlineSaveEndpointAvailable(generation, scope)) { retire(); return }
+    row.index = status.index
+    row.saved = status.completed > status.index
+    row.downloadPercent = if (row.saved || status.waiting) -1 else status.progress
+    row.waiting = status.waiting
+    when (status.terminal) {
+      null -> state(row, if (row.saved) "stopped" else "buffering")
+      OfflineSaveReceipt.State.COMPLETED -> { state(row, "stopped", "user"); retire("ended") }
+      OfflineSaveReceipt.State.CANCELLED -> retire("user")
+      OfflineSaveReceipt.State.INTERRUPTED -> failed(row)
+    }
+  }
+
   private fun closeTitle(row: Session) = if (row.format != null && backgroundPermit()) "Stop audio" else "Close ${row.kind}"
 
   private fun offer(row: Session) = when {
@@ -730,7 +810,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
       val source = try {
         when {
-          row.saveOffline -> { staged = stage(row, attempt, directory, cancelled); null }
+          row.saveOffline -> {
+            // When Play and Save are approved together, use one sequential MP3 response for both.
+            staged = stage(row, attempt, directory, cancelled, playWhileSaving = format == "mp3" || format == "detect")
+            null
+          }
           MediaHttpsFile.requestHint(format, row.url) == "mp3" &&
             GrowingAudioFile.preRoll(row.resumeMs) < MediaHttpsFile.MAX_BYTES -> try {
             staged = stage(row, attempt, directory, cancelled, probeMp3 = true)
@@ -759,7 +843,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         if (row.saveOffline) {
           val file = staged
           val target = row.offlineTarget
-          if (file == null || target == null || !installDownload(file, target)) {
+          if (file == null || target == null || !OfflineAudioFiles.install(file, target)) {
             file?.delete(); failed(row); return@post
           }
           row.saved = true; row.downloadPercent = -1
@@ -781,21 +865,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
   }
 
-  // Only one finite transfer can hold the reservation. Publish by same-volume
-  // rename after validation and the final main-thread authority check.
-  private fun installDownload(file: File, target: File): Boolean = runCatching {
-    val directory = checkNotNull(target.parentFile)
-    if (!directory.exists()) check(directory.mkdir())
-    check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
-    val used = checkNotNull(directory.listFiles()).sumOf { it.length() }
-    check(used + file.length() <= 1024L * 1024 * 1024)
-    !target.exists() && file.renameTo(target)
-  }.getOrDefault(false)
-
   private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation,
-                    fallback: String? = null, probeMp3: Boolean = false): File? {
+                    fallback: String? = null, probeMp3: Boolean = false, playWhileSaving: Boolean = false): File? {
     val format = row.format
-    var preRoll = if ((probeMp3 || fallback != null) && !row.saveOffline && (format == "mp3" || format == "detect"))
+    var preRoll = if ((probeMp3 || fallback != null || playWhileSaving) && (format == "mp3" || format == "detect"))
       GrowingAudioFile.preRoll(row.resumeMs) else Long.MAX_VALUE
     var streaming: GrowingAudioFile? = null
     val destination = File(directory, if (format == null) "video.mp4" else "audio.$format")
@@ -844,7 +917,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
             if (session === row && row.fetching === fetch) {
               row.downloadPercent = (written * 100L / total).toInt()
               label?.text = "${row.hostName} · Downloading ${row.downloadPercent}%"
-              if (row.saveOffline) state(row, "buffering")
+              if (row.saveOffline) state(row, if (row.prepared) status(row) else "buffering")
             }
           }
         }
@@ -1047,7 +1120,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (row.transfer || row.advancing) { retire("user"); return }
     row.progressive?.playback(null)
     row.restartAfterDrain = false
+    val wasPlaying = row.started
     row.started = false
+    if (wasPlaying && row.prepared) row.player?.let { remember(row, it.currentPosition, true) }
     main.removeCallbacksAndMessages(row)
     row.fetching?.cancelled = true; row.fetching = null
     row.downloadPercent = -1
@@ -1240,6 +1315,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     main.removeCallbacksAndMessages(row)
     releasePlayer(row)
     cancelTimer(row)
+    if (row.independentStarted) {
+      IndependentAudioSave.detach(row.id)
+      if (reason == "user") IndependentAudioSave.cancel(row.id)
+    }
     row.download?.let { MediaDownloadService.finish(host.context, it) }; row.download = null
     row.systemAudio?.close(); row.systemAudio = null
     releaseReservation(row); if (!row.saved) row.file?.delete()

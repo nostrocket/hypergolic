@@ -10,6 +10,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -89,6 +91,10 @@ final class MediaFileProof {
       audio.publish(128, true);
       require(waiting.get(2, TimeUnit.SECONDS) == 1 && out[0] == 127, "final MP3 byte lost");
       require(audio.readAt(128, out, 0, 1) == -1, "MP3 EOF");
+      File installed = path.resolveSibling("saved.mp3").toFile();
+      require(path.toFile().renameTo(installed) && !Files.exists(path), "offline copy was not published by rename");
+      require(audio.readAt(120, out, 0, 4) == 4 && out[0] == 120, "running decoder lost its file after installation");
+      require(installed.renameTo(path.toFile()), "restore temporary proof file");
       revoked.set(true);
       try { audio.readAt(0, out, 0, 1); throw new AssertionError("revoked MP3"); }
       catch (IOException expected) { /* cached bytes also require the lease */ }
@@ -135,6 +141,54 @@ final class MediaFileProof {
     require(entry.read(401) == null, "damaged checkpoint");
   }
 
+  private static void proveOfflineSaveReceipt(Path directory) throws Exception {
+    String revision = "0".repeat(32);
+    List<String> keys = List.of("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    var owner = new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "version", revision);
+    byte[] plan = OfflineSaveReceipt.digest("wifi", "https://example.org/a.mp3?private-token=test", "mp3");
+    long time = 1_000;
+    owner.write(plan, OfflineSaveReceipt.State.INTERRUPTED, keys, time);
+    var receipt = owner.read(time);
+    require(receipt != null && MessageDigest.isEqual(plan, receipt.plan()), "exact approved list lost");
+    require(!MessageDigest.isEqual(plan, OfflineSaveReceipt.digest("save", "https://example.org/a.mp3?private-token=test", "mp3")),
+        "saved mode no longer affects the independent job");
+    require(!MessageDigest.isEqual(plan, OfflineSaveReceipt.digest("wifi", "https://example.org/a.mp3?private-token=test", "m4a")),
+        "saved source format no longer affects the independent job");
+    require(!new String(Files.readAllBytes(directory.resolve("offline-save-receipt-v1")),
+        java.nio.charset.StandardCharsets.ISO_8859_1).contains("private-token"), "save receipt retained URL material");
+    for (var other : List.of(
+        new OfflineSaveReceipt(directory.toFile(), "other", "publisher", "app", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "other", "app", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "other", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "other", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "version", "f".repeat(32)))) {
+      require(other.read(time) == null, "save receipt crossed a scope boundary");
+    }
+    require(owner.read(time - 1) == null && owner.read(time + OfflineSaveReceipt.TTL_MS) == null, "stale save receipt");
+    var prefix = OfflineSaveReceipt.reconcile(receipt, key -> !key.equals(keys.get(1)));
+    require(prefix.state() == OfflineSaveReceipt.State.INTERRUPTED && prefix.completed() == 1 && prefix.index() == 1,
+        "missing file should end completed prefix");
+    var complete = OfflineSaveReceipt.reconcile(receipt, key -> true);
+    require(complete.state() == OfflineSaveReceipt.State.COMPLETED && complete.completed() == 3,
+        "validated files finished before final receipt");
+    owner.write(plan, OfflineSaveReceipt.State.COMPLETED, keys, time);
+    require(OfflineSaveReceipt.reconcile(owner.read(time), key -> false).state() == OfflineSaveReceipt.State.INTERRUPTED,
+        "removed copy counted as completed");
+    owner.write(plan, OfflineSaveReceipt.State.CANCELLED, keys, time);
+    require(OfflineSaveReceipt.reconcile(owner.read(time), key -> true).state() == OfflineSaveReceipt.State.CANCELLED,
+        "completed files erased explicit cancellation");
+    for (List<String> invalid : List.of(List.of("../outside"), List.of(keys.get(0), keys.get(0)))) {
+      try {
+        owner.write(plan, OfflineSaveReceipt.State.INTERRUPTED, invalid, time);
+        throw new AssertionError("invalid offline path accepted");
+      } catch (IOException expected) { /* The installed receipt stays intact. */ }
+    }
+    Path path = directory.resolve("offline-save-receipt-v1");
+    Files.write(path, new byte[]{0}, java.nio.file.StandardOpenOption.APPEND);
+    require(owner.read(time) == null, "trailing receipt data accepted");
+    Files.delete(path);
+  }
+
   public static void main(String[] args) throws Exception {
     proveCheckpoint(new File(args[0]));
     byte[] sample = new byte[16];
@@ -159,6 +213,7 @@ final class MediaFileProof {
     require(MediaViewport.guestHeight(1308, 410, 205) == 898, "keyboard stays above wrapped panel");
     require(MediaViewport.guestHeight(1308, 0, 0) == 1308, "full height after removal");
     proveGrowingMp3(Path.of(args[0], "in-progress.mp3"));
+    proveOfflineSaveReceipt(Path.of(args[0]));
     proveIdleClock();
     proveVideoFit();
     proveMp3Selection();

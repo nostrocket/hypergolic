@@ -114,6 +114,7 @@ class NappletHostModule : Module() {
       OutboxPublicationOwner.onNeighborPublished = { event -> sendEvent("onNeighborPublished",event) }
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
+      appContext.runtime.reactContext?.cacheDir?.let(IndependentAudioSave::removeAbandonedFile)
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
       UploadTransport.configureRecovery(appContext.runtime.reactContext?.noBackupFilesDir)
       UploadTransport.observeProgress { event -> sendEvent("onUploadProgress", event) }
@@ -133,6 +134,14 @@ class NappletHostModule : Module() {
       ResourceHttpsRequestOwner.INSTANCE.setForeground(foreground)
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
+    Function("setOfflineSaveControlAvailable") { available: Boolean ->
+      IndependentAudioSave.setControls(available)
+    }
+    Function("setOfflineSaveGrantChanging") { user: String, publisher: String, appId: String, applying: Boolean ->
+      RoutingTransport.setOfflineSaveGrantChanging(user, publisher, appId, applying)
+    }
+    AsyncFunction("offlineSaveStatus") { IndependentAudioSave.status() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelOfflineSave") { id: String -> IndependentAudioSave.cancel(id) }.runOnQueue(Queues.MAIN)
     AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
       NativeFiniteVideo.controlAudio(generation, mediaId, action)
     }.runOnQueue(Queues.MAIN)
@@ -213,6 +222,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      IndependentAudioSave.setControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
       PublishedBodyStore.foreground(false)
