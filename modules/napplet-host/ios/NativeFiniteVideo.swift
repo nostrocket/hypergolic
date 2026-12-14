@@ -156,6 +156,7 @@ final class NativeFiniteVideo {
     var metadata: NativeMediaMetadata
     var reserved = false,networkActive = false,retired = false
     var consent: String?
+    var backgroundSave: UIBackgroundTaskIdentifier = .invalid
     var volume: Float = 1
     var fetch: Fetch?
     var operation: PublishedPinnedHTTPS.Operation?
@@ -222,7 +223,8 @@ final class NativeFiniteVideo {
 
   private func processTransfer(_ row: Session) {
     guard session === row else { return }
-    guard allowed(), backgroundPermit(), let receipt = row.consent, permit() == receipt, row.storageKey != nil
+    guard (allowed() || row.backgroundSave != .invalid), backgroundPermit(), let receipt = row.consent,
+          authorized(row), row.storageKey != nil
       else { retire("policy"); return }
     if row.mode == "remove" {
       if let file = row.saved {
@@ -434,6 +436,7 @@ final class NativeFiniteVideo {
       policy = row.transfer ? (row.mode == "remove" ? "Remove saved audio" :
         row.mode == "wifi" ? "Save on Wi-Fi only · up to 256 MiB each" : "Save offline · up to 256 MiB each") :
         "Play in order, including while locked · up to 256 MiB each"
+      if row.transfer && row.mode != "remove" { policy += "\nMay continue briefly in background" }
       for (index, entry) in row.plan.enumerated() {
         policy += "\n\(index+1). \(entry.host)\n\(entry.details.title.replacingOccurrences(of: #"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression).prefix(60))"
       }
@@ -504,6 +507,14 @@ final class NativeFiniteVideo {
       removeCard()
       onAudio?(["mediaId": row.id, "status": "retired"])
       row.saveOffline = true; row.playWhenReady = false
+      if row.mode != "remove" {
+        row.backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Offline audio") { [weak self, weak row] in
+          MainActor.assumeIsolated {
+            guard let self, let row, self.session === row else { return }
+            self.retire("focus-lost")
+          }
+        }
+      }
       processTransfer(row)
       return
     }
@@ -538,7 +549,7 @@ final class NativeFiniteVideo {
     publishState(row)
     do {
       let permit = self.permit, backgroundPermit = self.backgroundPermit
-      let retained = row.systemAudio != nil
+      let retained = row.systemAudio != nil || row.backgroundSave != .invalid
       let stillActive: @Sendable () -> Bool = { job.active && (retained ? backgroundPermit() : permit() == receipt) }
       let folder = row.format == nil ? "hypergolic-finite-media-file-v1" : "hypergolic-finite-audio-file-v1"
       let directory = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
@@ -558,7 +569,7 @@ final class NativeFiniteVideo {
           Task { @MainActor in
             row.networkActive = false;Self.releaseReservation(row)
             if Self.download === job { Self.download = nil }
-            guard let self, let row = self.session, row.fetch === job, self.authorized(row), (self.allowed() || row.systemAudio != nil) else {
+            guard let self, let row = self.session, row.fetch === job, self.authorized(row), (self.allowed() || row.systemAudio != nil || row.backgroundSave != .invalid) else {
               if let staged { try? FileManager.default.removeItem(at: staged) }
               return
             }
@@ -849,7 +860,7 @@ final class NativeFiniteVideo {
   func focusChanged(visible: Bool) {
     guard let row = session else { return }
     let focused = visible && allowed(); panel?.isHidden = !focused
-    if row.systemAudio != nil {
+    if row.systemAudio != nil || row.backgroundSave != .invalid {
       if !backgroundPermit() { retire("policy") }
       return
     }
@@ -929,12 +940,16 @@ final class NativeFiniteVideo {
   }
 
   private func authorized(_ row: Session) -> Bool {
-    if row.systemAudio != nil { return backgroundPermit() }
+    if row.systemAudio != nil || row.backgroundSave != .invalid { return backgroundPermit() }
     return row.consent.map { permit() == $0 } == true
   }
   private func fail(_ row: Session) { publishState(row, reason:"error"); retire("error") }
   func retire(_ reason: String? = nil) {
     guard let row = session else { return }
+    if row.backgroundSave != .invalid {
+      UIApplication.shared.endBackgroundTask(row.backgroundSave)
+      row.backgroundSave = .invalid
+    }
     session = nil;row.retired = true;MediaPlaybackReservation.shared.draining(row); if Self.active === self { Self.active = nil }
     row.fetch?.cancel(); row.operation?.cancel()
     row.monitor?.cancel(); row.retry?.cancel()

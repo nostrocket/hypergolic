@@ -220,6 +220,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var revision = ""
     var index = 0
     var mode = "play"
+    var download: MediaDownloadService.Job? = null
     val transfer get() = mode != "play"
     var waiting = false
     var retries = 0
@@ -319,7 +320,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun processTransfer(row: Session) {
-    if (session !== row || !authorized(row) || !allowed() || !backgroundPermit()) { if (session === row) retire("policy"); return }
+    if (session !== row || !authorized(row) || (row.download == null && !allowed()) || !backgroundPermit()) { if (session === row) retire("policy"); return }
     val target = row.offlineTarget ?: return failed(row)
     if (row.mode == "remove") {
       if (target.exists() && !target.delete()) return failed(row)
@@ -335,10 +336,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val attempt = Fetch()
       row.fetching = attempt; row.networkActive = true
       state(row, "buffering")
-      val receipt = row.consent
       val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
       worker.execute {
-        val cancelled = PublishedHttpsTransport.Cancellation { attempt.cancelled || permit() != receipt || !backgroundPermit() }
+        val cancelled = PublishedHttpsTransport.Cancellation { attempt.cancelled || !backgroundPermit() }
         val guard = if (network == null) cancelled else object : PublishedHttpsTransport.BoundTransfer {
           // DNS and sockets are pinned to this Network even between route checks.
           private var checkAt = 0L
@@ -358,7 +358,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         val staged = stage(row, attempt, directory, guard)
         main.post {
           row.networkActive = false; releaseReservation(row)
-          if (session !== row || row.fetching !== attempt || !authorized(row) || !allowed() || !backgroundPermit()) {
+          if (session !== row || row.fetching !== attempt || !authorized(row) || (row.download == null && !allowed()) || !backgroundPermit()) {
             staged?.delete(); if (session === row) retire("policy"); return@post
           }
           row.fetching = null
@@ -549,7 +549,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         "remove" -> "Remove saved audio"
         "wifi" -> "Save on Wi-Fi only · up to 256 MiB each"
         else -> "Save offline · up to 256 MiB each"
-      }) + "\n" + summary
+      }) + (if (row.mode == "remove") "" else "\nContinues in background while this card stays open") + "\n" + summary
       row.plan.size > 1 -> "Play in order, including while locked · up to 256 MiB each\n$summary"
       row.saved -> "Saved offline · Plays while locked"
       row.format == null -> "Downloads video · Up to 256 MiB"
@@ -640,7 +640,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       removeCard()
       onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
       row.saveOffline = true
-      processTransfer(row)
+      if (row.mode == "remove") { processTransfer(row); return }
+      val job = MediaDownloadService.Job(row.id, {
+        if (session === row) processTransfer(row)
+      }, { if (session === row) retire("user") })
+      row.download = job
+      if (!MediaDownloadService.start(host.context, job)) { failed(row); return }
+      // A missing Wi-Fi route must not hold a foreground service forever.
+      main.postAtTime({ if (session === row) retire("error") }, row, SystemClock.uptimeMillis() + 30 * 60_000L)
       return
     }
     if (approval != null && (row.format == null || !backgroundPermit())) {
@@ -1172,7 +1179,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val focused = allowed()
     if (panel is MediaApproval) approvalFocusChanged()
     else panel?.visibility = if (focused) View.VISIBLE else View.INVISIBLE
-    if (row.systemAudio != null) {
+    if (row.systemAudio != null || row.download != null) {
       if (!backgroundPermit()) retire("policy")
       return
     }
@@ -1182,7 +1189,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       pause(row, "focus-lost")
     }
   }
-  private fun authorized(row: Session) = if (row.systemAudio != null) backgroundPermit() else row.consent?.let { permit() == it } == true
+  private fun authorized(row: Session) = if (row.systemAudio != null || row.download != null) backgroundPermit() else row.consent?.let { permit() == it } == true
   private fun canOutput(row: Session) = authorized(row) && (row.systemAudio != null || allowed())
   private fun failed(row: Session) { state(row, "stopped", "error"); retire("error") }
   private fun releasePlayer(row: Session) {
@@ -1213,6 +1220,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     main.removeCallbacksAndMessages(row)
     releasePlayer(row)
     cancelTimer(row)
+    row.download?.let { MediaDownloadService.finish(host.context, it) }; row.download = null
     row.systemAudio?.close(); row.systemAudio = null
     releaseReservation(row); if (!row.saved) row.file?.delete()
     removeCard()
