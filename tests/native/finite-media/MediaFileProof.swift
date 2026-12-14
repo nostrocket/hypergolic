@@ -230,6 +230,68 @@ struct MediaFileProof {
     } catch PublishedHTTPResponse.Failure.tooLarge {}
   }
 
+  static func proveListeningCheckpoint(_ root: URL) throws {
+    let directory = root.appendingPathComponent("swift-listening-checkpoint", isDirectory: true)
+    let path = directory.appendingPathComponent("position")
+    let files = FileManager.default
+    let revision = String(repeating: "ad", count: 16)
+    func record(user: String = "disposable-account", publisher: String = "test-publisher",
+                app: String = "test-napplet", version: String = "signed-release", revision: String = revision) -> ListeningCheckpoint? {
+      ListeningCheckpoint(directory: directory, user: user, publisher: publisher, app: app, version: version, revision: revision)
+    }
+    let now: UInt64 = 1_800_000_000_000
+    let checkpoint = record()!
+    let playing = ListeningCheckpoint.Point(index: 1, millis: 18_250)
+    let pausedAfterRewind = ListeningCheckpoint.Point(index: 1, millis: 3_250)
+    precondition(checkpoint.read(now: now) == nil)
+    for invalid in ["", revision + "\n", revision.uppercased(), String(repeating: "ü", count: 16)] {
+      precondition(record(revision: invalid) == nil)
+    }
+    try checkpoint.save(playing, now: now)
+    let bytes = try Data(contentsOf: path)
+    let resources = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    precondition(resources.isExcludedFromBackup == true)
+    precondition(bytes.count == 48)
+    precondition(bytes.range(of: Data("disposable-account".utf8)) == nil && bytes.range(of: Data(revision.utf8)) == nil)
+    // Cold open, then use the newest result even if the listener moved backward.
+    precondition(record()?.read(now: now + 1) == playing)
+    try checkpoint.save(pausedAfterRewind, now: now + 2)
+    for other in [record(user: "other"), record(publisher: "other"), record(app: "other"),
+                  record(version: "other"), record(revision: String(repeating: "0", count: 32))] {
+      precondition(other?.read(now: now + 3) == nil)
+      other?.clear(now: now + 3)
+    }
+    precondition(record()?.read(now: now + 3) == pausedAfterRewind)
+    // End of the item or policy retirement clears only the matching scope.
+    checkpoint.clear(now: now + 3)
+    precondition(record()?.read(now: now + 3) == nil)
+    let replay = ListeningCheckpoint.Point(index: 1, millis: 0)
+    try checkpoint.save(replay, now: now)
+    precondition(checkpoint.read(now: now + ListeningCheckpoint.ttlMillis - 1) == replay)
+    precondition(checkpoint.read(now: now + ListeningCheckpoint.ttlMillis) == nil)
+    precondition(!files.fileExists(atPath: path.path))
+
+    try checkpoint.save(playing, now: now)
+    precondition(checkpoint.read(now: now - 1) == nil)
+    var invalidIndex = bytes
+    invalidIndex[43] = 4
+    var invalidPosition = bytes
+    invalidPosition[44] = 3
+    for invalid in [Data(), bytes.dropLast(), bytes + Data([0]), invalidIndex, invalidPosition] {
+      try invalid.write(to: path)
+      precondition(checkpoint.read(now: now + 1) == nil)
+      precondition(!files.fileExists(atPath: path.path))
+    }
+    for invalid in [ListeningCheckpoint.Point(index: -1, millis: 0), .init(index: 0, millis: 43_200_001)] {
+      do {
+        try checkpoint.save(invalid, now: now)
+        preconditionFailure("Invalid listening position was saved")
+      } catch {
+        precondition(!files.fileExists(atPath: path.path))
+      }
+    }
+  }
+
   static func main() throws {
     let padding = Data(repeating: 0, count: 16)
     precondition(MediaHTTPSFile.detectAudio(padding) == nil)
@@ -249,6 +311,7 @@ struct MediaFileProof {
     try proveRanges()
     try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    try proveListeningCheckpoint(root)
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")
     let fm = FileManager.default

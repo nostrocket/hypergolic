@@ -144,6 +144,9 @@ final class NativeFiniteVideo {
     var saveOffline = false
     var downloadPercent = -1
     var resumeTime: Double = 0
+    var checkpoint: ListeningCheckpoint?
+    var lastCheckpoint: (point: ListeningCheckpoint.Point, at: ContinuousClock.Instant)?
+    var pendingSeek: UUID?
     var observing = false
     var shellTimer = false
     var speed: Float = 1
@@ -187,7 +190,7 @@ final class NativeFiniteVideo {
   private func configure(_ row: Session, _ plan: [String: Any]) -> Bool {
     guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", row.format != nil, backgroundPermit(),
           let mode = plan["mode"] as? String, ["play","save","wifi","remove"].contains(mode),
-          let revision = plan["revision"] as? String, revision.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+          let revision = plan["revision"] as? String, ListeningCheckpoint.validRevision(revision),
           let items = plan["items"] as? [[String: Any]], (1...4).contains(items.count),
           mode != "remove" || items.count == 1 else { return false }
     for item in items {
@@ -288,6 +291,8 @@ final class NativeFiniteVideo {
   private var created = 0
   private static weak var active: NativeFiniteVideo?
   private static var download: Fetch?
+  private static let checkpointDisk = DispatchQueue(label: "org.nostrocket.hypergolic.listening-checkpoint", qos: .utility)
+  private var recoveryPending = false
 
   init(host: UIView, generation: String, permit: @escaping @Sendable () -> String?, allowProgressive: @escaping () -> Bool, backgroundPermit: @escaping @Sendable () -> Bool, config: @escaping () -> CapabilityConfiguration?, allowed: @escaping () -> Bool) {
     self.config = config
@@ -297,15 +302,57 @@ final class NativeFiniteVideo {
     if let active, generations.contains(active.generation) { active.retire("policy") }
   }
 
+  private func checkpoint(revision: String) -> ListeningCheckpoint? {
+    guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", backgroundPermit(), let scope = config(),
+          let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+    return ListeningCheckpoint(directory: directory.appendingPathComponent("listening-recovery-v1", isDirectory: true),
+      user: scope.user, publisher: scope.publisher, app: scope.appId, version: scope.version, revision: revision)
+  }
+
+  private func recover(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
+    guard !recoveryPending, allowed(), let receipt = permit(), Set(request.keys) == ["type", "id", "revision"],
+          let id = request["id"] as? String, (1...128).contains(id.utf8.count),
+          id.utf8.allSatisfy({ (33...126).contains($0) }), let revision = request["revision"] as? String,
+          let record = checkpoint(revision: revision) else { return }
+    recoveryPending = true
+    Task { @MainActor [weak self] in
+      let point: ListeningCheckpoint.Point? = await withCheckedContinuation { continuation in
+        Self.checkpointDisk.async { continuation.resume(returning: record.read(now: ListeningCheckpoint.nowMillis)) }
+      }
+      guard let self else { return }
+      self.recoveryPending = false
+      guard self.allowed(), self.backgroundPermit(), self.permit() == receipt else { return }
+      if let point {
+        push(["type": "media.experimental.recovered", "id": id, "revision": revision,
+              "index": point.index, "position": Double(point.millis) / 1000])
+      } else {
+        push(["type": "media.experimental.unavailable", "id": id])
+      }
+    }
+  }
+
+  private func remember(_ row: Session, force: Bool = false) {
+    guard session === row, let record = row.checkpoint, backgroundPermit(), row.prepared, !row.finished,
+          row.pendingSeek == nil, let player = row.player, player.currentItem?.status == .readyToPlay else { return }
+    let time = player.currentTime().seconds
+    guard (0...row.limit).contains(time) else { return }
+    let point = ListeningCheckpoint.Point(index: row.index, millis: Int(time * 1000))
+    let now = ContinuousClock.now
+    if let last = row.lastCheckpoint, last.point == point || !force && last.at.duration(to: now) < .seconds(3) { return }
+    row.lastCheckpoint = (point, now)
+    Self.checkpointDisk.async { try? record.save(point, now: ListeningCheckpoint.nowMillis) }
+  }
+
+  private func clearCheckpoint(_ row: Session) {
+    guard let record = row.checkpoint else { return }
+    row.lastCheckpoint = nil
+    Self.checkpointDisk.async { record.clear(now: ListeningCheckpoint.nowMillis) }
+  }
+
   var hasSession:Bool { session != nil }
   var approvalOverlay: UIView? { panel as? MediaApproval }
   func receive(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
-    if request["type"] as? String == "media.experimental.recover" {
-      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
-        let id = request["id"] as? String, id.utf8.count <= 128 else { return }
-      push(["type":"media.experimental.unavailable", "id":id])
-      return
-    }
+    if request["type"] as? String == "media.experimental.recover" { recover(request, push: push); return }
     if request["type"] as? String == "media.experimental.feedBase" {
       guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
         config()?.domains.contains("resource") == true, request.count == 3, let id = request["id"] as? String,
@@ -348,9 +395,8 @@ final class NativeFiniteVideo {
     case "pause": pause(row, reason: "user")
     case "stop": retire("user")
     case "seek":
-      if let value, let player = row.player, row.prepared, authorized(row), seekable(row), (0...row.limit).contains(value) {
-        player.seek(to: CMTime(seconds: min(value, duration(row) ?? value), preferredTimescale: 600),
-          toleranceBefore: .zero, toleranceAfter: .zero)
+      if let value, row.prepared, authorized(row), seekable(row), (0...row.limit).contains(value) {
+        seek(row, to: min(value, duration(row) ?? value), report: true)
       }
     case "volume":
       if let value, (0...1).contains(value) { row.volume = Float(value); row.player?.volume = row.volume; publishState(row) }
@@ -547,6 +593,7 @@ final class NativeFiniteVideo {
           row.systemAudio = try NativeSystemAudio { [weak self, weak row] action in
             if let self, let row { self.systemCommand(row, action: action) }
           }
+          if !row.plan.isEmpty { row.checkpoint = checkpoint(revision: row.revision) }
           removeCard()
         } catch { fail(row); return }
       }
@@ -730,6 +777,8 @@ final class NativeFiniteVideo {
     row.ended = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object:item, queue:.main) { [weak self, weak row] _ in
       MainActor.assumeIsolated {
         if let self, let row, self.session === row, row.player?.currentItem === item {
+          row.pendingSeek = nil
+          self.clearCheckpoint(row)
           let sleeping = row.sleepMode == "end" || self.sleepDue(row)
           if !sleeping && row.playWhenReady && self.nextItem(row) { return }
           self.cancelTimer(row)
@@ -776,8 +825,7 @@ final class NativeFiniteVideo {
       row.prepareDeadline?.cancel(); row.prepareDeadline = nil; row.prepared = true
       picture?.isHidden = row.format != nil; host?.setNeedsLayout()
       if row.resumeTime > 0, row.file != nil || seekable(row) {
-        row.player?.seek(to: CMTime(seconds: min(row.resumeTime, duration), preferredTimescale: 600),
-          toleranceBefore: .zero, toleranceAfter: .zero)
+        seek(row, to: min(row.resumeTime, duration), report: false)
       }
       play?.isEnabled = true
       if row.playWhenReady && authorized(row) && (allowed() || row.systemAudio != nil) { resume(row) } else { publishCapabilities(row) }
@@ -789,7 +837,7 @@ final class NativeFiniteVideo {
     guard session === row, authorized(row), (allowed() || row.systemAudio != nil), row.prepared, let player = row.player else { return }
     if expireSleep(row) { return }
     if let system = row.systemAudio, !system.activate() { publishState(row, reason: "focus-lost"); return }
-    if row.finished { row.finished = false; player.seek(to:.zero) }
+    if row.finished { row.finished = false; seek(row, to: 0, report: false) }
     row.playWhenReady = true
     // Progressive audio already has validated bytes at startup. Avoid waiting
     // for several more network windows before playing the available samples.
@@ -834,6 +882,11 @@ final class NativeFiniteVideo {
     else if row.format != nil && !row.playWhenReady { status = "paused" }
     else if row.fetch != nil || row.progressive != nil && !row.prepared || row.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate { status = "buffering" }
     else { status = row.player?.timeControlStatus == .playing ? "playing" : "paused" }
+    if status == "playing" {
+      remember(row)
+    } else if status == "paused", !row.playWhenReady, row.lastCheckpoint != nil {
+      remember(row, force: true)
+    }
     var state: [String: Any] = ["type":"media.state", "sessionId":row.id, "status":status, "volume":row.volume]
     if let reason { state["reason"] = reason }
     if let duration = duration(row) { state["duration"] = duration }
@@ -934,13 +987,24 @@ final class NativeFiniteVideo {
       guard let time = row.player?.currentTime().seconds, time.isFinite else { return }
       systemCommand(row, action: .seek(max(0, time + offset)))
     case .seek(let time):
-      if row.prepared, seekable(row), let duration = duration(row) {
-        row.player?.seek(to: CMTime(seconds: min(time, duration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak row] completed in
-          Task { @MainActor in
-            guard completed, let self, let row, self.session === row else { return }
-            row.finished = false; self.publishState(row)
-          }
-        }
+      if row.prepared, seekable(row), let duration = duration(row), time.isFinite {
+        seek(row, to: min(max(0, time), duration), report: true)
+      }
+    }
+  }
+
+  private func seek(_ row: Session, to time: Double, report: Bool) {
+    guard let player = row.player else { return }
+    let id = UUID()
+    row.pendingSeek = id
+    player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak row] completed in
+      Task { @MainActor in
+        guard let self, let row, self.session === row, row.pendingSeek == id else { return }
+        row.pendingSeek = nil
+        guard completed, report, self.authorized(row) else { return }
+        row.finished = false
+        self.remember(row, force: true)
+        self.publishState(row)
       }
     }
   }
@@ -960,6 +1024,8 @@ final class NativeFiniteVideo {
   private func fail(_ row: Session) { publishState(row, reason:"error"); retire("error") }
   func retire(_ reason: String? = nil) {
     guard let row = session else { return }
+    if reason == "policy" { clearCheckpoint(row) }
+    else if reason == "user", row.lastCheckpoint != nil { remember(row, force: true) }
     if row.backgroundSave != .invalid {
       UIApplication.shared.endBackgroundTask(row.backgroundSave)
       row.backgroundSave = .invalid
@@ -977,6 +1043,7 @@ final class NativeFiniteVideo {
     if let reason { row.push(["type":"media.session.ended", "sessionId":row.id, "reason":reason]) }
   }
   private func releasePlayer(_ row: Session) {
+    row.pendingSeek = nil
     row.progressive?.close(); row.progressive = nil
     row.prepareDeadline?.cancel(); row.prepareDeadline = nil
     row.observation?.invalidate(); row.itemObservation?.invalidate(); row.sizeObservation?.invalidate(); row.durationObservation?.invalidate(); row.seekableObservation?.invalidate()
