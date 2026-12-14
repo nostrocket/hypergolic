@@ -33,6 +33,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
       if before.user != user || before.epoch != epoch || !available {
         OfflineAudioSaveAuthority.shared.revokeAccount()
         let generations = Set(rows.keys)
+        for generation in generations { rows[generation]?.offlineSaveUsable = false }
         Task { @MainActor in
           OfflineAudioSave.shared.revokeIfInactive()
           NativeFiniteVideo.revokeGenerations(generations)
@@ -120,6 +121,12 @@ final class RoutingTransportRegistry: @unchecked Sendable {
   func backgroundMediaAllowed(_ generation: String) -> Bool { lock.withLock {
     guard let row = rows[generation], !row.suspended, row.config.mediaProfile == "owners-background-audio-v1" else { return false }
     return endpoints.retainsMediaEndpoint(generation) && CapabilityTransport.leases.sessionActive(generation)
+  } }
+  func setOfflineSaveControls(_ available: Bool) { lock.withLock {
+    OfflineAudioSaveAuthority.shared.setControls(available)
+    if !available {
+      for generation in Array(rows.keys) { rows[generation]?.offlineSaveUsable = false }
+    }
   } }
   func offlineSaveGrantChanging(_ owner: OfflineAudioOwner, applying: Bool) { lock.withLock {
     OfflineAudioSaveAuthority.shared.grantChanging(owner, applying)

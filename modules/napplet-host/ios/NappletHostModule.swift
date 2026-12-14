@@ -52,7 +52,7 @@ public final class NappletHostModule: Module {
       await NativeFiniteVideo.controlAudio(generation: generation, mediaId: mediaId, action: action)
     }
     Function("setOfflineSaveControlAvailable") { (available: Bool) in
-      OfflineAudioSaveAuthority.shared.setControls(available && Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev")
+      RoutingTransport.shared.setOfflineSaveControls(available && Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev")
       if !available { Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() } }
     }
     Function("setOfflineSaveGrantChanging") { (user: String, publisher: String, appId: String, applying: Bool) in
@@ -99,7 +99,7 @@ public final class NappletHostModule: Module {
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
     }
     OnDestroy {
-      OfflineAudioSaveAuthority.shared.setControls(false)
+      RoutingTransport.shared.setOfflineSaveControls(false)
       Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() }
       neighbor.close(); neighbor.observe(nil)
       PublishedBodyStore.shared.clear()

@@ -341,6 +341,7 @@ enum PublishedPinnedHTTPS {
       let host = request.host
       DispatchQueue.global(qos: .utility).async {
         let result = Result {
+          guard self.active() else { throw Failure.cancelled }
 #if HYPERGOLIC_NETWORK_PROOF
           if let resolver = self.proofResolver { return try resolver(host) }
 #endif

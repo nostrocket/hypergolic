@@ -6,6 +6,14 @@ import UIKit
 @MainActor
 final class OfflineAudioSave {
   static let shared = OfflineAudioSave()
+  private static let staging = FileManager.default.temporaryDirectory.appendingPathComponent("hypergolic-offline-job-v1", isDirectory: true)
+
+  private init() {
+    // No worker exists at process start. Remove only this owner's staged audio.
+    for name in ["audio.detect", "audio.mp3", "audio.aac", "audio.m4a"] {
+      try? FileManager.default.removeItem(at: Self.staging.appendingPathComponent(name))
+    }
+  }
 
   struct Update {
     let index: Int
@@ -33,7 +41,6 @@ final class OfflineAudioSave {
     var record: OfflineAudioSaveRecord
     let observe: (Update) -> Void
     let deadline = DispatchTime.now() + .seconds(30 * 60)
-    let staging = FileManager.default.temporaryDirectory.appendingPathComponent("hypergolic-offline-job-v1", isDirectory: true)
     var completed = 0
     var progress = -1
     var retries = 0
@@ -95,11 +102,6 @@ final class OfflineAudioSave {
     guard RoutingTransport.shared.acquireOfflineSave(generation, approval: approval, scope: scope, id: id) else { return false }
 
     let work = Job(id: id, scope: scope, urls: urls, keys: keys, path: path, record: record, observe: observe)
-    // Only one job may use this staging directory. Process loss cannot leave an
-    // executable plan, and the next approval discards its incomplete files.
-    for name in ["audio.detect", "audio.mp3", "audio.aac", "audio.m4a"] {
-      try? FileManager.default.removeItem(at: work.staging.appendingPathComponent(name))
-    }
     do {
       guard try OfflineAudioSaveAuthority.shared.withJob(id, { try record.save(at: path); return true }) == true else {
         OfflineAudioSaveAuthority.shared.release(id)
@@ -192,7 +194,7 @@ final class OfflineAudioSave {
     let active: @Sendable () -> Bool = {
       attempt.active && DispatchTime.now() < deadline && OfflineAudioSaveAuthority.shared.active(id)
     }
-    let sink = MediaHTTPSFile(directory: job.staging, deadline: deadline, active: active, format: "detect", availableWhileLocked: true) { [weak self, weak job] written, total in
+    let sink = MediaHTTPSFile(directory: Self.staging, deadline: deadline, active: active, format: "detect", availableWhileLocked: true) { [weak self, weak job] written, total in
       guard attempt.reportProgress() else { return }
       Task { @MainActor in
         guard let self, let job, self.job === job, job.attempt === attempt, job.live, attempt.active, job.valid() else { return }
