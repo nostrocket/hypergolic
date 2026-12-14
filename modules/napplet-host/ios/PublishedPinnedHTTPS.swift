@@ -456,7 +456,8 @@ enum PublishedPinnedHTTPS {
           guard let accumulator = self.accumulator else { throw Failure.connection }
           if let data { try accumulator.append(data) }
           if complete {
-            let response = try accumulator.finish()
+            var response = try accumulator.finish()
+            if self.request.resourceProfile { response.resourceSource = self.request.source }
             // An alternate origin cannot prove absence at the saved provider.
             guard !self.request.recoveryProfile || response.status != 404 ||
               self.request.host == self.originalRequest.host && self.request.port == self.originalRequest.port else { throw Failure.invalidURL }

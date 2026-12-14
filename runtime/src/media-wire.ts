@@ -23,13 +23,16 @@ export type MediaMetadata = Readonly<{
 type StateMessage = Readonly<{type: 'media.state'; sessionId: string}> & MediaState;
 type CommandMessage = Readonly<{type: 'media.command'; sessionId: string}> & MediaCommand;
 type ActionsMessage = Readonly<{type: 'media.capabilities'; sessionId: string; actions: readonly MediaAction[]}>;
-type Recovery = Readonly<{type:'media.experimental.recovered'; id:string; revision:string; index:number; position:number}>;
+type Recovery = Readonly<{type:'media.experimental.feedDirectory'; id:string; directory:string}>
+  | Readonly<{type:'media.experimental.unavailable'; id:string}>
+  | Readonly<{type:'media.experimental.recovered'; id:string; revision:string; index:number; position:number}>;
 export type MediaEvent = Recovery | Readonly<{type: 'media.session.create.result'; id: string; sessionId: string; owner: MediaOwner}>
   | Readonly<{type: 'media.session.create.result'; id: string; error: string}>
   | StateMessage | ActionsMessage | CommandMessage | ListeningSnapshot
   | Readonly<{type: 'media.controls'; sessionId: string; controls: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.ended'; sessionId: string; reason?: MediaReason}>;
-export type MediaRequest = Readonly<{type:'media.experimental.recover'; id:string; revision:string}> | Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; plan?: ListeningPlan; live?: true; format?: 'mp3' | 'm4a' | 'aac' | 'detect'; metadata?: MediaMetadata}>
+export type MediaRequest = Readonly<{type:'media.experimental.feedBase'; id:string; url:string}>
+  | Readonly<{type:'media.experimental.recover'; id:string; revision:string}> | Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; plan?: ListeningPlan; live?: true; format?: 'mp3' | 'm4a' | 'aac' | 'detect'; metadata?: MediaMetadata}>
   | Readonly<{type: 'media.session.create'; id: string; owner: 'napplet'; metadata?: MediaMetadata; capabilities?: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.destroy'; sessionId: string}>
   | Readonly<{type: 'media.session.update'; sessionId: string; metadata: MediaMetadata}>
@@ -159,6 +162,12 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
   const row = record(value);
   if (!row) return null;
   if (row.type === 'media.session.create') return create(row);
+  if (__MEDIA_PREVIEW__ && row.type === 'media.experimental.feedBase') {
+    const id = mediaRequestId(row.id);
+    return id && Object.keys(row).length === 3 && typeof row.url === 'string' && row.url.length <= 1024 &&
+      /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(row.url)
+      ? {type:row.type, id, url:row.url} : null;
+  }
   if (__MEDIA_PREVIEW__ && row.type === 'media.experimental.recover') {
     const id = mediaRequestId(row.id);
     return id && Object.keys(row).length === 3 && typeof row.revision === 'string' && /^[a-f0-9]{32}$/.test(row.revision)
@@ -189,6 +198,17 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
 export function mediaEvent(value: unknown): MediaEvent | null {
   const row = record(value);
   if (!row) return null;
+  if (__MEDIA_PREVIEW__ && row.type === 'media.experimental.unavailable') {
+    const id = mediaRequestId(row.id);
+    return id && Object.keys(row).length === 2 ? {type:row.type, id} : null;
+  }
+  if (__MEDIA_PREVIEW__ && row.type === 'media.experimental.feedDirectory') {
+    const id = mediaRequestId(row.id);
+    const value = row.directory;
+    return id && Object.keys(row).length === 3 && typeof value === 'string' && value.length <= 1024 &&
+      (!value || /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/(?:[a-zA-Z0-9._/-]*\/)?$/.test(value))
+      ? {type:row.type, id, directory:value} : null;
+  }
   if (__MEDIA_PREVIEW__ && row.type === 'media.experimental.recovered') {
     const id = mediaRequestId(row.id);
     const {revision, index, position} = row;

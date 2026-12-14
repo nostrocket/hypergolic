@@ -25,6 +25,7 @@ struct PublishedHTTPResponse {
   let status: Int
   let headers: [String: String]
   let body: Data
+  var resourceSource: String?
 
   static func validLimit(_ bytes: Int, resource: Bool, upload: Bool, recovery: Bool, artifact: Bool) -> Bool {
     guard [resource, upload, recovery, artifact].filter({ $0 }).count <= 1 else { return false }

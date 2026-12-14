@@ -99,6 +99,16 @@ public final class PublishedHttpsTransport {
     return getBoundedWithTransport(rawUrl, policy, cancellation, InetAddress::getAllByName, DNS,
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE, 15_000);
   }
+  static byte[] getResource(String url, AddressPolicy policy, Cancellation cancellation,
+      java.util.function.Consumer<String> completed) throws IOException {
+    return fetchWithTransport(url, policy, cancellation, InetAddress::getAllByName, DNS,
+        defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+        Deadline.afterMillis(15_000), READ_TIMEOUT_MS, null, "", (input, abort, effective) -> {
+          byte[] bytes = PublishedHttpsResponseReader.readGet(input, cancellation, ReadProfile.RESOURCE);
+          completed.accept(effective);
+          return bytes;
+        });
+  }
   static byte[] getResourceWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
       HostnameVerifier hostnameVerifier) throws IOException {

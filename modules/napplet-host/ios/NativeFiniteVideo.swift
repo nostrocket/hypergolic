@@ -300,6 +300,20 @@ final class NativeFiniteVideo {
   var hasSession:Bool { session != nil }
   var approvalOverlay: UIView? { panel as? MediaApproval }
   func receive(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
+    if request["type"] as? String == "media.experimental.recover" {
+      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
+        let id = request["id"] as? String, id.utf8.count <= 128 else { return }
+      push(["type":"media.experimental.unavailable", "id":id])
+      return
+    }
+    if request["type"] as? String == "media.experimental.feedBase" {
+      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
+        config()?.domains.contains("resource") == true, request.count == 3, let id = request["id"] as? String,
+        id.utf8.count <= 128, let url = request["url"] as? String else { return }
+      let directory = ResourceHTTPSBridgeOwner.shared.takeFeedBase(generation, url: url)
+      push(["type":"media.experimental.feedDirectory", "id":id, "directory":directory ?? ""])
+      return
+    }
     if request["type"] as? String == "media.session.create" { create(request, push: push); return }
     guard let row = session, request["sessionId"] as? String == row.id else { return }
     if request["type"] as? String == "media.session.update", permit() != nil {

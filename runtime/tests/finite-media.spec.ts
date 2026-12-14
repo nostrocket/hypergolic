@@ -523,6 +523,23 @@ test('extensionless finite audio reaches native detection without autoplay or an
   ]);
 });
 
+for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).directory = api.feedBase('https://podcast.example/feed.xml');
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(1);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {id:requests[0].id, type:'media.experimental.feedDirectory', directory:'https://cdn.example/feed/'};
+    push({...event, directory:'https://cdn.example/feed/?secret=x'});
+    push({...event, token:'unexpected'});
+    push(event);
+  });
+  expect(await guest.evaluate(() => (window as any).directory)).toEqual('https://cdn.example/feed/');
+});
+
 for (const modern of [true,false]) test('recovery requires the requested plan and a bounded native position, modern=' + modern, async ({page}) => {
   const guest = await open(page, true, false, false, modern);
   await guest.evaluate(() => {

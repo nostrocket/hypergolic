@@ -419,7 +419,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val point = record.read(System.currentTimeMillis())
       main.post {
         recoveryPending = false
-        if (point != null && allowed() && backgroundPermit() && grant == permit()) {
+        if (allowed() && backgroundPermit() && grant == permit()) {
+          if (point == null) {
+            push(JSONObject().put("type", "media.experimental.unavailable").put("id", id))
+            return@post
+          }
           push(JSONObject().put("type", "media.experimental.recovered").put("id", id).put("revision", revision)
             .put("index", point.index()).put("position", point.millis() / 1000.0))
         }
@@ -440,6 +444,16 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   fun hasSession() = session != null
   fun receive(request: JSONObject, push: (JSONObject) -> Unit) {
+    if (request.opt("type") == "media.experimental.feedBase") {
+      val id = request.opt("id") as? String ?: return
+      val url = request.opt("url") as? String ?: return
+      if (host.context.packageName == "org.nostrocket.hypergolic.dev" && request.length() == 3 &&
+          requestId.matches(id) && allowed() && permit() != null && config()?.grantedDomains?.contains("resource") == true) {
+        val base = ResourceHttpsRequestOwner.INSTANCE.takeFeedBase(generation, url)
+        push(JSONObject().put("type", "media.experimental.feedDirectory").put("id", id).put("directory", base ?: ""))
+      }
+      return
+    }
     if (request.opt("type") == "media.experimental.recover") { recover(request, push); return }
     if (request.opt("type") == "media.session.create") { create(request, push); return }
     val row = session ?: return

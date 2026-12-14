@@ -11,6 +11,16 @@ type Request = {owner: unknown; revision?: string; settle(result: object): void}
 export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
     notify: (handler: Handler, value: unknown) => void): void {
   const message = raw as MediaEvent;
+  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.unavailable') {
+    const request = pending.get(message.id);
+    if (request?.revision) request.settle({});
+    return;
+  }
+  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
+    const request = pending.get(message.id);
+    if (request?.revision === 'feed') request.settle({directory:message.directory});
+    return;
+  }
   if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
     const request = pending.get(message.id);
     if (request?.revision === message.revision)
@@ -121,6 +131,20 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
   const facade = Object.freeze({
     ...(__MEDIA_PREVIEW__ && {experimentalListening: Object.freeze({
       planVersion: 1,
+      feedBase(url: string) {
+        if (closed || pending.size >= 4 || typeof url !== 'string' || url.length > 1024 ||
+            !/^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(url)) return Promise.resolve(null);
+        const id = 'feed-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+        return new Promise(resolve => {
+          const settle = (value:object) => {
+            pending.delete(id); clearTimeout(timer);
+            resolve('directory' in value && value.directory || null);
+          };
+          const timer = setTimeout(() => settle({}), 600);
+          pending.set(id, {owner:'shell', revision:'feed', settle});
+          try { post({type:'media.experimental.feedBase', id, url}); } catch { settle({}); }
+        });
+      },
       recover(revision: string) {
         if (closed || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
           return Promise.resolve(null);
