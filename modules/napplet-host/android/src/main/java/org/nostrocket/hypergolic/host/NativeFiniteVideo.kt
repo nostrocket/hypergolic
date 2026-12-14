@@ -666,7 +666,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val source = try {
         when {
           row.saveOffline -> { staged = stage(row, attempt, directory, cancelled); null }
-          format == "mp3" && GrowingAudioFile.preRoll(row.resumeMs) < MediaHttpsFile.MAX_BYTES -> try {
+          MediaHttpsFile.requestHint(format, row.url) == "mp3" &&
+            GrowingAudioFile.preRoll(row.resumeMs) < MediaHttpsFile.MAX_BYTES -> try {
             staged = stage(row, attempt, directory, cancelled, probeMp3 = true)
             null
           } catch (candidate: PublishedHttpsMediaReader.SeekableCandidate) {
@@ -722,10 +723,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation,
                     fallback: String? = null, probeMp3: Boolean = false): File? {
-    val preRoll = if ((probeMp3 || fallback != null) && !row.saveOffline && row.format == "mp3")
+    val format = row.format
+    var preRoll = if ((probeMp3 || fallback != null) && !row.saveOffline && (format == "mp3" || format == "detect"))
       GrowingAudioFile.preRoll(row.resumeMs) else Long.MAX_VALUE
     var streaming: GrowingAudioFile? = null
-    val format = row.format
     val destination = File(directory, if (format == null) "video.mp4" else "audio.$format")
     var ownsDirectory = false
     var success = false
@@ -747,6 +748,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       MediaHttpsFile.download(fallback ?: row.url, PublishedHttpsRequestOwner.addressPolicy(), cancelled,
         fetch.deadline, destination, request) { written, total ->
+        if (streaming == null && written >= preRoll && written < total && format == "detect" &&
+            MediaHttpsFile.detectFileAudio(destination) != "mp3") preRoll = Long.MAX_VALUE
         if (streaming == null && written >= preRoll && written < total) {
           val file = GrowingAudioFile(destination, total, cancelled)
           streaming = file

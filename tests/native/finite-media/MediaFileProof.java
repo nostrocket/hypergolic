@@ -55,6 +55,10 @@ final class MediaFileProof {
   }
 
   private static void proveGrowingMp3(Path path) throws Exception {
+    require(MediaHttpsFile.requestHint("detect", "https://cdn.example.org/item.MP3?id=1").equals("mp3"), "queue MP3 hint");
+    require(MediaHttpsFile.requestHint("detect", AUDIO).equals("m4a"), "queue M4A hint");
+    require(MediaHttpsFile.requestHint("mp3", AUDIO).equals("mp3"), "overrode declared type");
+    require(MediaHttpsFile.requestHint("detect", "https://cdn.example.org/item?x=.mp3").equals("detect"), "query extension");
     require(GrowingAudioFile.preRoll(0) == 65536, "unexpected startup buffer");
     require(GrowingAudioFile.preRoll(30000) == 1265536, "resume pre-roll");
     require(GrowingAudioFile.preRoll(43200000) > MediaHttpsFile.MAX_BYTES, "long resume must wait for full staging");
@@ -92,6 +96,7 @@ final class MediaFileProof {
     require(pending.get(2, TimeUnit.SECONDS), "closed MP3 read survived");
     System.arraycopy("ftyp".getBytes(StandardCharsets.US_ASCII), 0, bytes, 4, 4);
     Files.write(path, bytes);
+    require(MediaHttpsFile.detectFileAudio(path.toFile()).equals("m4a"), "MP3 name bypassed movie detection");
     try { new GrowingAudioFile(path.toFile(), bytes.length, () -> false).close(); throw new AssertionError("container as MP3"); }
     catch (IOException expected) { /* M4A requires complete structural validation */ }
     Files.delete(path);

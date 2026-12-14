@@ -24,7 +24,8 @@ internal class ProgressiveAudioSource private constructor(
     fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation,
              resolved: Boolean = false): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
-      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(format), null, resolved)
+      val hint = MediaHttpsFile.requestHint(format, url)
+      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved)
       val kind = if (format == "detect") MediaHttpsFile.detectAudio(initial.bytes()) else format
       if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), kind)) throw IOException("Unsupported finite audio format")
       val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->

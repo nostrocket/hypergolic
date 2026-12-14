@@ -41,15 +41,27 @@ final class MediaHttpsFile {
     copy(input, length, destination, check, progress);
   }
 
+  // Queue entries can lack a MIME type. A path suffix only selects the
+  // request strategy. It never determines which bytes the decoder may see.
+  static String requestHint(String format, String url) throws IOException {
+    if (!format.equals("detect")) return format;
+    String path = PublishedHttpsTransport.parseUrl(url).getPath().toLowerCase(java.util.Locale.ROOT);
+    if (path.endsWith(".mp3")) return "mp3";
+    if (path.endsWith(".m4a")) return "m4a";
+    return format;
+  }
+
+  static String detectFileAudio(File file) throws IOException {
+    try (var input = new DataInputStream(new FileInputStream(file))) {
+      byte[] prefix = new byte[16];
+      input.readFully(prefix);
+      return detectAudio(prefix);
+    }
+  }
+
   static boolean acceptsAudio(File file, String format, Check check) throws IOException {
     check.run();
-    if (format.equals("detect")) {
-      try (var input = new FileInputStream(file)) {
-        byte[] prefix = new byte[16];
-        new DataInputStream(input).readFully(prefix);
-        format = detectAudio(prefix);
-      }
-    }
+    if (format.equals("detect")) format = detectFileAudio(file);
     if (format.equals("m4a")) return FiniteMp4.prepareAudioFile(file, check);
     try (var input = new DataInputStream(new FileInputStream(file))) {
       byte[] prefix = new byte[16];
