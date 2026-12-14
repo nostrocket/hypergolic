@@ -1,5 +1,5 @@
-import type {GuestBindingTransport} from './guest-port';
-import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire';
+import type {GuestBindingTransport} from './guest-transport.ts';
+import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire.ts';
 
 declare const __MEDIA_PREVIEW__: boolean;
 
