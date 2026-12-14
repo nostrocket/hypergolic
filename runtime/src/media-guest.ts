@@ -38,7 +38,8 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
     request.settle({sessionId: message.sessionId, owner: message.owner});
     return;
   }
-  const session = sessions.get(message.sessionId);
+  // Preview replies above have no session. Production excludes them at the wire.
+  const session = sessions.get((message as Extract<MediaEvent, {sessionId: string}>).sessionId);
   if (!session || session.ended) return;
   let value: unknown;
   switch (message.type) {
