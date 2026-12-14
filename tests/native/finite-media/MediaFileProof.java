@@ -190,6 +190,7 @@ final class MediaFileProof {
   }
 
   public static void main(String[] args) throws Exception {
+    M4aStartupProof.run();
     proveCheckpoint(new File(args[0]));
     byte[] sample = new byte[16];
     try {

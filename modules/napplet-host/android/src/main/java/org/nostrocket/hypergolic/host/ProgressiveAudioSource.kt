@@ -25,12 +25,14 @@ internal class ProgressiveAudioSource private constructor(
              resolved: Boolean = false): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
       val hint = MediaHttpsFile.requestHint(format, url)
-      // A large leading index often has matching padding at the end.
-      // Keep both reads in the same reservation and drain before returning.
+      // An origin that serves only a prefix can still overlap an index-tail read.
       val abort = java.util.concurrent.atomic.AtomicBoolean()
       var tail: java.util.concurrent.FutureTask<MediaHttpRange.Response>? = null
-      val initial = try {
-        PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved) { prefix ->
+      val start = try {
+        if (hint != "m4a") {
+          M4aStartupRanges.AudioStart(PublishedHttpsMediaReader.getMediaRange(
+            url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved), null)
+        } else M4aStartupRanges.open(url, policy, cancelled, resolved) { prefix ->
           val active = PublishedHttpsTransport.Cancellation { abort.get() || cancelled.isCancelled }
           val range = MediaHttpRange(prefix.total() - 4L * MediaHttpRange.WINDOW, 4 * MediaHttpRange.WINDOW)
           val task = java.util.concurrent.FutureTask {
@@ -44,7 +46,8 @@ internal class ProgressiveAudioSource private constructor(
         runCatching { tail?.get() }
         throw failure
       }
-      val end = try { tail?.get() } catch (failure: java.util.concurrent.ExecutionException) {
+      val initial = start.prefix()
+      val end = start.tail() ?: try { tail?.get() } catch (failure: java.util.concurrent.ExecutionException) {
         throw IOException("M4A index transfer failed", failure.cause)
       }
       PublishedHttpsTransport.checkCancellation(cancelled)

@@ -84,7 +84,7 @@ final class OfflineSaveReceipt {
         in.readFully(key);
         keys.add(new String(key, StandardCharsets.US_ASCII));
       }
-      return validKeys(keys) && in.read() == -1 ? new Prior(plan, State.values()[state], List.copyOf(keys)) : null;
+      return validKeys(keys) && in.read() == -1 ? new Prior(plan, State.values()[state], java.util.Collections.unmodifiableList(keys)) : null;
     } catch (IOException unreadable) { return null; }
   }
 

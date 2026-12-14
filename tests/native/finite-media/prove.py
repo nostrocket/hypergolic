@@ -99,9 +99,9 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
     if platform in (None, "android"):
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
             android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
-                "PublishedHttpsMediaReader.java", "ProgressiveAudioWindows.java",
+                "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
-        ], Path(__file__).with_name("MediaFileProof.java")], check=True)
+        ], Path(__file__).with_name("MediaFileProof.java"), Path(__file__).with_name("M4aStartupProof.java")], check=True)
         subprocess.run([java_bin / "java", "-Xmx24m", "-cp", target,
             "org.nostrocket.hypergolic.host.MediaFileProof", str(target), *inputs], check=True)
     if platform in (None, "ios"):
