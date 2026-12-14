@@ -131,6 +131,7 @@ final class NativeFiniteVideo {
     var plan: [Entry] = []
     var mode = "play", revision = ""
     var independentSave = false
+    var independentSaveID: String?
     var transfer: Bool { mode != "play" }
     var index = 0, retries = 0
     var monitor: NWPathMonitor?
@@ -437,7 +438,7 @@ final class NativeFiniteVideo {
     switch action {
     case "play": if authorized(row), row.player != nil { resume(row) }
     case "pause": pause(row, reason: "user")
-    case "stop": retire("user")
+    case "stop": retire("user", cancelIndependentSave: true)
     case "seek":
       if let value, row.prepared, authorized(row), seekable(row), (0...row.limit).contains(value) {
         seek(row, to: min(value, duration(row) ?? value), report: true)
@@ -643,7 +644,7 @@ final class NativeFiniteVideo {
     guard let scope = RoutingTransport.shared.offlineSaveScope(generation, approval: approval) else { return }
     row.consent = approval
     row.saveOffline = true
-    let accepted = OfflineAudioSave.shared.start(generation: generation, approval: approval, scope: scope,
+    let saveID = OfflineAudioSave.shared.start(generation: generation, approval: approval, scope: scope,
       revision: row.revision, urls: row.plan.map(\.url), wifi: row.mode == "wifi") { [weak self, weak row] update in
         guard let self, let row, self.session === row else { return }
         let delivered = RoutingTransport.shared.deliverOfflineSave(self.generation, scope: scope) {
@@ -661,13 +662,14 @@ final class NativeFiniteVideo {
         }
         if !delivered && update.state != .working { self.retire() }
       }
-    guard accepted else {
+    guard let saveID else {
       row.consent = nil
       heading?.text = "Offline save unavailable. Check Home for an active save."
       host?.setNeedsLayout()
       return
     }
     if session === row {
+      row.independentSaveID = saveID
       removeCard()
       onAudio?(["mediaId": row.id, "status": "retired"])
     }
@@ -905,7 +907,7 @@ final class NativeFiniteVideo {
     play?.setTitle("Pause \(row.kind)", for: .normal); publishState(row); publishCapabilities(row)
   }
   private func pause(_ row: Session, reason: String) {
-    if row.transfer { retire("user"); return }
+    if row.transfer { retire("user", cancelIndependentSave: reason == "user"); return }
     rememberOnStop(row)
     row.playWhenReady = false
     row.fetch?.cancel(); row.fetch = nil; row.operation?.cancel(); row.operation = nil
@@ -1078,7 +1080,7 @@ final class NativeFiniteVideo {
     return row.consent.map { permit() == $0 } == true
   }
   private func fail(_ row: Session) { publishState(row, reason:"error"); retire("error") }
-  func retire(_ reason: String? = nil) {
+  func retire(_ reason: String? = nil, cancelIndependentSave: Bool = false) {
     guard let row = session else { return }
     if reason == "policy" { clearCheckpoint(row) }
     else if reason == "user" { rememberOnStop(row) }
@@ -1087,6 +1089,7 @@ final class NativeFiniteVideo {
       row.backgroundSave = .invalid
     }
     session = nil;row.retired = true;MediaPlaybackReservation.shared.draining(row); if Self.active === self { Self.active = nil }
+    if cancelIndependentSave, let id = row.independentSaveID { OfflineAudioSave.shared.cancel(id: id) }
     row.fetch?.cancel(); row.operation?.cancel()
     row.monitor?.cancel(); row.retry?.cancel()
     releasePlayer(row)

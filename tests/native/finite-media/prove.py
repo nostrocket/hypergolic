@@ -116,4 +116,29 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
             ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)
+        # Run the real transfer command and retirement paths without UIKit.
+        video = (ios / "NativeFiniteVideo.swift").read_text()
+        worker = (ios / "OfflineAudioSave.swift").read_text()
+        template = Path(__file__).with_name("OfflineSaveCommandProof.swift").read_text()
+        command_start = video.index('    case "pause": pause(row, reason: "user")')
+        command_end = video.index('    case "seek":', command_start)
+        destroy = next(
+            line for line in video.splitlines() if 'if request["type"] as? String == "media.session.destroy"' in line)
+        pause_start = video.index("  private func pause(_ row: Session")
+        pause_end = video.index("    rememberOnStop(row)\n", pause_start)
+        focus_start = video.index("  func focusChanged(")
+        focus_end = video.index("  private func cancelTimer(", focus_start)
+        retire_start = video.index("  func retire(")
+        retire_end = video.index("  private func releasePlayer", retire_start)
+        cancel_start = worker.index("  func cancel(id:")
+        cancel_end = worker.index("  func cancel(scope:", cancel_start)
+        commands = target / "OfflineSaveCommandProof.swift"
+        commands.write_text(template.replace("  // INSERT_WORKER_CANCEL", worker[cancel_start:cancel_end].rstrip())
+                            .replace("    // INSERT_DESTROY", destroy)
+                            .replace("    // INSERT_COMMANDS", video[command_start:command_end].rstrip())
+                            .replace("  // INSERT_VIDEO_METHODS", video[pause_start:pause_end] +
+                                     "  }\n" + video[focus_start:focus_end] + video[retire_start:retire_end].rstrip()))
+        subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path",
+                        target / "swiftcache", commands, "-o", target / "command-proof"], check=True)
+        subprocess.run([target / "command-proof"], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

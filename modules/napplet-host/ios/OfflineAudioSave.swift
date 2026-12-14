@@ -88,33 +88,33 @@ final class OfflineAudioSave {
   private var job: Job?
 
   func start(generation: String, approval: String, scope: OfflineAudioScope, revision: String, urls: [String], wifi: Bool,
-             observe: @escaping (Update) -> Void) -> Bool {
+             observe: @escaping (Update) -> Void) -> String? {
     guard job == nil, Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
-          (1...4).contains(urls.count), Set(urls).count == urls.count, let path = receiptPath() else { return false }
+          (1...4).contains(urls.count), Set(urls).count == urls.count, let path = receiptPath() else { return nil }
     let keys = urls.compactMap { OfflineAudioFiles.key(scope.owner, $0) }
-    guard keys.count == urls.count else { return false }
+    guard keys.count == urls.count else { return nil }
     let id = UUID().uuidString.lowercased()
     let now = ListeningCheckpoint.nowMillis
     let record = OfflineAudioSaveRecord(scope: OfflineAudioSaveRecord.scopeKey(scope, revision: revision),
       keys: keys.map(\.lastPathComponent), wifi: wifi, created: now, state: .working)
     if let old = OfflineAudioSaveRecord.read(at: path, now: now), old.scope == record.scope,
-       old.keys != record.keys || old.wifi != record.wifi { return false }
-    guard RoutingTransport.shared.acquireOfflineSave(generation, approval: approval, scope: scope, id: id) else { return false }
+       old.keys != record.keys || old.wifi != record.wifi { return nil }
+    guard RoutingTransport.shared.acquireOfflineSave(generation, approval: approval, scope: scope, id: id) else { return nil }
 
     let work = Job(id: id, scope: scope, urls: urls, keys: keys, path: path, record: record, observe: observe)
     do {
       guard try OfflineAudioSaveAuthority.shared.withJob(id, { try record.save(at: path); return true }) == true else {
         OfflineAudioSaveAuthority.shared.release(id)
-        return false
+        return nil
       }
-    } catch { OfflineAudioSaveAuthority.shared.release(id); return false }
+    } catch { OfflineAudioSaveAuthority.shared.release(id); return nil }
 
     job = work
     work.background = UIApplication.shared.beginBackgroundTask(withName: "Offline audio save") { [weak self, weak work] in
       guard let self, let work else { return }
       self.finish(work, state: .interrupted)
     }
-    guard work.background != .invalid else { finish(work, state: .interrupted); return true }
+    guard work.background != .invalid else { finish(work, state: .interrupted); return id }
     work.expiry = Task { @MainActor [weak self, weak work] in
       do { try await Task.sleep(for: .seconds(30 * 60)) } catch { return }
       if let work { self?.finish(work, state: .interrupted) }
@@ -140,7 +140,7 @@ final class OfflineAudioSave {
       monitor.start(queue: .main)
     }
     advance(work)
-    return true
+    return id
   }
 
   func cancel(id: String) {
