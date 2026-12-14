@@ -376,15 +376,17 @@ final class NativeFiniteVideo {
       OfflineAudioSave.shared.cancel(scope: scope, revision: revision)
     }
     let status = OfflineAudioSave.shared.receipt(scope: scope, revision: revision)
-    guard allowed(), RoutingTransport.shared.offlineSaveScope(generation, approval: approval) == scope else { return }
-    if let status {
-      push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
-            "state": status.state.rawValue, "completed": status.completed, "index": status.index])
-    } else if cancelledReview {
-      push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
-            "state": "cancelled", "completed": 0, "index": 0])
-    } else {
-      push(["type": "media.experimental.unavailable", "id": id])
+    guard allowed() else { return }
+    RoutingTransport.shared.deliverOfflineSave(generation, scope: scope, approval: approval) {
+      if let status {
+        push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
+              "state": status.state.rawValue, "completed": status.completed, "index": status.index])
+      } else if cancelledReview {
+        push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
+              "state": "cancelled", "completed": 0, "index": 0])
+      } else {
+        push(["type": "media.experimental.unavailable", "id": id])
+      }
     }
   }
 
@@ -643,18 +645,21 @@ final class NativeFiniteVideo {
     row.saveOffline = true
     let accepted = OfflineAudioSave.shared.start(generation: generation, approval: approval, scope: scope,
       revision: row.revision, urls: row.plan.map(\.url), wifi: row.mode == "wifi") { [weak self, weak row] update in
-        guard let self, let row, self.session === row, self.backgroundPermit() else { return }
-        row.index = update.index
-        row.waiting = update.waiting
-        row.downloadPercent = update.progress
-        row.saved = OfflineAudioFiles.key(scope.owner, row.plan[update.index].url).flatMap(OfflineAudioFiles.saved)
-        self.publishState(row)
-        switch update.state {
-        case .working: break
-        case .completed: self.retire("ended")
-        case .cancelled: self.retire("user")
-        case .interrupted: self.retire("error")
+        guard let self, let row, self.session === row else { return }
+        let delivered = RoutingTransport.shared.deliverOfflineSave(self.generation, scope: scope) {
+          row.index = update.index
+          row.waiting = update.waiting
+          row.downloadPercent = update.progress
+          row.saved = OfflineAudioFiles.key(scope.owner, row.plan[update.index].url).flatMap(OfflineAudioFiles.saved)
+          self.publishState(row)
+          switch update.state {
+          case .working: break
+          case .completed: self.retire("ended")
+          case .cancelled: self.retire("user")
+          case .interrupted: self.retire("error")
+          }
         }
+        if !delivered && update.state != .working { self.retire() }
       }
     guard accepted else {
       row.consent = nil

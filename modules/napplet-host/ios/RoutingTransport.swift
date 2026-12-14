@@ -139,12 +139,22 @@ final class RoutingTransportRegistry: @unchecked Sendable {
       }
     }
   } }
-  func offlineSaveScope(_ generation: String, approval: String) -> OfflineAudioScope? { lock.withLock {
-    guard let row = rows[generation], row.offlineSaveUsable, mediaRevision(generation) == approval,
-          backgroundMediaAllowed(generation) else { return nil }
+  private func offlineSaveScope(_ generation: String) -> OfflineAudioScope? {
+    guard let row = rows[generation], row.offlineSaveUsable, backgroundMediaAllowed(generation) else { return nil }
     let config = row.config
     return OfflineAudioScope(owner: OfflineAudioOwner(user: config.user, publisher: config.publisher, app: config.appId),
       version: config.version, epoch: config.epoch)
+  }
+  func offlineSaveScope(_ generation: String, approval: String) -> OfflineAudioScope? { lock.withLock {
+    mediaRevision(generation) == approval ? offlineSaveScope(generation) : nil
+  } }
+  @discardableResult
+  func deliverOfflineSave(_ generation: String, scope: OfflineAudioScope, approval: String? = nil,
+                          _ deliver: () -> Void) -> Bool { lock.withLock {
+    guard offlineSaveScope(generation) == scope,
+          approval.map({ mediaRevision(generation) == $0 }) ?? true else { return false }
+    deliver()
+    return true
   } }
   func acquireOfflineSave(_ generation: String, approval: String, scope: OfflineAudioScope, id: String) -> Bool { lock.withLock {
     guard offlineSaveScope(generation, approval: approval) == scope else { return false }

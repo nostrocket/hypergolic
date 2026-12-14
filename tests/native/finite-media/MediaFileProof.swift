@@ -293,6 +293,10 @@ struct MediaFileProof {
   }
 
   static func proveOfflineSaveRecords(_ root: URL) throws {
+    precondition(OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: false))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: false, cellular: true))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: true))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: false, wifi: true, cellular: false))
     let owner = OfflineAudioOwner(user: "account-a", publisher: "publisher", app: "napplet")
     let other = OfflineAudioOwner(user: "account-b", publisher: "publisher", app: "napplet")
     let scope = OfflineAudioScope(owner: owner, version: "v1", epoch: 3)
@@ -347,11 +351,15 @@ struct MediaFileProof {
     precondition(resources.isExcludedFromBackup == true && !raw.contains(source) && !raw.contains("synthetic-membership-credential"))
     let reopened = OfflineAudioSaveRecord.read(at: path, now: now + 1)
     precondition(reopened?.scope == scopeKey && reopened?.keys == [fileKey] && reopened?.wifi == true)
+    precondition(reopened?.reconciledState(completed: 0) == .interrupted)
+    precondition(reopened?.reconciledState(completed: 1) == .completed)
     precondition(OfflineAudioSaveRecord.read(at: path, now: now - 1) == nil)
     precondition(OfflineAudioSaveRecord.read(at: path, now: now + ListeningCheckpoint.ttlMillis) == nil)
     record.state = .cancelled
     try record.save(at: path)
     precondition(OfflineAudioSaveRecord.read(at: path, now: now)?.state == .cancelled)
+    precondition(record.reconciledState(completed: 0) == .cancelled)
+    precondition(record.reconciledState(completed: 1) == .cancelled)
     let malformed = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey, fileKey], wifi: true, created: now, state: .working)
     try malformed.save(at: path)
     precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)

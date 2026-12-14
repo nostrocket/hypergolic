@@ -66,6 +66,10 @@ final class OfflineAudioSaveAuthority: @unchecked Sendable {
 }
 
 enum OfflineAudioFiles {
+  static func usesOnlyWiFi(satisfied: Bool, wifi: Bool, cellular: Bool) -> Bool {
+    satisfied && wifi && !cellular
+  }
+
   static func hash(_ fields: [String]) -> String {
     var hash = SHA256()
     for field in fields {
@@ -128,6 +132,11 @@ struct OfflineAudioSaveRecord: Codable, Sendable {
   let wifi: Bool
   let created: UInt64
   var state: State
+
+  func reconciledState(completed: Int) -> State {
+    if state == .cancelled { return .cancelled }
+    return completed == keys.count ? .completed : .interrupted
+  }
 
   static func scopeKey(_ scope: OfflineAudioScope, revision: String) -> String {
     let owner = scope.owner

@@ -120,10 +120,12 @@ final class OfflineAudioSave {
       if let work { self?.finish(work, state: .interrupted) }
     }
     if wifi {
-      let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+      // The pinned socket also sets a required Wi-Fi interface. The default
+      // path check avoids starting system DNS when the app sees a cell route.
+      let monitor = NWPathMonitor()
       work.monitor = monitor
       monitor.pathUpdateHandler = { [weak self, weak work] path in
-        let available = path.status == .satisfied
+        let available = Self.wifiPath(path)
         Task { @MainActor in
           guard let self, let work, self.job === work, work.live else { return }
           if !available {
@@ -169,9 +171,12 @@ final class OfflineAudioSave {
           let record = OfflineAudioSaveRecord.read(at: path, now: ListeningCheckpoint.nowMillis), record.scope == scopeKey else { return nil }
     let directory = base.appendingPathComponent("offline-media-v1", isDirectory: true)
     let completed = record.keys.prefix { OfflineAudioFiles.saved(directory.appendingPathComponent($0)) != nil }.count
-    let state: OfflineAudioSaveRecord.State = completed == record.keys.count ? .completed
-      : record.state == .cancelled ? .cancelled : .interrupted
-    return (state, completed, min(completed, record.keys.count - 1))
+    return (record.reconciledState(completed: completed), completed, min(completed, record.keys.count - 1))
+  }
+
+  private nonisolated static func wifiPath(_ path: NWPath) -> Bool {
+    OfflineAudioFiles.usesOnlyWiFi(satisfied: path.status == .satisfied,
+      wifi: path.usesInterfaceType(.wifi), cellular: path.usesInterfaceType(.cellular))
   }
 
   private func receiptPath() -> URL? {
@@ -183,7 +188,7 @@ final class OfflineAudioSave {
     guard job.valid() else { finish(job, state: .interrupted); return }
     while job.completed < job.keys.count, OfflineAudioFiles.saved(job.keys[job.completed]) != nil { job.completed += 1 }
     guard job.completed < job.keys.count else { finish(job, state: .completed); return }
-    job.waiting = job.monitor.map { $0.currentPath.status != .satisfied } ?? false
+    job.waiting = job.monitor.map { !Self.wifiPath($0.currentPath) } ?? false
     job.progress = -1
     job.publish()
     if job.waiting { return }
@@ -229,10 +234,11 @@ final class OfflineAudioSave {
     job.attempt = nil
     guard job.live else { discardStaged(); self.job = nil; return }
     guard job.valid() else { discardStaged(); finish(job, state: .interrupted); return }
-    if !attempt.active || job.monitor.map({ $0.currentPath.status != .satisfied }) == true {
-      // A path change invalidates the attempt. Drain its exact file first;
-      // a fast reconnect can use the same fixed staging names on the next run.
+    if !attempt.active || job.monitor.map({ !Self.wifiPath($0.currentPath) }) == true {
+      // Wait for the old operation to drain before trying the same entry again.
       discardStaged()
+      guard job.retries < 2 else { finish(job, state: .interrupted); return }
+      job.retries += 1
       advance(job)
       return
     }
