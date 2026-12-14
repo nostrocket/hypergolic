@@ -3,35 +3,41 @@ import { createResourceTransfers } from '../../src/resources/resource-transfers.
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import {finalizeEvent} from 'nostr-tools/pure';
+import {naddrEncode} from 'nostr-tools/nip19';
+import {createHash} from 'node:crypto';
+import {redactedSummary} from '../../src/runtime/napplet-diagnostics.ts';
+import type {NativePublishedTransferPort} from '../../src/napplets/native-transfer.ts';
+import {ResourceError} from '../../src/resources/resource-contract.ts';
 import {createRelaySubscriptions} from '../../src/network/relay-subscriptions.ts';
 import type {NativeRelaySubscriptionPort} from '../../src/runtime/relay-subscription-broker.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
 import { Integrated, pubkey } from '../security/harness.ts';
 import { setup, deferred } from '../storage/harness.ts';
-import { bundledDescriptor, assertBundledWorkspace, resolveBundledSession } from '../../src/shell/fixtures.ts';
+import { bundledDescriptor, assertBundledWorkspace, assertWorkspaceAvailability, resolveBundledSession } from '../../src/shell/fixtures.ts';
 import { emptyWorkspace, openNapplet, closeNapplet, focusNapplet } from '../../src/shell/workspace.ts';
-import { createRuntimeOwner, type RuntimeBinding } from '../../src/runtime/runtime-owner.ts';
+import { createRuntimeOwner, type RuntimeBinding, type PublishedRuntimeBinding } from '../../src/runtime/runtime-owner.ts';
 import { createApprovalOwner } from '../../src/security/approval-owner.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 import { NativeLeases } from './native-leases.ts';
 import type { ApprovalService } from '../../src/security/approval-service.ts';
 
-async function start(t: TestContext) {
+async function start(t: TestContext, assertAvailable = assertBundledWorkspace) {
   const protectedStore = new Integrated(); t.after(() => protectedStore.sqlite.cleanup());
   const vaultOwner = await protectedStore.owner(); await vaultOwner.vault.open();
   const storage = await setup(t);
   const primary = bundledDescriptor('state-lab', 1), instance = bundledDescriptor('state-lab', 2),
     peer = bundledDescriptor('state-lab-peer', 1), publisher = bundledDescriptor('state-lab-other-publisher', 1);
   const seed = () => [primary, instance, peer, publisher].reduce(openNapplet, emptyWorkspace());
-  const transition = await IdentityTransition.open({ vault: vaultOwner.vault, database: storage.database, seed, assertAvailable: assertBundledWorkspace });
+  const transition = await IdentityTransition.open({ vault: vaultOwner.vault, database: storage.database, seed, assertAvailable });
   const native = new NativeLeases(), owner = createRuntimeOwner(storage.database, transition, native);
   let requests = 0;
-  function admit(binding: RuntimeBinding, request: unknown, generation = 'native-generation-1') {
-    const config = { ...JSON.parse(binding.configuration), generation } as NativeRegistration;
+  function admit(binding: RuntimeBinding | PublishedRuntimeBinding, request: unknown, generation = 'native-generation-1') {
+    const configuration = 'configuration' in binding ? binding.configuration : JSON.parse(binding.publishedArtifact).configuration;
+    const config = { ...JSON.parse(configuration), generation } as NativeRegistration;
     const token = native.add(config, request);
     return { token, event: { type: 'capability' as const, sessionId: config.sessionId, generation, token } };
   }
-  async function invoke(binding: RuntimeBinding, request: Record<string, unknown>) {
+  async function invoke(binding: RuntimeBinding | PublishedRuntimeBinding, request: Record<string, unknown>) {
     const { token, event } = admit(binding, { id: String(++requests), ...request });
     const completed = new Promise<unknown>(resolve => { native.onFinish = finished => { if (finished === token) resolve(native.results.get(token)); }; });
     binding.receive(event); return completed;
@@ -236,4 +242,109 @@ test('normal Resource Lab owner revokes pending work on confirmed identity chang
   const fresh=deferred();h.native.onFinish=token=>{if(token===request.token)fresh.resolve();};next.receive(request.event);await fresh.promise;
   assert.equal(calls,2);assert.equal((h.native.results.get(request.token) as {type:string;transfer:{length:number}}).transfer.length,body.length);
   assert.equal((h.native.results.get(request.token) as {type:string}).type,'resource.bytes.result');
+});
+
+function podcastVersion(revision: number) {
+  const htmlBytes = new TextEncoder().encode('<!doctype html><title>Podcast fixture ' + revision + '</title>');
+  const hash = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex');
+  const digest = hash(htmlBytes);
+  const key = new Uint8Array(32); key[31] = 23;
+  const signedEvent = finalizeEvent({kind:35129, created_at:revision, content:'Podcast fixture', tags:[
+    ['d','podcast-fixture'], ['title','Podcast fixture'], ['x',digest], ['R','storage'], ['R','resource'],
+  ]}, key);
+  return {eventId:signedEvent.id, signedEvent, readHtml:() => htmlBytes.slice()};
+}
+
+test('Podcast diagnostics omit feed credentials and a reviewed update preserves only the owning library', {timeout:5000}, async t => {
+  const h = await start(t, assertWorkspaceAvailability);
+  const first = podcastVersion(100), second = podcastVersion(101);
+  const link = naddrEncode({kind:35129, pubkey:first.signedEvent.pubkey, identifier:'podcast-fixture'});
+  const native: NativePublishedTransferPort = Object.assign(h.native, {
+    registerPublishedSession: () => true, beginPublishedArtifact: () => 'upload',
+    appendPublishedArtifact: () => true, finishPublishedArtifact: () => 'a'.repeat(64),
+    cancelPublishedArtifact: () => {}, revokePublishedSession: () => {}, revokeAllPublishedArtifacts: () => {},
+  });
+  const token = 'SYNTHETIC-MEMBERSHIP-PROBE', body = new TextEncoder().encode('<rss><channel><title>Test</title></channel></rss>');
+  const service = createResourceService({servers: () => [], sha256: async () => '', https: async url => {
+    if (url.includes(token)) throw new ResourceError('blocked-by-policy');
+    return body;
+  }});
+  t.after(() => service.revokeAll());
+  let online = false;
+  const owner = createRuntimeOwner(h.database, h.transition, h.native, undefined, {
+    sqlite:h.sqlite, native, lookupRelays:() => ['wss://relay.example.org'],
+    packaged:[first, second], source:{
+      query:async () => {assert.equal(online, true); return [second.signedEvent];},
+      readHtml:async () => {assert.equal(online, true); return second.readHtml();},
+    },
+  }, undefined, undefined, {service, transfers:createResourceTransfers(() => h.native.newInstanceId())});
+  const signal = new AbortController().signal;
+  const noReview = async (): Promise<never> => assert.fail('unexpected access review');
+  const open = async (version: typeof first) => {
+    const card = await owner.openPublishedLink(link, signal, async () => true, version.eventId);
+    const workspace = h.transition.getSnapshot().session.workspace;
+    workspace.change(openNapplet(workspace.getSnapshot().workspace, card));
+    await workspace.flush();
+    return {card, binding:await owner.openPublished(card, signal, noReview)};
+  };
+  const {card, binding} = await open(first);
+  const key = 'podcast.library.v1';
+  const library = JSON.stringify({current:'episode-a', queue:['episode-b'], positions:{'episode-a':1200},
+    followed:{show:'Episodes'}, bookmarks:[{id:'episode-a',time:9}], pendingDownloads:['episode-b']});
+  assert.equal(owner.diagnostics?.(card), null);
+  owner.diagnostics?.(card, true);
+  binding.ready('native-generation-1');
+  assert.deepEqual(await h.invoke(binding, {type:'storage.set', key, value:library}), {type:'storage.set.result', id:'1'});
+  assert.deepEqual(await h.invoke(binding, {type:'resource.bytes', url:'https://feed.example.org/rss?access=' + token, id:token}),
+    {type:'resource.bytes.error', id:token, error:'blocked-by-policy'});
+  const publicRead = await h.invoke(binding, {type:'resource.bytes', url:'https://feed.example.org/rss'}) as {type:string};
+  assert.equal(publicRead.type, 'resource.bytes.result');
+
+  // The rendered shell uses this same snapshot and formatter for the clipboard.
+  const rows = owner.diagnostics?.(card);
+  assert.ok(rows);
+  const exportText = redactedSummary(rows, card);
+  assert.match(exportText, /Publication verified/);
+  assert.match(exportText, /Host ready/);
+  assert.match(exportText, /Resource request failed[\s\S]*blocked-by-policy/);
+  assert.match(exportText, /Resource request completed/);
+  assert.doesNotMatch(exportText, /SYNTHETIC|feed\.example\.org|episode-a|podcast\.library/);
+
+  online = true;
+  const next = await owner.preparePublishedUpdate(card, signal, async review => review.nextEventId === second.eventId, noReview);
+  assert.ok(next);
+  await owner.commitPublishedUpdate(card, next, () => {});
+  owner.discardPublished(card.id);
+  assert.throws(() => binding.readyGeneration(), {code:'REVOKED'});
+  online = false;
+  const updated = await owner.openPublished(next, signal, noReview);
+  assert.equal(owner.diagnostics?.(next), null);
+  assert.equal((await h.invoke(updated, {type:'storage.get', key}) as {value:string}).value, library);
+
+  const change = await h.transition.prepareImport();
+  assert.ok(change); await h.transition.confirm(change);
+  assert.throws(() => updated.readyGeneration(), {code:'PUBLISHED_SESSION_FAILED'});
+  const other = await open(second);
+  assert.equal((await h.invoke(other.binding, {type:'storage.get', key}) as {value:string | null}).value, null);
+  assert.equal(owner.diagnostics?.(other.card), null);
+
+  const back = h.transition.prepareSelect(pubkey(1));
+  assert.ok(back); await h.transition.confirm(back);
+  owner.discardPublished(next.id);
+  const revoked = await owner.openPublished(next, signal, noReview);
+  assert.equal((await h.invoke(revoked, {type:'storage.get', key}) as {value:string}).value, library);
+  const scope = {user:pubkey(1), publisher:first.signedEvent.pubkey, appId:next.appId, version:next.version, instanceId:next.id, assertActive() {}};
+  const settings = h.database.bindApp(scope).port;
+  const grant = await settings.readAccessGrant();
+  assert.ok(grant);
+  await settings.revokeAccessGrant(grant.revision);
+  owner.discardPublished(next.id);
+  let reviewed = false;
+  await assert.rejects(owner.openPublished(next, signal, async review => {
+    reviewed = true;
+    assert.equal(review.eventId, second.eventId);
+    return false;
+  }));
+  assert.equal(reviewed, true);
+  assert.equal(await h.database.bindStorage(scope).port.get(key), library);
 });

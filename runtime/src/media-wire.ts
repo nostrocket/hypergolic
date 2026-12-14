@@ -3,7 +3,9 @@ const listeningActions = ['observe', 'rate-1', 'rate-1.25', 'rate-1.5', 'rate-2'
   'cancel-next', 'sleep-off', 'sleep-15', 'sleep-30', 'sleep-60', 'sleep-end'] as const;
 type PreviewCommand = Readonly<{type: 'media.experimental.listening'; sessionId: string; action: typeof listeningActions[number]}>;
 type NextSource = Readonly<{url:string; title:string; artist:string; position:number; rate:number}>;
-type ListeningPlan = Readonly<{revision:string; mode:'play'|'save'|'wifi'|'remove'; items:NextSource[]}>;
+type ListeningPlan = Readonly<{revision:string; mode:'play'|'save'|'wifi'|'remove'; items:NextSource[]; independent?:true}>;
+export type SaveStatus = Readonly<{revision:string; state:'working'|'interrupted'|'completed'|'cancelled'; completed:number; index:number}>;
+type SaveReceipt = Readonly<{type:'media.experimental.saveStatus.result'; id:string}> & SaveStatus;
 type ListeningSnapshot = Readonly<{type: 'media.experimental.snapshot'; sessionId: string;
   revision?:string; index?:number; waiting?:boolean; ready: boolean; rate: number; sleep: string; saved: boolean; download: number; fast: boolean}>;
 const actions = ['play', 'pause', 'stop', 'next', 'prev', 'seek', 'volume'] as const;
@@ -26,13 +28,13 @@ type ActionsMessage = Readonly<{type: 'media.capabilities'; sessionId: string; a
 type Recovery = Readonly<{type:'media.experimental.feedDirectory'; id:string; directory:string}>
   | Readonly<{type:'media.experimental.unavailable'; id:string}>
   | Readonly<{type:'media.experimental.recovered'; id:string; revision:string; index:number; position:number}>;
-export type MediaEvent = Recovery | Readonly<{type: 'media.session.create.result'; id: string; sessionId: string; owner: MediaOwner}>
+export type MediaEvent = SaveReceipt | Recovery | Readonly<{type: 'media.session.create.result'; id: string; sessionId: string; owner: MediaOwner}>
   | Readonly<{type: 'media.session.create.result'; id: string; error: string}>
   | StateMessage | ActionsMessage | CommandMessage | ListeningSnapshot
   | Readonly<{type: 'media.controls'; sessionId: string; controls: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.ended'; sessionId: string; reason?: MediaReason}>;
 export type MediaRequest = Readonly<{type:'media.experimental.feedBase'; id:string; url:string}>
-  | Readonly<{type:'media.experimental.recover'; id:string; revision:string}> | Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; plan?: ListeningPlan; live?: true; format?: 'mp3' | 'm4a' | 'aac' | 'detect'; metadata?: MediaMetadata}>
+  | Readonly<{type:'media.experimental.recover'|'media.experimental.saveStatus'|'media.experimental.cancelSave'; id:string; revision:string}> | Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; plan?: ListeningPlan; live?: true; format?: 'mp3' | 'm4a' | 'aac' | 'detect'; metadata?: MediaMetadata}>
   | Readonly<{type: 'media.session.create'; id: string; owner: 'napplet'; metadata?: MediaMetadata; capabilities?: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.destroy'; sessionId: string}>
   | Readonly<{type: 'media.session.update'; sessionId: string; metadata: MediaMetadata}>
@@ -91,6 +93,8 @@ function reviewedPlan(input: unknown, first: string): ListeningPlan | null {
   const mode = plan.mode;
   if (mode !== 'play' && mode !== 'save' && mode !== 'wifi' && mode !== 'remove') return null;
   if (mode === 'remove' && plan.items.length !== 1) return null;
+  const independent = plan.independent;
+  if (independent !== undefined && (independent !== true || (mode !== 'save' && mode !== 'wifi'))) return null;
   const items: NextSource[] = [];
   for (const raw of plan.items) {
     const item = record(raw);
@@ -100,7 +104,7 @@ function reviewedPlan(input: unknown, first: string): ListeningPlan | null {
         items.some(previous => previous.url === item.url)) return null;
     items.push({url:item.url, title:item.title, artist:item.artist, position:item.position, rate:item.rate});
   }
-  return items[0]?.url === first ? {revision:plan.revision, mode, items} : null;
+  return items[0]?.url === first ? {revision:plan.revision, mode, items, ...(independent && {independent})} : null;
 }
 
 function create(message: Record<string, unknown>): MediaRequest | null {
@@ -168,7 +172,8 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
       /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(row.url)
       ? {type:row.type, id, url:row.url} : null;
   }
-  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.recover') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ &&
+      (row.type === 'media.experimental.recover' || row.type === 'media.experimental.saveStatus' || row.type === 'media.experimental.cancelSave')) {
     const id = mediaRequestId(row.id);
     return id && Object.keys(row).length === 3 && typeof row.revision === 'string' && /^[a-f0-9]{32}$/.test(row.revision)
       ? {type:row.type, id, revision: row.revision} : null;
@@ -215,6 +220,14 @@ export function mediaEvent(value: unknown): MediaEvent | null {
     return id && Object.keys(row).length === 5 && typeof revision === 'string' && /^[a-f0-9]{32}$/.test(revision) &&
       number(index, 3) && Number.isInteger(index) && number(position, 43200)
       ? {type: row.type, id, revision, index, position} : null;
+  }
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.saveStatus.result') {
+    const id = mediaRequestId(row.id);
+    const {revision, state, completed, index} = row;
+    return id && Object.keys(row).length === 6 && typeof revision === 'string' && /^[a-f0-9]{32}$/.test(revision) &&
+      (state === 'working' || state === 'interrupted' || state === 'completed' || state === 'cancelled') &&
+      number(completed, 4) && Number.isInteger(completed) && number(index, 3) && Number.isInteger(index)
+      ? {type:row.type, id, revision, state, completed, index} : null;
   }
   if (row.type === 'media.session.create.result') {
     const id = mediaRequestId(row.id);

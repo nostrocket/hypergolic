@@ -616,3 +616,78 @@ test('only a bounded, explicit listening request reaches the development shell',
     {type:'media.experimental.listening',sessionId:media,action:'cancel-next'},
   ]);
 });
+
+for (const modern of [true,false]) test('independent save actions match only their own preview receipts, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  const revision = 'a'.repeat(32);
+  await guest.evaluate(revision => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).saveProbe = Promise.all([api.saveStatus(revision), api.cancelSave(revision), api.saveStatus('bad').catch(() => 'invalid revision')]);
+  }, revision);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(2);
+  const requests = await page.evaluate(revision => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {id:requests[0].id, type:'media.experimental.saveStatus.result', revision,
+      state:'working', completed:1, index:1};
+    push({...event, revision:'b'.repeat(32)});
+    push({...event, source:'https://private.example.org'});
+    push({...event, completed:5});
+    push({type:'media.experimental.recovered',id:requests[0].id,revision,index:0,position:18});
+    push(event);
+    push({...event, id:requests[1].id, state:'cancelled'});
+    return requests;
+  }, revision);
+  expect(requests).toEqual([
+    {type:'media.experimental.saveStatus', id:expect.any(String), revision},
+    {type:'media.experimental.cancelSave', id:expect.any(String), revision},
+  ]);
+  expect(await guest.evaluate(() => (window as any).saveProbe)).toEqual([
+    {revision,state:'working',completed:1,index:1}, {revision,state:'cancelled',completed:1,index:1}, 'invalid revision',
+  ]);
+});
+
+test('independent downloads may be requested only for save and Wi-Fi plans', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const item = {url:'https://media.example.org/episode.mp3',title:'Episode',artist:'Show',position:0,rate:1};
+    const submit = (mode:string, independent:unknown) => api.createSession({owner:'shell',source:{url:item.url},
+      experimentalPlan:{revision:'2'.repeat(32), mode, items:[item], independent}});
+    return {available: api.experimentalListening.independentSaveVersion, denied: await Promise.all([
+      submit('play', true), submit('remove', true), submit('save', 'true'),
+    ]), accepted:await submit('wifi', true)};
+  });
+  expect(result.available).toBe(1);
+  expect(result.denied).toEqual(Array(3).fill({error:expect.any(String)}));
+  expect(result.accepted).toEqual({owner:'shell',sessionId:media});
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    expect.objectContaining({plan:expect.objectContaining({mode:'wifi',independent:true})}),
+  ]);
+});
+
+test('an unsent independent cancel differs from a native unavailable reply', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const local = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media.experimentalListening;
+    const revision = 'a'.repeat(32);
+    (window as any).saveLookups = Promise.all(Array.from({length:4}, () => api.saveStatus(revision)));
+    return api.cancelSave(revision).catch((error: Error) => error.message);
+  });
+  expect(local).toMatch(/Could not confirm cancellation/);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(4);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    for (const {id} of requests) push({type:'media.experimental.unavailable',id});
+  });
+  expect(await guest.evaluate(() => (window as any).saveLookups)).toEqual([null, null, null, null]);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).saveCancel = api.cancelSave('a'.repeat(32));
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.at(-1).type)).toBe('media.experimental.cancelSave');
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    push({type:'media.experimental.unavailable',id:requests.at(-1).id});
+  });
+  expect(await guest.evaluate(() => (window as any).saveCancel)).toBeNull();
+});

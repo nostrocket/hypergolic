@@ -1,12 +1,12 @@
 import type {GuestBindingTransport} from './guest-port';
-import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState} from './media-wire';
+import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire';
 
 declare const __MEDIA_PREVIEW__: boolean;
 
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
 type Session = {owner: MediaOwner; ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>};
-type Request = {owner: unknown; revision?: string; settle(result: object): void};
+type Request = {owner: unknown; revision?: string; save?: true; settle(result: object): void};
 
 export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
     notify: (handler: Handler, value: unknown) => void): void {
@@ -23,8 +23,14 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   }
   if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
     const request = pending.get(message.id);
-    if (request?.revision === message.revision)
+    if (request?.revision === message.revision && !request.save)
       request.settle({revision:message.revision, index:message.index, position:message.position});
+    return;
+  }
+  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.saveStatus.result') {
+    const request = pending.get(message.id);
+    const {revision, state, completed, index} = message;
+    if (request?.save && request.revision === revision) request.settle({revision, state, completed, index});
     return;
   }
   if (message.type === 'media.session.create.result') {
@@ -129,9 +135,30 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
   const command = (sessionId: string, command: MediaCommand): void => {
     send(sessionId, 'shell', {...command, type: 'media.command'});
   };
+  const querySave = (type: 'media.experimental.saveStatus'|'media.experimental.cancelSave', revision: string) => {
+    const failure = type === 'media.experimental.cancelSave'
+      ? 'Could not confirm cancellation. See Offline audio on Hypergolic Home.'
+      : 'Could not check offline audio status.';
+    if (closed || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
+      return Promise.reject(new Error(failure));
+    const id = 'save-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+    return new Promise<SaveStatus | null>((resolve, reject) => {
+      const settle = (result: object) => {
+        pending.delete(id); clearTimeout(timer);
+        if ('error' in result) { reject(new Error(failure)); return; }
+        resolve('state' in result ? result as SaveStatus : null);
+      };
+      const timer = setTimeout(() => settle({error:true}), 900);
+      pending.set(id, {owner:'shell', revision, save:true, settle});
+      try { post({type, id, revision}); } catch { settle({error:true}); }
+    });
+  };
   const facade = Object.freeze({
     ...(__MEDIA_PREVIEW__ && {experimentalListening: Object.freeze({
       planVersion: 1,
+      independentSaveVersion: 1,
+      saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
+      cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
       feedBase(url: string) {
         if (closed || pending.size >= 4 || typeof url !== 'string' || url.length > 1024 ||
             !/^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(url)) return Promise.resolve(null);
