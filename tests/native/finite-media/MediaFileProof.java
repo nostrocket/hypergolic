@@ -166,14 +166,18 @@ final class MediaFileProof {
     }
     require(owner.read(time - 1) == null && owner.read(time + OfflineSaveReceipt.TTL_MS) == null, "stale save receipt");
     var prefix = OfflineSaveReceipt.reconcile(receipt, key -> !key.equals(keys.get(1)));
-    require(prefix.state() == OfflineSaveReceipt.State.INTERRUPTED && prefix.completed() == 1 && prefix.index() == 1,
-        "missing file should end completed prefix");
+    require(prefix.state() == OfflineSaveReceipt.State.INTERRUPTED && prefix.completed() == 1 && prefix.index() == 1 &&
+        prefix.savedMask() == 0b101, "preserve the later file when the middle one was removed");
+    var missingFirst = OfflineSaveReceipt.reconcile(receipt, key -> !key.equals(keys.get(0)));
+    require(missingFirst.completed() == 0 && missingFirst.index() == 0 && missingFirst.savedMask() == 0b110,
+        "preserve the two later files when the first one was removed");
     var complete = OfflineSaveReceipt.reconcile(receipt, key -> true);
-    require(complete.state() == OfflineSaveReceipt.State.COMPLETED && complete.completed() == 3,
-        "validated files finished before final receipt");
+    require(complete.state() == OfflineSaveReceipt.State.COMPLETED && complete.completed() == 3 &&
+        complete.savedMask() == 0b111, "validated files finished before final receipt");
     owner.write(plan, OfflineSaveReceipt.State.COMPLETED, keys, time);
-    require(OfflineSaveReceipt.reconcile(owner.read(time), key -> false).state() == OfflineSaveReceipt.State.INTERRUPTED,
-        "removed copy counted as completed");
+    var removed = OfflineSaveReceipt.reconcile(owner.read(time), key -> false);
+    require(removed.state() == OfflineSaveReceipt.State.INTERRUPTED && removed.savedMask() == 0,
+        "removed copies counted as completed");
     owner.write(plan, OfflineSaveReceipt.State.CANCELLED, keys, time);
     require(OfflineSaveReceipt.reconcile(owner.read(time), key -> true).state() == OfflineSaveReceipt.State.CANCELLED,
         "completed files erased explicit cancellation");

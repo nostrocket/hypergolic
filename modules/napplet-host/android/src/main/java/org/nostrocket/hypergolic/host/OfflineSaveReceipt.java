@@ -18,14 +18,18 @@ import java.util.List;
 final class OfflineSaveReceipt {
   enum State { INTERRUPTED, COMPLETED, CANCELLED }
   record Prior(byte[] plan, State state, List<String> keys) {}
-  record Progress(State state, int completed, int index) {}
+  record Progress(State state, int completed, int index, int savedMask) {}
 
   static Progress reconcile(Prior prior, java.util.function.Predicate<String> saved) {
+    int count = prior.keys.size(), savedMask = 0;
+    for (int index = 0; index < count; index++) {
+      if (saved.test(prior.keys.get(index))) savedMask |= 1 << index;
+    }
     int completed = 0;
-    while (completed < prior.keys.size() && saved.test(prior.keys.get(completed))) completed++;
+    while (completed < count && (savedMask & (1 << completed)) != 0) completed++;
     State state = prior.state;
-    if (state != State.CANCELLED) state = completed == prior.keys.size() ? State.COMPLETED : State.INTERRUPTED;
-    return new Progress(state, completed, Math.min(completed, prior.keys.size() - 1));
+    if (state != State.CANCELLED) state = completed == count ? State.COMPLETED : State.INTERRUPTED;
+    return new Progress(state, completed, Math.min(completed, count - 1), savedMask);
   }
 
   static final long TTL_MS = 24L * 60 * 60 * 1000;

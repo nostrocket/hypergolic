@@ -17,7 +17,8 @@ import org.nostrocket.hypergolic.host.OfflineSaveReceipt.State
 /** One reviewed foreground-service job with its own lifetime and private staging directory. */
 internal object IndependentAudioSave {
   data class Source(val url: String, val format: String)
-  data class Status(val index: Int, val completed: Int, val progress: Int, val waiting: Boolean, val terminal: State? = null)
+  data class Status(val index: Int, val completed: Int, val progress: Int, val waiting: Boolean,
+    val terminal: State? = null, val savedMask: Int? = null)
   private data class Latest(val key: List<String>, val state: State, val targets: List<String>)
   private data class Grant(val user: String, val publisher: String, val app: String)
   private class Job(val context: Context, val scope: CapabilityConfiguration, val revision: String,
@@ -136,7 +137,7 @@ internal object IndependentAudioSave {
   private fun reconcile(context: Context, prior: OfflineSaveReceipt.Prior): Status {
     val directory = OfflineAudioFiles.directory(context)
     val value = OfflineSaveReceipt.reconcile(prior) { File(directory, it).isFile }
-    return Status(value.index(), value.completed(), 0, false, value.state())
+    return Status(value.index(), value.completed(), 0, false, value.state(), value.savedMask())
   }
 
   private fun statusInProcess(context: Context, scope: CapabilityConfiguration, revision: String): Status? {

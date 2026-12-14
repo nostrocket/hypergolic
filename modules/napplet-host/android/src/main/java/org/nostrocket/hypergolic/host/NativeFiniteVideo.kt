@@ -467,7 +467,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         } else {
           val state = status.terminal?.name?.lowercase(java.util.Locale.ROOT) ?: "working"
           push(JSONObject().put("type", "media.experimental.saveStatus.result").put("id", id).put("revision", revision)
-            .put("state", state).put("completed", status.completed).put("index", status.index))
+            .put("state", state).put("completed", status.completed).put("index", status.index).apply {
+              status.savedMask?.let { put("savedMask", it) }
+            })
         }
       }
     }
