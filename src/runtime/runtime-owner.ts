@@ -49,7 +49,7 @@ export interface RuntimeOwner {
   publishedReadyGeneration(session: NappletDescriptor): string | null;
   open(session: NappletDescriptor): RuntimeBinding;
   descriptor(variant: Exclude<BundledVariant, 'ux-lab'>, number: number): NappletDescriptor;
-  openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor>;
+  openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string): Promise<NappletDescriptor>;
   nearbyUpdateAvailable?(session:NappletDescriptor):Promise<string|undefined>;
   preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
@@ -208,9 +208,9 @@ export function createRuntimeOwner(database: ShellDatabase,
     recordNavigationKeyboard: (id: string, visible: boolean) => running.get(id)?.checkpoint?.recordNavigationKeyboard(visible),
     canSuspend: (session: NappletDescriptor) => suspend(session, false),
     trySuspend: (session: NappletDescriptor) => suspend(session, true),
-    async openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) {
+    async openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string) {
       if (!coordinator) throw new ShellStorageError('REVOKED');
-      const ready = await coordinator.openLink(link, signal, review);
+      const ready = await coordinator.openLink(link, signal, review, packagedEventId);
       const id = ready.descriptor.id;
       if (prepared.has(id) || running.has(id)) { ready.revoke(); throw new ShellStorageError('CONFLICT'); }
       prepared.set(id, ready);

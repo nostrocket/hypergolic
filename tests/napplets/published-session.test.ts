@@ -947,3 +947,89 @@ test('an embedded named media release uses normal access review and an exact pub
   assert.equal(JSON.parse(restored.hostInput).eventId,event.id);
   restored.revoke();
 });
+
+test('packaged audio opens offline with ordinary consent and updates without crossing account boundaries', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace({user: USER, assertActive() {}}), emptyWorkspace, () => {});
+  const identity = {
+    sessionAuthority: () => ({user:USER, epoch:1, assertActive() {}}),
+    getSnapshot: () => ({session:{epoch:1, workspace:controller}}),
+  } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
+  const html = getEmbeddedTestHtmlBytes();
+  const newer = new TextEncoder().encode(new TextDecoder().decode(html).replace('fixture-loaded', 'new-edition'));
+  const appId = 'listening-test';
+  const sign = (bytes:Uint8Array, created_at:number) => finalizeEvent({
+    kind:35129, created_at, content:'Listening test', tags:[
+      ['d',appId],['x',createHash('sha256').update(bytes).digest('hex')],['R','media'],['R','storage'],['O','resource'],
+    ],
+  },new Uint8Array(32).fill(23));
+  const first = sign(html,1_800_000_001);
+  const second = sign(newer,1_800_000_002);
+  const link = naddrEncode({kind:35129,pubkey:first.pubkey,identifier:appId});
+  const calls:string[] = [];
+  const nativePort = Object.assign(new NativeLeases(), native(calls));
+  const packaged = [{eventId:first.id, signedEvent:first, readHtml:() => html}];
+  let online = false;
+  const query = async () => { assert(online, 'unrequested network access'); return [second]; };
+  const readHtml = async () => { assert(online, 'unrequested artifact fetch'); return newer; };
+  const owner = createRuntimeOwner(database,identity,nativePort,undefined,{
+    sqlite, native:nativePort, lookupRelays:()=>['wss://relay.example.org'], source:{query,readHtml}, packaged,
+  });
+  const signal = new AbortController().signal;
+  const open = (id:string) => owner.openPublishedLink(link,signal,async () => true,id);
+  await assert.rejects(open(second.id));
+  await assert.rejects(owner.openPublishedLink(link,signal,async () => false,first.id));
+  packaged[0]!.signedEvent = second;
+  await assert.rejects(open(first.id));
+  packaged[0]!.signedEvent = first;
+  packaged[0]!.readHtml = () => newer;
+  await assert.rejects(open(first.id));
+  assert.deepEqual(calls,[]);
+  packaged[0]!.readHtml = () => html;
+  const card = await owner.openPublishedLink(link,signal,async review => {
+    assert.equal(review.publisher,first.pubkey);
+    assert.equal(review.eventId,first.id);
+    return true;
+  },first.id);
+  assert.equal(card.source,'published');
+  controller.change(openNapplet(controller.getSnapshot().workspace,card));
+  await controller.flush();
+  const noPrompt = async ():Promise<never> => assert.fail('unexpected review');
+  const before = await owner.openPublished(card,signal,noPrompt);
+  const config = JSON.parse(JSON.parse(before.publishedArtifact).configuration);
+  assert.equal(config.mediaProfile,'owners-background-audio-v1');
+  assert.equal(config.fixture,'published');
+  const scope = {user:USER,publisher:first.pubkey,appId,version:card.version,instanceId:card.id,assertActive() {}};
+  const key = 'podcast.library.v1';
+  const state = JSON.stringify({queue:['b'],current:'a',positions:{a:1200},bookmarks:[{id:'a',time:25}],
+    followed:{show:'Test'},rates:{show:1.5},offline:['b'],pendingWifi:['c']});
+  await database.bindStorage(scope).port.set(key,state);
+  online = true;
+  const next = await owner.preparePublishedUpdate(card,signal,async review => review.nextEventId === second.id,noPrompt);
+  assert(next);
+  await owner.commitPublishedUpdate(card,next,()=>{});
+  owner.discardPublished(card.id);
+  assert.throws(() => before.readyGeneration());
+  online = false;
+  const after = await owner.openPublished(next,signal,noPrompt);
+  assert.equal(JSON.parse(after.publishedArtifact).eventId, second.id);
+  const updated = {...scope,version:next.version,instanceId:next.id};
+  assert.equal(await database.bindStorage(updated).port.get(key),state);
+  for (const outsider of [{user:'37'.repeat(32)}, {publisher:'41'.repeat(32)}, {appId:'other'}]) {
+    assert.equal(await database.bindStorage({...updated,...outsider}).port.get(key),null);
+  }
+  after.revoke();
+  owner.discardPublished(next.id);
+  const control = database.bindApp(updated).port;
+  const grant = await control.readAccessGrant();
+  assert(grant);
+  await control.revokeAccessGrant(grant.revision);
+  let reviewed = false;
+  await assert.rejects(owner.openPublished(next,signal,async request => {
+    reviewed = true;
+    assert.equal(request.eventId,second.id);
+    return false;
+  }));
+  assert(reviewed);
+  assert.equal(await database.bindStorage(updated).port.get(key),state);
+});

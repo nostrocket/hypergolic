@@ -1,5 +1,15 @@
 # Published artifact native registry
 
+## Packaged named releases
+
+A build can supply an exact signed kind 35129 event and a reader for the original HTML through `PublishedSessionDependencies.packaged`. Each entry has an independently pinned event ID. The trusted launcher passes that ID as the fourth argument of `openPublishedLink` with the publisher’s named address. Missing, duplicate, mismatched or unsupported entries fail the explicit open without a relay fallback. A plain address still looks up the current publication.
+
+The ordinary verifier checks the coordinate, signature, event ID, HTML hash and aggregate before access review. Only an approved release reaches the account cache and native registry. A pinned restart can recover the same revision from the package after a cache miss. A different installed revision keeps its own pin. Bundling confers no extra domains or permanent grant.
+
+There are no default package entries here. Adding one requires the signed publication and its matching catalog bytes. Test signatures and development snapshots are ineligible for distribution.
+
+## Verification and staging
+
 The trusted loader verifies the signed kind 35129 publisher and `d` coordinate
 or the signed kind 5129 snapshot and exact event ID. It verifies the original
 HTML hash and NIP-5A single-path aggregate in both cases. Native registries
