@@ -6,14 +6,20 @@ declare const __MEDIA_PREVIEW__: boolean;
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
 type Session = {owner: MediaOwner; ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>};
-type Request = {owner: unknown; settle(result: object): void};
+type Request = {owner: unknown; revision?: string; settle(result: object): void};
 
 export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
     notify: (handler: Handler, value: unknown) => void): void {
   const message = raw as MediaEvent;
+  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
+    const request = pending.get(message.id);
+    if (request?.revision === message.revision)
+      request.settle({revision:message.revision, index:message.index, position:message.position});
+    return;
+  }
   if (message.type === 'media.session.create.result') {
     const request = pending.get(message.id);
-    if (!request) return;
+    if (!request || (__MEDIA_PREVIEW__ && request.revision)) return;
     if ('error' in message) {request.settle({error: message.error}); return;}
     if (typeof message.sessionId !== 'string' || !message.sessionId || sessions.has(message.sessionId) || message.owner !== request.owner) {
       request.settle({error: 'Invalid media session result.'}); return;
@@ -115,6 +121,17 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
   const facade = Object.freeze({
     ...(__MEDIA_PREVIEW__ && {experimentalListening: Object.freeze({
       planVersion: 1,
+      recover(revision: string) {
+        if (closed || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
+          return Promise.resolve(null);
+        const id = 'resume-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+        return new Promise(resolve => {
+          const settle = (result: object) => { pending.delete(id); clearTimeout(timer); resolve('position' in result ? result : null); };
+          const timer = setTimeout(() => settle({}), 900);
+          pending.set(id, {owner:'shell', revision, settle});
+          try { post({type:'media.experimental.recover', id, revision}); } catch { settle({}); }
+        });
+      },
       cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
       watch(sessionId: string, handler: Handler) {
         const sub = subscribe(sessionId, 'media.experimental.snapshot', handler);

@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
     inputs = [str(target / name) for name in [*cases, large.name, "reject-too-large"]]
     if platform in (None, "android"):
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+            android / name for name in ["ListeningCheckpoint.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
         ], Path(__file__).with_name("MediaFileProof.java")], check=True)

@@ -102,7 +102,34 @@ final class MediaFileProof {
     Files.delete(path);
   }
 
+  private static void proveCheckpoint(File root) throws IOException {
+    String token = "a".repeat(32);
+    var entry = new ListeningCheckpoint(root, "u", "p", "app", "v", token);
+    entry.save(1, 1868078, 100);
+    var restart = new ListeningCheckpoint(root, "u", "p", "app", "v", token);
+    require(restart.read(101).equals(new ListeningCheckpoint.Point(1, 1868078)), "lost after restart");
+    for (var other : new ListeningCheckpoint[]{
+        new ListeningCheckpoint(root, "u2", "p", "app", "v", token),
+        new ListeningCheckpoint(root, "u", "p2", "app", "v", token),
+        new ListeningCheckpoint(root, "u", "p", "app2", "v", token),
+        new ListeningCheckpoint(root, "u", "p", "app", "v2", token),
+        new ListeningCheckpoint(root, "u", "p", "app", "v", "b".repeat(32))}) {
+      require(other.read(102) == null, "foreign playback position");
+      other.clear(102);
+    }
+    require(restart.read(103) != null, "foreign cleanup");
+    entry.save(1, 32, 104);
+    require(entry.read(105).millis() == 32, "rewind ignored");
+    require(entry.read(104 + ListeningCheckpoint.TTL_MS) == null, "expired checkpoint");
+    entry.save(0, 123, 200);
+    require(entry.read(100) == null, "clock rollback");
+    entry.save(2, 28, 400);
+    Files.write(new File(root, "listening-checkpoint-v1").toPath(), new byte[]{1});
+    require(entry.read(401) == null, "damaged checkpoint");
+  }
+
   public static void main(String[] args) throws Exception {
+    proveCheckpoint(new File(args[0]));
     byte[] sample = new byte[16];
     try {
       MediaHttpsFile.detectAudio(sample);

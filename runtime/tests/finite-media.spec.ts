@@ -523,6 +523,25 @@ test('extensionless finite audio reaches native detection without autoplay or an
   ]);
 });
 
+for (const modern of [true,false]) test('recovery requires the requested plan and a bounded native position, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).recovery = api.recover('a'.repeat(32));
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(1);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {...requests[0], type:'media.experimental.recovered', index:1, position:109.694};
+    push({...event, revision:'b'.repeat(32)});
+    push({...event, index:4});
+    push({...event, position:-1});
+    push({...event, url:'https://example.org/'});
+    push(event);
+  });
+  expect(await guest.evaluate(() => (window as any).recovery)).toEqual({revision:'a'.repeat(32),index:1,position:109.694});
+});
+
 for (const modern of [true, false]) test('development listening controls are scoped and opt-in, modern=' + modern, async ({page}) => {
   const guest = await open(page, true, false, false, modern);
   await guest.evaluate(async () => {

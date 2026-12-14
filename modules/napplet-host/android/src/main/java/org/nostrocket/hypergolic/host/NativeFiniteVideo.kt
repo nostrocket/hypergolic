@@ -207,6 +207,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var downloadPercent = -1
     var resumeMs = 0
     var observing = false
+    var checkpoint: ListeningCheckpoint? = null
+    var lastCheckpoint = -1L
+    var lastMillis = -1
     var shellTimer = false
     var speed = 1f
     var sleepAt = 0L
@@ -275,6 +278,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
 
   private fun selectNext(row: Session) {
+    row.lastCheckpoint = -1L
     row.index++
     val next = row.plan[row.index]
     row.url = next.url; row.hostName = next.host; row.format = "detect"; row.metadata = next.details
@@ -396,8 +400,47 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   init { removeAbandonedDownload(host.context.cacheDir) }
 
+  private fun checkpoint(revision: String): ListeningCheckpoint? {
+    if (host.context.packageName != "org.nostrocket.hypergolic.dev" || !backgroundPermit() ||
+        !revision.matches(Regex("[a-f0-9]{32}"))) return null
+    val scope = config() ?: return null
+    return ListeningCheckpoint(host.context.noBackupFilesDir, scope.user, scope.publisher, scope.appId, scope.version, revision)
+  }
+
+  private var recoveryPending = false
+  private fun recover(request: JSONObject, push: (JSONObject) -> Unit) {
+    val id = request.opt("id") as? String ?: return
+    val revision = request.opt("revision") as? String ?: return
+    if (recoveryPending || !allowed() || request.length() != 3 || !requestId.matches(id)) return
+    val grant = permit() ?: return
+    val record = checkpoint(revision) ?: return
+    recoveryPending = true
+    disk.execute {
+      val point = record.read(System.currentTimeMillis())
+      main.post {
+        recoveryPending = false
+        if (point != null && allowed() && backgroundPermit() && grant == permit()) {
+          push(JSONObject().put("type", "media.experimental.recovered").put("id", id).put("revision", revision)
+            .put("index", point.index()).put("position", point.millis() / 1000.0))
+        }
+      }
+    }
+  }
+
+  private fun remember(row: Session, millis: Int, force: Boolean = false) {
+    val record = row.checkpoint ?: return
+    if (!backgroundPermit() || row.finished || millis !in 0..row.limitMs) return
+    val now = SystemClock.elapsedRealtime()
+    if (row.lastCheckpoint >= 0 && (row.lastMillis == millis || !force && now - row.lastCheckpoint < 3000)) return
+    row.lastMillis = millis
+    row.lastCheckpoint = now
+    val index = row.index
+    disk.execute { runCatching { record.save(index, millis, System.currentTimeMillis()) } }
+  }
+
   fun hasSession() = session != null
   fun receive(request: JSONObject, push: (JSONObject) -> Unit) {
+    if (request.opt("type") == "media.experimental.recover") { recover(request, push); return }
     if (request.opt("type") == "media.session.create") { create(request, push); return }
     val row = session ?: return
     if (request.opt("sessionId") != row.id) return
@@ -607,6 +650,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
     if (row.format != null) {
       if (row.systemAudio == null && backgroundPermit()) {
+        if (row.plan.isNotEmpty()) row.checkpoint = checkpoint(row.revision)
         row.systemAudio = NativeSystemAudio.start(host.context, row.id) { action, position -> systemCommand(row, action, position) }
         if (row.systemAudio == null) { failed(row); return }
         removeCard()
@@ -866,6 +910,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           // A truncated response cannot count as a completed item or start a successor.
           if (row.growing != null && row.file == null) { failed(row); return@setOnCompletionListener }
           row.progressive?.playback(null)
+          row.checkpoint?.let { record -> disk.execute { record.clear(System.currentTimeMillis()) } }
           val wasPlaying = row.started
           row.started = false; row.finished = true; row.resumeMs = 0
           abandonAudioFocus(row)
@@ -1017,6 +1062,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (reason != null) value.put("reason", reason)
     row.position.seconds(sample, duration, row.limitMs, row.resumeMs, failed)?.let {
       value.put("position", it)
+      if (status == "playing" || status == "paused" && row.lastCheckpoint >= 0)
+        remember(row, (it * 1000).toInt(), status == "paused")
     }
     if (duration >= 0) value.put("duration", duration.coerceAtMost(row.limitMs) / 1000.0)
     row.systemAudio?.let { system ->
@@ -1156,6 +1203,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
   fun retire(reason: String? = null) {
     val row = session ?: return
+    if (row.started && row.prepared && reason == "user") row.player?.let { remember(row, it.currentPosition, true) }
+    if (reason == "policy") row.checkpoint?.let { record -> disk.execute { record.clear(System.currentTimeMillis()) } }
     session = null; row.retired = true; MediaPlaybackReservation.draining(row); if (active === this) active = null
     row.fetching?.cancelled = true; row.fetching = null
     main.removeCallbacksAndMessages(row)
@@ -1182,6 +1231,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     private val requestId = Regex("[!-~]{1,128}")
     private val createFields = setOf("type", "id", "owner", "url")
     private val commandFields = setOf("type", "sessionId", "action", "value", "reason")
+    private val disk = Executors.newSingleThreadExecutor { Thread(it, "hypergolic-listening-position").apply { isDaemon = true } }
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "hypergolic-finite-video").apply { isDaemon = true } }
     private var active: NativeFiniteVideo? = null
     fun controlAudio(generation: String, mediaId: String, action: String) {
