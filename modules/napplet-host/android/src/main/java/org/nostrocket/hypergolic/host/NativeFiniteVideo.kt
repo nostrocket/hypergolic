@@ -689,6 +689,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val receipt = permit() ?: return
     if (row.independentSave) {
       val scope = config() ?: return
+      if (!RoutingTransport.offlineSaveReviewAvailable(generation, scope)) { retire("policy"); return }
       val sources = row.plan.mapIndexed { index, entry ->
         IndependentAudioSave.Source(entry.url, if (index == 0) row.format ?: return else "detect")
       }

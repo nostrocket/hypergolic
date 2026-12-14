@@ -135,7 +135,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
     Function("setOfflineSaveControlAvailable") { available: Boolean ->
-      IndependentAudioSave.setControls(available)
+      RoutingTransport.setOfflineSaveControls(available)
     }
     Function("setOfflineSaveGrantChanging") { user: String, publisher: String, appId: String, applying: Boolean ->
       RoutingTransport.setOfflineSaveGrantChanging(user, publisher, appId, applying)
@@ -222,7 +222,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
-      IndependentAudioSave.setControls(false)
+      RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
       PublishedBodyStore.foreground(false)

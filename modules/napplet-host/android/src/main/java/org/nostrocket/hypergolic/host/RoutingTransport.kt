@@ -24,6 +24,7 @@ internal object RoutingTransport {
     if (before != endpoints.revision()) {
       rows.values.forEach { it.checkpoint = null }
       if (replaced || !available) {
+        rows.values.forEach { it.offlineSaveUsable = false }
         IndependentAudioSave.ownerChanged(user, epoch, available)
         val generations = rows.keys.toSet()
         main.post { NativeFiniteVideo.revokeGenerations(generations); NativeLiveRadio.revokeGenerations(generations); NativeGuestMedia.revokeGenerations(generations) }
@@ -96,6 +97,10 @@ internal object RoutingTransport {
     offlineSaveEndpointAvailable(generation, scope) && mediaRevision(generation) != null
   @Synchronized fun <T> withOfflineSaveReview(generation: String, scope: CapabilityConfiguration, action: () -> T): T? =
     if (offlineSaveReviewAvailable(generation, scope)) action() else null
+  @Synchronized fun setOfflineSaveControls(available: Boolean) {
+    if (!available) rows.values.forEach { it.offlineSaveUsable = false }
+    IndependentAudioSave.setControls(available)
+  }
   @Synchronized fun setOfflineSaveGrantChanging(user: String, publisher: String, app: String, applying: Boolean) {
     if (applying) rows.values.filter { it.config.user == user && it.config.publisher == publisher && it.config.appId == app }
       .forEach { it.offlineSaveUsable = false }
