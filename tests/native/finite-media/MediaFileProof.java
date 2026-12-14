@@ -94,6 +94,22 @@ final class MediaFileProof {
       if (file.getName().startsWith("audio-")) {
         require(FiniteMp4.acceptsAudio(file, () -> {}) == file.getName().startsWith("audio-ok-"), file.getName());
       }
+      if (file.getName().equals("audio-ok-chapters")) {
+        byte[] input = Files.readAllBytes(file.toPath());
+        var first = new MediaHttpRange.Response(input.length, "\"v1\"", input, null, AUDIO);
+        var cache = new ProgressiveAudioWindows(first, () -> false, (r, c) -> { throw new IOException(); });
+        require(FiniteMp4.acceptsAudio(input.length, cache, () -> {}), "chapter references rejected");
+        byte[] decoder = new byte[input.length];
+        for (int j = 0; j < input.length; j++) require(cache.readAt(j, decoder, j, 1) == 1, "partial tag read");
+        Path staged = file.toPath().resolveSibling("staged.m4a");
+        Files.copy(file.toPath(), staged);
+        require(FiniteMp4.prepareAudioFile(staged.toFile(), () -> {}), "private M4A rejected");
+        require(java.util.Arrays.equals(decoder, Files.readAllBytes(staged)), "different offline representation");
+        require(!java.util.Arrays.equals(input, decoder), "chapter track reached decoder");
+        require(FiniteMp4.acceptsAudio(staged.toFile(), () -> {}), "staged file lost its sound track");
+        require(new String(decoder, java.nio.charset.StandardCharsets.ISO_8859_1).split("free", -1).length == 3, "missing chapter mask");
+        Files.delete(staged);
+      }
       if (file.getName().equals("ok-mdat-before-moov")) require(windows[0] <= 3, "large mdat was not skipped");
     }
 
@@ -357,7 +373,20 @@ final class MediaFileProof {
   }
 
   private static void proveFailureProgress() {
+    require(MediaHttpRange.initial("m4a").end == 1048575, "M4A prefix fragmented");
+    for (String format : new String[]{"mp3", "aac", "detect"}) {
+      require(MediaHttpRange.initial(format).end == 262143, "oversized generic audio probe");
+    }
     var progress = new MediaPlaybackPosition();
+    var normal = MediaPlaybackPosition.Motion.NORMAL;
+    require(progress.motion(true, 61357, 0) == normal, "early stall");
+    require(progress.motion(true, 61357, 4999) == normal, "short jitter");
+    require(progress.motion(true, 61357, 5000) == MediaPlaybackPosition.Motion.WAITING, "false playing state");
+    require(progress.motion(true, 61357, 30000) == MediaPlaybackPosition.Motion.STALLED, "stuck clock");
+    require(progress.motion(false, 61357, 30001) == normal, "pause did not reset clock");
+    require(progress.motion(true, 61357, 100000) == normal, "resume inherited stall");
+    require(progress.motion(true, 46357, 135000) == normal, "remote rewind ignored");
+    require(progress.motion(true, 46358, 145000) == normal, "advancing clock stalled");
     int limit = 43_200_000;
     require(progress.seconds(null, -1, limit, 0, true) == null, "invented progress before preparation");
     require(progress.seconds(null, -1, limit, 93000, true) == 93.0, "lost resume before preparation");

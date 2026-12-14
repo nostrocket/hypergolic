@@ -2,12 +2,13 @@ import Foundation
 
 /// Selected finite, self-contained ISO BMFF H.264 and MPEG-4 audio sample profile.
 struct FiniteMP4 {
-  private let file: FileHandle
+  private let file: FileHandle?
   private let length: Int
   private let check: () throws -> Void
   private let audioOnly: Bool
   private var window = Data()
   private var origin = -1
+  private var chapterTracks: [Int] = []
   private var provenance = false
   private var remaining = 4096
   private var movie = false, duration = false, data = false, video = false, audio = false
@@ -17,11 +18,11 @@ struct FiniteMP4 {
   private static let codecs = Set(["avc1", "avc3", "mp4a"])
   private static let forbidden = Set(["rmra", "mvex", "pssh", "sinf", "uuid"])
   private struct Box { let type: String; let start: Int; let end: Int }
-  private struct Track { var references = false; var descriptions = false }
+  private struct Track { var references = false; var descriptions = false; var chapter = false }
 
-  static func accepts(_ url: URL, audioOnly: Bool = false, check: @escaping () throws -> Void) -> Bool {
+  static func accepts(_ url: URL, audioOnly: Bool = false, staging: Bool = false, check: @escaping () throws -> Void) -> Bool {
     do {
-      let file = try FileHandle(forReadingFrom: url)
+      let file = try staging ? FileHandle(forUpdating: url) : FileHandle(forReadingFrom: url)
       defer { try? file.close() }
       let end = try file.seekToEnd()
       guard (24...UInt64(MediaHTTPSFile.maximumBytes)).contains(end) else { return false }
@@ -31,8 +32,17 @@ struct FiniteMP4 {
       let brand = try profile.tag(8)
       guard brands.contains(brand) || audioOnly && brand == "M4A " else { return false }
       var track: Track?
-      return try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data &&
+      let valid = try profile.visit(0, Int(end), 0, "", &track) && profile.movie && profile.duration && profile.data &&
         (audioOnly ? profile.audio && !profile.video : profile.video)
+      // Only alter the private staging file, after every track has passed.
+      if valid && staging {
+        for offset in profile.chapterTracks {
+          try check()
+          try file.seek(toOffset: UInt64(offset))
+          try file.write(contentsOf: Data("free".utf8))
+        }
+      }
+      return valid
     } catch { return false }
   }
   static func validDimensions(_ width: Double, _ height: Double) -> Bool {
@@ -42,6 +52,7 @@ struct FiniteMP4 {
     guard at >= 0, count <= length - at else { throw MediaHTTPSFile.Failure.invalidVideo }
     if origin < 0 || at < origin || count > window.count - (at - origin) {
       try check()
+      guard let file else { throw MediaHTTPSFile.Failure.invalidVideo }
       try file.seek(toOffset: UInt64(at))
       let available = min(8192, length - at)
       guard let next = try file.read(upToCount: available), next.count == available else { throw MediaHTTPSFile.Failure.invalidVideo }
@@ -73,6 +84,36 @@ struct FiniteMP4 {
     } else if size == 0 { size = end - at }
     guard size >= header, size <= end - at else { return nil }
     return Box(type: String(decoding: bytes.dropFirst(4).prefix(4), as: UTF8.self), start: at + header, end: at + size)
+  }
+
+  // Only coalesce the declared leading moov. Never interpret an apparent
+  // box in sample bytes as a track, or read beyond the approved prefix.
+  static func leadingMovie(in prefix: Data, total: Int) -> Int? {
+    var at = 0
+    for _ in 0..<64 {
+      guard at < prefix.count, let box = header(prefix.dropFirst(at), at: at, end: total) else { return nil }
+      if at == 0 {
+        guard box.type == "ftyp", box.start == 8, (16...256).contains(box.end) else { return nil }
+      } else if box.type == "moov" { return box.end }
+      else if !["free", "skip", "wide"].contains(box.type) { return nil }
+      at = box.end
+    }
+    return nil
+  }
+
+  static func audioPrefix(_ input: Data, movieEnd: Int) -> Data? {
+    guard movieEnd <= input.count, movieEnd > 0 else { return nil }
+    var profile = FiniteMP4(file: nil, length: input.count, check: {}, audioOnly: true)
+    profile.origin = 0
+    profile.window = input
+    var track: Track?
+    guard (try? profile.visit(0, movieEnd, 0, "", &track)) == true,
+          profile.movie, profile.duration, profile.audio, !profile.video else { return nil }
+    var output = input
+    for offset in profile.chapterTracks {
+      output.replaceSubrange(offset..<(offset + 4), with: "free".utf8)
+    }
+    return output
   }
 
   /// A scheduling hint only. Never scan sample data for an embedded box signature.
@@ -123,6 +164,10 @@ struct FiniteMP4 {
         guard depth == 1 else { return false }
         var next: Track? = Track()
         guard try visit(box.start, box.end, depth + 1, box.type, &next), next?.references == true, next?.descriptions == true else { return false }
+        if next?.chapter == true {
+          guard chapterTracks.count < 2 else { return false }
+          chapterTracks.append(at + 4)
+        }
       } else if Self.containers.contains(box.type) {
         guard try visit(box.start, box.end, depth + 1, box.type, &track) else { return false }
       } else if box.type == "dref" || box.type == "stsd" {
@@ -162,6 +207,18 @@ struct FiniteMP4 {
       if references {
         guard entry.type == "url ", entry.end - entry.start == 4, try uint(entry.start) == 1 else { return false }
       } else {
+        if audioOnly, count == 1, entry.type == "tx3g" || entry.type == "jpeg" {
+          let length = entry.end - entry.start
+          guard (38...4096).contains(length), try uint(entry.start + 4) == 1 else { return false }
+          if entry.type == "jpeg" {
+            guard length >= 78 else { return false }
+            let dimensions = try uint(entry.start + 24)
+            guard Self.validDimensions(Double(dimensions >> 16), Double(dimensions & 0xffff)) else { return false }
+          }
+          track.chapter = true
+          at = entry.end
+          continue
+        }
         guard Self.codecs.contains(entry.type), entry.end - entry.start >= 8 else { return false }
         if entry.type != "mp4a" {
           guard entry.end - entry.start >= 78 else { return false }

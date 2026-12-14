@@ -43,7 +43,7 @@ final class MediaHttpsFile {
         format = detectAudio(prefix);
       }
     }
-    if (format.equals("m4a")) return FiniteMp4.acceptsAudio(file, check);
+    if (format.equals("m4a")) return FiniteMp4.prepareAudioFile(file, check);
     try (var input = new DataInputStream(new FileInputStream(file))) {
       byte[] prefix = new byte[16];
       input.readFully(prefix);

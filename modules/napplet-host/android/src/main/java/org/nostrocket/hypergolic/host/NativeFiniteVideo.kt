@@ -268,6 +268,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (row.plan.distinctBy { it.url }.size != items.length()) return false
     row.observing = true
     row.speed = row.plan.first().rate
+    if (row.mode == "play") row.resumeMs = row.plan.first().offset
     return true
   }
 
@@ -804,9 +805,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         false
       }
       player.setOnSeekCompleteListener {
-        if (session === row && row.player === player && row.prepared) {
+        if (session !== row || row.player !== player) return@setOnSeekCompleteListener
+        if (row.prepared) {
           row.finished = false
           state(row, status(row))
+        } else if (holder == null && row.decoderReady) {
+          finishAudioPreparation(row)
         }
       }
       player.setOnCompletionListener {
@@ -829,9 +833,15 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun prepareAudio(row: Session, player: MediaPlayer) {
     if (player.duration !in 1..row.limitMs || player.videoWidth != 0 || player.videoHeight != 0) { failed(row); return }
-    row.prepared = true
     player.setVolume(row.volume, row.volume)
-    if (row.resumeMs > 0 && row.seekable) player.seekTo(row.resumeMs.coerceAtMost(player.duration).toLong(), MediaPlayer.SEEK_CLOSEST)
+    // Keep the prepare deadline active until the initial seek completes.
+    if (row.resumeMs > 0 && row.seekable) {
+      player.seekTo(row.resumeMs.coerceAtMost(player.duration).toLong(), MediaPlayer.SEEK_CLOSEST)
+    } else finishAudioPreparation(row)
+  }
+
+  private fun finishAudioPreparation(row: Session) {
+    row.prepared = true
     playButton?.isEnabled = true
     if (canOutput(row)) resume(row) else capabilities(row)
   }
@@ -908,7 +918,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     state(row, status(row))
     main.postAtTime({ poll(row) }, row, android.os.SystemClock.uptimeMillis() + 500)
   }
-  private fun pause(row: Session, reason: String) {
+  private fun pause(row: Session, reason: String?) {
     if (row.transfer || row.advancing) { retire("user"); return }
     row.progressive?.playback(null)
     row.started = false
@@ -941,13 +951,20 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.fetching != null || row.started -> "buffering"
     else -> "paused"
   }
-  private fun state(row: Session, status: String, reason: String? = null) {
-    val value = JSONObject().put("type", "media.state").put("sessionId", row.id).put("status", status).put("volume", row.volume.toDouble())
-    if (reason != null) value.put("reason", reason)
+  private fun state(row: Session, reported: String, reason: String? = null) {
     val failed = reason == "error"
     val decoder = if (row.prepared && !failed) row.player else null
     val duration = decoder?.duration ?: -1
-    row.position.seconds(decoder?.currentPosition, duration, row.limitMs, row.resumeMs, failed)?.let {
+    val sample = decoder?.currentPosition
+    val playingAudio = row.systemAudio != null && row.started && reported == "playing"
+    val status = when (row.position.motion(playingAudio, sample, SystemClock.elapsedRealtime())) {
+      MediaPlaybackPosition.Motion.WAITING -> "buffering"
+      MediaPlaybackPosition.Motion.STALLED -> { pause(row, null); return }
+      else -> reported
+    }
+    val value = JSONObject().put("type", "media.state").put("sessionId", row.id).put("status", status).put("volume", row.volume.toDouble())
+    if (reason != null) value.put("reason", reason)
+    row.position.seconds(sample, duration, row.limitMs, row.resumeMs, failed)?.let {
       value.put("position", it)
     }
     if (duration >= 0) value.put("duration", duration.coerceAtMost(row.limitMs) / 1000.0)

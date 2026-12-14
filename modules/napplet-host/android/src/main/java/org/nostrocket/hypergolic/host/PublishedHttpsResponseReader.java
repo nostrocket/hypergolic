@@ -95,7 +95,15 @@ final class PublishedHttpsResponseReader {
     Map<String, List<String>> headers = parseHeaders(lines);
     boolean resourceProfile = uploadProfile || recoveryProfile || redirectsAllowed;
     if ((uploadProfile || recoveryProfile) && uniqueHeader(headers, "location") != null) throw new ResourceFailure("blocked-by-policy", "Upload Location headers are not followed");
-    if (resourceProfile) uniqueHeader(headers, "connection");
+    // Some public podcast CDNs send two hop-by-hop options on separate lines.
+    // Accept precisely this pair on a chunked RESOURCE GET. Framing remains singular.
+    List<String> connection = headers.get("connection");
+    boolean chunkedClose = redirectsAllowed && maximumBytes <= PublishedHttpsTransport.ReadProfile.RESOURCE.maxBytes
+        && "chunked".equalsIgnoreCase(uniqueHeader(headers, "transfer-encoding"))
+        && connection != null && connection.size() == 2
+        && connection.stream().anyMatch("close"::equalsIgnoreCase)
+        && connection.stream().anyMatch("transfer-encoding"::equalsIgnoreCase);
+    if (resourceProfile && !chunkedClose) uniqueHeader(headers, "connection");
     String encoding = resourceProfile ? uniqueHeader(headers, "content-encoding") : singleHeader(headers, "content-encoding");
     if (encoding != null && !"identity".equalsIgnoreCase(encoding.trim())) {
       throw new ResourceFailure("blocked-by-policy", "Encoded HTTPS responses are unsupported");

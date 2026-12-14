@@ -16,6 +16,8 @@ A resource grant permits any validated public HTTPS hostname. Each connection re
 
 The [default Resource policy](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md#default-resource-policy) requires SVG conversion to PNG or WebP. Hypergolic returns PNG pixels for supported static SVG illustrations. Conversion runs in a fresh, network-free WebView with no native bridge. The converter accepts up to 256 KiB of UTF-8 input, 4,096 descendants and 1,024 pixels per dimension. It supports basic shapes, paths, groups and gradients. Unsupported features such as scripts, external images, stylesheets and animation fail that item. The converted PNG counts toward the ordinary cache and delivery limits. The conversion deadline is four seconds. Other supported items retain their order in a mixed batch.
 
+Some podcast hosts split the `Connection` options `close` and `Transfer-Encoding` across two lines in a chunked response. The bounded Resource reader accepts this specific pair in either order. Duplicate framing headers, competing lengths and other repeated connection options still fail. This exception does not change the media or signed artifact readers.
+
 ## Selected schemes
 
 | Scheme | Behavior |

@@ -199,6 +199,7 @@ final class NativeFiniteVideo {
       row.plan.append(Entry(url: url, host: target.host, details: NativeMediaMetadata(item), offset: offset, rate: Float(rate)))
     }
     row.mode = mode; row.revision = revision; row.speed = row.plan[0].rate; row.observing = true
+    if mode == "play" { row.resumeTime = row.plan[0].offset }
     return true
   }
 
@@ -632,7 +633,7 @@ final class NativeFiniteVideo {
     play?.isEnabled = false
     publishState(row)
     do {
-      row.operation = try PublishedPinnedHTTPS.fetchMediaRange(row.url, range: MediaHTTPRange(start: 0),
+      row.operation = try PublishedPinnedHTTPS.fetchMediaRange(row.url, range: MediaHTTPRange.initial(format),
         active: { probe.active && active() }) { [weak self, row] result in
           Task { @MainActor in
             row.networkActive = false; Self.releaseReservation(row)

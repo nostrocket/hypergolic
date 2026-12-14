@@ -15,6 +15,12 @@ struct MediaFileProof {
 
   static func proveRanges() throws {
     let range = try MediaHTTPRange(start: 0)
+    let m4a = try MediaHTTPRange.initial("m4a")
+    precondition(m4a.end == 1_048_575)
+    for format in ["mp3", "aac", "detect"] {
+      let other = try MediaHTTPRange.initial(format)
+      precondition(other.end == 262_143)
+    }
     let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
     let matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n"
     let first = MediaHTTPRange.Sink(range: range)
@@ -254,6 +260,41 @@ struct MediaFileProof {
       if url.lastPathComponent.hasPrefix("audio-") {
         let audio = FiniteMP4.accepts(url, audioOnly: true, check: {})
         precondition(audio == url.lastPathComponent.hasPrefix("audio-ok-"), url.lastPathComponent)
+      }
+      if url.lastPathComponent == "audio-ok-chapters" {
+        let staged = url.deletingLastPathComponent().appendingPathComponent("staged.m4a")
+        try fm.copyItem(at: url, to: staged)
+        precondition(FiniteMP4.accepts(staged, audioOnly: true, staging: true, check: {}))
+        let bytes = try Data(contentsOf: staged)
+        precondition(String(decoding: bytes, as: UTF8.self).components(separatedBy: "free").count == 3)
+        precondition(FiniteMP4.accepts(staged, audioOnly: true, check: {}))
+        let original = try Data(contentsOf: url)
+        let whole = MediaHTTPRange.Response(total: original.count, tag: nil, bytes: original, modified: nil)
+        let small = ProgressiveAudioWindows(first: whole, format: "m4a")
+        precondition(small.bytes(at: 0, wanted: original.count) == bytes)
+        let window = MediaHTTPRange.window
+        let padding = 3 * window
+        func word(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).bigEndian) { Data($0) } }
+        var leading = Data(original.prefix(20))
+        leading.append(word(original.count - 34 + padding))
+        leading.append(Data("moov".utf8))
+        leading.append(word(padding))
+        leading.append(Data("free".utf8))
+        leading.append(Data(repeating: 0, count: padding - 8))
+        leading.append(original.dropFirst(28))
+        let first = MediaHTTPRange.Response(total: leading.count, tag: nil, bytes: leading.prefix(window), modified: nil)
+        var large = ProgressiveAudioWindows(first: first, format: "m4a")
+        precondition(large.needsPrefix && large.bytes(at: 0, wanted: 1) == nil)
+        let range = try large.request(at: window)
+        precondition(range.start == window && range.end == leading.count - 15)
+        let body = leading.subdata(in: window..<(range.end + 1))
+        large.store(.init(total: leading.count, tag: nil, bytes: body, modified: nil), for: range)
+        precondition(!large.needsPrefix && !large.rejectedPrefix)
+        precondition(large.bytes(at: padding + 28, wanted: bytes.count - 42) == bytes.subdata(in: 28..<(bytes.count - 14)))
+        var bad = ProgressiveAudioWindows(first: first, format: "m4a")
+        bad.store(.init(total: leading.count, tag: nil, bytes: body.dropLast(), modified: nil), for: range)
+        precondition(bad.rejectedPrefix && bad.bytes(at: 0, wanted: 16) == nil)
+        try fm.removeItem(at: staged)
       }
       if url.lastPathComponent == "ok-mdat-before-moov" { precondition(windows <= 3, "large mdat was not skipped") }
     }

@@ -127,8 +127,21 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
   }
 
+  // The original range cache stays byte-exact. Replace only the trak tag
+  // in decoder reads, even when a read straddles a four-byte type field.
+  private final ArrayDeque<Integer> chapterTags = new ArrayDeque<>();
+  private static final byte[] FREE = {'f','r','e','e'};
+
+  @Override public void omitChapterTrack(int typeOffset) { chapterTags.add(typeOffset); }
+
   int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
-    return copy(position, buffer, offset, size, true);
+    int copied = copy(position, buffer, offset, size, true);
+    if (copied <= 0 || chapterTags.isEmpty()) return copied;
+    for (int tag : chapterTags) {
+      long from = Math.max(tag, position), end = Math.min(tag + 4L, position + copied);
+      if (end > from) System.arraycopy(FREE, (int)(from - tag), buffer, offset + (int)(from - position), (int)(end - from));
+    }
+    return copied;
   }
 
   private synchronized int copy(long position, byte[] buffer, int offset, int size, boolean decoder) throws IOException {

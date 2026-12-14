@@ -139,6 +139,11 @@ final class PublishedHttpsMediaReader {
       Unavailable() { super("Origin requires a sequential Media download"); }
     }
     static final int WINDOW = 256 * 1024;
+    private static final int M4A_PREFIX = 4 * WINDOW;
+
+    static MediaHttpRange initial(String format) {
+      return new MediaHttpRange(0, "m4a".equals(format) ? M4A_PREFIX : WINDOW);
+    }
     static final int MAX_TAIL = 2 * 1024 * 1024;
     static final long MAX_LENGTH = 256L * 1024 * 1024;
     static final long MAX_TRANSFER = 2 * MAX_LENGTH;
@@ -153,7 +158,7 @@ final class PublishedHttpsMediaReader {
     }
 
     MediaHttpRange(long start, int length) {
-      if (start < 0 || start >= MAX_LENGTH || length < 1 || length > MAX_TAIL || start == 0 && length > WINDOW) {
+      if (start < 0 || start >= MAX_LENGTH || length < 1 || length > MAX_TAIL || start == 0 && length > WINDOW && length != M4A_PREFIX) {
         throw new IllegalArgumentException("Invalid Media range");
       }
       this.start = start;

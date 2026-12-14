@@ -34,7 +34,21 @@ reference = box(b"url ", b"\0\0\0\1")
 valid = media(reference)
 manifest_id = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
 manifest = box(b"uuid", manifest_id, bytes(4), b"manifest\0", bytes(8), box(b"jumb", b"opaque"))
+def chapter(codec, ref=reference, number=1):
+    local = box(b"dinf", box(b"dref", struct.pack(">II", 0, 1), ref))
+    entry = box(codec, bytes(6), struct.pack(">H", number), bytes(16), struct.pack(">HH", 500, 500), bytes(50))
+    desc = box(b"stsd", struct.pack(">II", 0, 1), entry)
+    return box(b"trak", box(b"mdia", box(b"minf", local, box(b"stbl", desc))))
+
+
+chapters = chapter(b"tx3g") + chapter(b"jpeg")
 cases = {
+    "audio-ok-chapters": media(reference, codec=b"mp4a", extra=chapters),
+    "audio-reject-many": media(reference, codec=b"mp4a", extra=chapters + chapter(b"jpeg")),
+    "audio-reject-unbound": media(reference, codec=b"mp4a", extra=chapter(b"jpeg", number=2)),
+    "audio-reject-remote-chapters": media(reference, codec=b"mp4a", extra=chapter(b"tx3g", box(b"url ", bytes(4)))),
+    "audio-reject-moving-chapters": media(reference, codec=b"mp4a", ticks=4_200_000, extra=chapter(b"avc1")),
+    "reject-aux-video": media(reference, extra=chapters),
     "ok-c2pa": valid[:20] + manifest + valid[20:],
     "reject-other-uuid": valid + manifest.replace(manifest_id, bytes(16)),
     "reject-nested-uuid": media(reference, extra=manifest),

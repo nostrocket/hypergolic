@@ -85,6 +85,16 @@ public final class ResourceOwnerProof {
     catch(PublishedHttpsResponseReader.ResourceFailure failure){check("too-large".equals(failure.code));}
     byte[] repeated="HTTP/1.1 200 OK\r\nContent-Length: 1\r\nX-Goog-Hash: crc32c=fixture\r\nX-Goog-Hash: md5=fixture\r\n\r\na".getBytes(StandardCharsets.US_ASCII);
     check(PublishedHttpsResponseReader.readBounded(new ByteArrayInputStream(repeated),()->false,ResourceHttpsRequestOwner.MAX_BYTES).length==1);
+    for(String extra : new String[]{"", "Connection: close\r\n", "Content-Length: 1\r\n", "Transfer-Encoding: chunked\r\n"}) {
+      byte[] feed=("HTTP/1.1 200 OK\r\nConnection: close\r\nConnection: Transfer-Encoding\r\nTransfer-Encoding: chunked\r\n"
+          +extra+"\r\n1\r\na\r\n0\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+      try {
+        byte[] decoded=PublishedHttpsResponseReader.readGet(new ByteArrayInputStream(feed),()->false,PublishedHttpsTransport.ReadProfile.RESOURCE);
+        check(extra.isEmpty() && java.util.Arrays.equals(decoded,new byte[]{97}));
+      } catch(java.io.IOException failure) { check(!extra.isEmpty()); }
+      try { PublishedHttpsResponseReader.readGet(new ByteArrayInputStream(feed),()->false,PublishedHttpsTransport.ReadProfile.ARTIFACT); throw new AssertionError("Artifact profile changed"); }
+      catch (java.io.IOException expected) { check(true); }
+    }
     for(String name:new String[]{"Content-Length","Transfer-Encoding","Content-Encoding","Connection"}) {
       byte[] duplicate=("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n"+name+": one\r\n"+name+": two\r\n\r\na").getBytes(StandardCharsets.US_ASCII);
       try{PublishedHttpsResponseReader.readBounded(new ByteArrayInputStream(duplicate),()->false,ResourceHttpsRequestOwner.MAX_BYTES);throw new AssertionError("Ambiguous header accepted");}
