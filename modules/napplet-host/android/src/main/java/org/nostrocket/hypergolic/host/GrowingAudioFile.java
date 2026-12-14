@@ -36,6 +36,14 @@ final class GrowingAudioFile implements Closeable {
     return 64 * 1024L + 40L * resumeMs;
   }
 
+  // Overlap decoder setup with the last second of an estimated seek.
+  // Slow transfers get little lead. A decoder read still blocks for actual bytes.
+  static boolean ready(long target, int written, int total, long elapsedMs) {
+    if (target >= total || written >= total || written < 32 * 1024) return false;
+    long lead = Math.min(16L * 1024 * 1024, written * 1000L / Math.max(250, elapsedMs));
+    return target - written <= lead;
+  }
+
   int size() { return length; }
 
   // Hold back the final byte until the transfer has checked EOF and the file.

@@ -62,6 +62,12 @@ final class PublishedHttpsMediaReader {
   }
   static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       MediaHttpRange range, MediaHttpRange.Response representation, boolean resolved) throws IOException {
+    return getMediaRange(rawUrl, policy, cancellation, range, representation, resolved, null);
+  }
+
+  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      MediaHttpRange range, MediaHttpRange.Response representation, boolean resolved,
+      java.util.function.Consumer<MediaHttpRange.Response> onPrefix) throws IOException {
     var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
     // Resume at the already validated destination instead of replaying every redirect
     // for the movie index and subsequent windows. DNS and TLS are checked on every read.
@@ -73,7 +79,7 @@ final class PublishedHttpsMediaReader {
           // Avoid one socket timeout update and TLS call per header byte.
           routed(resolved, (input, abort, url) ->
               PublishedHttpsMediaReader.readMediaRange(new java.io.BufferedInputStream(input),
-                  range, representation, abort::isCancelled, url)));
+                  range, representation, abort::isCancelled, url, onPrefix)));
     } catch (IOException failure) {
       throw active.failure(failure);
     }
@@ -243,6 +249,12 @@ final class PublishedHttpsMediaReader {
   static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
       MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
       String effectiveUrl) throws IOException {
+    return readMediaRange(input, range, representation, cancellation, effectiveUrl, null);
+  }
+
+  static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
+      MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
+      String effectiveUrl, java.util.function.Consumer<MediaHttpRange.Response> onPrefix) throws IOException {
     boolean conditional = representation != null;
     if (conditional && !representation.effectiveUrl().equals(effectiveUrl)) throw new IOException("Media range URL changed");
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
@@ -277,6 +289,16 @@ final class PublishedHttpsMediaReader {
         !Objects.equals(representation.modified(), modified))) {
       throw new IOException("Media representation changed during playback");
     }
+    // A hint for one concurrent conditional read. Never expose the prefix
+    // to the decoder until both exact response lengths and EOF are checked.
+    if (onPrefix != null && representation == null && range.start == 0 &&
+        (strongTag || modified != null) && length == MediaHttpRange.M4A_PREFIX && total >= 4 * length) {
+      byte[] prefix = readExact(input, 64, cancellation);
+      if (largeLeadingIndex(prefix)) {
+        onPrefix.accept(new MediaHttpRange.Response(total, tag, prefix, modified, effectiveUrl));
+      }
+      input = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(prefix), input);
+    }
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
     if (!strongTag && (modified == null || (representation == null && range.start != 0))) {
@@ -284,6 +306,15 @@ final class PublishedHttpsMediaReader {
       throw new IOException("Media range requires a strong validator");
     }
     return new MediaHttpRange.Response(total, tag, bytes, modified, effectiveUrl);
+  }
+
+  static boolean largeLeadingIndex(byte[] prefix) {
+    if (prefix.length < 16 || java.nio.ByteBuffer.wrap(prefix).getInt(4) != 0x66747970) return false;
+    var boxes = java.nio.ByteBuffer.wrap(prefix);
+    int offset = boxes.getInt(0);
+    if (offset < 8 || offset > prefix.length - 8 || boxes.getInt(offset + 4) != 0x6d6f6f76) return false;
+    int size = boxes.getInt(offset);
+    return size > 2 * MediaHttpRange.WINDOW && size <= MediaHttpRange.M4A_PREFIX - offset;
   }
 
   private static boolean mediaConnectionCloses(String value) {

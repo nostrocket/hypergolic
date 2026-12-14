@@ -64,6 +64,14 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     charged = new AtomicLong(initial.bytes().length);
   }
 
+  void installTail(MediaHttpRange.Response result) throws IOException {
+    int size = result.bytes().length;
+    if (total != result.total() || size != 4 * MediaHttpRange.WINDOW || size > total - first.bytes.length || tail != null)
+      throw new IOException("Invalid initial tail");
+    charged.addAndGet(size);
+    tail = new Window(total - size, result.bytes());
+  }
+
   @Override public boolean isCancelled() { return closed || cancelled.isCancelled(); }
   void close() { close(null); }
 
@@ -117,6 +125,8 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     if (dataStart > first.bytes.length || dataEnd < first.bytes.length ||
         total - dataEnd < 8 || total - dataEnd > MediaHttpRange.MAX_TAIL) return;
     long start = Math.max(first.bytes.length, Math.max(dataEnd - 64 * 1024L, total - MediaHttpRange.MAX_TAIL));
+    if (tail != null && tail.contains(dataEnd)) return;
+    if (tail != null) tail = null;
     pendingTail = new MediaHttpRange(start, (int)(total - start));
   }
 

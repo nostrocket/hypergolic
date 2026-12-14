@@ -25,12 +25,35 @@ internal class ProgressiveAudioSource private constructor(
              resolved: Boolean = false): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
       val hint = MediaHttpsFile.requestHint(format, url)
-      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved)
+      // A large leading index often has matching padding at the end.
+      // Keep both reads in the same reservation and drain before returning.
+      val abort = java.util.concurrent.atomic.AtomicBoolean()
+      var tail: java.util.concurrent.FutureTask<MediaHttpRange.Response>? = null
+      val initial = try {
+        PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved) { prefix ->
+          val active = PublishedHttpsTransport.Cancellation { abort.get() || cancelled.isCancelled }
+          val range = MediaHttpRange(prefix.total() - 4L * MediaHttpRange.WINDOW, 4 * MediaHttpRange.WINDOW)
+          val task = java.util.concurrent.FutureTask {
+            PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, prefix, true)
+          }
+          Thread(task, "hypergolic-index").start()
+          tail = task
+        }
+      } catch (failure: Exception) {
+        abort.set(true)
+        runCatching { tail?.get() }
+        throw failure
+      }
+      val end = try { tail?.get() } catch (failure: java.util.concurrent.ExecutionException) {
+        throw IOException("M4A index transfer failed", failure.cause)
+      }
+      PublishedHttpsTransport.checkCancellation(cancelled)
       val kind = if (format == "detect") MediaHttpsFile.detectAudio(initial.bytes()) else format
       if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), kind)) throw IOException("Unsupported finite audio format")
       val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->
         PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, initial, true).bytes()
       }
+      if (end != null) windows.installTail(end)
       if (kind == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
         windows.close()
         throw IOException("M4A requires self-contained audio")

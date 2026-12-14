@@ -62,6 +62,13 @@ final class MediaFileProof {
     require(GrowingAudioFile.preRoll(0) == 65536, "unexpected startup buffer");
     require(GrowingAudioFile.preRoll(30000) == 1265536, "resume pre-roll");
     require(GrowingAudioFile.preRoll(43200000) > MediaHttpsFile.MAX_BYTES, "long resume must wait for full staging");
+    require(!GrowingAudioFile.ready(65536, 512, 200000, 1), "tiny prefix");
+    require(GrowingAudioFile.ready(65536, 32768, 200000, 600), "fast startup");
+    require(!GrowingAudioFile.ready(65536, 32768, 200000, 3000), "slow startup");
+    long deep = GrowingAudioFile.preRoll(1860000);
+    require(GrowingAudioFile.ready(deep, 68000000, 174819527, 7000), "decoder not overlapped");
+    require(!GrowingAudioFile.ready(deep, 68000000, 174819527, 60000), "excessive resume lead");
+    require(!GrowingAudioFile.ready(deep, 68000000, 69000000, 7000), "staging required");
     byte[] bytes = new byte[128];
     bytes[0] = 'I'; bytes[1] = 'D'; bytes[2] = '3';
     for (int i = 3; i < bytes.length; i++) bytes[i] = (byte)i;
@@ -269,6 +276,23 @@ final class MediaFileProof {
   }
 
   private static void proveRanges() throws IOException {
+    var index = java.nio.ByteBuffer.allocate(64).putInt(36).putInt(0x66747970);
+    index.putInt(36, 886410).putInt(40, 0x6d6f6f76);
+    require(PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "missed leading index");
+    index.putInt(36, 0x7fffffff);
+    require(!PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "oversized index hint");
+    index.putInt(0, -1);
+    require(!PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "negative index hint");
+    var prefix = new MediaHttpRange.Response(5L << 20, "v1", new byte[1 << 20], null, AUDIO);
+    var warm = new ProgressiveAudioWindows(prefix, () -> false, (r, c) -> { throw new AssertionError("tail fetched again"); });
+    byte[] padding = new byte[1 << 20];
+    padding[32] = 65;
+    warm.installTail(new MediaHttpRange.Response(prefix.total(), prefix.tag(), padding, null, AUDIO));
+    warm.afterMediaData(900000, (4 << 20) + 32);
+    byte[] cached = new byte[1];
+    warm.read((4 << 20) + 32, cached, 1);
+    require(cached[0] == 65, "unavailable cached padding");
+    warm.close();
     var range = new MediaHttpRange(0);
     String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
     String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";

@@ -790,11 +790,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         probeMp3 -> MediaHttpsFile.Request.PROBE_MP3
         else -> MediaHttpsFile.Request.FULL
       }
+      val requestedAt = SystemClock.elapsedRealtime()
       MediaHttpsFile.download(fallback ?: row.url, PublishedHttpsRequestOwner.addressPolicy(), cancelled,
         fetch.deadline, destination, request) { written, total ->
-        if (streaming == null && written >= preRoll && written < total && format == "detect" &&
-            MediaHttpsFile.detectFileAudio(destination) != "mp3") preRoll = Long.MAX_VALUE
-        if (streaming == null && written >= preRoll && written < total) {
+        if (streaming == null && GrowingAudioFile.ready(preRoll, written, total, SystemClock.elapsedRealtime() - requestedAt)) {
+          if (format == "detect" && MediaHttpsFile.detectFileAudio(destination) != "mp3") {
+            preRoll = Long.MAX_VALUE
+            return@download
+          }
           val file = GrowingAudioFile(destination, total, cancelled)
           streaming = file
           main.post {
