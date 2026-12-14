@@ -905,3 +905,45 @@ test('development snapshots enter ordinary signature, HTML, consent, cache and t
   assert.equal(reads, 8);
   reopened.revoke();
 });
+
+test('an embedded named media release uses normal access review and an exact published pin offline', async t => {
+  const {database, sqlite} = await setup(t);
+  const html = getEmbeddedTestHtmlBytes();
+  const hash = createHash('sha256').update(html).digest('hex');
+  const identifier = 'embedded-audio';
+  const event = finalizeEvent({kind:35129, created_at:1_800_000_001, content:'Embedded audio test', tags:[
+    ['d',identifier],['x',hash],['R','media'],['R','storage'],['O','resource'],
+  ]}, new Uint8Array(32).fill(7));
+  const coordinate = {kind:35129 as const, pubkey:event.pubkey, identifier, relayHints:[]};
+  const manifest = await verifyManifest(coordinate,event);
+  const corrupt = html.slice();
+  corrupt[0] = corrupt[0]! ^ 1;
+  await assert.rejects(verifyArtifact(manifest,corrupt));
+  await assert.rejects(verifyManifest({...coordinate,identifier:'other'},event));
+  const artifact = await verifyArtifact(manifest,html);
+  const calls:string[] = [];
+  const offline = async ():Promise<never> => assert.fail('Unexpected network request');
+  const service = createPublishedSessionCoordinator({
+    database, sqlite, native:native(calls), newInstanceId:()=>SESSION,
+    identity:{sessionAuthority:()=>({user:USER,epoch:3,assertActive:()=>{}}),
+      getSnapshot:()=>({session:{epoch:3}})} as PublishedSessionDependencies['identity'],
+    lookupRelays:()=>[], source:{query:offline, readHtml:offline},
+  });
+  const signal = new AbortController().signal;
+  const launch = (accept:boolean) => service.prepareExact(artifact,{assertActive:()=>{},
+    reviewLaunch:async changes => { assert.equal(changes,true); return accept; }},signal);
+  await assert.rejects(launch(false));
+  assert.deepEqual(calls,[]);
+  const ready = await launch(true);
+  assert.ok(ready);
+  assert.equal(ready.descriptor.source,'published');
+  assert.equal(ready.descriptor.eventId,event.id);
+  const config = JSON.parse(JSON.parse(ready.hostInput).configuration);
+  assert.equal(config.mediaProfile,'owners-background-audio-v1');
+  assert.equal(config.fixture,'published');
+  assert.deepEqual(config.domains,['media','resource','storage']);
+  ready.revoke();
+  const restored = await service.reopenPinned(ready.descriptor,signal,offline);
+  assert.equal(JSON.parse(restored.hostInput).eventId,event.id);
+  restored.revoke();
+});

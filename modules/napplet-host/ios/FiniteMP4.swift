@@ -8,6 +8,7 @@ struct FiniteMP4 {
   private let audioOnly: Bool
   private var window = Data()
   private var origin = -1
+  private var provenance = false
   private var remaining = 4096
   private var movie = false, duration = false, data = false, video = false, audio = false
   private static let brands = Set(["isom", "iso2", "mp41", "mp42", "avc1", "M4V "])
@@ -96,7 +97,21 @@ struct FiniteMP4 {
     guard depth <= 6 else { return false }
     var at = start
     while at < end {
-      guard let box = try box(at, end), !Self.forbidden.contains(box.type), depth != 0 || Self.top.contains(box.type) else { return false }
+      guard let box = try box(at, end) else { return false }
+      // Recognize only the bounded top-level C2PA manifest. Ignore its contents.
+      if box.type == "uuid", depth == 0, !audioOnly, !provenance {
+        let length = box.end - box.start
+        let prefix: [UInt8] = [0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c,
+                              0x92, 0x97, 0x58, 0x28, 0x87, 0x7e, 0xc4, 0x81, 0, 0, 0, 0]
+        guard (45...1_048_576).contains(length),
+              try bytes(box.start, count: 20).elementsEqual(prefix),
+              try bytes(box.start + 20, count: 9).elementsEqual("manifest\0".utf8),
+              try uint(box.start + 37) == length - 37, try tag(box.start + 41) == "jumb" else { return false }
+        provenance = true
+        at = box.end
+        continue
+      }
+      guard !Self.forbidden.contains(box.type), depth != 0 || Self.top.contains(box.type) else { return false }
       if Self.containers.contains(box.type), !Self.properParent(box.type, parent) { return false }
       if box.type == "moov" { guard depth == 0, !movie else { return false }; movie = true }
       if box.type == "mdat" { guard depth == 0, box.start < box.end else { return false }; data = true }

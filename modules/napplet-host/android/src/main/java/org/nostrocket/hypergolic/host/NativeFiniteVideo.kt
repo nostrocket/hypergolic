@@ -9,6 +9,9 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Looper
 import android.os.SystemClock
 import android.system.Os
@@ -29,14 +32,53 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Only the validated network origin and shell-owned copy appear in this consent surface. */
-private class AudioApproval(context: Context, hostName: String, approve: () -> Unit, cancel: () -> Unit) : LinearLayout(context) {
+internal class MediaApproval(context: Context, hostName: String, kind: String, private val policy: String, canSave: Boolean, approve: () -> Unit, cancel: () -> Unit) : LinearLayout(context) {
   private val density = resources.displayMetrics.density
   private fun dp(value: Int) = (value * density + 0.5f).toInt()
   private val surface = context.getColor(R.color.hg_shell_surface)
   private val ink = context.getColor(R.color.hg_shell_text)
   private val tip = View(context)
+  private val question = TextView(context)
+  private val hidden = mutableMapOf<View, Int>()
+
+  private fun containFocus() {
+    if (!isShown) return
+    var child: View = this
+    while (true) {
+      val parent = child.parent as? android.view.ViewGroup ?: break
+      for (index in 0 until parent.childCount) {
+        val sibling = parent.getChildAt(index)
+        if (sibling === child || !sibling.isShown) continue
+        hidden[sibling] = sibling.importantForAccessibility
+        sibling.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+      }
+      child = parent
+    }
+    question.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+  }
+
+  private fun releaseFocus() {
+    for ((view, previous) in hidden) {
+      if (view.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) view.importantForAccessibility = previous
+    }
+    hidden.clear()
+  }
+
+  override fun onDetachedFromWindow() {
+    releaseFocus()
+    super.onDetachedFromWindow()
+  }
+  fun busy(message: String) {
+    hint.text = "$policy\n$message"
+  }
   val hint = TextView(context)
   val play = Button(context)
+  val save = android.widget.CheckBox(context).apply {
+    text = "Save offline"
+    minHeight = dp(48)
+    filterTouchesWhenObscured = true
+    setTextColor(ink)
+  }
   private val arm = Runnable { if (isShown) play.isEnabled = true }
 
   init {
@@ -54,19 +96,20 @@ private class AudioApproval(context: Context, hostName: String, approve: () -> U
       orientation = VERTICAL
       setPadding(dp(14), dp(11), dp(14), dp(6))
     }
-    content.addView(TextView(context).apply {
+    content.addView(question.apply {
       text = "Play from $hostName?"
       textDirection = TEXT_DIRECTION_LTR
       textSize = 16f
       setTextColor(ink)
       hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
     })
-    hint.text = "Plays while locked · Up to 256 MiB"
+    hint.text = policy
     hint.textSize = 13f
     hint.setTextColor(context.getColor(R.color.hg_shell_muted))
     hint.setPadding(0, dp(4), 0, dp(5))
     hint.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     content.addView(hint)
+    if (canSave) content.addView(save)
     val dismiss = Button(context).apply {
       text = "Cancel"
       contentDescription = "Cancel"
@@ -78,7 +121,7 @@ private class AudioApproval(context: Context, hostName: String, approve: () -> U
     }
     play.apply {
       text = "▶︎  Play"
-      contentDescription = "Play audio"
+      contentDescription = "Play $kind"
       isAllCaps = false
       isEnabled = false
       setTextColor(context.getColor(R.color.hg_shell_on_accent))
@@ -108,12 +151,29 @@ private class AudioApproval(context: Context, hostName: String, approve: () -> U
     }, LayoutParams(-1, -2))
   }
 
+  fun transferLabel(action: String) {
+    question.text = if (action == "Remove") "Remove offline audio?" else "Save offline?"
+    play.text = action
+    play.contentDescription = action
+  }
+
   fun setFocusedOffer(focused: Boolean) {
     if (focused == (visibility == VISIBLE)) return
     visibility = if (focused) VISIBLE else INVISIBLE
     play.removeCallbacks(arm)
     play.isEnabled = false
-    if (focused) play.postDelayed(arm, 700)
+    if (focused) {
+      post { if (hidden.isEmpty() && isAttachedToWindow) containFocus() }
+      play.postDelayed(arm, 700)
+    } else {
+      releaseFocus()
+      (parent as? android.view.ViewGroup)?.getChildAt(0)?.let { target ->
+        target.post {
+          if (target.isShown && target.importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
+            target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+      }
+    }
   }
 
   fun place(host: View) {
@@ -134,14 +194,32 @@ private class AudioApproval(context: Context, hostName: String, approve: () -> U
 /** Main-thread player owner. A publisher can request a card; only the card can start its fetch. */
 internal class NativeFiniteVideo(private val host: LinearLayout, private val generation: String,
   private val permit: () -> String?, private val allowProgressive: () -> Boolean, private val backgroundPermit: () -> Boolean,
-  private val inputFocused: () -> Boolean, private val allowed: () -> Boolean) {
-  private class Session(val id: String, val url: String, val hostName: String, val format: String?, val metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
+  private val inputFocused: () -> Boolean, private val config: () -> CapabilityConfiguration?, private val allowed: () -> Boolean) {
+  private class Session(val id: String, var url: String, var hostName: String, var format: String?, var metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     @Volatile var consent: String? = null
     var progressive: ProgressiveAudioSource? = null
     var seekable = true
     var buffering = false
+    var offlineTarget: File? = null
+    var saveOffline = false
+    var saved = false
+    var downloadPercent = -1
     var resumeMs = 0
-    val position = MediaPlaybackPosition()
+    var observing = false
+    var shellTimer = false
+    var speed = 1f
+    var sleepAt = 0L
+    var sleepMode = "off"
+    var timer: Runnable? = null
+    var position = MediaPlaybackPosition()
+    var plan: List<Entry> = emptyList()
+    var revision = ""
+    var index = 0
+    var mode = "play"
+    val transfer get() = mode != "play"
+    var waiting = false
+    var retries = 0
+    var advancing = false
     val limitMs get() = if (format == null) 3_600_000 else 43_200_000
     val kind get() = if (format == null) "video" else "audio"
     var networkActive = false
@@ -168,6 +246,134 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var focus: AudioManager.OnAudioFocusChangeListener? = null
     var focusRevision = 0
   }
+  private data class Entry(val url: String, val host: String, val details: NativeMediaMetadata, val offset: Int, val rate: Float)
+
+  private fun plan(row: Session, raw: JSONObject): Boolean {
+    if (host.context.packageName != "org.nostrocket.hypergolic.dev" || row.format == null || !backgroundPermit()) return false
+    row.mode = raw.optString("mode")
+    row.revision = raw.optString("revision")
+    val items = raw.optJSONArray("items") ?: return false
+    if (!row.revision.matches(Regex("[a-f0-9]{32}")) || row.mode !in setOf("play","wifi","save","remove") ||
+        items.length() !in 1..4 || row.mode == "remove" && items.length() != 1) return false
+    row.plan = (0 until items.length()).map { idx ->
+      val item = items.optJSONObject(idx) ?: return false
+      val url = item.opt("url") as? String ?: return false
+      val offset = item.optDouble("position")
+      val rate = item.optDouble("rate")
+      val target = runCatching { PublishedHttpsTransport.validateRequest(url, PublishedHttpsRequestOwner.addressPolicy()) }.getOrNull() ?: return false
+      if (url.toByteArray().size > 4096 || target.path.endsWith(".m3u8", true) || offset !in 0.0..43200.0 ||
+          rate !in listOf(1.0,1.25,1.5,2.0) || idx == 0 && url != row.url) return false
+      Entry(url, target.host, NativeMediaMetadata(item), (offset * 1000).toInt(), rate.toFloat())
+    }
+    if (row.plan.distinctBy { it.url }.size != items.length()) return false
+    row.observing = true
+    row.speed = row.plan.first().rate
+    return true
+  }
+
+  private fun selectNext(row: Session) {
+    row.index++
+    val next = row.plan[row.index]
+    row.url = next.url; row.hostName = next.host; row.format = "detect"; row.metadata = next.details
+    row.position = MediaPlaybackPosition(); row.speed = next.rate; row.resumeMs = next.offset
+    row.retries = 0; row.file = null; row.finished = false; row.saveOffline = row.transfer
+    row.offlineTarget = null; row.saved = false; row.downloadPercent = -1
+    locateDownload(row)
+    capabilities(row)
+    state(row, "buffering")
+  }
+
+  private fun continuePlan(row: Session): Boolean {
+    if (row.index + 1 >= row.plan.size || row.systemAudio == null || !backgroundPermit()) return false
+    row.advancing = true
+    main.removeCallbacksAndMessages(row)
+    releasePlayer(row)
+    if (!row.saved) row.file?.delete()
+    if (!row.networkActive) advanceAfterDrain(row)
+    return true
+  }
+
+  private fun advanceAfterDrain(row: Session) {
+    if (session !== row || !row.advancing) return
+    row.advancing = false
+    if (row.releaseUncertain || !backgroundPermit()) { retire("policy"); return }
+    if (row.index + 1 >= row.plan.size || expireSleep(row)) return
+    selectNext(row)
+    startAudio(row, row.consent ?: return)
+  }
+
+  private fun wifi(): Network? {
+    val manager = host.context.getSystemService(ConnectivityManager::class.java) ?: return null
+    val network = manager.activeNetwork ?: return null
+    val caps = manager.getNetworkCapabilities(network) ?: return null
+    return network.takeIf { caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+      !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) }
+  }
+
+  private fun processTransfer(row: Session) {
+    if (session !== row || !authorized(row) || !allowed() || !backgroundPermit()) { if (session === row) retire("policy"); return }
+    val target = row.offlineTarget ?: return failed(row)
+    if (row.mode == "remove") {
+      if (target.exists() && !target.delete()) return failed(row)
+      row.saved = false
+    } else if (!row.saved) {
+      val network = if (row.mode == "wifi") wifi() else null
+      if (row.mode == "wifi" && network == null) {
+        if (!row.waiting) { row.waiting = true; state(row, "buffering") }
+        main.postAtTime({ processTransfer(row) }, row, SystemClock.uptimeMillis() + 3000)
+        return
+      }
+      row.waiting = false
+      val attempt = Fetch()
+      row.fetching = attempt; row.networkActive = true
+      state(row, "buffering")
+      val receipt = row.consent
+      val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
+      worker.execute {
+        val cancelled = PublishedHttpsTransport.Cancellation { attempt.cancelled || permit() != receipt || !backgroundPermit() }
+        val guard = if (network == null) cancelled else object : PublishedHttpsTransport.BoundTransfer {
+          // DNS and sockets are pinned to this Network even between route checks.
+          private var checkAt = 0L
+          private var lost = false
+          @Synchronized override fun isCancelled(): Boolean {
+            if (cancelled.isCancelled || lost) return true
+            val now = SystemClock.elapsedRealtime()
+            if (now >= checkAt) {
+              lost = wifi() != network
+              checkAt = now + 250
+            }
+            return lost
+          }
+          override fun resolve(hostname: String) = network.getAllByName(hostname)
+          override fun socket() = network.socketFactory.createSocket()
+        }
+        val staged = stage(row, attempt, directory, guard)
+        main.post {
+          row.networkActive = false; releaseReservation(row)
+          if (session !== row || row.fetching !== attempt || !authorized(row) || !allowed() || !backgroundPermit()) {
+            staged?.delete(); if (session === row) retire("policy"); return@post
+          }
+          row.fetching = null
+          if (staged == null) {
+            if (network != null && (wifi() != network || row.retries++ < 2)) {
+              row.downloadPercent = -1
+              main.postAtTime({ processTransfer(row) }, row, SystemClock.uptimeMillis() + 3000)
+            } else failed(row)
+            return@post
+          }
+          if (!installDownload(staged, target)) { staged.delete(); failed(row); return@post }
+          row.saved = true; row.downloadPercent = -1
+          processTransfer(row)
+        }
+      }
+      return
+    }
+    state(row, "stopped", "user")
+    if (row.index + 1 < row.plan.size) { selectNext(row); processTransfer(row) }
+    else retire("ended")
+  }
+
   private class Fetch {
     val deadline = PublishedHttpsTransport.Deadline.afterMillis(MediaHttpsFile.TOTAL_MS.toLong())
     val progressPending = AtomicBoolean()
@@ -202,6 +408,22 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (request.opt("type") == "media.session.destroy" && fields == setOf("type", "sessionId")) {
       retire("destroyed"); return
     }
+    if (request.opt("type") == "media.experimental.listening") {
+      if (host.context.packageName != "org.nostrocket.hypergolic.dev" || !allowed() || permit() == null ||
+          row.format == null || !backgroundPermit() || fields != setOf("type", "sessionId", "action")) return
+      val action = request.opt("action") as? String ?: return
+      when (action) {
+        "cancel-next" -> if (!row.transfer) {
+          row.plan = row.plan.take(row.index + 1)
+          if (row.advancing) retire("user")
+        }
+        "observe" -> { row.observing = true; listeningSnapshot(row) }
+        "rate-1", "rate-1.25", "rate-1.5", "rate-2" -> if (row.observing) systemCommand(row, action, 0)
+        "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end" ->
+          if (row.observing && !row.shellTimer) systemCommand(row, action, 0)
+      }
+      return
+    }
     if (!allowed() || permit() == null || request.opt("type") != "media.command" || fields.any { it !in commandFields }) return
     val action = request.opt("action") as? String ?: return
     val value = (request.opt("value") as? Number)?.toDouble()?.takeIf { it.isFinite() }
@@ -229,21 +451,25 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     fun reject(reason: String) = push(result.put("error", reason))
     if (!allowed() || permit() == null || created >= 64) { reject("Media unavailable."); return }
     val format = request.opt("format") as? String
-    if (request.has("format") && (format !in setOf("mp3", "m4a", "aac") || !allowProgressive())) {
+    if (request.has("format") && (format !in setOf("mp3", "m4a", "aac", "detect") || !allowProgressive())) {
       reject("Finite audio needs renewed Media access."); return
     }
     val url = (request.opt("url") as? String)?.takeIf { it.toByteArray(Charsets.UTF_8).size in 1..8192 }
     val target = try { url?.let { PublishedHttpsTransport.validateRequest(it, PublishedHttpsRequestOwner.addressPolicy()) } }
       catch (_: Exception) { null }
-    if (request.opt("owner") != "shell" || request.keys().asSequence().toSet().minus(setOf("metadata", "format")) != createFields ||
+    if (request.opt("owner") != "shell" || request.keys().asSequence().toSet().minus(setOf("metadata", "format", "plan")) != createFields ||
         target == null || url == null ||
         target.path.endsWith(".m3u8", ignoreCase = true)) { reject("Unsupported media source."); return }
     val prior = active?.session
     if (active !== this && prior?.systemAudio != null && !prior.finished) {
       reject("Stop the current audio player before changing sources."); return
     }
-    active?.retire("preempted")
     val row = Session("media-" + UUID.randomUUID(), url, target.host, format, NativeMediaMetadata(request.optJSONObject("metadata")), push)
+    if (request.has("plan") && !plan(row, request.optJSONObject("plan") ?: return reject("Invalid plan."))) {
+      reject("Unsupported listening plan."); return
+    }
+    if (row.transfer && prior != null && !prior.finished) { reject("Stop playback before managing downloads."); return }
+    active?.retire("preempted")
     session = row; active = this; created++
     show(row)
     push(result.put("sessionId", row.id).put("owner", "shell"))
@@ -252,17 +478,49 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.push(JSONObject().put("type", "media.controls").put("sessionId", row.id).put("controls", JSONArray(listOf("play", "pause", "stop"))))
   }
 
-  private fun show(row: Session) {
+  private fun locateDownload(row: Session) {
     if (row.format != null && backgroundPermit()) {
-      val approval = AudioApproval(host.context, row.hostName,
-        { trustedPlay(row) }, { if (session === row) retire("user") })
-      panel = approval
-      host.addView(approval, LinearLayout.LayoutParams(-2, -2))
-      layout()
-      approvalFocusChanged()
-      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "approval"))
-      return
+      config()?.let { scope ->
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+        for (field in listOf(scope.user, scope.publisher, scope.appId, row.url)) {
+          val bytes = field.toByteArray(Charsets.UTF_8)
+          key.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+          key.update(bytes)
+        }
+        val name = key.digest().joinToString("") { "%02x".format(it) }
+        val directory = File(host.context.noBackupFilesDir, "offline-media-v1")
+        row.offlineTarget = File(directory, name)
+        row.saved = row.offlineTarget?.isFile == true
+      }
     }
+  }
+
+  private fun show(row: Session) {
+    locateDownload(row)
+    val summary = row.plan.mapIndexed { index, item -> (index+1).toString()+". "+item.host+"\n"+item.details.title.replace(Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"), " ").take(60) }.joinToString("\n")
+    val policy = when {
+      row.transfer -> (when (row.mode) {
+        "remove" -> "Remove saved audio"
+        "wifi" -> "Save on Wi-Fi only · up to 256 MiB each"
+        else -> "Save offline · up to 256 MiB each"
+      }) + "\n" + summary
+      row.plan.size > 1 -> "Play in order, including while locked · up to 256 MiB each\n$summary"
+      row.saved -> "Saved offline · Plays while locked"
+      row.format == null -> "Downloads video · Up to 256 MiB"
+      backgroundPermit() -> "Plays while locked · Up to 256 MiB"
+      else -> "Foreground audio · Up to 256 MiB"
+    }
+    val approval = MediaApproval(host.context, row.hostName, row.kind, policy, row.offlineTarget != null && !row.saved && !row.transfer && row.plan.size <= 1,
+      { trustedPlay(row) }, { if (session === row) retire("user") })
+    if (row.transfer) approval.transferLabel(if (row.mode == "remove") "Remove" else "Save")
+    panel = approval
+    host.addView(approval, LinearLayout.LayoutParams(-2, -2))
+    layout()
+    approvalFocusChanged()
+    onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "approval", "kind" to row.kind))
+  }
+
+  private fun showDock(row: Session) {
     val controls = LinearLayout(host.context).apply { orientation = LinearLayout.VERTICAL; background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 16 * resources.displayMetrics.density; setColor(context.getColor(R.color.hg_shell_surface)) } }
     val heading = TextView(host.context).apply { text = offer(row); setTextColor(context.getColor(R.color.hg_shell_text)); maxLines = 3 }
     val actions = LinearLayout(host.context).apply { orientation = if (resources.configuration.fontScale > 1.25f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
@@ -285,16 +543,16 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     layout()
   }
 
-  fun isApproval(view: View) = view is AudioApproval
+  fun isApproval(view: View) = view is MediaApproval
 
   fun approvalFocusChanged(visible: Boolean = true) {
-    (panel as? AudioApproval)?.setFocusedOffer(visible && inputFocused() && allowed() && backgroundPermit())
+    (panel as? MediaApproval)?.setFocusedOffer(visible && inputFocused() && allowed() && permit() != null)
   }
 
   fun layout() {
     val controls = panel ?: return
     if (host.width <= 0 || host.height <= 0) return
-    if (controls is AudioApproval) {
+    if (controls is MediaApproval) {
       controls.place(host)
       return
     }
@@ -315,8 +573,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun trustedPlay(row: Session) {
     if (session !== row || !allowed() || panel?.isShown != true) return
-    val approval = panel as? AudioApproval
-    if (approval != null && (!approval.play.isEnabled || !inputFocused() || !backgroundPermit())) return
+    val approval = panel as? MediaApproval
+    if (approval != null && (!approval.play.isEnabled || !inputFocused())) return
     if (row.started) {
       if (row.systemAudio == null) row.consent = null
       pause(row, "user"); return
@@ -326,11 +584,24 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (!MediaPlaybackReservation.acquire(row)) {
       val hint = MediaPlaybackReservation.hint()
       label?.text = hint
-      approval?.hint?.text = hint
+      approval?.busy(hint)
       return
     }
     row.reserved = true
+    if (approval != null) row.saveOffline = approval.save.isChecked && row.offlineTarget != null
     row.consent = receipt
+    if (row.transfer) {
+      removeCard()
+      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
+      row.saveOffline = true
+      processTransfer(row)
+      return
+    }
+    if (approval != null && (row.format == null || !backgroundPermit())) {
+      removeCard()
+      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
+      showDock(row)
+    }
     if (row.format != null) {
       if (row.systemAudio == null && backgroundPermit()) {
         row.systemAudio = NativeSystemAudio.start(host.context, row.id) { action, position -> systemCommand(row, action, position) }
@@ -371,6 +642,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (row.prepared) { resume(row); return }
     row.file?.let { prepare(row, null, it); return }
     if (row.networkActive) return
+    if (row.saved) {
+      val file = row.offlineTarget
+      if (file == null || !file.isFile) { failed(row); return }
+      row.file = file
+      prepare(row, null, file)
+      return
+    }
     val attempt = Fetch()
     row.fetching = attempt; row.networkActive = true
     playButton?.isEnabled = false; label?.text = "${row.hostName} · Connecting"
@@ -382,7 +660,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       var staged: File? = null
       val source = try {
-        ProgressiveAudioSource.open(row.url, format, cancelled)
+        if (row.saveOffline) {
+          staged = stage(row, attempt, File(host.context.cacheDir, "hypergolic-finite-audio-file-v1"), cancelled)
+          null
+        } else ProgressiveAudioSource.open(row.url, format, cancelled)
       } catch (_: PublishedHttpsMediaReader.MediaHttpRange.Unavailable) {
         val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
         staged = stage(row, attempt, directory, cancelled)
@@ -395,14 +676,35 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         }
         row.fetching = null
         if (source == null && staged == null) { failed(row); return@post }
+        if (row.saveOffline) {
+          val file = staged
+          val target = row.offlineTarget
+          if (file == null || target == null || !installDownload(file, target)) {
+            file?.delete(); failed(row); return@post
+          }
+          row.saved = true; row.downloadPercent = -1
+          staged = target
+        }
         row.progressive = source; row.file = staged; label?.text = row.hostName
         prepare(row, null, staged)
       }
     }
   }
 
+  // Only one finite transfer can hold the reservation. Publish by same-volume
+  // rename after validation and the final main-thread authority check.
+  private fun installDownload(file: File, target: File): Boolean = runCatching {
+    val directory = checkNotNull(target.parentFile)
+    if (!directory.exists()) check(directory.mkdir())
+    check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
+    val used = checkNotNull(directory.listFiles()).sumOf { it.length() }
+    check(used + file.length() <= 1024L * 1024 * 1024)
+    !target.exists() && file.renameTo(target)
+  }.getOrDefault(false)
+
   private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation): File? {
-    val destination = File(directory, if (row.format == null) "video.mp4" else "audio.${row.format}")
+    val format = row.format
+    val destination = File(directory, if (format == null) "video.mp4" else "audio.$format")
     var ownsDirectory = false
     var success = false
     val check = MediaHttpsFile.Check {
@@ -424,12 +726,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           main.post {
             fetch.progressPending.set(false)
             if (session === row && row.fetching === fetch) {
-              label?.text = "${row.hostName} · Downloading ${written * 100L / total}%"
+              row.downloadPercent = (written * 100L / total).toInt()
+              label?.text = "${row.hostName} · Downloading ${row.downloadPercent}%"
+              if (row.saveOffline) state(row, "buffering")
             }
           }
         }
       }
-      check(if (row.format == null) FiniteMp4.accepts(destination, check) else MediaHttpsFile.acceptsAudio(destination, row.format, check))
+      check(if (format == null) FiniteMp4.accepts(destination, check) else MediaHttpsFile.acceptsAudio(destination, format, check))
       check.run()
       success = true
       destination
@@ -499,13 +803,23 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         }
         false
       }
+      player.setOnSeekCompleteListener {
+        if (session === row && row.player === player && row.prepared) {
+          row.finished = false
+          state(row, status(row))
+        }
+      }
       player.setOnCompletionListener {
         if (session === row && row.player === player) {
           row.progressive?.playback(null)
+          val wasPlaying = row.started
           row.started = false; row.finished = true; row.resumeMs = 0
           abandonAudioFocus(row)
           playButton?.text = "Play ${row.kind}"
-          state(row, "stopped", "ended")
+          val sleeping = row.sleepMode == "end" || sleepDue(row)
+          if (wasPlaying && !sleeping && continuePlan(row)) return@setOnCompletionListener
+          cancelTimer(row)
+          state(row, "stopped", if (sleeping) "user" else "ended")
         }
       }
       player.setOnErrorListener { _, _, _ -> if (session === row && row.player === player) failed(row); true }
@@ -571,7 +885,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       pause(row, "focus-lost"); return
     }
     if (row.finished) { row.finished = false; player.seekTo(0) }
+    if (expireSleep(row)) return
     player.start(); row.started = true
+    // A paused player can retain its previous non-default PlaybackParams.
+    if (row.systemAudio != null && (row.speed != 1f || runCatching { player.playbackParams.speed != 1f }.getOrDefault(false))) {
+      applySpeed(row, row.speed)
+    }
     row.progressive?.playback(worker)
     playButton?.isEnabled = true; playButton?.text = "Pause ${row.kind}"
     poll(row)
@@ -579,7 +898,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   }
   private fun poll(row: Session) {
     main.removeCallbacksAndMessages(row)
-    if (session !== row || !row.started) return
+    if (session !== row || !row.started || expireSleep(row)) return
     if (!canOutput(row)) {
       if (row.systemAudio != null) retire("policy")
       else { row.consent = null; pause(row, "focus-lost") }
@@ -590,10 +909,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     main.postAtTime({ poll(row) }, row, android.os.SystemClock.uptimeMillis() + 500)
   }
   private fun pause(row: Session, reason: String) {
+    if (row.transfer || row.advancing) { retire("user"); return }
     row.progressive?.playback(null)
     row.started = false
     main.removeCallbacksAndMessages(row)
     row.fetching?.cancelled = true; row.fetching = null
+    row.downloadPercent = -1
     if (row.format != null && row.systemAudio == null) {
       if (row.prepared) row.resumeMs = row.player?.currentPosition?.coerceIn(0, row.limitMs) ?: row.resumeMs
       releasePlayer(row)
@@ -608,7 +929,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     state(row, "paused", reason)
     capabilities(row)
   }
-  private fun canSeek(row: Session) = row.seekable && (row.format == null || row.progressive != null)
+  private fun canSeek(row: Session) = row.seekable && (row.format == null || row.progressive != null || row.saved)
   private fun capabilities(row: Session) {
     val actions = if (!row.prepared || !authorized(row)) listOf("pause", "stop", "volume") else listOf("play", "pause", "stop", "volume") + if (canSeek(row)) listOf("seek") else emptyList()
     row.push(JSONObject().put("type", "media.capabilities").put("sessionId", row.id).put("actions", JSONArray(actions)))
@@ -632,13 +953,60 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (duration >= 0) value.put("duration", duration.coerceAtMost(row.limitMs) / 1000.0)
     row.systemAudio?.let { system ->
       onAudio?.invoke(mapOf("mediaId" to row.id, "host" to row.hostName, "title" to row.metadata.title,
-        "artist" to row.metadata.artist, "status" to status, "position" to value.optDouble("position", 0.0),
+        "artist" to row.metadata.artist, "status" to status,
+        "saved" to row.saved, "download" to row.downloadPercent,
+        "speed" to row.speed.toDouble(), "sleep" to row.sleepMode, "seekable" to (row.prepared && canSeek(row)), "position" to value.optDouble("position", 0.0),
         "duration" to value.optDouble("duration", 0.0)))
       val title = row.metadata.displayText.ifEmpty { row.hostName }
       system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
-        (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && canSeek(row)))
+        (value.optDouble("duration", 0.0) * 1000).toLong(), row.prepared && canSeek(row), row.speed))
     }
+    listeningSnapshot(row)
     row.push(value)
+  }
+
+  private fun listeningSnapshot(row: Session) {
+    if (!row.observing || row.consent == null || !backgroundPermit()) return
+    row.push(JSONObject().put("type", "media.experimental.snapshot").put("sessionId", row.id)
+      .put("ready", row.prepared && !row.finished).put("rate", row.speed.toDouble())
+      .put("sleep", row.sleepMode).put("fast", row.prepared)
+      .put("saved", row.saved).put("download", row.downloadPercent).apply {
+        if (row.revision.isNotEmpty()) put("revision",row.revision).put("index",row.index).put("waiting",row.waiting)
+      })
+  }
+
+  private fun applySpeed(row: Session, speed: Float) {
+    val player = row.player ?: return
+    // Setting PlaybackParams on a paused player can start it. Defer until Play.
+    if (!row.started) { row.speed = speed; return }
+    row.speed = runCatching {
+      player.playbackParams = player.playbackParams.setSpeed(speed).setPitch(1f)
+      player.playbackParams.speed
+    }.getOrElse { runCatching { player.playbackParams.speed }.getOrDefault(1f) }
+  }
+
+  private fun cancelTimer(row: Session) {
+    row.timer?.let { main.removeCallbacks(it) }
+    row.timer = null; row.sleepAt = 0; row.sleepMode = "off"; row.shellTimer = false
+  }
+
+  private fun sleepDue(row: Session) = row.sleepAt != 0L && SystemClock.elapsedRealtime() >= row.sleepAt
+
+  private fun expireSleep(row: Session): Boolean {
+    if (session !== row || !sleepDue(row)) return false
+    cancelTimer(row)
+    pause(row, "user")
+    return true
+  }
+
+  private fun setTimer(row: Session, mode: String) {
+    cancelTimer(row)
+    row.sleepMode = mode
+    val minutes = mode.toLongOrNull() ?: return
+    row.sleepAt = SystemClock.elapsedRealtime() + minutes * 60_000
+    val task = Runnable { expireSleep(row) }
+    row.timer = task
+    main.postDelayed(task, minutes * 60_000)
   }
 
   private fun systemCommand(row: Session, action: String, position: Long) {
@@ -653,6 +1021,22 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       "stop" -> retire("user")
       "focus-lost" -> pause(row, "focus-lost")
       "backend-exited" -> retire("backend-exited")
+      "remove-offline" -> if (row.saved && row.offlineTarget?.delete() == true) {
+        row.saved = false
+        retire("user")
+      }
+      "rewind", "forward" -> if (row.prepared && canSeek(row)) row.player?.let {
+        val offset = if (action == "rewind") -15_000L else 15_000L
+        systemCommand(row, "seek", (it.currentPosition + offset).coerceAtLeast(0L))
+      }
+      "rate-1", "rate-1.25", "rate-1.5", "rate-2" -> if (row.prepared) {
+        applySpeed(row, action.substringAfter('-').toFloat())
+        state(row, status(row))
+      }
+      "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end" -> if (row.prepared && !row.finished) {
+        setTimer(row, action.substringAfter('-'))
+        state(row, status(row))
+      }
       "seek" -> if (row.prepared && canSeek(row) && position >= 0) row.player?.let {
         row.progressive?.discardAhead()
         it.seekTo(position.coerceAtMost(it.duration.coerceAtLeast(0).toLong()), MediaPlayer.SEEK_CLOSEST)
@@ -663,13 +1047,14 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   fun focusChanged() {
     val row = session ?: return
     val focused = allowed()
-    if (panel is AudioApproval) approvalFocusChanged()
+    if (panel is MediaApproval) approvalFocusChanged()
     else panel?.visibility = if (focused) View.VISIBLE else View.INVISIBLE
     if (row.systemAudio != null) {
       if (!backgroundPermit()) retire("policy")
       return
     }
     if (!focused) {
+      if (row.transfer) { retire("focus-lost"); return }
       row.consent = null
       pause(row, "focus-lost")
     }
@@ -682,7 +1067,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.progressive = null
     if (source != null) {
       row.networkActive = source.closeWhenDrained {
-        main.post { row.networkActive = false; releaseReservation(row) }
+        main.post { row.networkActive = false; releaseReservation(row); advanceAfterDrain(row) }
       }
     }
     row.buffering = false; row.seekable = true
@@ -700,14 +1085,15 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.fetching?.cancelled = true; row.fetching = null
     main.removeCallbacksAndMessages(row)
     releasePlayer(row)
+    cancelTimer(row)
     row.systemAudio?.close(); row.systemAudio = null
-    releaseReservation(row); row.file?.delete()
+    releaseReservation(row); if (!row.saved) row.file?.delete()
     removeCard()
-    if (row.format != null) onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
+    onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
   }
   private fun removeCard() {
-    (panel as? AudioApproval)?.setFocusedOffer(false)
+    (panel as? MediaApproval)?.setFocusedOffer(false)
     panel?.let(host::removeView)
     panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
     host.requestLayout()
@@ -727,7 +1113,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val owner = active?.takeIf { it.generation == generation } ?: return
       val row = owner.session?.takeIf { it.id == mediaId && it.systemAudio != null } ?: return
       when (action) {
-        "play", "pause", "stop" -> owner.systemCommand(row, action, 0)
+        "play", "pause", "stop", "remove-offline", "rewind", "forward", "rate-1", "rate-1.25", "rate-1.5", "rate-2" ->
+          owner.systemCommand(row, action, 0)
+        "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end" -> {
+          owner.systemCommand(row, action, 0)
+          row.shellTimer = row.sleepMode != "off"
+        }
       }
     }
     private var downloading = false
@@ -740,7 +1131,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         runCatching { if (OsConstants.S_ISDIR(Os.lstat(video.path).st_mode)) File(video, "video.mp4").delete() }
         runCatching {
           if (OsConstants.S_ISDIR(Os.lstat(audio.path).st_mode)) {
-            listOf("audio.mp3", "audio.m4a", "audio.aac").forEach { File(audio, it).delete() }
+            listOf("audio.mp3", "audio.m4a", "audio.aac", "audio.detect").forEach { File(audio, it).delete() }
           }
         }
       }

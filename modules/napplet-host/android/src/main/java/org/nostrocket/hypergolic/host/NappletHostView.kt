@@ -58,7 +58,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private val webView = WebView(context)
   private val finiteVideo = NativeFiniteVideo(this, generation, { RoutingTransport.mediaRevision(generation) },
     { configuration?.mediaProfile in setOf("owners-progressive-audio-v1", "owners-background-audio-v1") },
-    { RoutingTransport.backgroundMediaAllowed(generation) }, { acceptsControllerInput() }) {
+    { RoutingTransport.backgroundMediaAllowed(generation) }, { acceptsControllerInput() }, { configuration }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
   }
@@ -73,6 +73,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     { RoutingTransport.liveMediaRevision(generation) }) {
     live && ready && loaded && !disposed && active && mediaForeground &&
       published != null && configuration?.grantedDomains?.contains("media") == true && webView.url == expectedUrl
+  }
+  init {
+    liveRadio.onAudio = finiteVideo.onAudio
+    liveRadio.inputFocused = { acceptsControllerInput() }
   }
   private var guestOutputAllowed = true
   private var guestOutputManaged = false
@@ -516,6 +520,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   private fun updateInputActivity(visible: Boolean = isShown && windowVisibility == View.VISIBLE) {
     if (!disposed && loaded) {
       finiteVideo.approvalFocusChanged(visible)
+      liveRadio.approvalFocusChanged(visible)
       val allowed = active && !inputBlocked && mediaForeground
       if (allowed && restoreEditorFocus && ready && webView.hasWindowFocus() && !webView.hasFocus()) webView.requestFocus()
       val gamepadFocused = allowed && visible && hasWindowFocus()
@@ -987,7 +992,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     private val keyName = Regex("[A-Z0-9 ]|Arrow(?:Left|Right|Up|Down)")
     private val keyLease = Regex("[0-9a-f-]{36}")
     private var mediaForeground = true
-    private val deferredMediaTypes = setOf("media.state", "media.capabilities", "media.session.ended")
+    private val deferredMediaTypes = setOf("media.state", "media.capabilities", "media.experimental.snapshot", "media.session.ended")
     fun setMediaForeground(foreground: Boolean) {
       mediaForeground = foreground
       val views = synchronized(publishedViews) { publishedViews.toList() }

@@ -323,7 +323,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           async scoped => {
             const bytes = await resolve(resolvers, active, target, {configured, hints: request.servers}, scoped, authority);
             active(scoped, authority);
-            return prepareResourceBytes(bytes, resolvers.rasterizeSvg);
+            return prepareResourceBytes(bytes, resolvers.rasterizeSvg, target.scheme === 'https');
           }, prepared => {
           const value = Object.freeze({bytes:new Uint8Array(prepared.bytes), mime:prepared.mime});
           const result = charge(value);

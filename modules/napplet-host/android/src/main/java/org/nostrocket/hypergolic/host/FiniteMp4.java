@@ -26,6 +26,7 @@ final class FiniteMp4 {
   private final ByteBuffer window = ByteBuffer.allocate(8192);
   private int origin = -1, available;
   private int remaining = 4096;
+  private boolean provenance;
   private boolean movie, duration, data, video, audio;
 
   private FiniteMp4(ReadWindow read, int length, MediaHttpsFile.Check check, boolean audioOnly) {
@@ -96,11 +97,26 @@ final class FiniteMp4 {
     if (size < header || size > end - at) throw new IllegalArgumentException();
     return new Box(uint(at + 4), at + header, at + (int)size);
   }
+  // Ignore one bounded top-level C2PA manifest. Never interpret its claims
+  // or fetch its references. Other UUIDs (including encryption) stay forbidden.
+  private boolean manifest(Box b) throws IOException {
+    int at = b.start, length = b.end - at;
+    return length >= 45 && length <= 1024 * 1024 &&
+        longValue(at) == 0xd8fec3d61b0e483cL && longValue(at + 8) == 0x92975828877ec481L &&
+        uint(at + 16) == 0 && uint(at + 20) == tag("mani") && uint(at + 24) == tag("fest") &&
+        windowByte(at + 28) == 0 && uint(at + 37) == length - 37 && uint(at + 41) == tag("jumb");
+  }
+  private byte windowByte(int at) throws IOException { return window.get(offset(at, 1)); }
   private boolean visit(int start, int end, int depth, int parent, Track track) throws IOException {
     if (depth > 6) return false;
     for (int at = start; at < end;) {
       Box b = box(at, end);
       int type = b.type;
+      if (type == tag("uuid") && depth == 0 && !audioOnly && !provenance && manifest(b)) {
+        provenance = true;
+        at = b.end;
+        continue;
+      }
       if (FORBIDDEN.contains(type) || depth == 0 && !TOP.contains(type)) return false;
       if (CONTAINERS.contains(type) && !properParent(type, parent)) return false;
       if (type == tag("moov")) {

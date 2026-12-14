@@ -11,6 +11,32 @@ import java.util.Locale;
 public final class PublicAddressPolicy {
   private PublicAddressPolicy() {}
 
+  static String requestTarget(URI uri) throws IOException {
+    String ascii = uri.toASCIIString();
+    int schemeEnd = ascii.indexOf("://");
+    if (schemeEnd < 0) throw new IOException("Invalid HTTPS URL");
+    int start = ascii.indexOf('/', schemeEnd + 3);
+    int query = ascii.indexOf('?', schemeEnd + 3);
+    if (start < 0 || (query >= 0 && query < start)) start = query;
+    if (start < 0) return "/";
+    String target = ascii.substring(start);
+    if (target.charAt(0) == '?') target = "/" + target;
+    if (target.indexOf('\r') >= 0 || target.indexOf('\n') >= 0 || target.indexOf(' ') >= 0) {
+      throw new IOException("Invalid HTTPS request target");
+    }
+    for (int i = 0; i + 2 < target.length(); i++) {
+      if (target.charAt(i) == '%') {
+        int hi = Character.digit(target.charAt(i + 1), 16);
+        int lo = Character.digit(target.charAt(i + 2), 16);
+        if (hi < 0 || lo < 0) throw new IOException("Invalid HTTPS request target escape");
+        int decoded = (hi << 4) | lo;
+        if (decoded < 0x20 || decoded == 0x7f) throw new IOException("Encoded control in HTTPS request target");
+        i += 2;
+      }
+    }
+    return target;
+  }
+
   static URL parseUrl(String rawUrl) throws IOException {
     if (rawUrl == null || rawUrl.length() > 8192 || rawUrl.indexOf('\\') >= 0) {
       throw new IOException("Invalid HTTPS URL");

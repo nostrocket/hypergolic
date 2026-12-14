@@ -119,6 +119,8 @@ size/quota/rate/concurrency, cancellation and caller/cache binding are unchanged
 The existing gzip classifier still returns opaque gzip bytes; this change does
 not add automatic decompression or trust Content-Encoding.
 
+For ordinary public HTTPS byte requests the host and runtime can also recognize UTF-8 RSS and Atom envelopes up to 2 MiB. A recognized feed is returned as inert bytes labeled `application/rss+xml` or `application/atom+xml`. The classifier rejects DTDs, entity declarations, embedded script, SVG and HTML elements and processing instructions other than an initial XML declaration. It checks the outer structure only. The guest must parse the document safely, validate items and independently request any enclosures. The response does not report a redirected base URL. Image-only, content-addressed and update delivery do not use this feed classifier.
+
 Validated map PBF framing is recognized before the text-prefix probe: protobuf field and length bytes can decode as whitespace followed by `<`. Unrecognized HTML/XML/SVG still fails the active-document check; a text prefix alone cannot override a complete known binary structure.
 
 ## Cache and playback lifetime

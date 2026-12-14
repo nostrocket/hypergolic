@@ -1,6 +1,8 @@
 import type {GuestBindingTransport} from './guest-port';
 import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState} from './media-wire';
 
+declare const __MEDIA_PREVIEW__: boolean;
+
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
 type Session = {owner: MediaOwner; ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>};
@@ -28,6 +30,13 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
       if (session.owner !== 'napplet') return;
       const {action, value: parameter, reason} = message;
       value = Object.freeze({action, ...(parameter !== undefined && {value: parameter}), ...(reason !== undefined && {reason})});
+      break;
+    }
+    case 'media.experimental.snapshot': {
+      if (!__MEDIA_PREVIEW__ || session.owner !== 'shell') return;
+      const {ready, rate, sleep, saved, download, fast} = message;
+      const {revision, index, waiting} = message;
+      value = Object.freeze({ready, rate, sleep, saved, download, fast, ...(revision && {revision, index, waiting})});
       break;
     }
     case 'media.state': {
@@ -104,6 +113,17 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
     send(sessionId, 'shell', {...command, type: 'media.command'});
   };
   const facade = Object.freeze({
+    ...(__MEDIA_PREVIEW__ && {experimentalListening: Object.freeze({
+      planVersion: 1,
+      cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
+      watch(sessionId: string, handler: Handler) {
+        const sub = subscribe(sessionId, 'media.experimental.snapshot', handler);
+        send(sessionId, 'shell', {type:'media.experimental.listening', action:'observe'});
+        return sub;
+      },
+      setRate: (sessionId: string, rate: number) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'rate-' + rate}),
+      setSleep: (sessionId: string, mode: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'sleep-' + mode}),
+    })}),
     createSession(options: {owner?: unknown}) {
       if (closed) return Promise.resolve({error: 'Media endpoint closed.'});
       if (pending.size >= 4 || sessions.size >= 64) return Promise.resolve({error: 'Media session limit exceeded.'});

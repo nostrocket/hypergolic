@@ -77,7 +77,8 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     let generation = self.generation
     let player = NativeFiniteVideo(host:self, generation:generation, permit:{ RoutingTransport.shared.mediaRevision(generation) },
       allowProgressive: { [weak self] in ["owners-progressive-audio-v1", "owners-background-audio-v1"].contains(self?.configuration?.mediaProfile ?? "") },
-      backgroundPermit: { RoutingTransport.shared.backgroundMediaAllowed(generation) }) { [weak self] in
+      backgroundPermit: { RoutingTransport.shared.backgroundMediaAllowed(generation) },
+      config: { [weak self] in self?.configuration }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && self.webView?.url == self.expectedURL &&
@@ -91,12 +92,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }()
   private lazy var liveRadio: NativeLiveRadio = {
     let generation = self.generation
-    return NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile == nil ? nil : LiveMP3Owner.profile },scope:{ [weak self] in self?.configuration?.snapshot },
+    let player = NativeLiveRadio(host:self,generation:generation,profile:{ [weak self] in self?.configuration?.mediaProfile == nil ? nil : LiveMP3Owner.profile },scope:{ [weak self] in self?.configuration?.snapshot },
       permit:{ RoutingTransport.shared.liveMediaRevision(generation) }) { [weak self] in
       guard let self else { return false }
       return self.live && self.ready && self.loaded && !self.disposed && self.active && self.publishedSource != nil &&
         self.configuration?.domains.contains("media") == true && UIApplication.shared.applicationState == .active && self.webView?.url == self.expectedURL
     }
+    player.onAudio = finiteVideo.onAudio
+    return player
   }()
 
   private var guestOutputAllowed = true
@@ -143,7 +146,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     guard let webView else { return }
     // Only docked players reserve space. Hiding a pending approval on blur
     // must leave both the guest height and the positions of its controls intact.
-    let approval = finiteVideo.approvalOverlay
+    let approval = finiteVideo.approvalOverlay ?? liveRadio.approvalOverlay
     let cards = subviews.filter { $0 !== webView && $0 !== approval }.map(\.frame)
     webView.frame = Self.guestViewport(in: bounds, cards: cards)
   }
@@ -953,7 +956,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       guard let self, self.live, !self.disposed else { return }
       guard UIApplication.shared.applicationState != .active,
             let type = message["type"] as? String, let id = message["sessionId"] as? String,
-            ["media.state", "media.capabilities", "media.session.ended"].contains(type) else { send(message); return }
+            ["media.state", "media.capabilities", "media.experimental.snapshot", "media.session.ended"].contains(type) else { send(message); return }
       self.deferredMedia.removeAll { $0.sessionId == id && $0.type == type }
       self.deferredMedia.append(DeferredMedia(sessionId: id, type: type, send: { send(message) }))
     }

@@ -83,7 +83,7 @@ enum PublishedPinnedHTTPS {
       }
       self.resourceProfile = resourceProfile; self.recoveryProfile = recoveryProfile; self.artifactProfile = artifactProfile
       self.liveMP3Profile = liveMP3Profile
-      if let previous = mediaRange?.previous, previous.modified != nil {
+      if let previous = mediaRange?.previous {
         guard previous.effectiveURL == input else { throw Failure.invalidURL }
       }
       self.mediaRange = mediaRange
@@ -181,23 +181,24 @@ enum PublishedPinnedHTTPS {
   }
 
   /// Trusted Media owns the directory, foreground lease, and staged file.
-  static func fetchMediaFile(_ input: String, sink: any PublishedHTTPFileSink, deadline: DispatchTime,
+  static func fetchMediaFile(_ input: String, wifiOnly: Bool = false, sink: any PublishedHTTPFileSink, deadline: DispatchTime,
       active: @escaping @Sendable () -> Bool, completion: @escaping @Sendable (Result<URL, Error>) -> Void) throws -> Operation {
     let request = try Request(input, resourceProfile: true)
     let operation = Operation(request: request, mediaFile: sink, deadline: deadline, active: active, completion: completion)
+    operation.wifiOnly = wifiOnly
     operation.start(); return operation
   }
 
   static func fetchMediaRange(_ input: String, range: MediaHTTPRange,
       active: @escaping @Sendable () -> Bool,
       completion: @escaping @Sendable (Result<MediaHTTPRange.Response, Error>) -> Void) throws -> Operation {
-    // Only send the date to the vetted final resource. Re-resolve it for every read.
+    // Reuse only the final URL for this representation. Re-resolve it for every read.
     let request = try Request(range.previous?.effectiveURL ?? input, resourceProfile: true, mediaRange: range)
     let sink = MediaHTTPRange.Sink(range: range)
     let operation = Operation(request: request, stream: sink, deadline: .now() + .seconds(10), active: active) { result in
       completion(result.flatMap { source in
         guard var response = sink.response else { return .failure(Failure.connection) }
-        if response.modified != nil { response.effectiveURL = source }
+        response.effectiveURL = source
         return .success(response)
       })
     }
@@ -247,6 +248,7 @@ enum PublishedPinnedHTTPS {
     private let originalRequest: Request
     private var redirects = 0
     private var visited: Set<String> = []
+    fileprivate var wifiOnly = false
     private var connection: NWConnection?
     private var addresses: VettedAddressCursor<Address>?
     private var ended = false
@@ -396,6 +398,7 @@ enum PublishedPinnedHTTPS {
         verify(SecTrustEvaluateWithError(trust, nil))
       }, queue)
       let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+      if wifiOnly { parameters.requiredInterfaceType = .wifi }
       guard let port = NWEndpoint.Port(rawValue: request.port) else { finish(.failure(Failure.invalidURL)); return }
       let connection = NWConnection(host: address.host, port: port, using: parameters)
       self.connection = connection

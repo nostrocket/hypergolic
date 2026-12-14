@@ -14,6 +14,8 @@ import AVFoundation
   private static var instances:[String:Weak]=[:]
   private weak var host:UIView?
   private let generation:String,profile:()->String?,scope:()->String?,permit:@Sendable()->String?,allowed:()->Bool
+  var onAudio: (([String: Any]) -> Void)?
+  var approvalOverlay: UIView? { panel as? MediaApproval }
   private var session:Session?,panel:UIView?,heading:UILabel?,play:UIButton?
   private var metadata:UIStackView?,actions:UIStackView?,bodyHeight:NSLayoutConstraint?
   private static let surface=(UIColor(named: "ShellSurface") ?? .secondarySystemBackground)
@@ -87,6 +89,34 @@ import AVFoundation
     return button
   }
   private func show(_ row:Session){
+    let start = UIButton(type: .system), close = UIButton(type: .system)
+    start.isEnabled = false
+    let approval = MediaApproval(source: row.displayURL, kind: "radio", disclosure: "Foreground MP3 · 15 minutes / 32 MiB",
+                                 canSave: false, play: start, cancel: close)
+    start.addAction(UIAction { [weak self, weak row, weak approval, weak start] _ in
+      guard let self, let row, let approval, self.session === row, self.panel === approval,
+            approval.window != nil, !approval.isHidden, start?.isEnabled == true,
+            self.allowed(), self.permit() != nil else { return }
+      guard row.playback.nativePlay() else {
+        approval.notice.text = MediaPlaybackReservation.shared.hint
+        self.host?.setNeedsLayout()
+        return
+      }
+      approval.removeFromSuperview()
+      self.onAudio?(["mediaId": row.id, "status": "retired"])
+      self.showDock(row)
+    }, for: .touchUpInside)
+    close.addAction(UIAction { [weak self, weak row] _ in
+      if let row, self?.session === row { row.playback.retire("user") }
+    }, for: .touchUpInside)
+    panel = approval
+    host?.addSubview(approval)
+    host?.setNeedsLayout()
+    onAudio?(["mediaId": row.id, "status": "approval", "kind": "audio"])
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak start] in start?.isEnabled = true }
+  }
+
+  private func showDock(_ row:Session){
     let card=UIView();card.backgroundColor=Self.surface;card.clipsToBounds=true
     card.layer.cornerRadius = 16; card.layer.cornerCurve = .continuous
     func text(_ value:String,style:UIFont.TextStyle,color:UIColor)->UILabel{
@@ -118,6 +148,7 @@ import AVFoundation
     panel=card;heading=title;play=start;metadata=details;actions=buttons;bodyHeight=scrollHeight;host?.setNeedsLayout()
   }
   func layout(){
+    if let host, let approval = panel as? MediaApproval { approval.place(in: host); return }
     guard let host,let panel,let metadata,let actions,let bodyHeight else{return}
     let area=host.bounds.inset(by:host.safeAreaInsets)
     guard area.width>0,area.height>0 else{return}
@@ -134,6 +165,7 @@ import AVFoundation
     guard !disposed,session === row else{return}
     switch event{
     case .ended(let reason):
+      onAudio?(["mediaId":row.id, "status":"retired"])
       session=nil;panel?.removeFromSuperview();panel=nil;heading=nil;play=nil;metadata=nil;actions=nil;bodyHeight=nil
       row.push(["type":"media.session.ended","sessionId":row.id,"reason":reason]);return
     case .buffering:row.phase="buffering"

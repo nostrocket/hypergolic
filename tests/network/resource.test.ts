@@ -400,3 +400,23 @@ test('Resource caches converted PNG bytes only after verifying the signed Blosso
   assert.equal(conversions, 1);
   session.revoke();
 });
+
+test('only public HTTPS delivery admits bounded inert RSS and Atom envelopes', async () => {
+  const rss = '<?xml version="1.0"?>\n<!-- Publisher --><rss version="2.0"><channel><title>Show</title></channel></rss>';
+  const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Show</title></feed>';
+  const h = setup({https: async url => text(url.endsWith('rss') ? rss : atom)});
+  const session = h.bind();
+  for (const [name, source] of [['rss', rss], ['atom', atom]] as const) {
+    const result = await session.execute(bytes(name, 'https://feeds.example.com/' + name)) as {value:{mime:string;bytes:Uint8Array}};
+    assert.equal(result.value.mime, 'application/' + name + '+xml');
+    assert.deepEqual(result.value.bytes, text(source));
+    assert.throws(() => classifyResourceBytes(text(source)), error('decode-failed'));
+  }
+  for (const invalid of ['<!DOCTYPE rss>' + rss, '<feed></feed>', '<rss><channel>', '<html></html>',
+    '<!--'.repeat(80), '<!-- x -->'.repeat(33) + '<rss><channel></channel></rss>',
+    rss.replace('Show', '<svg/>'), rss.replace('Show', '<!ENTITY x "y">'), atom + '<script/>',
+    rss.replace('Show', 'x'.repeat(2*1024*1024))]) {
+    assert.throws(() => classifyResourceBytes(text(invalid), true), error('decode-failed'));
+  }
+  h.service.revokeAll();
+});

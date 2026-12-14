@@ -55,6 +55,17 @@ final class MediaFileProof {
   }
 
   public static void main(String[] args) throws Exception {
+    byte[] sample = new byte[16];
+    try {
+      MediaHttpsFile.detectAudio(sample);
+      throw new AssertionError("unknown audio admitted");
+    } catch (IOException expected) { /* unrecognized content */ }
+    sample[0] = 'I'; sample[1] = 'D'; sample[2] = '3';
+    require(MediaHttpsFile.detectAudio(sample).equals("mp3"), "MP3 detection");
+    sample[0] = (byte) 255; sample[1] = (byte) 241;
+    require(MediaHttpsFile.detectAudio(sample).equals("aac"), "ADTS detection");
+    System.arraycopy("ftyp".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, sample, 4, 4);
+    require(MediaHttpsFile.detectAudio(sample).equals("m4a"), "MP4 container must go through audio-only validation");
     require(MediaViewport.bottomMargin(808, 0, 130) == 130, "home row behind player");
     require(MediaViewport.bottomMargin(808, 320, 130) == 320, "keyboard covers player");
     require(MediaViewport.bottomMargin(808, 40, 130) == 130, "player covers keyboard");
@@ -206,6 +217,8 @@ final class MediaFileProof {
     }
     var quoted = PublishedHttpsMediaReader.readMediaRange(response(tiny + dates + "ETag: \"v1\"\r\n",
         new PatternInput(3)), probe, null, () -> false, AUDIO);
+    rejectConditional("HTTP/1.1 302 Found\r\nLocation: /changed\r\n", tail, quoted, AUDIO, 0);
+    rejectConditional(tiny + dates + "ETag: \"v1\"\r\n", probe, quoted, AUDIO + "?different", 3);
     require(quoted.modified() == null && !tail.header(quoted).contains("If-Range"), "Strong ETag must take precedence");
   }
 

@@ -271,7 +271,7 @@ struct MediaHTTPRange: Sendable {
         let (status, headers) = try PublishedHTTPResponse.parseHead(head.prefix(upTo: split.lowerBound),
           allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag", "date", "last-modified"])
         if [301, 302, 303, 307, 308].contains(status) {
-          guard previous?.modified == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
+          guard previous == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
             throw PublishedHTTPResponse.Failure.resourcePolicy
           }
           throw PublishedHTTPResponse.Failure.resourceRedirect(location)

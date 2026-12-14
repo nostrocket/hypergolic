@@ -25,7 +25,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.DeadlineInputStream;
 import org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.TransferIdle;
-import org.nostrocket.hypergolic.host.PublishedHttpsMediaReader.MediaHttpRange;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
@@ -113,36 +112,12 @@ public final class PublishedHttpsTransport {
         (input, abort) -> PublishedHttpsResponseReader.readGet(input, cancellation, profile));
   }
 
-  static <T> T getMedia(String rawUrl, AddressPolicy policy, Cancellation cancellation, Deadline deadline,
-      int idleMs, ResponseReader<T> reader) throws IOException {
-    TransferIdle idle = new TransferIdle(idleMs);
-    Cancellation active = () -> idle.expired() || (cancellation != null && cancellation.isCancelled());
-    return fetchWithTransport(rawUrl, policy, active, InetAddress::getAllByName, DNS,
-        defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-        deadline, idleMs, idle, reader);
-  }
-  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
-      MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
-    var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
-    // A date validator is scoped to the exact resource that returned it. Resolve
-    // and pin that URL again. The reader refuses redirects on conditional reads.
-    String target = representation != null && representation.modified() != null ? representation.effectiveUrl() : rawUrl;
-    try {
-      return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
-          defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-          active.deadline, active.idleMs, active.idle, range.header(representation),
-          (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
-    } catch (IOException failure) {
-      throw active.failure(failure);
-    }
-  }
-
   static final class RequestCancelled extends IOException {
     private static final long serialVersionUID = 1L;
     RequestCancelled() { super("Request cancelled"); }
   }
 
-  private interface RoutedReader<T> {
+  interface RoutedReader<T> {
     T read(InputStream input, AbortMonitor abort, String effectiveUrl) throws IOException;
   }
 
@@ -158,7 +133,7 @@ public final class PublishedHttpsTransport {
         wireProfile, deadline, idleMs, idle, "", (input, abort, url) -> reader.read(input, abort));
   }
 
-  private static <T> T fetchWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+  static <T> T fetchWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
       HostnameVerifier hostnameVerifier, ReadProfile wireProfile, Deadline deadline, int idleMs,
       TransferIdle idle, String rangeHeader, RoutedReader<T> reader) throws IOException {
@@ -235,7 +210,7 @@ public final class PublishedHttpsTransport {
     IOException lastFailure = null;
     for (InetAddress address : addresses) {
       if (abort != null) abort.check();
-      Socket tcp = new Socket();
+      Socket tcp = resolver.socket();
       if (abort != null) abort.setSocket(tcp);
       try {
         tcp.connect(new InetSocketAddress(address, port), deadline.timeoutMs(CONNECT_TIMEOUT_MS));
@@ -300,7 +275,11 @@ public final class PublishedHttpsTransport {
     checkCancellation(cancellation);
   }
 
-  interface HostResolver { InetAddress[] resolve(String hostname) throws IOException; }
+  interface HostResolver {
+    InetAddress[] resolve(String hostname) throws IOException;
+    default Socket socket() throws IOException { return new Socket(); }
+  }
+  interface BoundTransfer extends Cancellation, HostResolver {}
 
   static SSLSocketFactory defaultSocketFactory() throws IOException {
     try { return SSLContext.getDefault().getSocketFactory(); }
@@ -328,29 +307,7 @@ public final class PublishedHttpsTransport {
   }
 
   static String requestTarget(URI uri) throws IOException {
-    String ascii = uri.toASCIIString();
-    int schemeEnd = ascii.indexOf("://");
-    if (schemeEnd < 0) throw new IOException("Invalid HTTPS URL");
-    int start = ascii.indexOf('/', schemeEnd + 3);
-    int query = ascii.indexOf('?', schemeEnd + 3);
-    if (start < 0 || (query >= 0 && query < start)) start = query;
-    if (start < 0) return "/";
-    String target = ascii.substring(start);
-    if (target.charAt(0) == '?') target = "/" + target;
-    if (target.indexOf('\r') >= 0 || target.indexOf('\n') >= 0 || target.indexOf(' ') >= 0) {
-      throw new IOException("Invalid HTTPS request target");
-    }
-    for (int i = 0; i + 2 < target.length(); i++) {
-      if (target.charAt(i) == '%') {
-        int hi = Character.digit(target.charAt(i + 1), 16);
-        int lo = Character.digit(target.charAt(i + 2), 16);
-        if (hi < 0 || lo < 0) throw new IOException("Invalid HTTPS request target escape");
-        int decoded = (hi << 4) | lo;
-        if (decoded < 0x20 || decoded == 0x7f) throw new IOException("Encoded control in HTTPS request target");
-        i += 2;
-      }
-    }
-    return target;
+    return PublicAddressPolicy.requestTarget(uri);
   }
 
   static byte[] readResponse(InputStream input, Cancellation cancellation) throws IOException {

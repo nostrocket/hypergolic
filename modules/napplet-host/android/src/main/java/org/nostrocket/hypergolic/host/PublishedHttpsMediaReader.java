@@ -1,6 +1,16 @@
 package org.nostrocket.hypergolic.host;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import javax.net.ssl.HttpsURLConnection;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.AddressPolicy;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.BoundTransfer;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.HostResolver;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.ReadProfile;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.ResponseReader;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.DNS;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.defaultSocketFactory;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.fetchWithTransport;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.text.ParseException;
@@ -29,6 +39,31 @@ import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.unique
 /** Reads bounded HTTP responses for one finite media representation. */
 final class PublishedHttpsMediaReader {
   private PublishedHttpsMediaReader() {}
+
+  static <T> T getMedia(String rawUrl, AddressPolicy policy, Cancellation cancellation, Deadline deadline,
+      int idleMs, ResponseReader<T> reader) throws IOException {
+    TransferIdle idle = new TransferIdle(idleMs);
+    Cancellation active = () -> idle.expired() || (cancellation != null && cancellation.isCancelled());
+    HostResolver resolver = cancellation instanceof BoundTransfer bound ? bound : InetAddress::getAllByName;
+    return fetchWithTransport(rawUrl, policy, active, resolver, DNS,
+        defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+        deadline, idleMs, idle, reader);
+  }
+  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
+    var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
+    // Resume at the already validated destination instead of replaying every redirect
+    // for the movie index and subsequent windows. DNS and TLS are checked on every read.
+    String target = representation != null ? representation.effectiveUrl() : rawUrl;
+    try {
+      return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
+          defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+          active.deadline, active.idleMs, active.idle, range.header(representation),
+          (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
+    } catch (IOException failure) {
+      throw active.failure(failure);
+    }
+  }
 
   // The abort monitor can close a stalled TLS socket before read() throws
   // SocketTimeoutException. Remember which signal actually triggered the abort.
@@ -166,7 +201,7 @@ final class PublishedHttpsMediaReader {
   static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
       MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
       String effectiveUrl) throws IOException {
-    boolean conditional = representation != null && representation.modified() != null;
+    boolean conditional = representation != null;
     if (conditional && !representation.effectiveUrl().equals(effectiveUrl)) throw new IOException("Media range URL changed");
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
     if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");

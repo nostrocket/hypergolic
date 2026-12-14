@@ -1,3 +1,11 @@
+declare const __MEDIA_PREVIEW__: boolean;
+const listeningActions = ['observe', 'rate-1', 'rate-1.25', 'rate-1.5', 'rate-2',
+  'cancel-next', 'sleep-off', 'sleep-15', 'sleep-30', 'sleep-60', 'sleep-end'] as const;
+type PreviewCommand = Readonly<{type: 'media.experimental.listening'; sessionId: string; action: typeof listeningActions[number]}>;
+type NextSource = Readonly<{url:string; title:string; artist:string; position:number; rate:number}>;
+type ListeningPlan = Readonly<{revision:string; mode:'play'|'save'|'wifi'|'remove'; items:NextSource[]}>;
+type ListeningSnapshot = Readonly<{type: 'media.experimental.snapshot'; sessionId: string;
+  revision?:string; index?:number; waiting?:boolean; ready: boolean; rate: number; sleep: string; saved: boolean; download: number; fast: boolean}>;
 const actions = ['play', 'pause', 'stop', 'next', 'prev', 'seek', 'volume'] as const;
 const reasons = ['user', 'ended', 'error', 'preempted', 'focus-lost', 'focus-gained', 'destroyed', 'backend-exited', 'policy'] as const;
 const statuses = ['paused', 'buffering', 'playing', 'stopped'] as const;
@@ -17,14 +25,14 @@ type CommandMessage = Readonly<{type: 'media.command'; sessionId: string}> & Med
 type ActionsMessage = Readonly<{type: 'media.capabilities'; sessionId: string; actions: readonly MediaAction[]}>;
 export type MediaEvent = Readonly<{type: 'media.session.create.result'; id: string; sessionId: string; owner: MediaOwner}>
   | Readonly<{type: 'media.session.create.result'; id: string; error: string}>
-  | StateMessage | ActionsMessage | CommandMessage
+  | StateMessage | ActionsMessage | CommandMessage | ListeningSnapshot
   | Readonly<{type: 'media.controls'; sessionId: string; controls: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.ended'; sessionId: string; reason?: MediaReason}>;
-export type MediaRequest = Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; live?: true; format?: 'mp3' | 'm4a' | 'aac'; metadata?: MediaMetadata}>
+export type MediaRequest = Readonly<{type: 'media.session.create'; id: string; owner: 'shell'; url: string; plan?: ListeningPlan; live?: true; format?: 'mp3' | 'm4a' | 'aac' | 'detect'; metadata?: MediaMetadata}>
   | Readonly<{type: 'media.session.create'; id: string; owner: 'napplet'; metadata?: MediaMetadata; capabilities?: readonly MediaAction[]}>
   | Readonly<{type: 'media.session.destroy'; sessionId: string}>
   | Readonly<{type: 'media.session.update'; sessionId: string; metadata: MediaMetadata}>
-  | StateMessage | ActionsMessage | CommandMessage;
+  | StateMessage | ActionsMessage | CommandMessage | PreviewCommand;
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -71,11 +79,31 @@ function metadata(value: unknown): MediaMetadata | null {
     ...(artwork && {artwork: {...(url !== undefined && {url}), ...(hash !== undefined && {hash})}}),
   };
 }
+// This separate, opt-in development field is never inferred from NAP queue metadata.
+function reviewedPlan(input: unknown, first: string): ListeningPlan | null {
+  const plan = record(input);
+  if (!plan || !Array.isArray(plan.items) || plan.items.length < 1 || plan.items.length > 4 ||
+      !text(plan.revision, 32) || !/^[a-f0-9]{32}$/.test(plan.revision)) return null;
+  const mode = plan.mode;
+  if (mode !== 'play' && mode !== 'save' && mode !== 'wifi' && mode !== 'remove') return null;
+  if (mode === 'remove' && plan.items.length !== 1) return null;
+  const items: NextSource[] = [];
+  for (const raw of plan.items) {
+    const item = record(raw);
+    if (!item || !text(item.url, 4096) || !/^https:\/\//i.test(item.url) ||
+        !text(item.title, 256) || !text(item.artist, 256) ||
+        !number(item.position, 43200) || !number(item.rate, 2) || ![1,1.25,1.5,2].includes(item.rate) ||
+        items.some(previous => previous.url === item.url)) return null;
+    items.push({url:item.url, title:item.title, artist:item.artist, position:item.position, rate:item.rate});
+  }
+  return items[0]?.url === first ? {revision:plan.revision, mode, items} : null;
+}
+
 function create(message: Record<string, unknown>): MediaRequest | null {
   const id = mediaRequestId(message.id);
   const details = metadata(message.metadata);
   const capabilities = list(message.capabilities);
-  if (!id || !owner(message.owner) || !Object.keys(message).every(key => createFields.has(key)) ||
+  if (!id || !owner(message.owner) || !Object.keys(message).every(key => createFields.has(key) || (__MEDIA_PREVIEW__ && key === "experimentalPlan")) ||
       message.sessionId !== undefined && !text(message.sessionId, 256) ||
       message.live !== undefined && typeof message.live !== 'boolean' ||
       message.autoplay !== undefined && typeof message.autoplay !== 'boolean' ||
@@ -83,17 +111,23 @@ function create(message: Record<string, unknown>): MediaRequest | null {
       message.queue !== undefined && (!Array.isArray(message.queue) || message.queue.length > 96)) return null;
   const base = {type: 'media.session.create' as const, id, ...(details && {metadata: details})};
   if (message.owner === 'napplet') {
+    if (message.experimentalPlan !== undefined) return null;
     // A guest's source and context carry no authority and never reach a fetcher.
     return {...base, owner: 'napplet', ...(capabilities && {capabilities})};
   }
   const source = record(message.source);
   const live = message.live === true;
-  const format = !live && source && audioFormat(source.mimeType, source.url);
+  // The pinned source contract permits a URL without a MIME hint. For opaque
+  // audio URLs the approved native reader still has to verify the bytes.
+  const format = !live && source && (audioFormat(source.mimeType, source.url) ??
+    (details?.mediaType === 'audio' && source.mimeType === undefined ? 'detect' : undefined));
   if (!source || !text(source.url, 8192) || !source.url ||
       Object.keys(source).some(key => key !== 'url' && key !== 'mimeType') ||
       source.mimeType !== undefined && !format && source.mimeType !== (live ? 'audio/mpeg' : 'video/mp4') ||
       details?.mediaType !== undefined && details.mediaType !== (live || format ? 'audio' : 'video')) return null;
-  return {...base, owner: 'shell', url: source.url, ...(live && {live: true as const}), ...(format && {format})};
+  const plan = __MEDIA_PREVIEW__ && format && reviewedPlan(message.experimentalPlan, source.url);
+  if (message.experimentalPlan !== undefined && !plan) return null;
+  return {...base, owner: 'shell', url: source.url, ...(plan && {plan}), ...(live && {live: true as const}), ...(format && {format})};
 }
 function audioFormat(mimeType: unknown, url: unknown): 'mp3' | 'm4a' | 'aac' | undefined {
   if (mimeType === 'audio/mpeg' || mimeType === 'audio/mp3') return 'mp3';
@@ -127,6 +161,11 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
   const id = row.sessionId;
   if (!sessionId(id)) return null;
   switch (row.type) {
+    case 'media.experimental.listening': {
+      if (!__MEDIA_PREVIEW__ || Object.keys(row).length !== 3) return null;
+      const action = listeningActions.find(entry => row.action === entry);
+      return action ? {type: row.type, sessionId: id, action} : null;
+    }
     case 'media.session.destroy': return {type: row.type, sessionId: id};
     case 'media.session.update': {
       const details = metadata(row.metadata);
@@ -154,6 +193,20 @@ export function mediaEvent(value: unknown): MediaEvent | null {
   const id = row.sessionId;
   if (!sessionId(id)) return null;
   switch (row.type) {
+    case 'media.experimental.snapshot': {
+      if (!__MEDIA_PREVIEW__) return null;
+      const {ready, rate, sleep, saved, download, fast} = row;
+      if (typeof ready !== 'boolean' || typeof saved !== 'boolean' || typeof fast !== 'boolean' ||
+        typeof rate !== 'number' || ![1, 1.25, 1.5, 2].includes(rate) ||
+        typeof sleep !== 'string' || !['off', '15', '30', '60', 'end'].includes(sleep) ||
+        typeof download !== 'number' || !Number.isInteger(download) || download < -1 || download > 100) return null;
+      const {revision, index, waiting} = row;
+      const snapshot = {type: 'media.experimental.snapshot' as const, sessionId: id, ready, rate, sleep, saved, download, fast};
+      if (revision === undefined) return snapshot;
+      if (!text(revision,32) || !/^[a-f0-9]{32}$/.test(revision) || !number(index,3) ||
+          !Number.isInteger(index) || typeof waiting !== 'boolean') return null;
+      return {...snapshot, revision, index, waiting};
+    }
     case 'media.session.ended': {
       const reason = mediaReason(row.reason);
       return {type: row.type, sessionId: id, ...(reason && {reason})};

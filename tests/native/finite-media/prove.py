@@ -32,7 +32,16 @@ ios = root / "modules/napplet-host/ios"
 java_bin = Path(os.environ["JAVA_HOME"]) / "bin" if "JAVA_HOME" in os.environ else Path("/usr/bin")
 reference = box(b"url ", b"\0\0\0\1")
 valid = media(reference)
+manifest_id = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
+manifest = box(b"uuid", manifest_id, bytes(4), b"manifest\0", bytes(8), box(b"jumb", b"opaque"))
 cases = {
+    "ok-c2pa": valid[:20] + manifest + valid[20:],
+    "reject-other-uuid": valid + manifest.replace(manifest_id, bytes(16)),
+    "reject-nested-uuid": media(reference, extra=manifest),
+    "reject-duplicate-uuid": valid + manifest + manifest,
+    "reject-mismatched-jumb": valid + manifest.replace(b"jumb", b"abcd"),
+    "reject-malformed-jumb": valid + manifest.replace(b"\x0ejumb", b"\x0fjumb"),
+    "reject-short-uuid": valid + box(b"uuid", manifest_id),
     "ok-local": valid,
     "ok-portrait": media(reference, dims=(2160, 3840)),
     "ok-version-one-duration": media(reference, version=1),

@@ -23,7 +23,7 @@ final class MediaHttpsFile {
   static File download(String url, PublishedHttpsTransport.AddressPolicy policy,
       PublishedHttpsTransport.Cancellation cancellation, PublishedHttpsTransport.Deadline deadline,
       File destination, Progress progress) throws IOException {
-    return PublishedHttpsTransport.getMedia(url, policy, cancellation, deadline, IDLE_MS, (input, abort) -> {
+    return PublishedHttpsMediaReader.getMedia(url, policy, cancellation, deadline, IDLE_MS, (input, abort) -> {
       readResponse(input, destination, abort::check, progress);
       return destination;
     });
@@ -36,12 +36,26 @@ final class MediaHttpsFile {
 
   static boolean acceptsAudio(File file, String format, Check check) throws IOException {
     check.run();
+    if (format.equals("detect")) {
+      try (var input = new FileInputStream(file)) {
+        byte[] prefix = new byte[16];
+        new DataInputStream(input).readFully(prefix);
+        format = detectAudio(prefix);
+      }
+    }
     if (format.equals("m4a")) return FiniteMp4.acceptsAudio(file, check);
     try (var input = new DataInputStream(new FileInputStream(file))) {
       byte[] prefix = new byte[16];
       input.readFully(prefix);
       return validAudioPrefix(prefix, format);
     } catch (EOFException shortFile) { return false; }
+  }
+
+  static String detectAudio(byte[] bytes) throws IOException {
+    for (String kind : new String[]{"m4a", "aac", "mp3"}) {
+      if (validAudioPrefix(bytes, kind)) return kind;
+    }
+    throw new IOException("Unsupported audio");
   }
 
   static boolean validAudioPrefix(byte[] bytes, String format) {

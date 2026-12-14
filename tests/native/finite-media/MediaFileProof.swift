@@ -100,6 +100,7 @@ struct MediaFileProof {
       try last.append(response(tail + tag + dates.replacingOccurrences(of: "08:50", with: "08:51")) + bytes)
       try last.finish()
       precondition(last.response?.bytes == bytes)
+      try reject("HTTP/1.1 302 Found\r\nLocation: /changed\r\n", range)
       if condition.isEmpty { continue }
       for wrong in [tag, tag + dates.replacingOccurrences(of: "08:49:37", with: "08:49:36"),
                     tag + dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
@@ -224,6 +225,11 @@ struct MediaFileProof {
   }
 
   static func main() throws {
+    let padding = Data(repeating: 0, count: 16)
+    precondition(MediaHTTPSFile.detectAudio(padding) == nil)
+    precondition(MediaHTTPSFile.detectAudio(Data("ID3".utf8) + padding) == "mp3")
+    precondition(MediaHTTPSFile.detectAudio(Data([255, 241]) + padding) == "aac")
+    precondition(MediaHTTPSFile.detectAudio(Data("0000ftyp".utf8) + padding) == "m4a")
     let host = CGRect(x: 0, y: 0, width: 390, height: 808)
     let player = CGRect(x: 0, y: 678, width: 390, height: 130)
     let guest = Viewport.guestViewport(in: host, cards: [player])

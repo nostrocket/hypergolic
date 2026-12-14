@@ -82,3 +82,23 @@ test('revocation clears controls and missing metadata uses the source without fe
   audio.receive(owner, state(track));
   assert.equal(audio.getSnapshot(), null);
 });
+
+test('video approval belongs to the foreground header and never enables Home audio', () => {
+  const audio = new ShellAudio();
+  audio.receive(host, state({mediaId: 'film', status: 'approval', kind: 'video'}));
+  assert.deepEqual(audio.getHeaderSnapshot(), {mediaId:'film', sessionId:'card', status:'approval', kind:'video'});
+  assert.equal(audio.getSnapshot(), null);
+  audio.receive(host, state({mediaId:'film', status:'retired'}));
+  assert.equal(audio.getHeaderSnapshot(), null);
+});
+
+test('native rate, seekability and sleep are scoped to the current track', () => {
+  const audio = new ShellAudio();
+  audio.receive(host, state({...track, speed:1.5, sleep:'end', seekable:true}));
+  assert.equal(audio.getSnapshot()?.speed, 1.5);
+  assert.equal(audio.getSnapshot()?.sleep, 'end');
+  audio.receive(host, state({...track, mediaId:'second', speed:1, sleep:'off', seekable:false}));
+  assert.equal(audio.getSnapshot()?.speed, 1);
+  assert.equal(audio.getSnapshot()?.sleep, 'off');
+  assert.equal(audio.getSnapshot()?.seekable, false);
+});

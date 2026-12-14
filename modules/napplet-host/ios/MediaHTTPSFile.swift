@@ -98,18 +98,28 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
     guard length > 0, written == length, let file, let output else { throw Failure.framing }
     try output.close()
     self.output = nil
+    var result = file
     if let format {
-      if format == "m4a" {
-        guard FiniteMP4.accepts(file, audioOnly: true, check: check) else { throw Failure.invalidVideo }
-      } else {
-        let input = try FileHandle(forReadingFrom: file)
-        defer { try? input.close() }
-        guard let bytes = try input.read(upToCount: 16), Self.validAudioPrefix(bytes, format: format) else { throw Failure.invalidVideo }
+      let input = try FileHandle(forReadingFrom: file)
+      defer { try? input.close() }
+      guard let bytes = try input.read(upToCount: 16),
+            let kind = format == "detect" ? Self.detectAudio(bytes) : format,
+            Self.validAudioPrefix(bytes, format: kind) else { throw Failure.invalidVideo }
+      if kind == "m4a", !FiniteMP4.accepts(file, audioOnly: true, check: check) { throw Failure.invalidVideo }
+      if format == "detect" {
+        result = file.deletingPathExtension().appendingPathExtension(kind)
+        try check()
+        try FileManager.default.moveItem(at: file, to: result)
+        self.file = result
       }
     } else if !FiniteMP4.accepts(file, check: check) { throw Failure.invalidVideo }
     try check()
     self.file = nil
-    return file
+    return result
+  }
+
+  static func detectAudio(_ bytes: Data) -> String? {
+    ["m4a", "aac", "mp3"].first { validAudioPrefix(bytes, format: $0) }
   }
 
   static func validAudioPrefix(_ bytes: Data, format: String) -> Bool {

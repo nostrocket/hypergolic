@@ -23,12 +23,13 @@ internal class ProgressiveAudioSource private constructor(
   companion object {
     fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
-      val initial = PublishedHttpsTransport.getMediaRange(url, policy, cancelled, MediaHttpRange(0), null)
-      if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), format)) throw IOException("Unsupported finite audio format")
+      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange(0), null)
+      val kind = if (format == "detect") MediaHttpsFile.detectAudio(initial.bytes()) else format
+      if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), kind)) throw IOException("Unsupported finite audio format")
       val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->
-        PublishedHttpsTransport.getMediaRange(url, policy, active, range, initial).bytes()
+        PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, initial).bytes()
       }
-      if (format == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
+      if (kind == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
         windows.close()
         throw IOException("M4A requires self-contained audio")
       }
