@@ -90,8 +90,64 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   for (const handler of handlers) notify(handler, value);
 }
 
+/** Serialized only into development guests. It closes over the installed Media binding. */
+export function createListeningPreview({pending, post, send, subscribe, isClosed}: {
+  pending: Map<string, Request>;
+  post(message: object): void;
+  send(sessionId: string, owner: 'shell', message: object): void;
+  subscribe(sessionId: string, topic: 'media.experimental.snapshot', handler: Handler): {close():void};
+  isClosed(): boolean;
+}) {
+  const lookup = <T>(prefix: 'feed'|'resume'|'save', message: object, revision: string,
+      select: (result: object) => T | null, timeout: number, failure?: string) => {
+    const pattern = prefix === 'feed' ? /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/ : /^[a-f0-9]{32}$/;
+    if (isClosed() || pending.size >= 4 || typeof revision !== 'string' || revision.length > 1024 || !pattern.test(revision))
+      return failure ? Promise.reject(new Error(failure)) : Promise.resolve(null);
+    const id = prefix + '-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+    return new Promise<T | null>((resolve, reject) => {
+      const settle = (result: object) => {
+        pending.delete(id); clearTimeout(timer);
+        if (failure && 'error' in result) { reject(new Error(failure)); return; }
+        resolve(select(result));
+      };
+      const timer = setTimeout(() => settle({error:true}), timeout);
+      pending.set(id, {owner:'shell', revision: prefix === 'feed' ? 'feed' : revision, ...(prefix === 'save' && {save:true}), settle});
+      try { post({...message, id}); } catch { settle({error:true}); }
+    });
+  };
+  const querySave = (type: 'media.experimental.saveStatus'|'media.experimental.cancelSave', revision: string) => {
+    const failure = type === 'media.experimental.cancelSave'
+      ? 'Could not confirm cancellation. See Offline audio on Hypergolic Home.'
+      : 'Could not check offline audio status.';
+    return lookup('save', {type, revision}, revision, result => 'state' in result ? result as SaveStatus : null, 900, failure);
+  };
+  return Object.freeze({
+    planVersion: 1,
+    independentSaveVersion: 1,
+    saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
+    cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
+    feedBase(url: string) {
+      return lookup('feed', {type:'media.experimental.feedBase', url}, url,
+        value => 'directory' in value && value.directory || null, 600);
+    },
+    recover(revision: string) {
+      return lookup('resume', {type:'media.experimental.recover', revision}, revision,
+        result => 'position' in result ? result : null, 900);
+    },
+    cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
+    watch(sessionId: string, handler: Handler) {
+      const sub = subscribe(sessionId, 'media.experimental.snapshot', handler);
+      send(sessionId, 'shell', {type:'media.experimental.listening', action:'observe'});
+      return sub;
+    },
+    setRate: (sessionId: string, rate: number) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'rate-' + rate}),
+    setSleep: (sessionId: string, mode: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'sleep-' + mode}),
+  });
+}
+
 /** Runs in the verified guest bootstrap before publisher scripts. */
-export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent): void {
+export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent,
+    preview?: typeof createListeningPreview): void {
   const guest = window as Window & {napplet?: {media?: object}};
   const parentWindow = window.parent;
   const post = wire?.send ?? ((value: object) => parentWindow.postMessage(value, '*'));
@@ -135,63 +191,9 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
   const command = (sessionId: string, command: MediaCommand): void => {
     send(sessionId, 'shell', {...command, type: 'media.command'});
   };
-  const querySave = (type: 'media.experimental.saveStatus'|'media.experimental.cancelSave', revision: string) => {
-    const failure = type === 'media.experimental.cancelSave'
-      ? 'Could not confirm cancellation. See Offline audio on Hypergolic Home.'
-      : 'Could not check offline audio status.';
-    if (closed || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
-      return Promise.reject(new Error(failure));
-    const id = 'save-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
-    return new Promise<SaveStatus | null>((resolve, reject) => {
-      const settle = (result: object) => {
-        pending.delete(id); clearTimeout(timer);
-        if ('error' in result) { reject(new Error(failure)); return; }
-        resolve('state' in result ? result as SaveStatus : null);
-      };
-      const timer = setTimeout(() => settle({error:true}), 900);
-      pending.set(id, {owner:'shell', revision, save:true, settle});
-      try { post({type, id, revision}); } catch { settle({error:true}); }
-    });
-  };
   const facade = Object.freeze({
-    ...(__MEDIA_PREVIEW__ && {experimentalListening: Object.freeze({
-      planVersion: 1,
-      independentSaveVersion: 1,
-      saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
-      cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
-      feedBase(url: string) {
-        if (closed || pending.size >= 4 || typeof url !== 'string' || url.length > 1024 ||
-            !/^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(url)) return Promise.resolve(null);
-        const id = 'feed-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
-        return new Promise(resolve => {
-          const settle = (value:object) => {
-            pending.delete(id); clearTimeout(timer);
-            resolve('directory' in value && value.directory || null);
-          };
-          const timer = setTimeout(() => settle({}), 600);
-          pending.set(id, {owner:'shell', revision:'feed', settle});
-          try { post({type:'media.experimental.feedBase', id, url}); } catch { settle({}); }
-        });
-      },
-      recover(revision: string) {
-        if (closed || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
-          return Promise.resolve(null);
-        const id = 'resume-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
-        return new Promise(resolve => {
-          const settle = (result: object) => { pending.delete(id); clearTimeout(timer); resolve('position' in result ? result : null); };
-          const timer = setTimeout(() => settle({}), 900);
-          pending.set(id, {owner:'shell', revision, settle});
-          try { post({type:'media.experimental.recover', id, revision}); } catch { settle({}); }
-        });
-      },
-      cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
-      watch(sessionId: string, handler: Handler) {
-        const sub = subscribe(sessionId, 'media.experimental.snapshot', handler);
-        send(sessionId, 'shell', {type:'media.experimental.listening', action:'observe'});
-        return sub;
-      },
-      setRate: (sessionId: string, rate: number) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'rate-' + rate}),
-      setSleep: (sessionId: string, mode: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'sleep-' + mode}),
+    ...(__MEDIA_PREVIEW__ && preview && {experimentalListening: preview({
+      pending, post, send, subscribe, isClosed: () => closed,
     })}),
     createSession(options: {owner?: unknown}) {
       if (closed) return Promise.resolve({error: 'Media endpoint closed.'});
@@ -225,5 +227,6 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
 export function injectMediaFacade(html: string): string {
   const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
   if (!head.test(html)) throw Error('Media binding requires the leading host CSP');
-  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()});</script>`);
+  const preview = __MEDIA_PREVIEW__ ? ', ' + createListeningPreview.toString() : '';
+  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()}${preview});</script>`);
 }

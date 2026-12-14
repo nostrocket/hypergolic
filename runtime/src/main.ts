@@ -31,7 +31,7 @@ import {createCvmDirectoryRouter} from './cvm-directory-router';
 import {CVM_DIRECTORY_PROFILE} from '../../src/cvm/cvm-profile';
 import {injectCvmFacade, installCvmFacade} from './cvm-guest';
 import './legacy-webview';
-import { deliverMediaEvent, injectMediaFacade, installMediaFacade } from './media-guest';
+import { createListeningPreview, deliverMediaEvent, injectMediaFacade, installMediaFacade } from './media-guest';
 import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiver';
 import {routeDirectRelay} from './direct-relay';
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
@@ -54,6 +54,8 @@ type FailureCode = 'invalid-session' | 'bridge-unavailable' | 'fixture-integrity
   | 'artifact-integrity' | 'gamepad-isolation' | 'runtime-bootstrap' | 'runtime-timeout' | 'frame-navigation';
 type HostDiagnostic = { type: 'ready'; sessionId: string }
   | { type: 'error'; sessionId: string; code: FailureCode };
+declare const __MEDIA_PREVIEW__: boolean;
+
 const hostWindow = window as Window & { HypergolicHost?: NativeHost };
 const parameters = new URL(window.location.href).searchParams;
 const sessionId = parameters.get('sessionId') ?? '';
@@ -350,7 +352,9 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
-      ...(artifact.domains.includes('media') ? [[installMediaFacade, deliverMediaEvent] as const] : []),
+      ...(artifact.domains.includes('media') ? [__MEDIA_PREVIEW__
+        ? [installMediaFacade, deliverMediaEvent, createListeningPreview] as const
+        : [installMediaFacade, deliverMediaEvent] as const] : []),
       ...(artifact.domains.includes('cvm') ? [[installCvmFacade, secureUuidV4] as const] : []),
     ],
     requestTimeoutsMs: approvalTimeouts(artifact),

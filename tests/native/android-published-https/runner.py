@@ -35,11 +35,17 @@ with tempfile.TemporaryDirectory(prefix="published-https-proof-") as temp:
             "PublishedHttpsRequestOwner", "NativeTransportTickets",
         )],
         str(PROOF), str(Path(__file__).with_name("PublishedHttpsTlsProof.java")),
+        str(Path(__file__).with_name("FeedRedirectTlsProof.java")),
     ], check=True)
     subprocess.run([
         JAVA, "-cp", str(out), "org.nostrocket.hypergolic.host.PublishedHttpsTransportProof",
     ], check=True)
     subprocess.run([
         JAVA, "-cp", str(out), "org.nostrocket.hypergolic.host.PublishedHttpsTlsProof",
-        str(cert), str(pkcs12), *([environ["HYPERGOLIC_RSS_PROOF_OUTPUT"]] if "HYPERGOLIC_RSS_PROOF_OUTPUT" in environ else []),
+        str(cert), str(pkcs12),
+    ], check=True)
+    subprocess.run([
+        JAVA, "-cp", str(out), "org.nostrocket.hypergolic.host.FeedRedirectTlsProof",
+        str(cert), str(pkcs12),
+        *([environ["HYPERGOLIC_RSS_PROOF_OUTPUT"]] if "HYPERGOLIC_RSS_PROOF_OUTPUT" in environ else []),
     ], check=True)

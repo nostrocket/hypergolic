@@ -5,9 +5,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.SocketAddress;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -56,7 +53,7 @@ public final class PublishedHttpsTlsProof {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length < 2 || args.length > 3) throw new IllegalArgumentException("Expected certificate, PKCS12 and optional feed evidence directory");
+    if (args.length != 2) throw new IllegalArgumentException("Expected disposable certificate and PKCS12 paths");
     SSLSocketFactory trusted = trustedFactory(Paths.get(args[0]));
     SSLContext serverContext = serverContext(Paths.get(args[1]));
     ThreadPoolExecutor dns = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -73,7 +70,6 @@ public final class PublishedHttpsTlsProof {
       rejectsRedirectAfterTls(serverContext, trusted, dns);
       cancelsBlockedResponse(serverContext, trusted, dns);
       boundedResourceRedirects(serverContext, trusted, dns);
-      redirectedFeed(serverContext, trusted, dns, args.length == 3 ? Path.of(args[2]) : null);
       boundedArtifactRedirects(serverContext, trusted, dns);
     } finally {
       dns.shutdownNow();
@@ -193,54 +189,6 @@ public final class PublishedHttpsTlsProof {
       throwsIo(() -> resource(first,proofPolicy,host->{calls.incrementAndGet();return host.equals("mixed.example.org") ? new InetAddress[]{InetAddress.getByAddress(new byte[]{8,8,8,8}),InetAddress.getByAddress(new byte[]{10,0,0,1})}:new InetAddress[]{LOOPBACK};},dns,trusted));equal(2,calls.get());
     }
   }
-  private static void redirectedFeed(SSLContext context, SSLSocketFactory trusted,
-      ThreadPoolExecutor dns, Path output) throws Exception {
-    final String origin = "https://napplets.example.org";
-    final String source = origin + "/feed.xml";
-    final String destination = origin + "/shows/new/feed.xml";
-    final String xml = "<rss><channel><title>Moved</title><item xml:base=\"audio/\"><title>First</title>"
-        + "<guid>one</guid><enclosure url=\"ep.mp3\" type=\"audio/mpeg\"/></item></channel></rss>";
-    final var connectionCount = new AtomicInteger();
-    try (LocalServer first = new LocalServer(context, redirect(destination), false);
-         LocalServer last = new LocalServer(context, ok(xml), false)) {
-      PublishedHttpsTransport.AddressPolicy policy = new PublishedHttpsTransport.AddressPolicy() {
-        @Override public boolean isAllowedHost(String host) { return host.equals("napplets.example.org"); }
-        @Override public boolean isAllowedAddress(InetAddress address) { return address.isLoopbackAddress(); }
-      };
-      PublishedHttpsTransport.HostResolver route = new PublishedHttpsTransport.HostResolver() {
-        @Override public InetAddress[] resolve(String host) { return new InetAddress[]{LOOPBACK}; }
-        @Override public Socket socket() {
-          return new Socket() {
-            @Override public void connect(SocketAddress endpoint, int timeout) throws IOException {
-              if (!new InetSocketAddress(LOOPBACK, 443).equals(endpoint)) throw new IOException("Unexpected fixture address");
-              int port = connectionCount.getAndIncrement() == 0 ? first.port() : last.port();
-              super.connect(new InetSocketAddress(LOOPBACK, port), timeout);
-            }
-          };
-        }
-      };
-      final String[] directory = new String[1];
-      final byte[] body = PublishedHttpsTransport.fetchWithTransport(
-          source, policy, () -> false, route, dns, trusted, PROOF_HOSTNAME_VERIFIER,
-          PublishedHttpsTransport.ReadProfile.RESOURCE, PublishedHttpsTransport.Deadline.afterMillis(5_000),
-          3_000, null, "", (input, abort, target) -> {
-            byte[] value = PublishedHttpsResponseReader.readGet(input, () -> false, PublishedHttpsTransport.ReadProfile.RESOURCE);
-            directory[0] = ResourceHttpsRequestOwner.publicDirectory(target);
-            return value;
-          });
-      check(first.request.startsWith("GET /feed.xml "));
-      check(last.request.startsWith("GET /shows/new/feed.xml "));
-      equal(2, connectionCount.get());
-      equal(origin + "/shows/new/", directory[0]);
-      equal(xml, new String(body, StandardCharsets.US_ASCII));
-      if (output != null) {
-        Files.writeString(output.resolve("feed-source.txt"), source);
-        Files.writeString(output.resolve("feed-directory.txt"), directory[0]);
-        Files.write(output.resolve("feed-bytes.xml"), body);
-      }
-    }
-  }
-
   private static void boundedArtifactRedirects(SSLContext context, SSLSocketFactory trusted,
       ThreadPoolExecutor dns) throws Exception {
     PublishedHttpsTransport.AddressPolicy policy = new PublishedHttpsTransport.AddressPolicy() {
