@@ -820,7 +820,7 @@ final class NativeFiniteVideo {
     publishState(row, reason: reason); publishCapabilities(row)
   }
   private func seekable(_ row: Session) -> Bool {
-    row.format == nil || (row.saved != nil || row.progressive != nil) && row.player?.currentItem?.seekableTimeRanges.contains {
+    row.format == nil || (row.file != nil || row.progressive != nil) && row.player?.currentItem?.seekableTimeRanges.contains {
       $0.timeRangeValue.duration.seconds.isFinite && $0.timeRangeValue.duration.seconds > 0
     } == true
   }

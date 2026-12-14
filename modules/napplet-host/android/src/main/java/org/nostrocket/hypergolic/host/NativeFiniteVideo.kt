@@ -767,6 +767,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         }
         if (row.growing != null) {
           row.file = staged
+          // A sequential response becomes a seekable private file only after
+          // exact EOF and format validation, including for temporary playback.
+          if (row.prepared) {
+            capabilities(row)
+            state(row, status(row))
+          }
           return@post
         }
         row.progressive = source; row.file = staged; label?.text = row.hostName
@@ -1059,7 +1065,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     state(row, "paused", reason)
     capabilities(row)
   }
-  private fun canSeek(row: Session) = row.seekable && (row.format == null || row.progressive != null || row.saved)
+  private fun canSeek(row: Session) = row.seekable && (row.format == null || row.progressive != null || row.file != null)
   private fun capabilities(row: Session) {
     val actions = if (!row.prepared || !authorized(row)) listOf("pause", "stop", "volume") else listOf("play", "pause", "stop", "volume") + if (canSeek(row)) listOf("seek") else emptyList()
     row.push(JSONObject().put("type", "media.capabilities").put("sessionId", row.id).put("actions", JSONArray(actions)))
