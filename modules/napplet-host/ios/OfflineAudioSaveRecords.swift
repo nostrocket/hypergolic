@@ -138,6 +138,17 @@ struct OfflineAudioSaveRecord: Codable, Sendable {
     return completed == keys.count ? .completed : .interrupted
   }
 
+  func installedFiles(in directory: URL) -> (completed: Int, savedMask: Int) {
+    var completed = 0
+    var mask = 0
+    for (index, key) in keys.enumerated() {
+      guard OfflineAudioFiles.saved(directory.appendingPathComponent(key)) != nil else { continue }
+      mask |= 1 << index
+      if index == completed { completed += 1 }
+    }
+    return (completed, mask)
+  }
+
   static func scopeKey(_ scope: OfflineAudioScope, revision: String) -> String {
     let owner = scope.owner
     return OfflineAudioFiles.hash([owner.user, owner.publisher, owner.app, scope.version, revision])

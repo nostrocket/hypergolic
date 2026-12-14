@@ -162,16 +162,17 @@ final class OfflineAudioSave {
     return Status(id: job.id, waiting: job.waiting, index: job.index, total: job.urls.count, progress: max(0, job.progress))
   }
 
-  func receipt(scope: OfflineAudioScope, revision: String) -> (state: OfflineAudioSaveRecord.State, completed: Int, index: Int)? {
+  func receipt(scope: OfflineAudioScope, revision: String)
+    -> (state: OfflineAudioSaveRecord.State, completed: Int, index: Int, savedMask: Int?)? {
     let scopeKey = OfflineAudioSaveRecord.scopeKey(scope, revision: revision)
     if let job, job.scope == scope, job.record.scope == scopeKey, job.live, job.valid() {
-      return (.working, job.completed, job.index)
+      return (.working, job.completed, job.index, nil)
     }
     guard let path = receiptPath(), let base = OfflineAudioFiles.base,
           let record = OfflineAudioSaveRecord.read(at: path, now: ListeningCheckpoint.nowMillis), record.scope == scopeKey else { return nil }
     let directory = base.appendingPathComponent("offline-media-v1", isDirectory: true)
-    let completed = record.keys.prefix { OfflineAudioFiles.saved(directory.appendingPathComponent($0)) != nil }.count
-    return (record.reconciledState(completed: completed), completed, min(completed, record.keys.count - 1))
+    let (completed, mask) = record.installedFiles(in: directory)
+    return (record.reconciledState(completed: completed), completed, min(completed, record.keys.count - 1), mask)
   }
 
   private nonisolated static func wifiPath(_ path: NWPath) -> Bool {

@@ -380,8 +380,10 @@ final class NativeFiniteVideo {
     guard allowed() else { return }
     RoutingTransport.shared.deliverOfflineSave(generation, scope: scope, approval: approval) {
       if let status {
-        push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
-              "state": status.state.rawValue, "completed": status.completed, "index": status.index])
+        var response: [String: Any] = ["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
+                                       "state": status.state.rawValue, "completed": status.completed, "index": status.index]
+        if let mask = status.savedMask { response["savedMask"] = mask }
+        push(response)
       } else if cancelledReview {
         push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
               "state": "cancelled", "completed": 0, "index": 0])

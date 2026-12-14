@@ -293,6 +293,7 @@ struct MediaFileProof {
   }
 
   static func proveOfflineSaveRecords(_ root: URL) throws {
+    let files = FileManager.default
     precondition(OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: false))
     precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: false, cellular: true))
     precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: true))
@@ -360,6 +361,20 @@ struct MediaFileProof {
     precondition(OfflineAudioSaveRecord.read(at: path, now: now)?.state == .cancelled)
     precondition(record.reconciledState(completed: 0) == .cancelled)
     precondition(record.reconciledState(completed: 1) == .cancelled)
+    let keys = (0..<4).map { OfflineAudioFiles.hash([fileKey, String($0)]) }
+    let queued = OfflineAudioSaveRecord(scope: scopeKey, keys: keys, wifi: true, created: now, state: .completed)
+    let installed = keys.map { directory.appendingPathComponent($0).appendingPathExtension("m4a") }
+    for mask in 0..<16 {
+      for (index, file) in installed.enumerated() {
+        if mask & (1 << index) != 0 { try Data([UInt8(index)]).write(to: file) }
+        else if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
+      }
+      let exact = queued.installedFiles(in: directory)
+      let firstMissing = (0..<keys.count).first { mask & (1 << $0) == 0 } ?? keys.count
+      precondition(exact.savedMask == mask && exact.completed == firstMissing)
+      precondition(queued.reconciledState(completed: exact.completed) == (mask == 15 ? .completed : .interrupted))
+    }
+    print("iOS offline receipt preserves all sixteen saved-file patterns after removal.")
     let malformed = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey, fileKey], wifi: true, created: now, state: .working)
     try malformed.save(at: path)
     precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
