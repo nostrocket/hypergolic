@@ -420,3 +420,21 @@ test('only public HTTPS delivery admits bounded inert RSS and Atom envelopes', a
   }
   h.service.revokeAll();
 });
+
+test('explicit RSS and Atom refreshes read new bytes from the same URL', async () => {
+  let revision = 0;
+  const rss = (n: number) => `<rss><channel><title>Revision ${n}</title></channel></rss>`;
+  const atom = (n: number) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>Revision ${n}</title></feed>`;
+  const {service, bind} = setup({https: async url => text(url.endsWith('rss') ? rss(++revision) : atom(++revision))});
+  const session = bind();
+  try {
+    for (const [kind, body] of [['rss', rss], ['atom', atom]] as const) {
+      const url = 'https://feeds.example.com/' + kind;
+      const start = revision;
+      for (let i = 1; i <= 2; i++) {
+        const result = await session.execute(bytes(kind + i, url));
+        assert.deepEqual(result?.value, {mime: 'application/' + kind + '+xml', bytes: text(body(start + i))});
+      }
+    }
+  } finally { service.revokeAll(); }
+});

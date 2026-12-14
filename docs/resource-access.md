@@ -90,6 +90,8 @@ The runtime waits for an ordinary native slot before posting Resource requests o
 
 MIME comes from bytes. The profile admits bounded PNG/GIF/JPEG/WebP headers, WAV/MPEG audio, selected MP4/M4A brands, PDF, fatal UTF-8 text, valid JSON, [GLB v2](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#binary-gltf-layout) and [gzip](https://www.rfc-editor.org/rfc/rfc1952.html). GLB uses at most 16 chunks and a valid UTF-8 JSON asset declaration of at most 2 MiB. Gzip headers are bounded to 64 KiB. The runtime delivers both formats as opaque bytes. Guest code owns model decoding and decompression. Active HTML/XML/raw SVG and unknown/malformed bytes fail. Header parsing is not full codec validation. JPEG dimensions follow [T.81 frame headers](https://www.w3.org/Graphics/JPEG/itu-t81.pdf); WebP canvas dimensions follow [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html). Codec support and malformed-media behavior require target-platform evidence. Resource SVG conversion runs before delivery. Raw SVG is never returned.
 
+Bounded public HTTPS RSS and Atom reads accept inert feed XML. Each explicit read checks the current network response, so a refresh can see a changed feed and the development preview can return the directory for those same bytes. The Resource cache still applies to other supported formats.
+
 ## Map PBF resources
 
 The shared app/runtime byte classifier recognizes two specific core schemas,
