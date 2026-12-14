@@ -1,6 +1,5 @@
 import AVFoundation
 import CoreFoundation
-import CryptoKit
 import UIKit
 import Network
 
@@ -131,6 +130,7 @@ final class NativeFiniteVideo {
     var url: String, host: String, format: String?
     var plan: [Entry] = []
     var mode = "play", revision = ""
+    var independentSave = false
     var transfer: Bool { mode != "play" }
     var index = 0, retries = 0
     var monitor: NWPathMonitor?
@@ -193,6 +193,11 @@ final class NativeFiniteVideo {
           let revision = plan["revision"] as? String, ListeningCheckpoint.validRevision(revision),
           let items = plan["items"] as? [[String: Any]], (1...4).contains(items.count),
           mode != "remove" || items.count == 1 else { return false }
+    if let independent = plan["independent"] {
+      guard ["save", "wifi"].contains(mode), let flag = independent as? NSNumber,
+            CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue else { return false }
+      row.independentSave = true
+    }
     for item in items {
       guard let url = item["url"] as? String, url.utf8.count <= 4096,
             let target = try? PublishedPinnedHTTPS.Request(url, resourceProfile: true),
@@ -309,10 +314,16 @@ final class NativeFiniteVideo {
       user: scope.user, publisher: scope.publisher, app: scope.appId, version: scope.version, revision: revision)
   }
 
+  private func previewLookup(_ request: [String: Any]) -> (id: String, revision: String, approval: String)? {
+    guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), let approval = permit(),
+          Set(request.keys) == ["type", "id", "revision"], let id = request["id"] as? String,
+          (1...128).contains(id.utf8.count), id.utf8.allSatisfy({ (33...126).contains($0) }),
+          let revision = request["revision"] as? String, ListeningCheckpoint.validRevision(revision) else { return nil }
+    return (id, revision, approval)
+  }
+
   private func recover(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
-    guard !recoveryPending, allowed(), let receipt = permit(), Set(request.keys) == ["type", "id", "revision"],
-          let id = request["id"] as? String, (1...128).contains(id.utf8.count),
-          id.utf8.allSatisfy({ (33...126).contains($0) }), let revision = request["revision"] as? String,
+    guard !recoveryPending, let (id, revision, receipt) = previewLookup(request),
           let record = checkpoint(revision: revision) else { return }
     recoveryPending = true
     Task { @MainActor [weak self] in
@@ -343,16 +354,47 @@ final class NativeFiniteVideo {
     Self.checkpointDisk.async { try? record.save(point, now: ListeningCheckpoint.nowMillis) }
   }
 
+  private func rememberOnStop(_ row: Session) {
+    if row.lastCheckpoint != nil || row.player?.timeControlStatus == .playing { remember(row, force: true) }
+  }
+
   private func clearCheckpoint(_ row: Session) {
     guard let record = row.checkpoint else { return }
     row.lastCheckpoint = nil
     Self.checkpointDisk.async { record.clear(now: ListeningCheckpoint.nowMillis) }
   }
 
+  private func saveStatus(_ request: [String: Any], cancel: Bool, push: ([String: Any]) -> Void) {
+    guard let (id, revision, approval) = previewLookup(request),
+          let scope = RoutingTransport.shared.offlineSaveScope(generation, approval: approval) else { return }
+    var cancelledReview = false
+    if cancel {
+      if let row = session, row.independentSave, row.revision == revision, row.consent == nil {
+        retire("user")
+        cancelledReview = true
+      }
+      OfflineAudioSave.shared.cancel(scope: scope, revision: revision)
+    }
+    let status = OfflineAudioSave.shared.receipt(scope: scope, revision: revision)
+    guard allowed(), RoutingTransport.shared.offlineSaveScope(generation, approval: approval) == scope else { return }
+    if let status {
+      push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
+            "state": status.state.rawValue, "completed": status.completed, "index": status.index])
+    } else if cancelledReview {
+      push(["type": "media.experimental.saveStatus.result", "id": id, "revision": revision,
+            "state": "cancelled", "completed": 0, "index": 0])
+    } else {
+      push(["type": "media.experimental.unavailable", "id": id])
+    }
+  }
+
   var hasSession:Bool { session != nil }
   var approvalOverlay: UIView? { panel as? MediaApproval }
   func receive(_ request: [String: Any], push: @escaping ([String: Any]) -> Void) {
     if request["type"] as? String == "media.experimental.recover" { recover(request, push: push); return }
+    if let type = request["type"] as? String, ["media.experimental.saveStatus", "media.experimental.cancelSave"].contains(type) {
+      saveStatus(request, cancel: type == "media.experimental.cancelSave", push: push); return
+    }
     if request["type"] as? String == "media.experimental.feedBase" {
       guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
         config()?.domains.contains("resource") == true, request.count == 3, let id = request["id"] as? String,
@@ -466,20 +508,10 @@ final class NativeFiniteVideo {
   }
 
   private func locateDownload(_ row: Session) {
-    if row.format != nil, backgroundPermit(), let scope = config(),
-       let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-      var hash = SHA256()
-      for field in [scope.user, scope.publisher, scope.appId, row.url] {
-        let bytes = Data(field.utf8)
-        withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { hash.update(bufferPointer: $0) }
-        hash.update(data: bytes)
-      }
-      let name = hash.finalize().map { String(format: "%02x", $0) }.joined()
-      let key = directory.appendingPathComponent("offline-media-v1", isDirectory: true).appendingPathComponent(name)
-      row.storageKey = key
-      row.saved = ["mp3", "m4a", "aac"].map { key.appendingPathExtension($0) }.first {
-        (try? FileManager.default.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType) == .typeRegular
-      }
+    if row.format != nil, backgroundPermit(), let scope = config() {
+      let owner = OfflineAudioOwner(user: scope.user, publisher: scope.publisher, app: scope.appId)
+      row.storageKey = OfflineAudioFiles.key(owner, row.url)
+      row.saved = row.storageKey.flatMap(OfflineAudioFiles.saved)
     }
   }
 
@@ -496,7 +528,9 @@ final class NativeFiniteVideo {
       policy = row.transfer ? (row.mode == "remove" ? "Remove saved audio" :
         row.mode == "wifi" ? "Save on Wi-Fi only · up to 256 MiB each" : "Save offline · up to 256 MiB each") :
         "Play in order, including while locked · up to 256 MiB each"
-      if row.transfer && row.mode != "remove" { policy += "\nMay continue briefly in background" }
+      if row.independentSave {
+        policy += "\nContinues after closing the napplet while Hypergolic can run. Cancel from Home."
+      } else if row.transfer && row.mode != "remove" { policy += "\nMay continue briefly in background" }
       for (index, entry) in row.plan.enumerated() {
         policy += "\n\(index+1). \(entry.host)\n\(entry.details.title.replacingOccurrences(of: #"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression).prefix(60))"
       }
@@ -558,6 +592,7 @@ final class NativeFiniteVideo {
     }
     if row.fetch != nil { return }
     guard let receipt = permit() else { return }
+    if row.independentSave { startIndependentSave(row, approval: receipt); return }
     if row.player == nil && Self.download != nil { heading?.text = "Previous video is stopping. Try Play again."; host?.setNeedsLayout(); return }
     guard MediaPlaybackReservation.shared.acquire(row) else { heading?.text = MediaPlaybackReservation.shared.hint; host?.setNeedsLayout(); return }
     row.reserved = true
@@ -600,6 +635,37 @@ final class NativeFiniteVideo {
       startAudio(row, format: format, receipt: receipt); return
     }
     startDownload(row, receipt: receipt)
+  }
+
+  private func startIndependentSave(_ row: Session, approval: String) {
+    guard let scope = RoutingTransport.shared.offlineSaveScope(generation, approval: approval) else { return }
+    row.consent = approval
+    row.saveOffline = true
+    let accepted = OfflineAudioSave.shared.start(generation: generation, approval: approval, scope: scope,
+      revision: row.revision, urls: row.plan.map(\.url), wifi: row.mode == "wifi") { [weak self, weak row] update in
+        guard let self, let row, self.session === row, self.backgroundPermit() else { return }
+        row.index = update.index
+        row.waiting = update.waiting
+        row.downloadPercent = update.progress
+        row.saved = OfflineAudioFiles.key(scope.owner, row.plan[update.index].url).flatMap(OfflineAudioFiles.saved)
+        self.publishState(row)
+        switch update.state {
+        case .working: break
+        case .completed: self.retire("ended")
+        case .cancelled: self.retire("user")
+        case .interrupted: self.retire("error")
+        }
+      }
+    guard accepted else {
+      row.consent = nil
+      heading?.text = "Offline save unavailable. Check Home for an active save."
+      host?.setNeedsLayout()
+      return
+    }
+    if session === row {
+      removeCard()
+      onAudio?(["mediaId": row.id, "status": "retired"])
+    }
   }
 
   private func startDownload(_ row: Session, receipt: String) {
@@ -673,23 +739,7 @@ final class NativeFiniteVideo {
 
   private func installDownload(_ row: Session, staged: URL) throws -> URL {
     guard let key = row.storageKey, backgroundPermit() else { throw MediaHTTPSFile.Failure.storage }
-    let fm = FileManager.default
-    var directory = key.deletingLastPathComponent()
-    try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
-      throw MediaHTTPSFile.Failure.storage
-    }
-    var values = URLResourceValues(); values.isExcludedFromBackup = true
-    try directory.setResourceValues(values)
-    let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
-    let used = try (files + [staged]).reduce(0) { total, file in
-      guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw MediaHTTPSFile.Failure.storage }
-      return total + size
-    }
-    guard used <= 1024 * 1024 * 1024 else { throw MediaHTTPSFile.Failure.storage }
-    let target = key.appendingPathExtension(staged.pathExtension)
-    try fm.moveItem(at: staged, to: target)
-    return target
+    return try OfflineAudioFiles.install(staged, key: key)
   }
 
   private func startAudio(_ row: Session, format: String, receipt: String) {
@@ -851,6 +901,7 @@ final class NativeFiniteVideo {
   }
   private func pause(_ row: Session, reason: String) {
     if row.transfer { retire("user"); return }
+    rememberOnStop(row)
     row.playWhenReady = false
     row.fetch?.cancel(); row.fetch = nil; row.operation?.cancel(); row.operation = nil
     row.downloadPercent = -1
@@ -927,7 +978,7 @@ final class NativeFiniteVideo {
   func focusChanged(visible: Bool) {
     guard let row = session else { return }
     let focused = visible && allowed(); panel?.isHidden = !focused
-    if row.systemAudio != nil || row.backgroundSave != .invalid {
+    if row.systemAudio != nil || row.backgroundSave != .invalid || row.independentSave && row.consent != nil {
       if !backgroundPermit() { retire("policy") }
       return
     }
@@ -1025,7 +1076,7 @@ final class NativeFiniteVideo {
   func retire(_ reason: String? = nil) {
     guard let row = session else { return }
     if reason == "policy" { clearCheckpoint(row) }
-    else if reason == "user", row.lastCheckpoint != nil { remember(row, force: true) }
+    else if reason == "user" { rememberOnStop(row) }
     if row.backgroundSave != .invalid {
       UIApplication.shared.endBackgroundTask(row.backgroundSave)
       row.backgroundSave = .invalid

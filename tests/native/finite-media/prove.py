@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         viewport.write_text("import CoreGraphics\nenum Viewport {\n" + host[start:end] + "\n}\n")
         subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
             viewport, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
-            ios / "ListeningCheckpoint.swift",
+            ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

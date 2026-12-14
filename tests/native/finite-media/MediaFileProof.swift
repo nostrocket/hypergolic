@@ -292,6 +292,73 @@ struct MediaFileProof {
     }
   }
 
+  static func proveOfflineSaveRecords(_ root: URL) throws {
+    let owner = OfflineAudioOwner(user: "account-a", publisher: "publisher", app: "napplet")
+    let other = OfflineAudioOwner(user: "account-b", publisher: "publisher", app: "napplet")
+    let scope = OfflineAudioScope(owner: owner, version: "v1", epoch: 3)
+    let revision = String(repeating: "ab", count: 16)
+    let scopeKey = OfflineAudioSaveRecord.scopeKey(scope, revision: revision)
+    let otherKeys = [
+      OfflineAudioSaveRecord.scopeKey(.init(owner: other, version: scope.version, epoch: scope.epoch), revision: revision),
+      OfflineAudioSaveRecord.scopeKey(.init(owner: owner, version: "v2", epoch: scope.epoch), revision: revision),
+      OfflineAudioSaveRecord.scopeKey(scope, revision: String(repeating: "00", count: 16))
+    ]
+    precondition(otherKeys.allSatisfy { $0 != scopeKey })
+    // A receipt remains a lookup after a process change. It has no active lease.
+    precondition(scopeKey == OfflineAudioSaveRecord.scopeKey(.init(owner: owner, version: "v1", epoch: 4), revision: revision))
+    let authority = OfflineAudioSaveAuthority()
+    precondition(!authority.accept("job-1", owner: owner))
+    authority.setControls(true)
+    precondition(authority.accept("job-1", owner: owner))
+    precondition(authority.active("job-1") && !authority.accept("job-2", owner: other))
+    authority.grantChanging(other, true)
+    precondition(authority.active("job-1"))
+    authority.grantChanging(owner, true)
+    authority.grantChanging(owner, true)
+    precondition(!authority.active("job-1") && !authority.stableGrant(owner))
+    precondition(authority.withJob("job-1", { true }) == nil)
+    authority.grantChanging(owner, false)
+    precondition(!authority.accept("job-2", owner: owner))
+    authority.grantChanging(owner, false)
+    precondition(authority.stableGrant(owner) && authority.accept("job-2", owner: owner))
+    authority.revokeAccount()
+    precondition(!authority.active("job-2"))
+    authority.setControls(false)
+    authority.grantChanging(other, false)
+    authority.setControls(true)
+    precondition(authority.accept("job-3", owner: other))
+    authority.release("job-1")
+    precondition(authority.active("job-3"))
+    precondition(authority.withJob("job-3", { true }) == true)
+    authority.setControls(false)
+    precondition(!authority.active("job-3"))
+    authority.setControls(true)
+    precondition(!authority.active("job-3"))
+
+    let source = "https://example.test/private.mp3?secret=synthetic-membership-credential"
+    let fileKey = OfflineAudioFiles.hash([owner.user, owner.publisher, owner.app, source])
+    let directory = root.appendingPathComponent("swift-save-receipt", isDirectory: true)
+    let path = directory.appendingPathComponent("status")
+    let now: UInt64 = 1_800_000_000_000
+    var record = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey], wifi: true, created: now, state: .working)
+    try record.save(at: path)
+    let raw = try String(contentsOf: path, encoding: .utf8)
+    let resources = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    precondition(resources.isExcludedFromBackup == true && !raw.contains(source) && !raw.contains("synthetic-membership-credential"))
+    let reopened = OfflineAudioSaveRecord.read(at: path, now: now + 1)
+    precondition(reopened?.scope == scopeKey && reopened?.keys == [fileKey] && reopened?.wifi == true)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now - 1) == nil)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now + ListeningCheckpoint.ttlMillis) == nil)
+    record.state = .cancelled
+    try record.save(at: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now)?.state == .cancelled)
+    let malformed = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey, fileKey], wifi: true, created: now, state: .working)
+    try malformed.save(at: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
+    try Data(repeating: 0, count: 1025).write(to: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
+  }
+
   static func main() throws {
     let padding = Data(repeating: 0, count: 16)
     precondition(MediaHTTPSFile.detectAudio(padding) == nil)
@@ -312,6 +379,7 @@ struct MediaFileProof {
     try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     try proveListeningCheckpoint(root)
+    try proveOfflineSaveRecords(root)
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")
     let fm = FileManager.default
