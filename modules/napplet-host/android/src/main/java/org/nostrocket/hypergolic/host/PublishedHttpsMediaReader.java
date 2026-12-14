@@ -7,7 +7,7 @@ import org.nostrocket.hypergolic.host.PublishedHttpsTransport.AddressPolicy;
 import org.nostrocket.hypergolic.host.PublishedHttpsTransport.BoundTransfer;
 import org.nostrocket.hypergolic.host.PublishedHttpsTransport.HostResolver;
 import org.nostrocket.hypergolic.host.PublishedHttpsTransport.ReadProfile;
-import org.nostrocket.hypergolic.host.PublishedHttpsTransport.ResponseReader;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.RoutedReader;
 import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.DNS;
 import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.defaultSocketFactory;
 import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.fetchWithTransport;
@@ -40,17 +40,28 @@ import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.unique
 final class PublishedHttpsMediaReader {
   private PublishedHttpsMediaReader() {}
 
+  // Changing between sequential and ranged reads must not grant another
+  // redirect chain. The new connection still checks DNS and TLS.
+  static <T> RoutedReader<T> routed(boolean resolved, RoutedReader<T> reader) {
+    if (!resolved) return reader;
+    return (input, abort, destination) -> {
+      try { return reader.read(input, abort, destination); }
+      catch (ResourceRedirect redirect) { throw new IOException("Resolved Media destination redirected"); }
+    };
+  }
+
   static <T> T getMedia(String rawUrl, AddressPolicy policy, Cancellation cancellation, Deadline deadline,
-      int idleMs, ResponseReader<T> reader) throws IOException {
+      int idleMs, RoutedReader<T> reader) throws IOException {
     TransferIdle idle = new TransferIdle(idleMs);
     Cancellation active = () -> idle.expired() || (cancellation != null && cancellation.isCancelled());
     HostResolver resolver = cancellation instanceof BoundTransfer bound ? bound : InetAddress::getAllByName;
     return fetchWithTransport(rawUrl, policy, active, resolver, DNS,
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-        deadline, idleMs, idle, reader);
+        deadline, idleMs, idle, "",
+        (input, abort, destination) -> reader.read(new java.io.BufferedInputStream(input), abort, destination));
   }
   static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
-      MediaHttpRange range, MediaHttpRange.Response representation) throws IOException {
+      MediaHttpRange range, MediaHttpRange.Response representation, boolean resolved) throws IOException {
     var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
     // Resume at the already validated destination instead of replaying every redirect
     // for the movie index and subsequent windows. DNS and TLS are checked on every read.
@@ -59,7 +70,10 @@ final class PublishedHttpsMediaReader {
       return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
           defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
           active.deadline, active.idleMs, active.idle, range.header(representation),
-          (input, abort, url) -> PublishedHttpsMediaReader.readMediaRange(input, range, representation, abort::isCancelled, url));
+          // Avoid one socket timeout update and TLS call per header byte.
+          routed(resolved, (input, abort, url) ->
+              PublishedHttpsMediaReader.readMediaRange(new java.io.BufferedInputStream(input),
+                  range, representation, abort::isCancelled, url)));
     } catch (IOException failure) {
       throw active.failure(failure);
     }
@@ -103,7 +117,15 @@ final class PublishedHttpsMediaReader {
     }
   }
 
-  static int readMediaLength(InputStream input, int maxBytes) throws IOException {
+  // Discard the whole response before reading its body if this MP3 origin can
+  // support validated random reads. The range reader checks the destination again.
+  static final class SeekableCandidate extends IOException {
+    private static final long serialVersionUID = 1L;
+    final String destination;
+    SeekableCandidate(String destination) { this.destination = destination; }
+  }
+
+  static int readMediaLength(InputStream input, int maxBytes, String mp3Destination) throws IOException {
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
     if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");
     for (int i = 0; i < block.text.length(); i++) {
@@ -129,6 +151,13 @@ final class PublishedHttpsMediaReader {
     }
     long length = parseLength(rawLength);
     if (length < 1 || length > maxBytes) throw new IOException("Invalid Media body length");
+    if (mp3Destination != null && !"none".equalsIgnoreCase(uniqueHeader(headers, "accept-ranges"))) {
+      String tag = uniqueHeader(headers, "etag");
+      if (MediaHttpRange.strongTag(tag) || MediaHttpRange.strongDate(tag,
+          uniqueHeader(headers, "last-modified"), uniqueHeader(headers, "date")) != null) {
+        throw new SeekableCandidate(mp3Destination);
+      }
+    }
     return (int)length;
   }
 
@@ -136,7 +165,11 @@ final class PublishedHttpsMediaReader {
   static final class MediaHttpRange {
     static final class Unavailable extends IOException {
       private static final long serialVersionUID = 1L;
-      Unavailable() { super("Origin requires a sequential Media download"); }
+      final String destination;
+      Unavailable(String destination) {
+        super("Origin requires a sequential Media download");
+        this.destination = destination;
+      }
     }
     static final int WINDOW = 256 * 1024;
     private static final int M4A_PREFIX = 4 * WINDOW;
@@ -185,6 +218,10 @@ final class PublishedHttpsMediaReader {
 
     record Response(long total, String tag, byte[] bytes, String modified, String effectiveUrl) {}
 
+    private static boolean strongTag(String tag) {
+      return tag != null && STRONG_ETAG.matcher(tag).matches();
+    }
+
     // RFC 9110 §§8.8.2.2 and 13.1.5. Allow a conservative clock margin and
     // never interpret a weak or unsupported quoted entity-tag as a missing tag.
     private static String strongDate(String tag, String modified, String date) {
@@ -229,12 +266,12 @@ final class PublishedHttpsMediaReader {
     }
     long length = parseLength(rawLength);
     if (status == 200 && representation == null && range.start == 0 && !headers.containsKey("content-range") &&
-        length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable();
+        length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable(effectiveUrl);
     if (status != 206) throw new IOException("Origin does not offer bounded Media ranges");
     long total = range.validateLength(uniqueHeader(headers, "content-range"), length);
     String lastModified = uniqueHeader(headers, "last-modified");
     String date = uniqueHeader(headers, "date");
-    boolean strongTag = tag != null && MediaHttpRange.STRONG_ETAG.matcher(tag).matches();
+    boolean strongTag = MediaHttpRange.strongTag(tag);
     String modified = strongTag ? null : MediaHttpRange.strongDate(tag, lastModified, date);
     if (representation != null && (representation.total() != total || !Objects.equals(representation.tag(), tag) ||
         !Objects.equals(representation.modified(), modified))) {
@@ -243,7 +280,7 @@ final class PublishedHttpsMediaReader {
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
     if (!strongTag && (modified == null || (representation == null && range.start != 0))) {
-      if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable();
+      if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable(effectiveUrl);
       throw new IOException("Media range requires a strong validator");
     }
     return new MediaHttpRange.Response(total, tag, bytes, modified, effectiveUrl);

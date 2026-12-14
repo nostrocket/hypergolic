@@ -16,21 +16,28 @@ final class MediaHttpsFile {
   private static final int HEADROOM_BYTES = 128 * 1024 * 1024;
   private static final int BUFFER_BYTES = 64 * 1024;
   interface Check { void run() throws IOException; }
-  interface Progress { void update(int received, int total); }
+  interface Progress { void update(int received, int total) throws IOException; }
+  enum Request { FULL, PROBE_MP3, RESOLVED }
 
   private MediaHttpsFile() {}
 
   static File download(String url, PublishedHttpsTransport.AddressPolicy policy,
       PublishedHttpsTransport.Cancellation cancellation, PublishedHttpsTransport.Deadline deadline,
-      File destination, Progress progress) throws IOException {
-    return PublishedHttpsMediaReader.getMedia(url, policy, cancellation, deadline, IDLE_MS, (input, abort) -> {
-      readResponse(input, destination, abort::check, progress);
-      return destination;
-    });
+      File destination, Request request, Progress progress) throws IOException {
+    return PublishedHttpsMediaReader.getMedia(url, policy, cancellation, deadline, IDLE_MS,
+        PublishedHttpsMediaReader.routed(request == Request.RESOLVED, (input, abort, effectiveUrl) -> {
+          readResponse(input, destination, abort::check, progress, request == Request.PROBE_MP3 ? effectiveUrl : null);
+          return destination;
+        }));
   }
 
   static void readResponse(InputStream input, File destination, Check check, Progress progress) throws IOException {
-    int length = PublishedHttpsMediaReader.readMediaLength(input, MAX_BYTES);
+    readResponse(input, destination, check, progress, null);
+  }
+
+  private static void readResponse(InputStream input, File destination, Check check, Progress progress,
+      String mp3Destination) throws IOException {
+    int length = PublishedHttpsMediaReader.readMediaLength(input, MAX_BYTES, mp3Destination);
     copy(input, length, destination, check, progress);
   }
 

@@ -198,6 +198,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private class Session(val id: String, var url: String, var hostName: String, var format: String?, var metadata: NativeMediaMetadata, val push: (JSONObject) -> Unit) {
     @Volatile var consent: String? = null
     var progressive: ProgressiveAudioSource? = null
+    var growing: GrowingAudioFile? = null
     var seekable = true
     var buffering = false
     var offlineTarget: File? = null
@@ -223,6 +224,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val limitMs get() = if (format == null) 3_600_000 else 43_200_000
     val kind get() = if (format == null) "video" else "audio"
     var networkActive = false
+    var restartAfterDrain = false
     var retired = false
     var reserved = false
     var releaseUncertain = false
@@ -660,20 +662,31 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         attempt.cancelled || if (retained) !backgroundPermit() else row.consent != receipt || permit() != receipt
       }
       var staged: File? = null
+      val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
       val source = try {
-        if (row.saveOffline) {
-          staged = stage(row, attempt, File(host.context.cacheDir, "hypergolic-finite-audio-file-v1"), cancelled)
-          null
-        } else ProgressiveAudioSource.open(row.url, format, cancelled)
-      } catch (_: PublishedHttpsMediaReader.MediaHttpRange.Unavailable) {
-        val directory = File(host.context.cacheDir, "hypergolic-finite-audio-file-v1")
-        staged = stage(row, attempt, directory, cancelled)
+        when {
+          row.saveOffline -> { staged = stage(row, attempt, directory, cancelled); null }
+          format == "mp3" && GrowingAudioFile.preRoll(row.resumeMs) < MediaHttpsFile.MAX_BYTES -> try {
+            staged = stage(row, attempt, directory, cancelled, probeMp3 = true)
+            null
+          } catch (candidate: PublishedHttpsMediaReader.SeekableCandidate) {
+            ProgressiveAudioSource.open(candidate.destination, format, cancelled, resolved = true)
+          }
+          else -> ProgressiveAudioSource.open(row.url, format, cancelled)
+        }
+      } catch (fallback: PublishedHttpsMediaReader.MediaHttpRange.Unavailable) {
+        staged = stage(row, attempt, directory, cancelled, fallback.destination)
         null
       } catch (_: Exception) { null }
       main.post {
         row.networkActive = false; releaseReservation(row)
         if (session !== row || row.fetching !== attempt || !canOutput(row)) {
-          source?.close(); staged?.delete(); return@post
+          source?.close(); staged?.delete()
+          if (session === row && row.restartAfterDrain) {
+            row.restartAfterDrain = false
+            systemCommand(row, "play", 0)
+          }
+          return@post
         }
         row.fetching = null
         if (source == null && staged == null) { failed(row); return@post }
@@ -685,6 +698,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           }
           row.saved = true; row.downloadPercent = -1
           staged = target
+        }
+        if (row.growing != null) {
+          row.file = staged
+          return@post
         }
         row.progressive = source; row.file = staged; label?.text = row.hostName
         prepare(row, null, staged)
@@ -703,7 +720,11 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     !target.exists() && file.renameTo(target)
   }.getOrDefault(false)
 
-  private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation): File? {
+  private fun stage(row: Session, fetch: Fetch, directory: File, cancelled: PublishedHttpsTransport.Cancellation,
+                    fallback: String? = null, probeMp3: Boolean = false): File? {
+    val preRoll = if ((probeMp3 || fallback != null) && !row.saveOffline && row.format == "mp3")
+      GrowingAudioFile.preRoll(row.resumeMs) else Long.MAX_VALUE
+    var streaming: GrowingAudioFile? = null
     val format = row.format
     val destination = File(directory, if (format == null) "video.mp4" else "audio.$format")
     var ownsDirectory = false
@@ -719,10 +740,27 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       ownsDirectory = true
       check(destination.delete() || !destination.exists())
       var lastProgress = 0L
-      MediaHttpsFile.download(row.url, PublishedHttpsRequestOwner.addressPolicy(), cancelled,
-        fetch.deadline, destination) { written, total ->
+      val request = when {
+        fallback != null -> MediaHttpsFile.Request.RESOLVED
+        probeMp3 -> MediaHttpsFile.Request.PROBE_MP3
+        else -> MediaHttpsFile.Request.FULL
+      }
+      MediaHttpsFile.download(fallback ?: row.url, PublishedHttpsRequestOwner.addressPolicy(), cancelled,
+        fetch.deadline, destination, request) { written, total ->
+        if (streaming == null && written >= preRoll && written < total) {
+          val file = GrowingAudioFile(destination, total, cancelled)
+          streaming = file
+          main.post {
+            if (session === row && row.fetching === fetch && canOutput(row)) {
+              row.growing = file
+              prepare(row, null, null)
+            } else runCatching { file.close() }
+          }
+        }
+        streaming?.publish(written, false)
         val now = SystemClock.elapsedRealtime()
-        if (now - lastProgress >= 500 && fetch.progressPending.compareAndSet(false, true)) {
+        if ((row.saveOffline || format == null || preRoll >= total) && now - lastProgress >= 500 &&
+            fetch.progressPending.compareAndSet(false, true)) {
           lastProgress = now
           main.post {
             fetch.progressPending.set(false)
@@ -736,11 +774,17 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       check(if (format == null) FiniteMp4.accepts(destination, check) else MediaHttpsFile.acceptsAudio(destination, format, check))
       check.run()
+      streaming?.let { it.publish(it.size(), true) }
       success = true
       destination
+    } catch (candidate: PublishedHttpsMediaReader.SeekableCandidate) {
+      throw candidate
     } catch (_: Exception) { null }
     finally {
-      if (!success && ownsDirectory) destination.delete()
+      if (!success) {
+        runCatching { streaming?.close() }
+        if (ownsDirectory) destination.delete()
+      }
     }
   }
 
@@ -774,15 +818,16 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val player = MediaPlayer()
     row.player = player
     // A remote movie index can span several independently bounded range reads.
-    val prepareMs = if (row.progressive != null) 45_000L else 10_000L
+    val prepareMs = if (row.progressive != null || row.growing != null) 45_000L else 10_000L
     main.postAtTime({
       if (session === row && row.player === player && !row.prepared) failed(row)
     }, row, android.os.SystemClock.uptimeMillis() + prepareMs)
     try {
+      row.systemAudio?.configurePlayback(player)
       player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-      // Only the opened private file descriptor enters the platform player.
+      // The platform decoder only sees private bytes, never the network URL.
       if (file != null) file.inputStream().use { player.setDataSource(it.fd) }
-      else player.setDataSource(checkNotNull(row.progressive))
+      else player.setDataSource(row.growing?.let(::StreamingMp3) ?: checkNotNull(row.progressive))
       player.setOnPreparedListener {
         if (session === row && row.player === player) {
           row.decoderReady = true
@@ -815,6 +860,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       }
       player.setOnCompletionListener {
         if (session === row && row.player === player) {
+          // A truncated response cannot count as a completed item or start a successor.
+          if (row.growing != null && row.file == null) { failed(row); return@setOnCompletionListener }
           row.progressive?.playback(null)
           val wasPlaying = row.started
           row.started = false; row.finished = true; row.resumeMs = 0
@@ -921,11 +968,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun pause(row: Session, reason: String?) {
     if (row.transfer || row.advancing) { retire("user"); return }
     row.progressive?.playback(null)
+    row.restartAfterDrain = false
     row.started = false
     main.removeCallbacksAndMessages(row)
     row.fetching?.cancelled = true; row.fetching = null
     row.downloadPercent = -1
-    if (row.format != null && row.systemAudio == null) {
+    if (row.format != null && (row.systemAudio == null || row.growing != null && row.file == null)) {
       if (row.prepared) row.resumeMs = row.player?.currentPosition?.coerceIn(0, row.limitMs) ?: row.resumeMs
       releasePlayer(row)
     } else if (row.prepared) {
@@ -956,7 +1004,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val decoder = if (row.prepared && !failed) row.player else null
     val duration = decoder?.duration ?: -1
     val sample = decoder?.currentPosition
-    val playingAudio = row.systemAudio != null && row.started && reported == "playing"
+    val playingAudio = row.systemAudio != null && row.started && (reported == "playing" || reported == "buffering")
     val status = when (row.position.motion(playingAudio, sample, SystemClock.elapsedRealtime())) {
       MediaPlaybackPosition.Motion.WAITING -> "buffering"
       MediaPlaybackPosition.Motion.STALLED -> { pause(row, null); return }
@@ -1032,7 +1080,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     when (action) {
       "play" -> if (!row.started) {
         if (row.prepared) resume(row)
-        else if (row.fetching == null && !row.networkActive) row.consent?.let { startAudio(row, it) }
+        else if (row.fetching == null && !row.advancing && !row.releaseUncertain) {
+          // A rapid Pause → Play can race the retiring sequential reader.
+          // Remember only explicit system input. A later pause cancels it.
+          if (row.networkActive) row.restartAfterDrain = true
+          else row.consent?.let { startAudio(row, it) }
+        }
       }
       "pause" -> pause(row, "user")
       "stop" -> retire("user")
@@ -1080,6 +1133,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun canOutput(row: Session) = authorized(row) && (row.systemAudio != null || allowed())
   private fun failed(row: Session) { state(row, "stopped", "error"); retire("error") }
   private fun releasePlayer(row: Session) {
+    runCatching { row.growing?.close() }
+    row.growing = null
     val source = row.progressive
     row.progressive = null
     if (source != null) {

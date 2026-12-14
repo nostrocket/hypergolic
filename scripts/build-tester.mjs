@@ -36,6 +36,7 @@ export function verifyReleasePermissions(aaptOutput, applicationId) {
     'android.permission.NFC',
     'android.permission.USE_BIOMETRIC',
     'android.permission.USE_FINGERPRINT',
+    'android.permission.WAKE_LOCK',
     `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`,
   ].sort();
   assert.deepEqual(actual, expected, 'Review changed Android Release permissions before tester packaging.');

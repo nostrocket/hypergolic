@@ -20,7 +20,7 @@ final class FiniteMp4 {
     default void omitChapterTrack(int typeOffset) throws IOException {
       throw new IOException("No private decoder view");
     }
-    default void beforeMovieIndex(int dataStart, int dataEnd) {}
+    default void afterMediaData(int dataStart, int dataEnd) {}
   }
   private final ReadWindow read;
   private final boolean audioOnly;
@@ -147,7 +147,7 @@ final class FiniteMp4 {
       }
       if (type == tag("mdat")) {
         if (depth != 0 || b.start == b.end) return false;
-        if (audioOnly && !movie && !data) read.beforeMovieIndex(b.start, b.end);
+        if (audioOnly && !data) read.afterMediaData(b.start, b.end);
         data = true;
       }
       if (type == tag("mvhd")) {

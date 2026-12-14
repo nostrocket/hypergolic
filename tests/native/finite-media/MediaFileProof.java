@@ -54,6 +54,49 @@ final class MediaFileProof {
     require(landscape.width == 1080 && landscape.height == 607, "landscape width fit");
   }
 
+  private static void proveGrowingMp3(Path path) throws Exception {
+    require(GrowingAudioFile.preRoll(0) == 65536, "unexpected startup buffer");
+    require(GrowingAudioFile.preRoll(30000) == 1265536, "resume pre-roll");
+    require(GrowingAudioFile.preRoll(43200000) > MediaHttpsFile.MAX_BYTES, "long resume must wait for full staging");
+    byte[] bytes = new byte[128];
+    bytes[0] = 'I'; bytes[1] = 'D'; bytes[2] = '3';
+    for (int i = 3; i < bytes.length; i++) bytes[i] = (byte)i;
+    Files.write(path, java.util.Arrays.copyOf(bytes, 64));
+    var revoked = new AtomicBoolean();
+    var worker = Executors.newSingleThreadExecutor();
+    try (var audio = new GrowingAudioFile(path.toFile(), bytes.length, revoked::get)) {
+      audio.publish(64, false);
+      var out = new byte[16];
+      require(audio.size() == 128 && audio.readAt(61, out, 4, 8) == 3 && out[6] == 63, "partial MP3 window");
+      try { audio.publish(128, false); throw new AssertionError("unwritten bytes"); }
+      catch (IOException expected) { /* no speculative file reads */ }
+      var waiting = worker.submit(() -> audio.readAt(127, out, 0, 1));
+      Files.write(path, java.util.Arrays.copyOfRange(bytes, 64, 128), java.nio.file.StandardOpenOption.APPEND);
+      audio.publish(128, false);
+      try { waiting.get(100, TimeUnit.MILLISECONDS); throw new AssertionError("unchecked EOF"); }
+      catch (java.util.concurrent.TimeoutException expected) { /* final byte still gated */ }
+      audio.publish(128, true);
+      require(waiting.get(2, TimeUnit.SECONDS) == 1 && out[0] == 127, "final MP3 byte lost");
+      require(audio.readAt(128, out, 0, 1) == -1, "MP3 EOF");
+      revoked.set(true);
+      try { audio.readAt(0, out, 0, 1); throw new AssertionError("revoked MP3"); }
+      catch (IOException expected) { /* cached bytes also require the lease */ }
+    } finally { worker.shutdownNow(); }
+    var closed = new GrowingAudioFile(path.toFile(), bytes.length, () -> false);
+    closed.publish(64, false);
+    var pending = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+      try { closed.readAt(65, new byte[1], 0, 1); return false; }
+      catch (IOException expected) { return true; }
+    });
+    closed.close();
+    require(pending.get(2, TimeUnit.SECONDS), "closed MP3 read survived");
+    System.arraycopy("ftyp".getBytes(StandardCharsets.US_ASCII), 0, bytes, 4, 4);
+    Files.write(path, bytes);
+    try { new GrowingAudioFile(path.toFile(), bytes.length, () -> false).close(); throw new AssertionError("container as MP3"); }
+    catch (IOException expected) { /* M4A requires complete structural validation */ }
+    Files.delete(path);
+  }
+
   public static void main(String[] args) throws Exception {
     byte[] sample = new byte[16];
     try {
@@ -76,11 +119,14 @@ final class MediaFileProof {
     require(MediaViewport.guestHeight(1308, 0, 295) == 1013, "large text");
     require(MediaViewport.guestHeight(1308, 410, 205) == 898, "keyboard stays above wrapped panel");
     require(MediaViewport.guestHeight(1308, 0, 0) == 1308, "full height after removal");
+    proveGrowingMp3(Path.of(args[0], "in-progress.mp3"));
     proveIdleClock();
     proveVideoFit();
+    proveMp3Selection();
     proveRanges();
     proveConditionalRanges();
     proveLeadingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
+    proveTrailingPadding(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveWindowLimits();
     proveReadAhead();
@@ -147,6 +193,47 @@ final class MediaFileProof {
     }
     Files.delete(destination.toPath());
     System.out.println("Android bounded 161 MiB copy passed on a 24 MiB Java heap, with malformed, expiry and cancellation cases.");
+  }
+
+  private static void proveMp3Selection() throws IOException {
+    for (boolean resolved : new boolean[]{true, false}) {
+      var redirect = PublishedHttpsMediaReader.routed(resolved, (input, abort, destination) -> {
+        throw new PublishedHttpsResponseReader.ResourceRedirect("/next");
+      });
+      try {
+        redirect.read(null, null, AUDIO);
+        throw new AssertionError("redirect ignored");
+      } catch (IOException failure) {
+        require((failure instanceof PublishedHttpsResponseReader.ResourceRedirect) != resolved,
+            "switching read mode must not renew redirect allowance");
+      }
+    }
+    String ok = HEAD + "Content-Length: 128\r\n";
+    String tag = "ETag: \"episode-v1\"\r\n";
+    String dates = "Last-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nDate: Wed, 21 Oct 2015 07:30:00 GMT\r\n";
+    for (String probe : new String[]{ok, ok + tag + "Accept-Ranges: none\r\n",
+        ok + "ETag: W/\"episode-v1\"\r\n" + dates}) {
+      var input = response(probe, new PatternInput(128));
+      require(PublishedHttpsMediaReader.readMediaLength(input, 128, AUDIO) == 128, "single MP3 response");
+    }
+    for (String probe : new String[]{ok + tag, ok + dates, ok + "Accept-Ranges: bytes\r\n" + tag}) {
+      var body = new PatternInput(128);
+      try {
+        PublishedHttpsMediaReader.readMediaLength(response(probe, body), 128, AUDIO);
+        throw new AssertionError("missed seekable MP3");
+      } catch (PublishedHttpsMediaReader.SeekableCandidate candidate) {
+        require(AUDIO.equals(candidate.destination) && body.remaining == 128, "wrong MP3 destination or consumed bytes");
+      }
+    }
+    for (String invalid : new String[]{ok + tag + tag, ok + "Transfer-Encoding: chunked\r\n" + tag,
+        HEAD + "Content-Length: 129\r\n" + tag, ok + "Content-Range: bytes 0-127/128\r\n" + tag}) {
+      try {
+        PublishedHttpsMediaReader.readMediaLength(response(invalid, new PatternInput(128)), 128, AUDIO);
+        throw new AssertionError("invalid MP3 framing");
+      } catch (PublishedHttpsMediaReader.SeekableCandidate candidate) {
+        throw new AssertionError("bad framing selected ranges", candidate);
+      } catch (IOException expected) { /* framing must pass first */ }
+    }
   }
 
   private static void proveRanges() throws IOException {
@@ -273,6 +360,30 @@ final class MediaFileProof {
     require(before == 9 && calls.get() == before, "index probe displaced active audio");
   }
 
+  private static void proveTrailingPadding(byte[] audio) throws IOException {
+    int size = MediaHttpRange.WINDOW, dataEnd = 13 * size, padding = 3 * size;
+    int total = dataEnd + padding + 60;
+    byte[] bytes = java.util.Arrays.copyOf(audio, total);
+    ByteBuffer boxes = ByteBuffer.wrap(bytes);
+    boxes.putInt(audio.length - 14, dataEnd - (audio.length - 14));
+    boxes.position(dataEnd);
+    boxes.putInt(padding).putInt(0x66726565);
+    var initial = new MediaHttpRange.Response(total, "\"v1\"", java.util.Arrays.copyOf(bytes, 4 * size), null, AUDIO);
+    for (boolean valid : new boolean[]{true, false}) {
+      boxes.position(dataEnd + padding);
+      boxes.putInt(60).putInt(valid ? 0x66726565 : 0x70737368); // free or forbidden pssh
+      var calls = new AtomicInteger();
+      var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        calls.incrementAndGet();
+        require(range.start <= dataEnd && range.end == total - 1, "split padding requests");
+        return java.util.Arrays.copyOfRange(bytes, (int)range.start, total);
+      });
+      require(FiniteMp4.acceptsAudio(total, windows, () -> {}) == valid, "unchecked trailing box");
+      require(calls.get() == 1, "repeated padding read");
+      windows.close();
+    }
+  }
+
   private static void proveTrailingIndex(byte[] audio) throws IOException {
     // Move the existing fixture's moov behind a sparse extended-size mdat and padding.
     int index = 32 * 1024 * 1024 + 123, padding = 5 * MediaHttpRange.WINDOW;
@@ -335,7 +446,7 @@ final class MediaFileProof {
       require(range.end - range.start + 1 == size, "expected ordinary window");
       return body;
     });
-    windows.beforeMovieIndex(32, 12 * size);
+    windows.afterMediaData(32, 12 * size);
     windows.read(12 * size, sample, 1);
     require(requests[0] == 2, "failed tail did not retry as one small window");
     int remaining = (int)((MediaHttpRange.MAX_TRANSFER - MediaHttpRange.MAX_TAIL) / size) - 2;
@@ -347,7 +458,7 @@ final class MediaFileProof {
       require(range.start == 11 * size && range.end == 12 * size - 1, "oversized tail coalesced");
       return body;
     });
-    oversized.beforeMovieIndex(32, 11 * size);
+    oversized.afterMediaData(32, 11 * size);
     oversized.read(11 * size, sample, 1);
     oversized.close();
     try { oversized.read(0, sample, 1); throw new AssertionError("cached prefix after close"); }
@@ -358,7 +469,7 @@ final class MediaFileProof {
       require(++requests[0] == 1, "retried invalid tail");
       throw new IOException("representation changed");
     });
-    invalid.beforeMovieIndex(32, 12 * size);
+    invalid.afterMediaData(32, 12 * size);
     try { invalid.read(12 * size, sample, 1); throw new AssertionError("accepted invalid tail"); }
     catch (IOException expected) { require(invalid.isCancelled(), "invalid representation still readable"); }
   }
@@ -449,7 +560,7 @@ final class MediaFileProof {
             if (call == 6) filled.countDown();
             return bytes;
           });
-      burst.beforeMovieIndex(32, 9 * size + 65536);
+      burst.afterMediaData(32, 9 * size + 65536);
       burst.read(9 * size + 65536, sample, 1);
       burst.playback(worker);
       burst.readAt(0, sample, 0, 1);

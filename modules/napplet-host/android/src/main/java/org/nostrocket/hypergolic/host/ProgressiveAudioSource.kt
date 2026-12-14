@@ -21,13 +21,14 @@ internal class ProgressiveAudioSource private constructor(
   override fun close() = windows.close()
 
   companion object {
-    fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation): ProgressiveAudioSource {
+    fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation,
+             resolved: Boolean = false): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
-      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(format), null)
+      val initial = PublishedHttpsMediaReader.getMediaRange(url, policy, cancelled, MediaHttpRange.initial(format), null, resolved)
       val kind = if (format == "detect") MediaHttpsFile.detectAudio(initial.bytes()) else format
       if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), kind)) throw IOException("Unsupported finite audio format")
       val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->
-        PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, initial).bytes()
+        PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, initial, true).bytes()
       }
       if (kind == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
         windows.close()
@@ -36,4 +37,12 @@ internal class ProgressiveAudioSource private constructor(
       return ProgressiveAudioSource(windows, initial.total())
     }
   }
+}
+
+/** The temporary file stays private, including while the transfer is incomplete. */
+internal class StreamingMp3(private val file: GrowingAudioFile) : MediaDataSource() {
+  override fun getSize() = file.size().toLong()
+  override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int) =
+    file.readAt(position, buffer, offset, size)
+  override fun close() = file.close()
 }

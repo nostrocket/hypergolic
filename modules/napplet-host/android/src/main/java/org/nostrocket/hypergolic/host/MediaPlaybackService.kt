@@ -30,6 +30,13 @@ internal class NativeSystemAudio private constructor(
     private set
   data class State(val title: String, val status: String, val position: Long, val duration: Long, val seekable: Boolean, val speed: Float = 1f)
 
+  // The foreground service owns the session. MediaPlayer owns the CPU lock
+  // so Android drops it on pause, completion, errors and release.
+  fun configurePlayback(player: MediaPlayer) {
+    check(current === this && player === this.player)
+    player.setWakeMode(context, android.os.PowerManager.PARTIAL_WAKE_LOCK)
+  }
+
   fun update(state: State) {
     if (current !== this) return
     this.state = state

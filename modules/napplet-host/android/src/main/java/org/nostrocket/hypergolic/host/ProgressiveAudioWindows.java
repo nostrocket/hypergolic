@@ -110,9 +110,10 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
   }
 
-  @Override public void beforeMovieIndex(int dataStart, int dataEnd) {
-    // Only plan a tail when the first window contains the mdat header. Leave
-    // room for decoder probes just before the movie index, without rereading the prefix.
+  @Override public void afterMediaData(int dataStart, int dataEnd) {
+    // A leading movie can still have several padding boxes after mdat.
+    // Validate their headers together without displacing the playback window.
+    // Include decoder probes just before a trailing index, never the prefix.
     if (dataStart > first.bytes.length || dataEnd < first.bytes.length ||
         total - dataEnd < 8 || total - dataEnd > MediaHttpRange.MAX_TAIL) return;
     long start = Math.max(first.bytes.length, Math.max(dataEnd - 64 * 1024L, total - MediaHttpRange.MAX_TAIL));
