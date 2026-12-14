@@ -352,7 +352,7 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),
       ...(artifact.journalCheckpoint ? [journalBinding] : []),
       ...(hasMesh ? [meshBinding] : []),
-      ...(artifact.domains.includes('media') ? [__MEDIA_PREVIEW__
+      ...(artifact.domains.includes('media') ? [typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__
         ? [installMediaFacade, deliverMediaEvent, createListeningPreview] as const
         : [installMediaFacade, deliverMediaEvent] as const] : []),
       ...(artifact.domains.includes('cvm') ? [[installCvmFacade, secureUuidV4] as const] : []),

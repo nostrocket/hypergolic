@@ -111,7 +111,7 @@ function create(message: Record<string, unknown>): MediaRequest | null {
   const id = mediaRequestId(message.id);
   const details = metadata(message.metadata);
   const capabilities = list(message.capabilities);
-  if (!id || !owner(message.owner) || !Object.keys(message).every(key => createFields.has(key) || (__MEDIA_PREVIEW__ && key === "experimentalPlan")) ||
+  if (!id || !owner(message.owner) || !Object.keys(message).every(key => createFields.has(key) || (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && key === "experimentalPlan")) ||
       message.sessionId !== undefined && !text(message.sessionId, 256) ||
       message.live !== undefined && typeof message.live !== 'boolean' ||
       message.autoplay !== undefined && typeof message.autoplay !== 'boolean' ||
@@ -133,7 +133,7 @@ function create(message: Record<string, unknown>): MediaRequest | null {
       Object.keys(source).some(key => key !== 'url' && key !== 'mimeType') ||
       source.mimeType !== undefined && !format && source.mimeType !== (live ? 'audio/mpeg' : 'video/mp4') ||
       details?.mediaType !== undefined && details.mediaType !== (live || format ? 'audio' : 'video')) return null;
-  const plan = __MEDIA_PREVIEW__ && format && reviewedPlan(message.experimentalPlan, source.url);
+  const plan = typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && format && reviewedPlan(message.experimentalPlan, source.url);
   if (message.experimentalPlan !== undefined && !plan) return null;
   return {...base, owner: 'shell', url: source.url, ...(plan && {plan}), ...(live && {live: true as const}), ...(format && {format})};
 }
@@ -182,7 +182,7 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
   if (!sessionId(id)) return null;
   switch (row.type) {
     case 'media.experimental.listening': {
-      if (!__MEDIA_PREVIEW__ || Object.keys(row).length !== 3) return null;
+      if (!(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__) || Object.keys(row).length !== 3) return null;
       const action = listeningActions.find(entry => row.action === entry);
       return action ? {type: row.type, sessionId: id, action} : null;
     }
@@ -240,7 +240,7 @@ export function mediaEvent(value: unknown): MediaEvent | null {
   if (!sessionId(id)) return null;
   switch (row.type) {
     case 'media.experimental.snapshot': {
-      if (!__MEDIA_PREVIEW__) return null;
+      if (!(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__)) return null;
       const {ready, rate, sleep, saved, download, fast} = row;
       if (typeof ready !== 'boolean' || typeof saved !== 'boolean' || typeof fast !== 'boolean' ||
         typeof rate !== 'number' || ![1, 1.25, 1.5, 2].includes(rate) ||

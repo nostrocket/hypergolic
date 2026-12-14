@@ -11,23 +11,23 @@ type Request = {owner: unknown; revision?: string; save?: true; settle(result: o
 export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
     notify: (handler: Handler, value: unknown) => void): void {
   const message = raw as MediaEvent;
-  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.unavailable') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.unavailable') {
     const request = pending.get(message.id);
     if (request?.revision) request.settle({});
     return;
   }
-  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
     const request = pending.get(message.id);
     if (request?.revision === 'feed') request.settle({directory:message.directory});
     return;
   }
-  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
     const request = pending.get(message.id);
     if (request?.revision === message.revision && !request.save)
       request.settle({revision:message.revision, index:message.index, position:message.position});
     return;
   }
-  if (__MEDIA_PREVIEW__ && message.type === 'media.experimental.saveStatus.result') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.saveStatus.result') {
     const request = pending.get(message.id);
     const {revision, state, completed, index} = message;
     if (request?.save && request.revision === revision) request.settle({revision, state, completed, index});
@@ -35,7 +35,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   }
   if (message.type === 'media.session.create.result') {
     const request = pending.get(message.id);
-    if (!request || (__MEDIA_PREVIEW__ && request.revision)) return;
+    if (!request || (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && request.revision)) return;
     if ('error' in message) {request.settle({error: message.error}); return;}
     if (typeof message.sessionId !== 'string' || !message.sessionId || sessions.has(message.sessionId) || message.owner !== request.owner) {
       request.settle({error: 'Invalid media session result.'}); return;
@@ -56,7 +56,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
       break;
     }
     case 'media.experimental.snapshot': {
-      if (!__MEDIA_PREVIEW__ || session.owner !== 'shell') return;
+      if (!(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__) || session.owner !== 'shell') return;
       const {ready, rate, sleep, saved, download, fast} = message;
       const {revision, index, waiting} = message;
       value = Object.freeze({ready, rate, sleep, saved, download, fast, ...(revision && {revision, index, waiting})});
@@ -192,7 +192,7 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
     send(sessionId, 'shell', {...command, type: 'media.command'});
   };
   const facade = Object.freeze({
-    ...(__MEDIA_PREVIEW__ && preview && {experimentalListening: preview({
+    ...(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && preview && {experimentalListening: preview({
       pending, post, send, subscribe, isClosed: () => closed,
     })}),
     createSession(options: {owner?: unknown}) {
@@ -227,6 +227,6 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
 export function injectMediaFacade(html: string): string {
   const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
   if (!head.test(html)) throw Error('Media binding requires the leading host CSP');
-  const preview = __MEDIA_PREVIEW__ ? ', ' + createListeningPreview.toString() : '';
+  const preview = typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ ? ', ' + createListeningPreview.toString() : '';
   return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()}${preview});</script>`);
 }
