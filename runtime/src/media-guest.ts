@@ -29,8 +29,9 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   }
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.saveStatus.result') {
     const request = pending.get(message.id);
-    const {revision, state, completed, index} = message;
-    if (request?.save && request.revision === revision) request.settle({revision, state, completed, index});
+    const {revision, state, completed, index, savedMask} = message;
+    if (request?.save && request.revision === revision)
+      request.settle({revision, state, completed, index, ...(savedMask === undefined ? {} : {savedMask})});
     return;
   }
   if (message.type === 'media.session.create.result') {

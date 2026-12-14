@@ -622,9 +622,12 @@ for (const modern of [true,false]) test('independent save actions match only the
   const revision = 'a'.repeat(32);
   await guest.evaluate(revision => {
     const api = (window as any).napplet.media.experimentalListening;
-    (window as any).saveProbe = Promise.all([api.saveStatus(revision), api.cancelSave(revision), api.saveStatus('bad').catch(() => 'invalid revision')]);
+    (window as any).saveProbe = Promise.all([
+      api.saveStatus(revision), api.cancelSave(revision), api.saveStatus(revision),
+      api.saveStatus('bad').catch(() => 'invalid revision'),
+    ]);
   }, revision);
-  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(3);
   const requests = await page.evaluate(revision => {
     const {requests,push} = (window as any).__mediaProof;
     const event = {id:requests[0].id, type:'media.experimental.saveStatus.result', revision,
@@ -633,16 +636,19 @@ for (const modern of [true,false]) test('independent save actions match only the
     push({...event, source:'https://private.example.org'});
     push({...event, completed:5});
     push({type:'media.experimental.recovered',id:requests[0].id,revision,index:0,position:18});
-    push(event);
-    push({...event, id:requests[1].id, state:'cancelled'});
+    push({...event, savedMask:3});
+    push({...event, id:requests[1].id, state:'cancelled', completed:0, index:0, savedMask:2});
+    push({...event, id:requests[2].id, state:'interrupted', completed:0, index:0, savedMask:16});
     return requests;
   }, revision);
   expect(requests).toEqual([
     {type:'media.experimental.saveStatus', id:expect.any(String), revision},
     {type:'media.experimental.cancelSave', id:expect.any(String), revision},
+    {type:'media.experimental.saveStatus', id:expect.any(String), revision},
   ]);
   expect(await guest.evaluate(() => (window as any).saveProbe)).toEqual([
-    {revision,state:'working',completed:1,index:1}, {revision,state:'cancelled',completed:1,index:1}, 'invalid revision',
+    {revision,state:'working',completed:1,index:1}, {revision,state:'cancelled',completed:0,index:0,savedMask:2},
+    {revision,state:'interrupted',completed:0,index:0}, 'invalid revision',
   ]);
 });
 

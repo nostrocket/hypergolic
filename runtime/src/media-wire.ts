@@ -4,7 +4,9 @@ const listeningActions = ['observe', 'rate-1', 'rate-1.25', 'rate-1.5', 'rate-2'
 type PreviewCommand = Readonly<{type: 'media.experimental.listening'; sessionId: string; action: typeof listeningActions[number]}>;
 type NextSource = Readonly<{url:string; title:string; artist:string; position:number; rate:number}>;
 type ListeningPlan = Readonly<{revision:string; mode:'play'|'save'|'wifi'|'remove'; items:NextSource[]; independent?:true}>;
-export type SaveStatus = Readonly<{revision:string; state:'working'|'interrupted'|'completed'|'cancelled'; completed:number; index:number}>;
+export type SaveStatus = Readonly<{
+  revision:string; state:'working'|'interrupted'|'completed'|'cancelled'; completed:number; index:number; savedMask?:number;
+}>;
 type SaveReceipt = Readonly<{type:'media.experimental.saveStatus.result'; id:string}> & SaveStatus;
 type ListeningSnapshot = Readonly<{type: 'media.experimental.snapshot'; sessionId: string;
   revision?:string; index?:number; waiting?:boolean; ready: boolean; rate: number; sleep: string; saved: boolean; download: number; fast: boolean}>;
@@ -223,11 +225,13 @@ export function mediaEvent(value: unknown): MediaEvent | null {
   }
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.saveStatus.result') {
     const id = mediaRequestId(row.id);
-    const {revision, state, completed, index} = row;
-    return id && Object.keys(row).length === 6 && typeof revision === 'string' && /^[a-f0-9]{32}$/.test(revision) &&
-      (state === 'working' || state === 'interrupted' || state === 'completed' || state === 'cancelled') &&
-      number(completed, 4) && Number.isInteger(completed) && number(index, 3) && Number.isInteger(index)
-      ? {type:row.type, id, revision, state, completed, index} : null;
+    const {revision, state, completed, index, savedMask} = row;
+    if (!id || Object.keys(row).length !== (Object.hasOwn(row, 'savedMask') ? 7 : 6) ||
+        typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision) ||
+        (state !== 'working' && state !== 'interrupted' && state !== 'completed' && state !== 'cancelled') ||
+        !number(completed, 4) || !Number.isInteger(completed) || !number(index, 3) || !Number.isInteger(index)) return null;
+    const perItem = state !== 'working' && number(savedMask, 15) && Number.isInteger(savedMask) ? {savedMask} : {};
+    return {type:row.type, id, revision, state, completed, index, ...perItem};
   }
   if (row.type === 'media.session.create.result') {
     const id = mediaRequestId(row.id);
