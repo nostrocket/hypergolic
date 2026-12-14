@@ -196,7 +196,8 @@ final class OfflineAudioSave {
 
     let attempt = Attempt(), id = job.id
     job.attempt = attempt
-    let deadline = min(job.deadline, DispatchTime.now() + .seconds(MediaHTTPSFile.totalSeconds))
+    // Retries and later entries share the deadline from the original approval.
+    let deadline = job.deadline
     let active: @Sendable () -> Bool = {
       attempt.active && DispatchTime.now() < deadline && OfflineAudioSaveAuthority.shared.active(id)
     }

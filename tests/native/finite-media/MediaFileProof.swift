@@ -492,6 +492,10 @@ struct MediaFileProof {
     }
     let expired = make(until: .now() - .seconds(1))
     reject(expired) { try expired.append(response(head + "Content-Length: 3\r\n")) }
+    do {
+      _ = try expired.finish()
+      preconditionFailure("Expired transfer reached file validation")
+    } catch MediaHTTPSFile.Failure.cancelled {}
     let invalidFile = make()
     reject(invalidFile) {
       try invalidFile.append(response(head + "Content-Length: 3\r\n") + Data([0, 0, 0]))

@@ -97,6 +97,14 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         f.truncate(256 * 1024 * 1024 + 1)
     inputs = [str(target / name) for name in [*cases, large.name, "reject-too-large"]]
     if platform in (None, "android"):
+        worker = (android / "IndependentAudioSave.kt").read_text()
+        attempt = worker.split("  private fun download(", 1)[1].split("\n  private fun ", 1)[0]
+        # Keep the reviewed job's shrinking budget wired through the native owner.
+        if ("(job.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)" not in attempt
+                or "Deadline.afterMillis(remaining)" not in attempt
+                or "guard, deadline, part," not in attempt
+                or "MediaHttpsFile.TOTAL_MS" in attempt):
+            raise AssertionError("Independent saves must use the remaining reviewed job lifetime.")
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
             android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
@@ -141,4 +149,21 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path",
                         target / "swiftcache", commands, "-o", target / "command-proof"], check=True)
         subprocess.run([target / "command-proof"], check=True)
+        # Keep UIKit and the network out of this proof while exercising the real job and file sink.
+        proof_worker = target / "OfflineSaveWorker.swift"
+        if worker.count("FileManager.default.temporaryDirectory") != 1:
+            raise AssertionError("Offline save proof must isolate the worker staging directory.")
+        proof_worker.write_text(worker.replace("import Network\n", "").replace("import UIKit\n", "")
+                                .replace("FileManager.default.temporaryDirectory", "OfflineSaveProofSpace.root"))
+        records = (ios / "OfflineAudioSaveRecords.swift").read_text()
+        app_support = "FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first"
+        if records.count(app_support) != 1:
+            raise AssertionError("Offline save proof must isolate the private receipt directory.")
+        proof_records = target / "OfflineSaveRecords.swift"
+        proof_records.write_text(records.replace(app_support, "OfflineSaveProofSpace.root"))
+        subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
+            proof_worker, proof_records, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift",
+            ios / "PublishedHTTPResponse.swift", ios / "ListeningCheckpoint.swift",
+            Path(__file__).with_name("OfflineSaveDeadlineProof.swift"), "-o", target / "save-deadline-proof"], check=True)
+        subprocess.run([target / "save-deadline-proof", target / "offline-proof-store", target / "audio-ok-chapters"], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

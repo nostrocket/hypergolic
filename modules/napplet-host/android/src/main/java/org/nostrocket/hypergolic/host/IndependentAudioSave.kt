@@ -249,7 +249,7 @@ internal object IndependentAudioSave {
       override fun resolve(hostname: String) = network.getAllByName(hostname)
       override fun socket() = network.socketFactory.createSocket()
     }
-    val remaining = (job.deadline - SystemClock.elapsedRealtime()).coerceIn(0, MediaHttpsFile.TOTAL_MS.toLong())
+    val remaining = (job.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     val deadline = PublishedHttpsTransport.Deadline.afterMillis(remaining)
     val directory = File(job.context.cacheDir, "hypergolic-independent-audio-v1")
     val part = File(directory, job.id + ".part")
@@ -271,10 +271,7 @@ internal object IndependentAudioSave {
           main.post { if (withAuthority(job) { true } == true) update(job, job.status.copy(progress = progress)) }
         }
       }
-      check(MediaHttpsFile.acceptsAudio(part, source.format) {
-        PublishedHttpsTransport.checkCancellation(guard)
-        deadline.timeoutMs(MediaHttpsFile.TOTAL_MS)
-      })
+      check(MediaHttpsFile.acceptsAudio(part, source.format) { PublishedHttpsTransport.checkCancellation(guard) })
       PublishedHttpsTransport.checkCancellation(guard)
       completed = true
       part
