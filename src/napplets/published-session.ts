@@ -18,7 +18,7 @@ import { registerTransferSession, PublishedTransferError, type NativePublishedTr
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
-import {matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
+import {isNewerPublication,matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
 
 export class PublishedSessionError extends Error {
   readonly code = 'PUBLISHED_SESSION_FAILED';
@@ -57,7 +57,7 @@ export interface PublishedSessionDependencies {
   readonly currentWorkspace?: () => Workspace;
   readonly neighborUpdates?: {
     available(owner:{user:string;assertActive():void}, selected:NappletDescriptor):Promise<string|undefined>;
-    candidate(owner: {user:string;assertActive():void}, selected:NappletDescriptor, previousTime:number):
+    candidate(owner: {user:string;assertActive():void}, selected:NappletDescriptor, previous:{created_at:number;id:string}):
       Promise<{artifact:VerifiedNappletArtifact;neighborhood:string;assertActive():void}|null>;
     installed(owner:{user:string;assertActive():void}, selected:NappletDescriptor,
       source:'published'|'neighborhood'):Promise<void>;
@@ -265,14 +265,13 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
     active();
     const previousDescriptor = descriptorForPublishedArtifact(previous, selected.id);
     if (!samePublishedPin(previousDescriptor, selected)) fail();
-    const nearby = previous.manifest.kind === 35129
-      ? await ports.neighborUpdates?.candidate(authority,selected,previous.manifest.created_at) : undefined;
+    const nearby = await ports.neighborUpdates?.candidate(authority,selected,previous.manifest);
     if (!nearby && nearbyOnly) return null;
     candidate = nearby?.artifact ?? await ports.revisions.load(link, { source: ports.source,
       lookupRelays: ports.lookupRelays(), signal, assertActive: active }, authority);
     active();
     if (candidate.manifest.eventId === selected.eventId) return null;
-    if (candidate.manifest.created_at <= previous.manifest.created_at ||
+    if (!isNewerPublication(candidate.manifest,previous.manifest) || candidate.manifest.kind !== previous.manifest.kind ||
         candidate.manifest.pubkey !== selected.publisher ||
         verifiedPublicationIdentity(candidate.manifest).appId !== selected.appId) fail();
     const request = Object.freeze({ publisher: selected.publisher, appId: selected.appId,

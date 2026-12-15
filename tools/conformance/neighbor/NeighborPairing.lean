@@ -1,7 +1,7 @@
 import Lean
 
 /- Hypergolic's experimental foreground pairing policy. NAP-NEIGHBOR revision
-   7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3 leaves the proximity transport up
+   e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b leaves the proximity transport up
    to the runtime. "verify" represents successful validation of the authenticated
    channel and comparison transcript. "identify" represents a verified signed peer identity. This oracle does not model the radio or
    cryptography. Each run describes one channel; a fresh channel gets a fresh gate. -/

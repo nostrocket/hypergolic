@@ -28,8 +28,13 @@ ordinary napplet strings are stored as text.
 
 ## Prepared storage capabilities
 
-Namespaces use account, verified publisher, stable app, aggregate version and
-shared/instance scope. Instance scope additionally includes a persisted native
+Namespaces use the account, the verified manifest key, the verified artifact
+version and the shared or instance scope. Named manifests use publisher, kind
+and signed identifier. Roots use publisher and kind. Snapshots use the exact
+signed event ID. Hypergolic's single-file aggregate version is derived from the
+verified HTML hash. [NAP-STORAGE identity scope](https://github.com/napplet/naps/blob/4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca/naps/NAP-STORAGE.md#identity-scope)
+
+Instance scope additionally includes a persisted native
 UUID that survives restart. Reopening a saved Home pin restores its instance
 ID. A fresh opening gets a new ID. Closing retains shared data. Already-saved legacy numeric UX Lab descriptors remain
 compatible.
@@ -89,9 +94,12 @@ pnpm run test:storage
 pnpm run test:capabilities
 ```
 
-Tests cover namespaces, quotas, SQL parameters, corruption, cancellation,
-copy/rollback, lost acknowledgements, real process restarts and explicit-empty
-restoration. [Workspace restart](../tests/native/workspace-restart.md) and
+The signed publication test exercises namespace identity through admission,
+the native registration decoder, the broker and on-disk SQLite. The accepted
+update test copies values into a separate version and checks that subsequent
+writes stay within their own version and instance. Other tests cover quotas,
+SQL parameters, corruption, cancellation, rollback, lost acknowledgements,
+process restarts and explicit-empty restoration. [Workspace restart](../tests/native/workspace-restart.md) and
 co-located native drivers describe installed-app scenarios. Native fixtures
 establish only their own storage/UI scope, not physical key protection. Full
 ordinary-app and Phase 2/3 acceptance remain open in [testing](testing.md).

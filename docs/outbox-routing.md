@@ -155,5 +155,5 @@ relays and all other event shapes retain their existing review path. Revoke a
 grant under Settings → Napplet access → Private conversations. Deleting the
 account or its local key clears that account’s grants.
 
-This is shell signing policy over ordinary [NAP-Neighbor](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md)
+This is shell signing policy over ordinary [NAP-Neighbor](https://github.com/napplet/naps/blob/e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b/naps/NAP-NEIGHBOR.md)
 and Outbox requests.
