@@ -12,7 +12,7 @@ export function bindLaunchIconOwner(identity: Pick<IdentityTransition, 'getSnaps
       return;
     }
     const icons = (workspace.pins ?? []).flatMap(pin => pin.source === 'published' && pin.icon ? [pin.icon] : []);
-    const accounts = session.vault.identities.filter(identity => identity.status === 'active').map(identity => identity.pubkey);
+    const accounts = session.vault.identities.flatMap(identity => identity.status === 'active' ? [identity.pubkey] : []);
     media.setIconOwner?.({user:session.vault.selectedPubkey, epoch:session.epoch, icons, accounts});
   }
   function observe() {

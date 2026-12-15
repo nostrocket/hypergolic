@@ -46,7 +46,7 @@ function PinIcon({pin, priority}: {pin: NappletDescriptor; priority: IconPriorit
       : <Monogram title={pin.title} />}</View>;
 }
 
-const noSubscription = () => () => {};
+const noSubscription = () => () => undefined;
 function useHomeArtwork() {
   const [grid] = useState(createHomeArtwork);
   const transition = useContext(OwnerContext)?.transition;
