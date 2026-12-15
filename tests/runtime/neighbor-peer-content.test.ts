@@ -135,11 +135,20 @@ async function signedUpdate(time:number, icon:Uint8Array, kind:15129|35129|5129=
 }
 const artwork=new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNM0AAAAASUVORK5CYII=','base64'));
 
+test('installed-version exchange sends the original manifest, fetches its two signed files and stages only an opted-in installed slot',async t=>{
+  const [prior,next]=await Promise.all([signedUpdate(100,artwork),signedUpdate(101,artwork)]);
+  await checkExchange(t,35129,prior,next);
+});
+
 for (const kind of [15129,35129] as const) test(`kind ${kind} exchange fetches the lowest-ID replacement at the installed timestamp only with consent`,async t=>{
+  const [one,two]=await Promise.all([signedUpdate(100,artwork,kind,'one'),signedUpdate(100,artwork,kind,'two')]);
+  const [next,prior]=one.event.id<two.event.id?[one,two]:[two,one];
+  await checkExchange(t,kind,prior,next);
+});
+
+type SignedUpdate=Awaited<ReturnType<typeof signedUpdate>>;
+async function checkExchange(t:TestContext,kind:15129|35129,prior:SignedUpdate,next:SignedUpdate) {
   const {a,b,left}=await pair(t);
-  const tied=await Promise.all([signedUpdate(100,artwork,kind,'one'),signedUpdate(100,artwork,kind,'two')]);
-  tied.sort((a,b)=>a.event.id.localeCompare(b.event.id));
-  const [next,prior]=[tied[0]!,tied[1]!];
   const snapshot=await signedUpdate(101,artwork,5129);
   const otherKind=await signedUpdate(101,artwork,kind===15129?35129:15129);
   const pushes:string[]=[]; const files:string[]=[];
@@ -178,7 +187,7 @@ for (const kind of [15129,35129] as const) test(`kind ${kind} exchange fetches t
   assert.deepEqual(await a.catalog.updates.list(a.peer.owner,a.group.channelKey,'share'),[]);
   await assert.rejects(left.fetchUpdateFile(a.catalog,a.peer,'nearby',sha(prior.body)));
   await receive(); assert.equal(files.length,2);
-});
+}
 
 test('a missing or mismatched signed update proof cannot extend a Resource lease, and disabling Get aborts staging in flight',async t=>{
   const next=await signedUpdate(105,artwork), prior=await signedUpdate(99,artwork);
