@@ -101,7 +101,10 @@ contents. It rejects child frame and plugin elements and links requesting
 DNS prefetch, preconnect or prerender. Ordinary icon links remain available.
 The first guest script also guards element creation, HTML parsing, relation
 attributes and link token lists. Streaming document writes are disabled.
-Blocked calls throw before the guarded DOM operation runs.
+Blocked calls throw before the guarded DOM operation runs. The bootstrap also
+denies reads and writes to `document.cookie` with `SecurityError` on both
+platforms. This makes denial explicit even when the engine silently ignores
+writes and returns an empty value. Napplet storage uses the shell broker.
 
 These checks cover specific browser APIs. They do not establish packet-level
 isolation or cover every parser context and future browser API.

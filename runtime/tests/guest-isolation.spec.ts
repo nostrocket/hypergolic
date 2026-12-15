@@ -49,6 +49,19 @@ const probe = (page: Page) => page.evaluate(() => (window as any).probe);
 
 for (const modern of [true, false]) {
   const lane = modern ? 'private port' : 'path compatibility';
+  test(lane + ' rejects both direct cookie reads and writes before readiness', async ({page}) => {
+    await launch(page, `
+      const results = [];
+      for (const operation of [() => document.cookie, () => { document.cookie = 'test=1'; }]) {
+        try { operation(); results.push('allowed'); }
+        catch (error) { results.push(error.name); }
+      }
+      document.documentElement.dataset.cookies = results.join(',');
+      window.napplet.shell.ready();
+    `, modern);
+    await expect(page.frameLocator('#napplet').locator('html')).toHaveAttribute('data-cookies', 'SecurityError,SecurityError');
+    await expect.poll(async () => (await probe(page)).native).toContain('ready');
+  });
   test(lane + ' first publisher script sees opaque srcdoc, leading policy and locked WebRTC descriptors', async ({page}) => {
     await page.addInitScript(() => {
       // Mirror the non-configurable document-start locks installed on Android and iOS.

@@ -55,6 +55,8 @@ function restrictDom(check: (html: string) => void) {
     if (apply(exec, child, [name])) denied();
     args[index] = name;
   };
+  // Some WebKit versions silently ignore cookie writes and return an empty string.
+  Object.defineProperty(Document.prototype, 'cookie', {get: denied, set: denied, configurable: false});
   lock(Document.prototype, 'createElement', tag(0));
   lock(Document.prototype, 'createElementNS', tag(1));
   // Parser streams may split a single token across writes.
