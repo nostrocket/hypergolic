@@ -137,6 +137,13 @@ export function createNappletDiagnostics(now = Date.now) {
     // No address, title, peer or identity is passed to the timing recorder.
     link: () => recordLink(add('Opening napplet', 'Checking availability.'), now),
     pinnedStartup: () => recordPinnedStartup(add('Opening saved napplet', 'Verification and staging pending'), now),
+    relayQuery() {
+      const entry = add('Relay query pending', 'Waiting for the shell.');
+      return (ok: boolean) => {
+        entry.title = ok ? 'Relay query completed' : 'Relay query failed';
+        entry.detail = 'Elapsed ' + Math.max(0, now() - start - entry.elapsed) + ' ms.';
+      };
+    },
     resource() {
       const entry = add('Resource request pending', 'Waiting for the resource broker.');
       return (ok: boolean, ...reasons: unknown[]) => {

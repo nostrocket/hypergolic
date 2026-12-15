@@ -19,6 +19,12 @@ counts against the original deadline. Backgrounding, a path transition or a
 saved relay settings change invalidates queued reads. Starting a new request
 requires a fresh route and ticket. No event or connection is shared by the queue.
 
+Public napplet queries start the three default peers together when capacity is
+available. The first complete response never cuts off another peer. The shell
+still selects the newest matching events across completed responses. Opt-in
+local diagnostics record elapsed time from query admission through the broker
+result, including queue waits. They omit request IDs, filters, events and routes.
+
 Run `pnpm run test:query` to exercise two feeds and a launch with zero, one, 16
 and 64 simulated pin checks. For an isolated comparison of two sequential
 public reads, run `node --experimental-strip-types tests/relay/published-read-reuse-benchmark.mjs`.
@@ -53,7 +59,7 @@ omit encrypted events and decline explicit seal or gift-wrap filters.
 | Filter values | 1–64 entries per list, up to 1 KiB per string. Exact lowercase hex64 for ids/authors/#e/#p |
 | Request | 16 KiB. Filters without an explicit limit receive an equal share of the 32-event budget, rounded down. Explicit limits above 32 are capped at 32. |
 | Events | 32 raw events/relay and 32 unique aggregate events; 64 KiB per serialized event, including escaped content and tags. 512 KiB aggregate event bytes |
-| Transport | Up to 16 selected public WSS Network relays, two at a time with bounded peer deadlines, 64 frames/relay |
+| Transport | Up to 16 selected public WSS Network relays, up to three at a time for ordinary public queries through the shared queue, otherwise up to two. Bounded peer deadlines, 64 frames/relay |
 | Lifetime | One 15-second total deadline; two concurrent queries per service and per broker |
 | Selection | Filter conditions AND; filters OR; newest timestamp first, then ascending id; per-filter limits |
 | Validation | Fresh NIP-01 fields, independent event hash and signature, filter match; no verification-cache trust |

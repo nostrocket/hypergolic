@@ -64,9 +64,9 @@ function readPeerFrames(port: NativeQueryPort, request: PeerRequest, lifetime: R
     : port.queryPublishedRelay(operation,relay,wire,subscription);
 }
 type PeerRead = (relay: string, index: number) => Promise<'complete' | 'invalid' | 'failed'>;
-async function readPeers(relays: readonly string[], readRelay: PeerRead, retry: boolean, workers: 1 | 2): Promise<void> {
-  // Two peers leave native capacity for other reads. A failed connection gets
-  // one fresh attempt; invalid frames never retry or contribute partial data.
+async function readPeers(relays: readonly string[], readRelay: PeerRead, retry: boolean, workers: 1 | 2 | 3): Promise<void> {
+  // Only retry-enabled callers get a second attempt on connection failure.
+  // Invalid frames never retry or contribute partial data.
   let next = 0;
   const worker = async () => {
     while (next < relays.length) {
@@ -323,10 +323,11 @@ export function createNativeRelayQuery(port: NativeQueryPort,
             return 'complete';
         };
         const work = async () => {
-          // Outbox data reads share native admission. Standalone verification
-          // callers without that pool retain their sequential dispatch contract.
-          const workers = !options.outbox || completeRelays || options.admitPeer ? 2 : 1;
-          await readPeers(relays, readRelay, completeRelays, workers);
+          // Start ordinary public reads together. The shared queue caps all such
+          // reads at three and reserves the fourth native slot for opening apps.
+          const parallelPublic = options.queue && !options.outbox && !partialAtDeadline && detailed?.publicOnly;
+          const serial = options.outbox && !completeRelays && !options.admitPeer;
+          await readPeers(relays, readRelay, completeRelays, parallelPublic ? 3 : serial ? 1 : 2);
           active();
           checkDeadline?.();
           if (collection.completed() === 0) {

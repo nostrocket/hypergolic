@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {finalizeEvent} from 'nostr-tools/pure';
 import {createRelayReadQueue, scheduledPublicationPort} from '../../src/network/relay-read-queue.ts';
 import {createNativeRelayQuery} from '../../src/network/native-relay-query.ts';
 
@@ -10,6 +11,35 @@ function hold() {
   return {ready,release};
 }
 const idle = () => new AbortController().signal;
+
+test('public reads start three peers together, reserve an open slot and wait for the newest result', async () => {
+  const queue = createRelayReadQueue();
+  const relays = ['wss://a.example.org', 'wss://b.example.org', 'wss://c.example.org'];
+  const started: string[] = [];
+  const last = hold();
+  const key = new Uint8Array(32);
+  key[31] = 1;
+  const query = createNativeRelayQuery({
+    newInstanceId: randomUUID,
+    async queryPublishedRelay(_id, url, _wire, sub) {
+      started.push(url);
+      const index = relays.indexOf(url);
+      if (index === 2) await last.ready;
+      const event = finalizeEvent({kind: 1, created_at: 100 + index, tags: [], content: String(index)}, key);
+      return [JSON.stringify(['EVENT',sub,event]), JSON.stringify(['EOSE',sub])];
+    },
+    cancelPublishedRelay() {},
+  }, () => relays, 3000, {queue});
+  let settled = false;
+  const read = query.query([{kinds:[1],limit:1}], idle(), () => {}, true).finally(() => {settled = true;});
+  const open = queue.run('open', idle(), async () => {started.push('open');});
+  assert.deepEqual(started, [...relays, 'open']);
+  await open;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  last.release();
+  assert.deepEqual((await read).map(row => row.event.content), ['2']);
+});
 
 test('interactive requests win the next released slot without cancelling active reads', async () => {
   const queue = createRelayReadQueue(), gate = hold(), extra = hold(), order:string[] = [];
