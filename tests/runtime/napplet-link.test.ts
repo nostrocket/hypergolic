@@ -19,7 +19,7 @@ import { RoutingReviewService } from '../../src/routing/routing-review.ts';
 import { ReviewSlot } from '../../src/shell/review-slot.ts';
 import type { TransitionSnapshot } from '../../src/security/identity-transition.ts';
 import { bundledDescriptor, resolveBundledSession } from '../../src/shell/fixtures.ts';
-import { emptyWorkspace, focusNapplet, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
+import { emptyWorkspace, replacePublishedNapplet, focusNapplet, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
 import { openWorkspaceController, type WorkspaceController } from '../../src/storage/workspace-controller.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 
@@ -63,6 +63,9 @@ function subscriptions() {
 
 function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new RoutingReviewService(), persisted?: WorkspaceController, caller: NativeRegistration = registration) {
   let workspace = initial;
+  let allowUpdate = false;
+  let swapApproved = false;
+  const closed: string[] = [];
   let revision = 2;
   let focusRevision = 7;
   let available = true;
@@ -99,6 +102,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   };
   const held = new Map<string, string>(), responses = new Map<string, unknown>();
   const broker = createNappletLinkBroker({
+    beforeClose: id => closed.push(id),
     identity: { getSnapshot: () => transition, subscribe: account.subscribe }, reviews, native, reportCapacity: (reason, choose) => { capacity.push(reason); openOverview = choose; },
     capability: {
       take: token => held.get(token) ?? null, isActive: token => held.has(token),
@@ -117,6 +121,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
         active();
         return publications.get(link)?.artifact ?? artifact;
       },
+      ...(allowUpdate ? updatePorts() : {}),
       async prepareNappletLink(candidate, _signal, active, review, existing) {
         const publication = [...publications.values()].find(value => value.artifact === candidate);
         assert.ok(publication);
@@ -130,6 +135,24 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
       discardPublished: id => { discarded.push(id); },
     }),
   });
+  function updatePorts(): Required<import('../../src/links/link-update.ts').LinkUpdateRuntime> {
+    return {
+      async prepareLinkUpdate(previous, exact, _signal, active, ask, _consent, network) {
+        active();
+        assert.equal(network,true);
+        assert.equal(exact.manifest.eventId,target.eventId);
+        if (!await ask({publisher, appId, previousEventId:previous.eventId!, previousVersion:previous.version,
+          nextEventId:signed.id,nextVersion:target.version,domains:['relay'],optionalDomains:['keys','pow']})) return null;
+        active();
+        return swapApproved ? {...target, eventId:'e'.repeat(64)} : target;
+      },
+      async commitPublishedUpdate(previous, next, active) {
+        active();
+        const old = workspace.sessions.find(item=>item.appId===previous.appId) ?? previous;
+        controller.change(replacePublishedNapplet(workspace,old.id,next));
+      },
+    };
+  }
   const diagnostics=createNappletDiagnostics();
   const run = (token: string, options: { message?: unknown; origin?: typeof registration; source?: typeof source } = {}) => {
     held.set(token, JSON.stringify({
@@ -144,7 +167,8 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   };
   const decide = (id: string, allow: boolean) => reviews.decide(id, { allow });
   return {
-    diagnostics, run, review, decide, reviews, responses, discarded, controller, transition,
+    diagnostics, run, review, decide, reviews, responses, discarded, controller, transition, closed,
+    allowUpdate(swap=false) {allowUpdate=true; swapApproved=swap;},
     state: () => controller.getSnapshot().workspace, staged: () => staged, lookups,
     capacity, chooseOverview: () => openOverview?.(), fillViews: () => { hasRoom = false; }, refuseAdmission: () => { admit = false; },
     async addPublication(identifier: string) {
@@ -685,3 +709,26 @@ test('an unanswered quiet action expires silently and cannot open a late review'
   assert.equal(env.reviews.getSnapshot(), null);
   assert.equal(env.lookups.length, 1);
 });
+
+for (const scenario of ['closed','other-card-id','decline','changed','blur']) {
+  test('Discover reviews an exact pin update before replacement · '+scenario, {timeout:3500}, async () => {
+    const saved = {...target,id:'saved',eventId:'9'.repeat(64),version:'8'.repeat(64)};
+    const initial = scenario === 'other-card-id' ? openNapplet(emptyWorkspace(),{...saved,id:'card'}) : emptyWorkspace();
+    const env = setup({...openNapplet(initial,source),pins:[saved]});
+    env.allowUpdate(scenario === 'changed');
+    const pending = env.run('discover-update');
+    const item = await env.review();
+    assert.equal(item.request.kind,'published-update');
+    assert.equal(env.state().pins?.[0],saved);
+    if (scenario === 'blur') env.unfocus();
+    else env.decide(item.id,scenario !== 'decline');
+    env.ready(); env.focusTarget();
+    await pending;
+    const accepted = scenario === 'closed' || scenario === 'other-card-id';
+    assert.equal(env.state().pins?.[0]?.eventId,accepted ? signed.id : saved.eventId);
+    assert.equal(env.state().focusedId,accepted ? target.id : source.id);
+    assert.deepEqual(env.closed,scenario === 'other-card-id' ? ['card'] : []);
+    assert.equal(env.responses.get('discover-update'),accepted ? 'opened' :
+      scenario === 'decline' ? 'user-denied' : 'blocked-by-policy');
+  });
+}

@@ -47,6 +47,19 @@ async function revokeAccessGrant(io: Access, owner: Params, expected: number): P
   if (await io.run(`DELETE FROM access_grants WHERE ${OWNER} AND revision = ?`, ...owner, expected) !== 1) fail('STORAGE_FAILURE');
 }
 
+/** Captured during trusted review. Apply only in the exact workspace replacement transaction. */
+export interface UpdateAccess {
+  readonly expected: number | null;
+  readonly replacement?: {readonly domains: readonly string[]; readonly supportReview: string};
+}
+
+export async function applyUpdateAccess(io: Access, owner: Params, grant: UpdateAccess) {
+  if (grant.replacement) {
+    const {domains, supportReview} = grant.replacement;
+    await replaceAccessGrant(io, owner, canonicalDomains(domains), grant.expected, text(supportReview, 16384, true));
+  } else if ((await readAccessGrant(io, owner))?.revision !== grant.expected) fail('CONFLICT');
+}
+
 export function bindAccessGrants(connection: StorageConnection, binding: ReturnType<StorageConnection['lease']>, owner: Params,
   change: <T>(operation: () => Promise<T>) => Promise<T>) {
   const {access, transaction} = connection;

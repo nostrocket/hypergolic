@@ -1,3 +1,4 @@
+import type {PackagedPublication} from '../napplets/packaged-publication.ts';
 import type { PublicPreferenceImportService } from './public-preference-import.ts';
 import type { IdentityTransition } from '../security/identity-transition.ts';
 import { ShellStorageError, type RequestOptions, type TrustedUser } from '../storage/ports.ts';
@@ -5,6 +6,7 @@ import type { RoutingBroker } from './routing-broker.ts';
 import type { CatalogHandler, CatalogSnapshot, RoutingCatalog } from './routing-catalog.ts';
 import type { RoutingNativePort } from './routing-port.ts';
 export interface RoutingSettingsService {
+  readonly packaged?: readonly PackagedPublication[];
   readonly publicPreferences?: PublicPreferenceImportService;
   list(options?: RequestOptions): Promise<CatalogSnapshot>;
   prefer(role: string, handler: CatalogHandler | null, options?: RequestOptions): Promise<CatalogSnapshot>;
@@ -12,7 +14,8 @@ export interface RoutingSettingsService {
 }
 /** App-only controls capture the current identity and native foreground revision per action. */
 export function createRoutingSettings(identity: Pick<IdentityTransition, 'sessionAuthority'>, native: RoutingNativePort,
-  catalog: RoutingCatalog, broker: Pick<RoutingBroker, 'catalogChanged'>, publicPreferences?: PublicPreferenceImportService): RoutingSettingsService {
+  catalog: RoutingCatalog, broker: Pick<RoutingBroker, 'catalogChanged'>, publicPreferences?: PublicPreferenceImportService,
+  packaged: readonly PackagedPublication[] = []): RoutingSettingsService {
   function capture(options?: RequestOptions): TrustedUser {
     const authority = identity.sessionAuthority(), state = native.state();
     const owner = Object.freeze({user: authority.user, assertActive() {
@@ -26,6 +29,7 @@ export function createRoutingSettings(identity: Pick<IdentityTransition, 'sessio
     return catalog.list(owner, options);
   }
   return Object.freeze({
+    packaged,
     ...(publicPreferences ? {publicPreferences} : {}),
     async list(options?: RequestOptions) {return catalog.list(capture(options), options);},
     async prefer(role: string, handler: CatalogHandler | null, options?: RequestOptions) {

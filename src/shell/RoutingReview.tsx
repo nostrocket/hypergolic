@@ -1,3 +1,4 @@
+import {UpdateVersionReview} from './UpdatePublishedNapplet';
 import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
@@ -43,10 +44,11 @@ function PublicationDetails({kind,eventId}: {kind:5129|15129;eventId:string}) {
   return <><Text style={styles.detail}>{kind === 15129 ? 'Publisher root (kind 15129)' : 'Snapshot (kind 5129)'}</Text><Text selectable style={styles.mono}>{eventId}</Text></>;
 }
 type PublishedOpenRequest = Extract<RoutingReviewRequest, {kind: 'published-open'}>;
-type StandardReviewRequest = Exclude<RoutingReviewRequest, PublishedOpenRequest>;
+type StandardReviewRequest = Exclude<RoutingReviewRequest, PublishedOpenRequest | {kind: 'published-update'}>;
 function reviewTitle(request: StandardReviewRequest): string {
   switch (request.kind) {
     case 'intent': return request.selected ? 'Open with this napplet?' : 'Choose a handler';
+    case 'discover': return 'No compatible napplet';
     case 'topic': return 'Allow this topic?';
     case 'permissions': return 'Allow handler capabilities?';
     case 'channel': return 'Open this channel?';
@@ -54,22 +56,21 @@ function reviewTitle(request: StandardReviewRequest): string {
 }
 function IntentReviewDetails({request, selected, onSelect, remember, onRemember}: {request: IntentReviewRequest; selected: CatalogHandler | null; onSelect(value: CatalogHandler): void; remember: boolean; onRemember(): void}) {
   const { styles } = useShellStyles(createStyles);
-  const handlers = request.selected ? [request.selected] : request.candidates;
   const payload = Object.prototype.hasOwnProperty.call(request.request, 'payload') ? JSON.stringify(request.request.payload, null, 2) : 'No payload supplied';
   return <>
     <Text style={styles.label}>Role and action</Text><Text selectable style={styles.text}>{request.request.archetype} / {request.request.action}</Text>
     <Text style={styles.label}>Payload convention</Text><Text selectable style={styles.mono}>{request.request.convention ?? 'Handler convention for this action'}</Text>
     <Text style={styles.label}>Payload shared with the selected handler</Text><Text selectable testID="routing-payload" style={styles.mono}>{payload}</Text>
-    <Text style={styles.detail}>{request.newInstance ? 'Approval opens another view.' : 'A matching loaded view is reused; otherwise the saved handler opens.'} {request.request.behavior?.focus === false ? 'Your current view keeps focus.' : 'The handler receives focus.'}</Text>
+    <Text style={styles.detail}>{request.newInstance ? 'Approval opens another view.' : 'A matching loaded view is reused when available.'} {request.request.behavior?.focus === false ? 'Your current view keeps focus.' : 'The handler receives focus.'}</Text>
     <Text style={styles.label}>Handler and publisher</Text>
-    {handlers.map(handler => <Pressable key={handler.publisher + ':' + handler.appId} testID={'routing-candidate-' + handler.publisher + '-' + publishedAppLabel(handler.appId)} accessibilityRole="radio" accessibilityState={{selected: selected === handler}} onPress={() => onSelect(handler)} style={[styles.choice, selected === handler && styles.chosen]}>
+    {request.candidates.map(handler => <Pressable key={handler.publisher + ':' + handler.appId} testID={'routing-candidate-' + handler.publisher + '-' + publishedAppLabel(handler.appId)} accessibilityRole="radio" accessibilityState={{selected: selected === handler}} onPress={() => onSelect(handler)} style={[styles.choice, selected === handler && styles.chosen]}>
       <Text style={styles.text}>{handler.title}</Text>{handler.manifest.kind !== 35129 && <PublicationDetails kind={handler.manifest.kind} eventId={handler.eventId}/>}
       <Text selectable style={styles.mono}>{formatNpub(handler.publisher)}</Text>
       {request.recommendation === handler && <Text style={styles.detail}>Suggested by the requesting napplet</Text>}
       <Text style={styles.detail}>{selected === handler ? 'Selected' : 'Choose this handler'}</Text>
     </Pressable>)}
-    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.secondary}><Text style={styles.secondaryText}>{remember ? '✓ ' : ''}Use this handler by default for {request.request.archetype}</Text></Pressable>
-    <Text style={styles.detail}>A saved default still needs your approval for each dispatch. Change it in Settings.</Text>
+    <Pressable testID="routing-remember" accessibilityRole="checkbox" accessibilityState={{checked: remember}} onPress={onRemember} style={styles.secondary}><Text style={styles.secondaryText}>{remember ? '✓ ' : ''}Use this napplet by default for {request.request.archetype}</Text></Pressable>
+    <Text style={styles.detail}>You still approve each request. Change your choice in Settings → Default Napplets.</Text>
   </>;
 }
 function TopicReviewDetails({request}: {request: Extract<RoutingReviewRequest, {kind: 'topic'}>}) {
@@ -95,15 +96,23 @@ function PermissionReviewDetails({request}: {request: Extract<RoutingReviewReque
     <Text style={styles.detail}>Hypergolic saves available access for this identity, publisher and app. Uploads, intent dispatch and new communication permissions still need their own approval.</Text>
   </>;
 }
+function DiscoverDetails({convention}: {convention: string}) {
+  const {styles} = useShellStyles(createStyles);
+  return <>
+    <Text selectable style={styles.mono}>{convention}</Text>
+    <Text style={styles.text}>Open Discover to find a napplet for this task. Your request stays here. After opening a compatible napplet, come back and try again.</Text>
+  </>;
+}
 function ReviewDetails({request, selected, onSelect, remember, onRemember}: {request: StandardReviewRequest; selected: CatalogHandler | null; onSelect(value: CatalogHandler): void; remember: boolean; onRemember(): void}) {
   switch (request.kind) {
     case 'intent': return <IntentReviewDetails request={request} selected={selected} onSelect={onSelect} remember={remember} onRemember={onRemember}/>;
+    case 'discover': return <DiscoverDetails convention={request.convention}/>;
     case 'topic': return <TopicReviewDetails request={request}/>;
     case 'channel': return <ChannelReviewDetails request={request}/>;
     case 'permissions': return <PermissionReviewDetails request={request}/>;
   }
 }
-const reviewActions = { intent: 'Approve dispatch', channel: 'Open channel once', permissions: 'Allow capabilities', topic: 'Allow this topic'} as const;
+const reviewActions = { discover: 'Open Discover', intent: 'Approve dispatch', channel: 'Open channel once', permissions: 'Allow capabilities', topic: 'Allow this topic'} as const;
 function openSummary(request: StandardReviewRequest, selected: CatalogHandler | null) {
   if (request.kind !== 'intent' || !request.selected || !selected) return null;
   const key = singlePublicKeyToOpen(request.request);
@@ -117,7 +126,7 @@ function openSummary(request: StandardReviewRequest, selected: CatalogHandler | 
   };
 }
 
-function RequestDisclosure({summary, children}: {summary: ReturnType<typeof openSummary>; children: ReactNode}) {
+function RequestDisclosure({summary, alternatives, children}: {summary: ReturnType<typeof openSummary>; alternatives: boolean; children: ReactNode}) {
   const {styles} = useShellStyles(createStyles);
   const [expanded, setExpanded] = useState(false);
   if (!summary) return <>{children}</>;
@@ -132,7 +141,7 @@ function RequestDisclosure({summary, children}: {summary: ReturnType<typeof open
     </>}
     <Pressable testID="routing-request-details" accessibilityRole="button" accessibilityState={{expanded}}
       onPress={() => setExpanded(value => !value)} style={styles.disclosure}>
-      <Text style={styles.linkText}>{expanded ? 'Hide request details' : 'View request details'}</Text>
+      <Text style={styles.linkText}>{expanded ? 'Hide request details' : alternatives ? 'Choose another napplet or view details' : 'View request details'}</Text>
     </Pressable>
     {expanded && <>
       {summary.profileKey && <>
@@ -160,28 +169,42 @@ function RoutingActions({primary, simple, disabled, landscape, accept, cancel, c
 }
 
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
+  const {request} = item;
+  if (request.kind === 'published-update') return <UpdateVersionReview sessionId={request.session.id} title={request.session.title}
+    request={request.update} decide={allow => service.decide(item.id, {allow})}/>;
+  if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={() => service.decide(item.id, {allow:false})}
+    onAccept={legacyReadOnly => service.decide(item.id, {allow: true, ...(legacyReadOnly ? {legacyReadOnly: true as const} : {})})} />;
+  return <StandardRoutingReview request={request} service={service} id={item.id}/>;
+}
+
+function ReviewHeading({summary, request}: {summary: ReturnType<typeof openSummary>; request: StandardReviewRequest}) {
+  const {styles} = useShellStyles(createStyles);
+  if (summary?.profileKey) return <>
+    <ProfileIntentHeading pubkey={summary.profileKey} target={summary.target} origin={request.origin}/>
+    <Text style={styles.detail}>Publisher · {summary.publisher}</Text>
+  </>;
+  return <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>;
+}
+
+function StandardRoutingReview({service, request, id}: {service: RoutingReviewService; request: StandardReviewRequest; id: string}) {
   const { styles } = useShellStyles(createStyles);
-  const request = item.request, insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const landscape = width > height && fontScale <= 1.4;
   const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected ?? request.recommendation ?? null : null);
   const [remember, setRemember] = useState(false);
   const cancelControl = useRef<ViewInstance>(null);
-  const control = useReviewControl(item.id);
-  const cancel = () => service.decide(item.id, {allow: false});
-  const accept = () => service.decide(item.id, {allow: true, ...(selected ? {selected} : {}), remember});
-  if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={cancel}
-    onAccept={legacyReadOnly => service.decide(item.id, {allow: true, ...(legacyReadOnly ? {legacyReadOnly: true as const} : {})})} />;
+  const control = useReviewControl(id);
+  const cancel = () => service.decide(id, {allow: false});
+  const accept = () => service.decide(id, {allow: true, ...(selected ? {selected} : {}), remember});
   const disabled = !control.ready || request.kind === 'intent' && selected === null;
   const summary = openSummary(request, selected);
   return <Modal visible onShow={() => {control.onShow(); cancelControl.current?.focus();}} transparent animationType="none" onRequestClose={cancel}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View accessibilityViewIsModal testID="routing-review" style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
       <TrustedBand />
       <ScrollView contentContainerStyle={styles.content}>
-        {summary?.profileKey
-          ? <ProfileIntentHeading pubkey={summary.profileKey} target={summary.target} origin={request.origin}/>
-          : <Text accessibilityRole="header" style={styles.title}>{summary ? `Open ${summary.target}?` : reviewTitle(request)}</Text>}
-        <RequestDisclosure summary={summary}>
+        <ReviewHeading request={request} summary={summary}/>
+        <RequestDisclosure summary={summary} alternatives={request.kind === 'intent' && request.candidates.length > 1}>
           <View style={styles.summary}>
             <Text style={styles.label}>Requesting napplet</Text>
             <NappletIdentity {...request.origin}/>
@@ -190,7 +213,7 @@ function RoutingReviewSheet({service, item}: {service: RoutingReviewService; ite
             <Text style={styles.label}>Current requester access</Text><Text selectable style={styles.text}>{request.origin.domains.join(', ') || 'None'}</Text>
             <Text style={styles.label}>Exact request</Text><Text selectable style={styles.mono}>{JSON.stringify(request.request, null, 2)}</Text>
           </>}
-          <ReviewDetails request={request} selected={selected} onSelect={setSelected} remember={remember} onRemember={() => setRemember(value => !value)}/>
+          <ReviewDetails request={request} selected={selected} onSelect={value => {setSelected(value); setRemember(false);}} remember={remember} onRemember={() => setRemember(value => !value)}/>
         </RequestDisclosure>
       </ScrollView>
       <RoutingActions primary={summary?.profileKey ? 'View profile' : summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}

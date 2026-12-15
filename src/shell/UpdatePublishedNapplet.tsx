@@ -1,3 +1,4 @@
+import { changedUpdateAccess } from './update-presentation';
 import { reviewStyles } from './review-styles';
 import {observeUpdateAvailability} from '../neighbor/update-runtime';
 import { LEGACY_MANIFEST_NOTICE, reviewedAccessDetails } from './launch-access-copy';
@@ -104,7 +105,7 @@ export function UpdatePublishedNapplet({ session, check, compact = false }: {
         if (!controller.signal.aborted) setBusy(false);
       });
   };
-  if (review?.kind === 'update') return <UpdateVersionReview sessionId={session.id} request={review.request} decide={decide} />;
+  if (review?.kind === 'update') return <UpdateVersionReview title={session.title} sessionId={session.id} request={review.request} decide={decide} />;
   if (review?.kind === 'access') return <UpdateAccessReview sessionId={session.id} request={review.request} decide={decide} />;
   return <View style={styles.card}>
     {!compact && <>
@@ -119,32 +120,36 @@ export function UpdatePublishedNapplet({ session, check, compact = false }: {
   </View>;
 }
 
-function UpdateVersionReview({sessionId, request, decide}: {
+export function UpdateVersionReview({sessionId, request, decide, title}: {
+  title: string;
   sessionId: string; request: PublishedUpdateReview; decide(accepted: boolean): void;
 }) {
   const { styles } = useShellStyles(createStyles);
   const updateSupport = publishedCapabilityCompatibility(request.domains, request.optionalDomains);
   return <View style={styles.card} testID={`published-update-review-${sessionId}`}>
-    <Text accessibilityRole="header" style={styles.title}>Use this verified update?</Text>
-    <Text style={styles.warning}>The current napplet will close. Unsaved changes and pending signing requests will be lost; saved napplet data stays available.</Text>
+    <Text accessibilityRole="header" style={styles.title}>Update {title}?</Text>
+    {request.changedCandidate && <Text style={styles.warning}>The available release changed. Review the new version before updating.</Text>}
+    <Text style={styles.detail}>Updating closes any open card for this napplet. Unsaved changes and pending signing requests will be lost. Saved data stays available.</Text>
+    <Text style={styles.title}>Access changes</Text>
+    {changedUpdateAccess(request).map(line => <Text key={line} style={styles.detail}>{line}</Text>)}
     {request.neighborhood && <Text style={styles.detail}>Received through {request.neighborhood}</Text>}
     {request.legacyManifest && <Text style={styles.detail}>{LEGACY_MANIFEST_NOTICE}</Text>}
     <Text style={styles.detail}>Publisher</Text><Text selectable style={styles.claim}>{request.publisher}</Text>
     <Text style={styles.detail}>Napplet</Text><Text selectable style={styles.claim}>{request.appId}</Text>
-    <Text style={styles.detail}>Current event</Text><Text selectable style={styles.claim}>{request.previousEventId}</Text>
-    <Text style={styles.detail}>New event</Text><Text selectable style={styles.claim}>{request.nextEventId}</Text>
+    <Text style={styles.detail}>Current release · event ID</Text><Text selectable style={styles.claim}>{request.previousEventId}</Text>
+    <Text style={styles.detail}>Proposed release · event ID</Text><Text selectable style={styles.claim}>{request.nextEventId}</Text>
     {(request.domains.includes('resource') || request.optionalDomains.includes('resource')) && <Text style={styles.detail}>Resource access allows bounded public HTTPS downloads and your configured Blossom servers, retained in memory while loaded.</Text>}
     {reviewedAccessDetails(request.domains, request.optionalDomains).map(detail => <Text key={detail} style={styles.detail}>{detail}</Text>)}
     <Text style={styles.detail}>{request.optionalDomains.length ? 'Required access · ' : 'Requested access: '}{request.domains.join(', ') || 'none'}</Text>
     {request.optionalDomains.length > 0 && <Text style={styles.detail}>Optional access · {request.optionalDomains.join(', ')}</Text>}
     {updateSupport.unsupportedDomains.length > 0 && <Text style={styles.warning}>Required capabilities unavailable · {updateSupport.unsupportedDomains.join(', ')}. The napplet can open with limited features.</Text>}
     {updateSupport.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Optional capabilities unavailable · {updateSupport.unsupportedOptionalDomains.join(', ')}</Text>}
-    <Pressable accessibilityRole="button" testID={`published-update-accept-${sessionId}`} onPress={() => decide(true)} style={styles.primary}><Text style={styles.primaryText}>Close and use update</Text></Pressable>
-    <Pressable accessibilityRole="button" testID={`published-update-cancel-${sessionId}`} onPress={() => decide(false)} style={styles.secondary}><Text style={styles.secondaryText}>Keep current version</Text></Pressable>
+    <Pressable accessibilityRole="button" testID={`published-update-accept-${sessionId}`} onPress={() => decide(true)} style={styles.primary}><Text style={styles.primaryText}>Update</Text></Pressable>
+    <Pressable accessibilityRole="button" testID={`published-update-cancel-${sessionId}`} onPress={() => decide(false)} style={styles.secondary}><Text style={styles.secondaryText}>Later</Text></Pressable>
   </View>;
 }
 
-function UpdateAccessReview({sessionId, request, decide}: {
+export function UpdateAccessReview({sessionId, request, decide}: {
   sessionId: string; request: NappletConsentReview; decide(accepted: boolean): void;
 }) {
   const { styles } = useShellStyles(createStyles);

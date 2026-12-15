@@ -63,6 +63,22 @@ test('queries every normalized selected relay with the exact lookup REQ and coll
   assert.equal(Object.isFrozen(result), true);
 });
 
+test('background metadata request keeps named and root filters separate and rejects oversized batches', async () => {
+  const root = {kind:15129 as const,pubkey:getPublicKey(key),identifier:'' as const};
+  const signed = finalizeEvent({kind:15129,created_at:2,content:'Root',tags:[]},key);
+  const fixture = harness((_url,_request,sub) => [eventFrame(sub,signed),eventFrame(sub,event('named')),eose(sub)]);
+  const lookup = createNativePublishedRelayLookup(fixture.port);
+  const signal = new AbortController().signal;
+  const events = await lookup.queryBatch!([coordinate,root],[relayA],signal);
+  assert.deepEqual(events.map(item => (item as NostrEvent).id),[signed.id,event('named').id]);
+  assert.deepEqual(JSON.parse(fixture.calls[0]!.requestText).slice(2),[
+    {kinds:[35129],authors:[coordinate.pubkey],'#d':[coordinate.identifier],limit:8},
+    {kinds:[15129],authors:[root.pubkey],limit:8},
+  ]);
+  await assert.rejects(lookup.queryBatch!([root,root,root,root,root],[relayA],signal));
+  assert.equal(fixture.calls.length,1);
+});
+
 test('uses at most four concurrent native operations while eventually trying 7 relays', async () => {
   let nextId = 0, inFlight = 0, maximum = 0, calls = 0;
   const port: NativePublishedRelayPort = {

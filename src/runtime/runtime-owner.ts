@@ -24,6 +24,8 @@ import { bundledDescriptor, resolveBundledSession, type BundledVariant } from '.
 import {type NativeCapabilityPort} from './capability-broker.ts';
 import type {ApprovalOrigin} from '../security/approval-service.ts';
 import { identifier } from '../storage/codec.ts';
+import {createPinUpdates} from '../napplets/pin-updates.ts';
+import {captureUpdateTarget} from './update-target.ts';
 import { createPublishedSessionCoordinator, type PreparedPublishedSession, type PublishedSessionDependencies, type PublishedUpdateReview } from '../napplets/published-session.ts';
 import type { NappletConsentReview } from '../napplets/first-open-consent.ts';
 import type { NappletLinkBroker } from '../links/napplet-link-broker.ts';
@@ -39,6 +41,7 @@ export interface PublishedRuntimeBinding { describeAccess?(trace: NappletDiagnos
   ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void; revoke(): void }
 export interface RuntimeNativePort extends NativeCapabilityPort { checkpointAvailable?(generation: string, id: string, consume: boolean): boolean; newInstanceId(): string; subscriptions?: NativeRelaySubscriptionPort }
 export interface RuntimeOwner {
+  readonly pinUpdates?: ReturnType<typeof createPinUpdates>;
   diagnostics?(session: NappletDescriptor, enabled?: boolean): DiagnosticEntry[] | null;
   recordNavigationKeyboard?(sessionId: string, visible: boolean): void;
   canSuspend(session: NappletDescriptor): boolean;
@@ -52,9 +55,13 @@ export interface RuntimeOwner {
   descriptor(variant: Exclude<BundledVariant, 'ux-lab'>, number: number): NappletDescriptor;
   openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string): Promise<NappletDescriptor>;
   nearbyUpdateAvailable?(session:NappletDescriptor):Promise<string|undefined>;
+  prepareLinkUpdate(session: NappletDescriptor, artifact: VerifiedNappletArtifact, signal: AbortSignal, active: () => void,
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, networkReadGranted?: boolean): Promise<NappletDescriptor | null>;
   preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean): Promise<NappletDescriptor | null>;
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?: boolean, source?: 'home' | 'discover',
+    expectedEventId?: string): Promise<NappletDescriptor | null>;
   openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<PublishedRuntimeBinding>;
   prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor>;
   commitPublishedUpdate(previous: NappletDescriptor, next: NappletDescriptor, assertActive: () => void): Promise<void>;
@@ -91,7 +98,26 @@ export function createRuntimeOwner(database: ShellDatabase,
     approvals?.service.close(id); uploads?.close(id); cvm?.close(id); approvals?.closeReview?.(id);
   };
   const updating = new Set<string>();
-  const updateSources = new WeakMap<PreparedPublishedSession, NappletDescriptor>();
+  const updateSources = new WeakMap<PreparedPublishedSession, ReturnType<typeof captureUpdateTarget>>();
+  const prepareUpdate = async (session: NappletDescriptor, signal: AbortSignal, review: (request: PublishedUpdateReview) => Promise<boolean>,
+      consent: (request: NappletConsentReview) => Promise<boolean>, options: {
+        nearbyOnly?: boolean; requirePin?: boolean; expectedEventId?: string; assertActive?: () => void;
+        exact?: VerifiedNappletArtifact; networkReadGranted?: boolean;
+      }) => {
+    if (!coordinator) throw new ShellStorageError('INVALID_INPUT');
+    const target = captureUpdateTarget(identity.getSnapshot().session.workspace, session, !!options.requirePin, signal, options.assertActive);
+    const ready = await coordinator.prepareUpdate(session, signal, review, consent, options.nearbyOnly,
+      {...options, assertActive:target.assertActive});
+    try {
+      target.assertActive();
+      if (!ready) return null;
+      ready.assertActive();
+      if (prepared.has(ready.descriptor.id) || running.has(ready.descriptor.id)) throw new ShellStorageError('CONFLICT');
+      updateSources.set(ready, target);
+      prepared.set(ready.descriptor.id, ready);
+      return ready.descriptor;
+    } catch (error) { ready?.revoke(); throw error; }
+  };
   const exactSession = (session: NappletDescriptor): NappletDescriptor => {
     const state = identity.getSnapshot().session.workspace.getSnapshot();
     const current = state.workspace.sessions.find(value => value.id === session.id);
@@ -194,6 +220,7 @@ export function createRuntimeOwner(database: ShellDatabase,
     } catch {return false;}
   };
   return Object.freeze({
+    pinUpdates: published ? createPinUpdates({...published,identity}) : undefined,
     diagnostics(session: NappletDescriptor, enabled?: boolean) {
       try {
         exactSession(session);
@@ -248,21 +275,15 @@ export function createRuntimeOwner(database: ShellDatabase,
       exactSession(session);
       return published?.neighborUpdates?.available(identity.sessionAuthority(),session);
     },
-    async preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
-      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-      reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false) {
-      if (!coordinator || session.source !== 'published') throw new ShellStorageError('INVALID_INPUT');
-      exactSession(session);
-      const ready = await coordinator.prepareUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly);
-      if (!ready) { exactSession(session); return null; }
-      try {
-        exactSession(session);
-        ready.assertActive();
-        if (prepared.has(ready.descriptor.id) || running.has(ready.descriptor.id)) throw new ShellStorageError('CONFLICT');
-        updateSources.set(ready, session);
-        prepared.set(ready.descriptor.id, ready);
-        return ready.descriptor;
-      } catch (error) { ready.revoke(); throw error; }
+    preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
+      review: (request: PublishedUpdateReview) => Promise<boolean>, consent: (request: NappletConsentReview) => Promise<boolean>,
+      nearbyOnly=false, source?: 'home' | 'discover', expectedEventId?: string) {
+      return prepareUpdate(session,signal,review,consent,{nearbyOnly, requirePin:source === 'home', expectedEventId});
+    },
+    prepareLinkUpdate(session: NappletDescriptor, exact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
+      review: (request: PublishedUpdateReview) => Promise<boolean>, consent: (request: NappletConsentReview) => Promise<boolean>,
+      networkReadGranted=false) {
+      return prepareUpdate(session,signal,review,consent,{exact,assertActive,networkReadGranted});
     },
     async openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) {
       if (!coordinator || session.source !== 'published') throw new ShellStorageError('INVALID_INPUT');
@@ -322,27 +343,27 @@ export function createRuntimeOwner(database: ShellDatabase,
     },
     async commitPublishedUpdate(previous: NappletDescriptor, next: NappletDescriptor, assertActive: () => void) {
       const ready = prepared.get(next.id);
+      const target = ready && updateSources.get(ready);
+      if (!ready || !target || !ready.updateAccess || !samePublishedPin(target.selected,previous)) throw new ShellStorageError('CONFLICT');
       const workspace = identity.getSnapshot().session.workspace;
       const account = identity.sessionAuthority();
       const check = () => {
         assertActive();
         ready?.assertUpdateSource?.();
-        exactSession(previous);
-        const source = ready && updateSources.get(ready);
-        if (!ready || !source || !samePublishedPin(source, previous) || prepared.get(next.id) !== ready || !samePublishedPin(ready.descriptor, next)) throw new ShellStorageError('CONFLICT');
+        target.assertActive();
+        if (prepared.get(next.id) !== ready || !samePublishedPin(ready.descriptor,next)) throw new ShellStorageError('CONFLICT');
         ready.assertActive();
-        if (workspace.getSnapshot().workspace.sessions.some(session => session.id !== previous.id && session.source === 'published' &&
-          session.publisher === previous.publisher && session.appId === previous.appId)) throw new Error('Close other cards for this napplet before updating.');
       };
       check();
-      if (updating.has(previous.id)) throw new ShellStorageError('BUSY');
-      updating.add(previous.id);
+      const id = target.previous.id;
+      if (updating.has(id)) throw new ShellStorageError('BUSY');
+      updating.add(id);
       try {
-        await workspace.acceptUpdate({previous, next, assertActive: check});
+        await workspace.acceptUpdate({previous:target.previous, next, access:ready.updateAccess, assertActive:check});
         // Sharing follows a successful install. A disconnected peer cannot undo the local commit.
         void published?.neighborUpdates?.installed(account,next,ready?.assertUpdateSource ? 'neighborhood' : 'published').catch(()=>{});
       }
-      finally { updating.delete(previous.id); }
+      finally { updating.delete(id); }
     },
     discardPublished(sessionId: string) {
       diagnosticSessions.forget(sessionId);

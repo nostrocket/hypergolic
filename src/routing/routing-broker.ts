@@ -3,13 +3,18 @@ import { ReviewBusyError } from '../shell/review-slot.ts';
 import { decodeNativeRegistration, decodeNativeRequest, CAPABILITY_LIMITS, type NativeRegistration } from '../runtime/capability-protocol.ts';
 import type { NativeCapabilityPort, CapabilityOwner } from '../runtime/capability-broker.ts';
 import { ShellStorageError, type TrustedUser } from '../storage/ports.ts';
-import { namedIntentId, parseIncChannelLimit, parseRoutingMessage, routingRecord, routingText, ROUTING_LIMITS, type IntentContract, type IntentRequest, type RoutingMessage } from './routing-contract.ts';
+import {compatible, handlerIntentId, publishedIntentId, selectIntent} from './intent-selection.ts';
+import { parseIncChannelLimit, parseRoutingMessage, routingRecord, routingText, ROUTING_LIMITS, type IntentContract, type IntentRequest, type RoutingMessage } from './routing-contract.ts';
 import type { CatalogHandler, CatalogSnapshot, RoutingCatalog } from './routing-catalog.ts';
 import type { RoutingNativePort } from './routing-port.ts';
 import { RoutingChannels } from './routing-channels.ts';
 import { RoutingReviewService } from './routing-review.ts';
-import {routingAppLabel,rootPublisher,snapshotEventId} from '../napplets/published-identity.ts';
-export type RoutingTargetPort = Readonly<{ activate(handler: CatalogHandler, request: IntentRequest, signal: AbortSignal, assertActive: () => void, origin: NativeRegistration, revision: number): Promise<string | null> }>;
+export type RoutingTargetPort = Readonly<{
+  discover?(origin: NativeRegistration): void;
+  capture?(): (handler: CatalogHandler) => void;
+  activate(handler: CatalogHandler, request: IntentRequest, signal: AbortSignal, assertActive: () => void, origin: NativeRegistration, revision: number,
+    recheck?: () => Promise<void>): Promise<string | null>;
+}>;
 type Endpoint = { peerId: string; registration: NativeRegistration; assertActive(): void; seen: RequestHistory; topics: Set<string> };
 const revoked = (): never => { throw new ShellStorageError('REVOKED'); };
 const sameHandler = (a: Readonly<{ publisher: string; appId: string; eventId: string }>, b: Readonly<{ publisher: string; appId: string; eventId: string }>) => a.publisher === b.publisher && a.appId === b.appId && a.eventId === b.eventId;
@@ -17,15 +22,6 @@ const actions = (handler: CatalogHandler, role: string): readonly string[] => {
   const conventions = handler.roles.find(value => value.archetype === role)?.conventions ?? [];
   return conventions.length ? [...new Set(conventions.map(value => value.split('/')[1]!))] : ['open'];
 };
-function compatible(handler: CatalogHandler, request: IntentRequest): boolean {
-  const role = handler.roles.find(value => value.archetype === request.archetype);
-  if (!role || !actions(handler, request.archetype).includes(request.action)) return false;
-  return role.conventions.includes(request.convention);
-}
-const publishedIntentId = (publisher: string, appId: string): string =>
-  snapshotEventId(appId) || rootPublisher(appId) ? routingAppLabel(appId) : namedIntentId(publisher,appId);
-const handlerIntentId = (handler: CatalogHandler): string => handler.manifest.format === 'nip-5d'
-  ? publishedIntentId(handler.publisher,handler.appId) : handler.appId;
 type Candidate = Readonly<{dTag?: string; id?: string; title: string; actions: readonly string[]; conventions: readonly string[]; contracts?: readonly IntentContract[]; isDefault: boolean}>;
 function availability(catalog: CatalogSnapshot, archetype: string) {
   const preferred = catalog.defaults.find(value => value.archetype === archetype);
@@ -115,14 +111,18 @@ export class RoutingBroker {
     throw new Error('Handler not ready');
   }
   private async deliver(endpoint: Endpoint, target: Endpoint, revision: number, request: IntentRequest,
-    convention: string, modern: boolean, active: () => void, signal: AbortSignal): Promise<boolean> {
+    handler: CatalogHandler, modern: boolean, active: () => void, signal: AbortSignal): Promise<boolean> {
+    const convention = request.convention;
     const domain = modern ? 'intent' : 'inc';
     if (!target.registration.domains.includes(domain)) return false;
     if (!modern) {
       await this.waitFor(() => target.topics.has(convention) ? true : null,
         () => { active(); this.active(target, revision, domain); }, signal);
     }
+    const current = await this.catalog.inspect(this.owner(endpoint, revision, 'intent'), {signal});
     active(); this.active(target, revision, domain);
+    if (!current.handlers.some(item => sameHandler(item, handler) && compatible(item, request, current, endpoint.registration)) ||
+        (!modern && !target.topics.has(convention))) return false;
     const source = endpoint.registration;
     const payload = Object.prototype.hasOwnProperty.call(request, 'payload') ? {payload: request.payload} : {};
     const sender = source.fixture === 'published' ? publishedIntentId(source.publisher, source.appId) : `bundled:${source.appId}`;
@@ -138,23 +138,21 @@ export class RoutingBroker {
       const mayReview = () => this.native.mayReview(endpoint.registration.generation, revision);
       this.reviews.assertAvailable(mayReview);
       const catalog = await this.catalog.list(this.owner(endpoint, revision, 'intent'), { signal }); active();
-      let candidates = catalog.handlers.filter(handler => handler.roles.some(role => role.archetype === request.archetype));
-      if (!candidates.length) return failure('no handler');
-      const explicit = request.handler !== undefined && request.handler !== 'choose' && request.handler !== 'default';
-      if (explicit) candidates = candidates.filter(handler => handlerIntentId(handler) === request.handler);
-      if (!candidates.length) return failure('no handler');
-      if (explicit && candidates.length !== 1) return failure('ambiguous handler');
-      const preferred = catalog.defaults.find(value => value.archetype === request.archetype);
-      if (!explicit) candidates = candidates.filter(handler => compatible(handler, request));
-      if (!candidates.length) return failure('no handler');
-      const chooser = request.handler === 'choose';
-      const applicableDefault = !explicit && !chooser && preferred
-        ? candidates.find(handler => handler.publisher === preferred.publisher && handler.appId === preferred.appId) : undefined;
-      const recommendation = !explicit && !chooser && !applicableDefault && request.handlerHint
-        ? candidates.find(handler => handler.manifest.kind === 35129 && handler.manifest.format === 'nip-5d' &&
-          handlerIntentId(handler) === request.handlerHint!.address) : undefined;
-      const selected = chooser ? null : applicableDefault ?? (candidates.length === 1 ? candidates[0]! : null);
+      const selection = selectIntent(catalog, request, endpoint.registration);
+      if (selection.error) {
+        if (selection.error === 'no handler' && this.targets.discover && mayReview()) {
+          const decision = await this.reviews.ask({kind:'discover', origin:endpoint.registration,
+            convention:request.convention}, active, mayReview);
+          active();
+          if (decision.allow && mayReview()) this.targets.discover(endpoint.registration);
+        }
+        return failure(selection.error);
+      }
+      const {candidates, selected, recommendation, applicable} = selection;
+      const fallback = applicable ?? recommendation;
       const newInstance = request.behavior?.newWindow === true || request.behavior?.reuse === false;
+      const captured = this.targets.capture?.();
+      const previous = [...this.endpoints.values()];
       const review = (choices: readonly CatalogHandler[], confirmed: CatalogHandler | null, suggested?: CatalogHandler) =>
         this.reviews.ask(Object.freeze({kind:'intent', origin:endpoint.registration, request, candidates:Object.freeze(choices),
           selected:confirmed, ...(suggested ? {recommendation:suggested} : {}), newInstance}), active, mayReview);
@@ -163,41 +161,49 @@ export class RoutingBroker {
         if (!decision.allow || !decision.selected) return {result:failure('user cancelled'), fallback:false};
         const handler = decision.selected;
         const owner = this.owner(endpoint, revision, 'intent');
-        const latest = await this.catalog.list(owner, {signal}); active();
-        const denied = (error: string) => ({result:failure(error), fallback:handler === recommendation});
-        if (!latest.handlers.some(value => sameHandler(value, handler))) return denied('invoke failed');
-        if (!actions(handler, request.archetype).includes(request.action)) return denied('unsupported action');
+        const denied = (error: string) => ({result:failure(error), fallback:handler === fallback});
         const role = handler.roles.find(value => value.archetype === request.archetype);
         if (!role) return denied('no handler');
-        if (!compatible(handler, request)) return denied('unsupported convention');
+        const reviewed = previous.filter(({registration}) => registration.publisher === handler.publisher &&
+          registration.appId === handler.appId && registration.version === handler.version);
+        const recheck = async () => {
+          const latest = await this.catalog.inspect(owner, {signal});
+          active();
+          captured?.(handler);
+          if (!mayReview() || reviewed.some(prior => this.endpoints.get(prior.registration.generation) !== prior) ||
+              !latest.handlers.some(value => sameHandler(value, handler) && compatible(value, request, latest, endpoint.registration))) revoked();
+        };
         let sessionId: string | null;
         try {
-          sessionId = await this.targets.activate(handler, request, signal, active, endpoint.registration, revision);
+          await recheck();
+          sessionId = await this.targets.activate(handler, request, signal, active, endpoint.registration, revision, recheck);
         } catch (error) {
           active();
-          if (handler === recommendation && !(error instanceof ReviewBusyError)) return denied('invoke failed');
+          if (handler === fallback && !(error instanceof ReviewBusyError) && mayReview()) return denied('invoke failed');
           throw error;
         }
         active();
         if (sessionId === null) return denied('handler requires focus');
         const target = await this.waitFor(() => [...this.endpoints.values()].find(value => value.registration.sessionId === sessionId &&
-          value.registration.publisher === handler.publisher && value.registration.appId === handler.appId &&
+          value.registration.fixture === 'published' && value.registration.publisher === handler.publisher && value.registration.appId === handler.appId &&
           value.registration.version === handler.version && (handler.manifest.kind !== 15129 || value.registration.root?.eventId === handler.eventId) && (handler.manifest.kind !== 5129 || value.registration.snapshot?.eventId === handler.eventId)) ?? null, active, signal);
+        if (reviewed.some(prior => prior.registration.sessionId === sessionId && prior !== target)) revoked();
         if (decision.remember) {
+          this.active(target, revision, role.contracts ? 'intent' : 'inc');
           await this.catalog.prefer(owner, request.archetype, handler, {signal}); active();
           await this.catalogChanged(owner, [request.archetype]); active();
         }
-        const delivered = await this.deliver(endpoint, target, revision, request, request.convention,
+        const delivered = await this.deliver(endpoint, target, revision, request, handler,
           role.contracts !== undefined, active, signal);
         if (!delivered) return denied(role.contracts ? 'handler delivery unavailable' : 'invoke failed');
         const handlerId = role.contracts ? handlerIntentId(handler) : handler.appId;
         return {result:Object.freeze({...base, ok:true, handled:true, handler:handlerId, windowId:sessionId}), fallback:false};
       };
       const first = await attempt(await review(candidates, selected, selected ? undefined : recommendation));
-      if (!first.fallback || !recommendation) return first.result;
+      if (!first.fallback || !fallback || !mayReview()) return first.result;
       const current = await this.catalog.list(this.owner(endpoint, revision, 'intent'), {signal}); active();
-      const others = current.handlers.filter(handler => (handler.publisher !== recommendation.publisher ||
-        handler.appId !== recommendation.appId) && compatible(handler, request));
+      const others = current.handlers.filter(handler => (handler.publisher !== fallback.publisher ||
+        handler.appId !== fallback.appId) && compatible(handler, request, current, endpoint.registration));
       if (others.length === 0) return first.result;
       return (await attempt(await review(others, others.length === 1 ? others[0]! : null))).result;
     } catch (error) { return failure(error instanceof ReviewBusyError ? error.message : 'invoke failed'); }

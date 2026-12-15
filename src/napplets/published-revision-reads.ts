@@ -2,6 +2,10 @@ import { downloadPublishedArtifact, PublishedLoadError, resolvePublishedManifest
 import { verifiedPublicationIdentity } from './verified-publication-identity.ts';
 import { assertVerifiedArtifact, retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 
+export class ReviewedRevisionChanged extends Error {
+  constructor() { super('The reviewed publication changed'); }
+}
+
 type Authority = { user: string; epoch: number; assertActive(): void };
 type ReadCache = (authority: Authority, publisher: string, appId: string, eventId: string,
   signal: AbortSignal, assertActive: () => void) => Promise<VerifiedNappletArtifact | null>;
@@ -73,7 +77,7 @@ export function createPublishedRevisionReads(readCache: ReadCache) {
       };
     },
     protectedEvents: () => new Set([...held.values()].map(entry => entry.eventId)),
-    async load(link: string, options: PublishedLoadOptions, authority: Authority): Promise<VerifiedNappletArtifact> {
+    async load(link: string, options: PublishedLoadOptions, authority: Authority, reviewedEventId?: string): Promise<VerifiedNappletArtifact> {
       const active = () => {
         if (options.signal.aborted) throw new PublishedLoadError();
         authority.assertActive();
@@ -82,6 +86,8 @@ export function createPublishedRevisionReads(readCache: ReadCache) {
       active();
       const manifest = await resolvePublishedManifest(link, options);
       active();
+      // A changed target needs a new review before contacting any of its file servers.
+      if (reviewedEventId !== undefined && manifest.id !== reviewedEventId) throw new ReviewedRevisionChanged();
       const key = revisionKey(authority, manifest);
       const live = held.get(key)?.reference?.deref();
       if (live && matches(live, manifest)) {

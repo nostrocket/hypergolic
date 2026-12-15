@@ -4,6 +4,7 @@ import type { WorkspaceViews } from './workspace-views';
 import { useOverviewSwipe } from './useOverviewSwipe';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { Home } from './Home';
+import { usePinUpdates } from './usePinUpdates';
 import { ShellAudioContext } from './ShellAudioContext';
 import { ShellAudio } from './shell-audio';
 import { homeVisible, isPinned } from './pins';
@@ -61,11 +62,12 @@ export interface SettingsActions {
   backHandler: RefObject<(() => void) | null>;
   openBundledTest: () => void;
   openStateLab: (variant: Exclude<BundledVariant, 'ux-lab'>) => void;
-  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) => Promise<void>;
+  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string) => Promise<void>;
   publishedSessions: readonly NappletDescriptor[];
   checkPublishedUpdate: (session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean) => Promise<boolean>;
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean,
+    source?: 'home' | 'discover', expectedEventId?: string) => Promise<boolean>;
 }
 export interface ShellProps {
   views?: WorkspaceViews;
@@ -148,6 +150,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const lastCloseId = useRef<string | null>(null);
   const overview = useRef<OverviewHandle>(null);
   const identityKey = identity?.npub;
+  const updates = usePinUpdates(runtime, workspace, identityKey, !blocked);
   const [audio] = useState(() => new ShellAudio());
   const {closeChecks, closeCheck, receiveHostEvent, requestClose: checkClose} = useCloseChecks({
     workspace: current, blocked, identity: identityKey, lifetime: runtime,
@@ -266,7 +269,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
+        <WorkspaceStage views={views} home={<Home updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}

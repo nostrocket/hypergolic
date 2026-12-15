@@ -7,11 +7,13 @@ import { NappletHashMismatchError, NappletHtmlEnvelopeError, UnsupportedNappletM
 
 /** The source receives only the verified coordinate, never untrusted encoded relay hints. */
 export type NappletLookupCoordinate = Pick<NappletCoordinate, 'kind' | 'pubkey' | 'identifier'> | Omit<NappletRoot, 'relayHints'> | NappletSnapshot;
+export type ReplaceableLookup = Exclude<NappletLookupCoordinate, NappletSnapshot>;
 export type DevelopmentSnapshotReader = (eventId: string) => Promise<string | null>;
 /** Trusted transport hooks. Neither relay replies nor blob servers grant execution authority. */
 export interface PublishedArtifactSource {
   /** Only wired in a development shell for explicit snapshot opens. */
   readDevelopmentSnapshot?: DevelopmentSnapshotReader;
+  queryBatch?(coordinates: readonly ReplaceableLookup[], relays: readonly string[], signal: AbortSignal): Promise<readonly unknown[]>;
   query(coordinate: NappletLookupCoordinate, relays: readonly string[], pinnedEventId: string | null,
     signal: AbortSignal, discovery?: true): Promise<readonly unknown[]>;
   readHtml(expectedHash: string, serverHints: readonly string[], maxBytes: number,
@@ -85,6 +87,13 @@ export async function resolvePublishedManifest(link: unknown, options: Published
       options.signal, discovery ? true : undefined);
   }
   catch { active(options); throw new PublishedLoadError('PUBLISHED_LOOKUP_UNAVAILABLE'); }
+  active(options);
+  return selectPublishedManifest(coordinate, candidates, options);
+}
+
+/** Each batch result must independently satisfy the same signature, coordinate and ambiguity checks as an open. */
+export async function selectPublishedManifest(coordinate: ReturnType<typeof resolvePublishedReference>,
+  candidates: readonly unknown[], options: LoadAuthority & {pinnedEventId?: string}) {
   active(options);
   if (!Array.isArray(candidates) || candidates.length > MAX_MANIFESTS) throw new PublishedLoadError('PUBLISHED_LOOKUP_UNAVAILABLE');
   if (candidates.length === 0) throw new PublishedLoadError('PUBLISHED_NOT_FOUND');

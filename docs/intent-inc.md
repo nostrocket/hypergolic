@@ -17,19 +17,56 @@ Intent grant for modern delivery. An INC grant alone supplies only the existing
 INC operations. Public kind 31129 preferences affect local defaults only after
 the explicit Settings import described below.
 
+**Settings → Default Napplets** groups choices by task for the selected identity.
+Choose a registered napplet, switch publishers or clear a default without
+removing the registration. For an eligible publication included with Hypergolic,
+**Open to register** verifies the packaged signed event and exact HTML locally.
+The ordinary launch and access review applies. Return to Settings after launch
+to choose it. Opening or updating a package never sets a preference. A
+registered publisher and identifier take precedence over any packaged version
+of the same application.
+
 An explicit handler or chooser request takes precedence. Otherwise the shell
 uses the user's saved default if it supports the exact intent. Next it looks
 for an installed NIP-5D named napplet matching the supplied recommendation.
-The review can select another compatible handler. When a recommendation is
+The review can select another compatible handler for a single request or remember it. When a saved default or recommendation is
 unavailable or denied, the shell offers the other compatible installed choices
 through ordinary review. Cancelling the entire invocation ends the request.
 A recommendation alone leaves the user's saved default unchanged. A
 recommendation never triggers network lookup or installation.
- Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
+
+Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
+
+For the two public open conventions, shell policy matches signed parameter
+names on the destination. Modern profile viewers advertise `pubkey` for
+`napplet:profile/open` and note readers advertise `target` for
+`napplet:note/open`. This check also applies to a recommendation or an explicit
+modern selection. A verified legacy caller can still explicitly address a
+matching convention without modern parameter matching. Legacy INC topics retain
+their own exact subscription checks.
+
+[Manifest advertisements](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INTENT.md#manifest-catalog-contract)
+describe names only. Availability continues to show the actual signed
+advertisements. The shell never inspects payload contents to choose a handler
+or infers types and required fields from parameter names. Other conventions
+retain exact matching and support explicit payloads with empty advertisements.
+The receiver validates the actual data. See the [interoperability survey](intent-interoperability.md).
+
+A focused invocation without a compatible handler offers **Open Discover**.
+This separate navigation uses the ordinary catalog with no search, payload,
+sender or recommendation passed to the guest. The original request returns
+`no handler` even when Discover opens. Use Back and retry after verifying and
+opening a suitable napplet. Checking availability alone opens no sheet.
 
 Every dispatch reviews the actual native-bound requester, handler/publisher and complete bounded JSON payload. A default or explicit dTag never waives this approval. The user may explicitly save a default through the chooser or Settings. Settings also clears preferences and removes registration. Removal leaves napplet data and verified artifact storage intact. Opening the napplet again restores registration. Handlers that cannot be verified are hidden from routing and their saved preferences are inactive. Verifying that handler again restores its eligible preferences. If the historical v1 catalog is corrupt or incompatible, a fresh current catalog accepts new registrations and preserves the old database for recovery.
 
 Routing and Discover Open share a native review slot with Upload and signing. A focused requester receives `review busy` when that slot is occupied. Discover Open returns `busy`. A pending Upload or signing request can appear when the current review ends, subject to its existing lease. An in-flight signing presentation and its publication receipt keep the slot while focused and foregrounded.
+
+Before activation, the shell rechecks the reviewed publication, its existing
+workspace cards and native generations. It checks the registration again after
+waiting for readiness and before sending. Closing or replacing a reviewed
+destination can invalidate the request. Success means the shell accepted the
+delivery. It does not establish which content the napplet displayed.
 
 A matching loaded handler is reused unless `newWindow: true` or `reuse: false` requests another view. Review states that another view will open. `focus: false` preserves the caller's focus. A closed handler follows the ordinary exact pinned manifest and admission path. A modern `focus: false` dispatch requires an already-ready instance of the exact pin. A cold target returns `handler requires focus` without opening a view.
 

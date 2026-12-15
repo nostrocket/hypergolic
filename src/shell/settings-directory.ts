@@ -6,6 +6,7 @@ export const roomTitles = {
   connections: 'Connections',
   nearby: 'Nearby',
   access: 'Napplet access',
+  defaults: 'Default Napplets',
   developer: 'Developer tools',
   about: 'About Hypergolic',
   relays: 'Relays',
@@ -44,8 +45,9 @@ export function settingsLinks({identities, lock, published, developer, version}:
     {room: 'display', detail: 'Portrait layout'},
     {room: 'connections', detail: 'Relays, downloads and file uploads'},
     {room: 'nearby', detail: 'Invite phones and manage neighborhoods'},
-    {room: 'access', detail: 'Notifications, public lists and handlers'},
+    {room: 'access', detail: 'Notifications, public lists and updates'},
   );
+  if (published) rows.push({room: 'defaults', detail: 'Choose which napplet opens each task'});
   if (developer) rows.push({room: 'developer', detail: 'Test napplets and compatibility'});
   rows.push({room: 'about', detail: `Version ${version}`});
   return rows;

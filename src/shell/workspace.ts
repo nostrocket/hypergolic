@@ -62,12 +62,15 @@ export function openNapplet(state: Workspace, descriptor: NappletDescriptor): Wo
 /** An accepted published revision gets a new native session at its existing card position. */
 export function replacePublishedNapplet(state: Workspace, oldId: string, next: NappletDescriptor): Workspace {
   const index = state.sessions.findIndex(session => session.id === oldId);
-  const old = state.sessions[index];
+  const old = state.sessions[index] ?? state.pins?.find(pin => pin.id === oldId);
   if (!old || old.source !== 'published' || next.source !== 'published' || next.id === oldId ||
       state.sessions.some(session => session.id === next.id) || old.publisher !== next.publisher || old.appId !== next.appId ||
       old.eventId === next.eventId || snapshotEventId(old.appId)) throw new Error('Invalid published update');
   const sessions = [...state.sessions];
-  sessions[index] = Object.freeze({ ...next });
+  if (index < 0 && (sessions.length >= 64 || sessions.some(item => pinKey(item) === pinKey(old)))) {
+    throw new Error('Closed pin cannot be replaced');
+  }
+  sessions[index < 0 ? sessions.length : index] = Object.freeze({ ...next });
   return { ...clearIntentTrail(state), home: false, sessions, focusedId: next.id, overview: false,
     ...(state.pins ? {pins: state.pins.map(pin => pinKey(pin) === pinKey(old) ? {...next} : pin)} : {}) };
 }

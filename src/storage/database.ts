@@ -1,6 +1,6 @@
 import {documentOperation,importDocument,type DocumentOwner} from '../files/documents.ts';
 import { APP_OWNER_PREDICATE as OWNER, configure, schema, SHELL_DATABASE } from './schema.ts';
-import {bindAccessGrants} from './access-grants.ts';
+import {applyUpdateAccess, bindAccessGrants, type UpdateAccess} from './access-grants.ts';
 import { decodeSnapshot, encodeSnapshot, identifier, publicKey, revision, text, utf8Bytes, version } from './codec.ts';
 import { fail, LIMITS, sanitize, ShellStorageError, type AccessGrant, type Binding, type RequestOptions, type Scope, type SQLiteConnection, type SQLiteModule, type StringStorage, type TrustedApp, type TrustedRegistration, type TrustedUser } from './ports.ts';
 import { replacePublishedNapplet, restoreWorkspace, samePublishedPin, snapshotWorkspace, type NappletDescriptor, type WorkspaceSnapshot } from '../shell/workspace.ts';
@@ -13,6 +13,7 @@ export interface WorkspaceStorage {
 }
 export interface WorkspaceUpdate {
   readonly previous: NappletDescriptor;
+  readonly access?: UpdateAccess;
   readonly next: NappletDescriptor;
   readonly assertActive: () => void;
 }
@@ -116,7 +117,7 @@ async function receipt(io: Access, owner: Params, id: string): Promise<UpdateRec
   } catch { return fail('CORRUPT_STORAGE'); }
   return Object.freeze({ receiptId: row.receipt, fromVersion: row.previous_version, targetVersion: row.version, rowCount: row.row_count, byteCount: row.byte_count, workspaceRevision: row.workspace_revision, targetEventId: row.target_event_id });
 }
-function bindWorkspace(connection: StorageConnection, owner: TrustedUser): Binding<WorkspaceStorage> {
+function bindWorkspace(connection: StorageConnection, owner: TrustedUser, notify: AppAuthorityChange): Binding<WorkspaceStorage> {
   const { lease, access, transaction } = connection;
   const user = publicKey(owner.user), binding = lease(liveFunction(owner.assertActive));
   return Object.freeze({ revoke: binding.revoke, port: Object.freeze({
@@ -125,7 +126,7 @@ function bindWorkspace(connection: StorageConnection, owner: TrustedUser): Bindi
       const payload = encodeSnapshot(value), expected = expectedRevision === null ? null : revision(expectedRevision);
       const update = options?.update;
       if (!update) return binding.submit(options, check => transaction(check, io => writeWorkspace(io, user, payload, expected)));
-      return binding.submit(options, async check => {
+      const save = () => binding.submit(options, async check => {
         const active = () => { check(); update.assertActive(); };
         try {
           return await transaction(active, io => savePublishedUpdate(io, user, payload, expected, update));
@@ -136,6 +137,11 @@ function bindWorkspace(connection: StorageConnection, owner: TrustedUser): Bindi
           return saved;
         }
       });
+      if (!update.access?.replacement) return save();
+      const app = {user, publisher: update.previous.publisher, appId: update.previous.appId, assertActive: update.assertActive};
+      update.assertActive();
+      const observers = notify(app, true);
+      return observers ? observers.then(save).finally(() => notify(app, false)) : save();
     },
   }) });
 }
@@ -266,11 +272,12 @@ async function applyUpdate(io: Access, plan: UpdateTarget): Promise<UpdateReceip
   return Object.freeze({ receiptId: id, fromVersion: from, targetVersion: target, ...counts, workspaceRevision, targetEventId });
 }
 async function savePublishedUpdate(io: Access, user: string, payload: string, expected: number | null,
-  {previous, next}: WorkspaceUpdate): Promise<WorkspaceRecord> {
+  {previous, next, access}: WorkspaceUpdate): Promise<WorkspaceRecord> {
   const current = await readWorkspace(io, user);
   if (!current || current.revision !== expected) return fail('CONFLICT');
   const workspace = restoreWorkspace(current.snapshot);
-  const selected = workspace.sessions.find(item => item.id === previous.id);
+  const selected = workspace.sessions.find(item => item.id === previous.id) ??
+    workspace.pins?.find(item => item.id === previous.id);
   if (!selected || !samePublishedPin(selected, previous)) return fail('CONFLICT');
   const sameApp = (item: typeof selected) => item.source === 'published' && item.publisher === previous.publisher && item.appId === previous.appId;
   if (workspace.sessions.some(item => sameApp(item) && item.id !== previous.id) ||
@@ -279,9 +286,10 @@ async function savePublishedUpdate(io: Access, user: string, payload: string, ex
   if (encodeSnapshot(snapshotWorkspace(replacement)) !== payload) return fail('CONFLICT');
   const owner = [user, publicKey(previous.publisher), text(previous.appId, 1024)];
   const from = version(previous.version), target = version(next.version);
+  if (access) await applyUpdateAccess(io, owner, access);
   const prior = await selection(io, owner);
   // Opening a fresh pin after closing and unpinning an older revision can leave an old selection.
-  // Only the sole persisted card and its matching Home pin can authorize a new migration source.
+  // Use the sole persisted card or, when closed, the exact Home pin as the migration source.
   await retained(io, owner, from);
   if (prior !== null && prior !== from &&
       await io.run(`UPDATE selected_versions SET version = ? WHERE ${OWNER} AND version = ?`, from, ...owner, prior) !== 1) return fail('CONFLICT');
@@ -379,7 +387,7 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
     },
     bindWorkspace: (owner: TrustedUser) => {
       validated.clear();
-      return bindWorkspace(connection, owner);
+      return bindWorkspace(connection, owner, notifyAuthority);
     },
     importDocument: (owner: TrustedApp, name: string, bytes: Uint8Array) => {
       appParams(owner);

@@ -1,3 +1,4 @@
+import type {PublishedUpdateReview} from '../napplets/published-session.ts';
 import { LinkOpenFeedback } from '../links/link-open-feedback.ts';
 import { ReviewBusyError, type ReviewSlot } from '../shell/review-slot.ts';
 import type { NappletDescriptor } from '../shell/workspace.ts';
@@ -7,6 +8,8 @@ import type { NativeRegistration } from '../runtime/capability-protocol.ts';
 import type { IntentRequest } from './routing-contract.ts';
 import type { CatalogHandler } from './routing-catalog.ts';
 export type RoutingReviewRequest = Readonly<{ kind: 'intent'; origin: NativeRegistration; request: IntentRequest; candidates: readonly CatalogHandler[]; selected: CatalogHandler | null; recommendation?: CatalogHandler; newInstance: boolean }>
+  | Readonly<{ kind: 'published-update'; origin: NativeRegistration; session: NappletDescriptor; update: PublishedUpdateReview }>
+  | Readonly<{ kind: 'discover'; origin: NativeRegistration; convention: string }>
   | Readonly<{ kind: 'topic'; origin: NativeRegistration; topic: string }>
   | Readonly<{ kind: 'channel'; origin: NativeRegistration; peer: NativeRegistration }>
   | Readonly<{ kind: 'permissions'; origin: NativeRegistration; consent: NappletConsentReview }>
@@ -75,7 +78,7 @@ export class RoutingReviewService {
       entry.active(); if (!entry.mayReview()) throw new Error('Review unavailable');
       if (decision.allow && entry.request.kind === 'intent') {
         const selected = decision.selected ?? entry.request.selected;
-        if (!selected || !entry.request.candidates.includes(selected) || (entry.request.selected !== null && entry.request.selected !== selected)) throw new Error('Handler unavailable');
+        if (!selected || !entry.request.candidates.includes(selected)) throw new Error('Handler unavailable');
         this.end(entry, Object.freeze({ allow: true, selected, remember: decision.remember === true }));
       } else {
         if (decision.legacyReadOnly && (entry.request.kind !== 'published-open' || entry.request.legacyReadOnlyAvailable !== true)) throw new Error('Legacy mode unavailable');

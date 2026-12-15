@@ -1,9 +1,9 @@
 import {scheduledPublicationPort, type RelayReadQueue} from '../network/relay-read-queue.ts';
 import { authenticateManifestEvent } from './verified-artifact.ts';
 import { MAX_RELAYS_PER_ROLE, normalizeRelayUrl } from '../network/relay-settings.ts';
-import type { NappletLookupCoordinate } from './loader.ts';
+import type { NappletLookupCoordinate, PublishedArtifactSource, ReplaceableLookup } from './loader.ts';
 import { MAX_PUBLISHED_QUERY_BYTES, MAX_MANIFESTS_PER_QUERY, DEFAULT_RELAY_TIMEOUT_MS } from './published-source.ts';
-import { buildPublishedRelayRequest } from './published-relay-request.ts';
+import { buildPublishedRelayRequest, buildUpdateRelayRequest } from './published-relay-request.ts';
 import { parsePublishedRelayMessage } from './published-relay-wire.ts';
 
 export interface NativePublishedRelayPort {
@@ -19,6 +19,7 @@ export class NativePublishedRelayError extends Error {
 }
 
 export type NativePublishedRelayLookup = Readonly<{
+  queryBatch?: PublishedArtifactSource['queryBatch'];
   query(coordinate: NappletLookupCoordinate, relays: readonly string[], pinnedEventId: string | null,
     signal: AbortSignal, discovery?: true): Promise<readonly unknown[]>;
 }>;
@@ -146,19 +147,28 @@ export function createNativePublishedRelayLookup(
 
   return Object.freeze({
     query(coordinate: NappletLookupCoordinate, destinations: readonly string[], pinnedEventId: string | null,
-      signal: AbortSignal, discovery?: true): Promise<readonly unknown[]> {
+      signal: AbortSignal, discovery?: true) {
+      return read(coordinate,destinations,pinnedEventId,signal,discovery);
+    },
+    queryBatch(coordinates: readonly ReplaceableLookup[], destinations: readonly string[], signal: AbortSignal) {
+      if (admission && admission.priority !== 'background') return Promise.reject(new NativePublishedRelayError());
+      return read(coordinates[0]!, destinations, null, signal, undefined, coordinates);
+    },
+  });
+  function read(coordinate: NappletLookupCoordinate, destinations: readonly string[], pinnedEventId: string | null,
+      signal: AbortSignal, discovery?: true, batch?: readonly ReplaceableLookup[]): Promise<readonly unknown[]> {
       let relays: string[];
       let request: ReturnType<typeof buildPublishedRelayRequest>;
       try {
         relays = selectedRelays(destinations, discovery);
         if ((discovery && coordinate.kind === 5129) || (pinnedEventId !== null && (discovery || !HEX64.test(pinnedEventId)))) return Promise.reject(new NativePublishedRelayError());
-        request = buildPublishedRelayRequest(coordinate, pinnedEventId ?? undefined);
+        request = batch ? buildUpdateRelayRequest(batch) : buildPublishedRelayRequest(coordinate, pinnedEventId ?? undefined);
       } catch { return Promise.reject(new NativePublishedRelayError()); }
       if (signal.aborted) return Promise.reject(new NativePublishedRelayError());
 
       return new Promise((resolve, reject) => {
         const outstanding = new Map<string, () => void>();
-        const replaceable = discovery === true || (coordinate.kind === 35129 && pinnedEventId === null);
+        const replaceable = discovery === true || !!batch || (coordinate.kind === 35129 && pinnedEventId === null);
         const rounds = Math.ceil(relays.length / MAX_NATIVE_RELAY_OPERATIONS);
         const peerTimeout = Math.min(2_000, Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
         const attempted = new Set<string>();
@@ -170,7 +180,7 @@ export function createNativePublishedRelayLookup(
         const events: unknown[] = [];
         const candidatePayloads = new Set<string>();
         let invalidCandidate: unknown;
-        const reference = coordinate.kind === 5129 ? coordinate : { ...coordinate, relayHints: [] };
+        const references = (batch ?? [coordinate]).map(value => value.kind === 5129 ? value : {...value, relayHints: []});
         let totalBytes = 0;
         let closed = false;
         let timer: ReturnType<typeof setTimeout>;
@@ -213,10 +223,13 @@ export function createNativePublishedRelayLookup(
           for (const event of relayEvents) {
             const payload = encodedCandidate(event);
             if (candidatePayloads.has(payload)) continue;
-            try {
-              const authenticated = authenticateManifestEvent(reference, event);
-              if (pinnedEventId !== null && authenticated.id !== pinnedEventId) continue;
-            } catch {
+            const matches = references.some(reference => {
+              try {
+                const authenticated = authenticateManifestEvent(reference, event);
+                return pinnedEventId === null || authenticated.id === pinnedEventId;
+              } catch { return false; }
+            });
+            if (!matches) {
               invalidCandidate ??= event;
               continue;
             }
@@ -248,6 +261,5 @@ export function createNativePublishedRelayLookup(
           : querySelected();
         void complete.then(finish, () => finish(false));
       });
-    },
-  });
+  }
 }

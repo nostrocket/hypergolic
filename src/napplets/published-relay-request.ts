@@ -1,4 +1,4 @@
-import type { NappletLookupCoordinate } from './loader.ts';
+import type { NappletLookupCoordinate, ReplaceableLookup } from './loader.ts';
 import {isPublishedEventId} from './published-identity.ts';
 
 export const MAX_PUBLISHED_REQ_BYTES = 8 * 1024;
@@ -72,9 +72,24 @@ export function publishedRelayFilter(coordinateInput: NappletLookupCoordinate, p
 /** Build one bounded NIP-01 REQ for a named coordinate, publisher root or exact snapshot. */
 export function buildPublishedRelayRequest(coordinateInput: NappletLookupCoordinate, pinnedEventId?: string): PublishedRelayRequest {
   const filter = publishedRelayFilter(coordinateInput,pinnedEventId);
+  return requestWithFilters([filter]);
+}
+
+export const UPDATE_BATCH_SIZE = 4;
+
+export function buildUpdateRelayRequest(coordinates: readonly ReplaceableLookup[]) {
+  if (!coordinates.length || coordinates.length > UPDATE_BATCH_SIZE) return fail();
+  return requestWithFilters(coordinates.map(coordinate => {
+    const filter = publishedRelayFilter(coordinate);
+    if ('ids' in filter && filter.ids) return fail();
+    return {...filter, limit: 8};
+  }));
+}
+
+function requestWithFilters(filters: readonly object[]): PublishedRelayRequest {
   const subscriptionId = generatedSubscriptionId();
   if (!SUBSCRIPTION_ID.test(subscriptionId) || new TextEncoder().encode(subscriptionId).byteLength > MAX_SUBSCRIPTION_ID_BYTES) return fail();
-  const wire = JSON.stringify(['REQ', subscriptionId, filter]);
+  const wire = JSON.stringify(['REQ', subscriptionId, ...filters]);
   const byteLength = new TextEncoder().encode(wire).byteLength;
   if (byteLength > MAX_PUBLISHED_REQ_BYTES) return fail();
   return Object.freeze({ subscriptionId, wire });

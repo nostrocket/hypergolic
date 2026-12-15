@@ -24,8 +24,9 @@ export function publishedSettingsActions({ runtime, blocked, getWorkspace, posit
       const workspace = getWorkspace();
       if (!previous && conflictsWithPublishedRevision(workspace, descriptor)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
       if (!previous && workspace.sessions.length >= 64) throw new PublishedOpenError('capacity');
+      const oldCard = previous && workspace.sessions.find(item => item.source === 'published' &&
+        item.publisher === previous.publisher && item.appId === previous.appId);
       if (previous) {
-        onBeforeClose?.(previous);
         await runtime.commitPublishedUpdate(previous, descriptor, () => {
           if (signal.aborted) throw new Error('Published update cancelled');
         });
@@ -34,7 +35,10 @@ export function publishedSettingsActions({ runtime, blocked, getWorkspace, posit
       const index = getWorkspace().sessions.findIndex(session => samePublishedPin(session, descriptor));
       if (index < 0) throw new PublishedOpenError('workspace');
       transferred = true;
-      if (previous) runtime.discardPublished(previous.id);
+      if (oldCard) {
+        onBeforeClose?.(oldCard);
+        runtime.discardPublished(oldCard.id);
+      }
       position.set(index);
       progress.set(0);
       setSettings(false);
@@ -42,17 +46,18 @@ export function publishedSettingsActions({ runtime, blocked, getWorkspace, posit
       if (!transferred) runtime.discardPublished(descriptor.id);
     }
   };
-  const openPublished = async (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) => {
+  const openPublished = async (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string) => {
     if (!runtime || blocked || signal.aborted) throw new PublishedOpenError('unavailable');
     if (getWorkspace().sessions.length >= 64) throw new PublishedOpenError('capacity');
-    const descriptor = await runtime.openPublishedLink(link, signal, review);
+    const descriptor = await runtime.openPublishedLink(link, signal, review, packagedEventId);
     await commit(descriptor, signal);
   };
   const checkPublishedUpdate = async (session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false) => {
+    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false,
+    source?: 'home' | 'discover', expectedEventId?: string) => {
     if (!runtime || blocked || signal.aborted) throw new Error('Published update unavailable');
-    const descriptor = await runtime.preparePublishedUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly);
+    const descriptor = await runtime.preparePublishedUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly,source,expectedEventId);
     if (!descriptor) return false;
     await commit(descriptor, signal, session);
     return true;

@@ -2,6 +2,7 @@ import {supportsLegacyReadOnly, isLegacyReadOnlySelection, LEGACY_READ_ONLY_PROF
 import { ReviewBusyError } from '../shell/review-slot.ts';
 import { naddrEncode,neventEncode } from 'nostr-tools/nip19';
 import type { IdentityTransition } from '../security/identity-transition.ts';
+import type { UpdateAccess } from '../storage/access-grants.ts';
 import type { ShellDatabase } from '../storage/database.ts';
 import type { SQLiteModule, TrustedApp, TrustedUser } from '../storage/ports.ts';
 import type {CatalogHandler} from '../routing/routing-catalog.ts';
@@ -9,14 +10,14 @@ import { conflictsWithPublishedRevision, samePublishedPin, type NappletDescripto
 import { requestFirstOpenConsent, type NappletConsentReview } from './first-open-consent.ts';
 import { readPackagedPublication, type PackagedPublication } from './packaged-publication.ts';
 import { developmentSnapshotSource } from './development-snapshot.ts';
-import { createPublishedRevisionReads } from './published-revision-reads.ts';
-import { PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
+import { createPublishedRevisionReads, ReviewedRevisionChanged } from './published-revision-reads.ts';
+import { resolvePublishedManifest, PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
 import { PublishedOpenError } from './published-open-failure.ts';
 import { openPublishedArtifactCache } from './published-artifact-cache.ts';
 import { descriptorForPublishedArtifact, publishedHostInput } from './published-host-input.ts';
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
-import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
+import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
 import {isNewerPublication,matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
@@ -33,15 +34,21 @@ export interface PreparedPublishedSession {
   readonly descriptor: NappletDescriptor;
   readonly hostInput: string;
   readonly artifact: VerifiedNappletArtifact;
+  readonly updateAccess?: UpdateAccess;
   readonly assertUpdateSource?: () => void;
   /** Check the identity, accepted grant, and retained native-session lifetime. */
   assertActive(): void;
   releaseBody(): void;
   revoke(): void;
 }
+export class PublishedDuplicateCardsError extends Error {
+  constructor() { super('Close other cards for this napplet before updating.'); }
+}
+
 export type PublishedUpdateReview = Readonly<{
   publisher: string; appId: string; previousEventId: string; nextEventId: string;
   legacyManifest?: true; neighborhood?: string;
+  previousDomains?: readonly string[]; previousOptionalDomains?: readonly string[]; changedCandidate?: true;
   previousVersion: string; nextVersion: string; domains: readonly string[]; optionalDomains: readonly string[];
 }>;
 
@@ -50,6 +57,7 @@ export interface PublishedSessionDependencies {
   readonly database: ShellDatabase;
   readonly sqlite: SQLiteModule;
   readonly source: PublishedArtifactSource;
+  readonly backgroundSource?: PublishedArtifactSource;
   readonly packaged?: readonly PackagedPublication[];
   readonly lookupRelays: () => readonly string[];
   readonly networkRelays?: () => readonly string[];
@@ -82,7 +90,7 @@ function assertCompatiblePin(ports: SessionPorts, descriptor: NappletDescriptor)
   if (workspace && conflictsWithPublishedRevision(workspace, descriptor)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
 }
 
-function pinnedLink(pin: NappletDescriptor): string {
+export function pinnedLink(pin: NappletDescriptor): string {
   const reference = referenceForPublishedPin(pin.publisher,pin.appId,pin.eventId!);
   return reference.kind === 5129 ? neventEncode({id:reference.eventId,kind:5129,author:pin.publisher})
     : naddrEncode(reference);
@@ -193,6 +201,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
       appId: descriptor.appId, assertActive: active });
     const grant = ports.database.bindApp(owner);
     let admission;
+    let updateAccess: UpdateAccess | undefined;
     let reviewed = false;
     let declined = false;
     try {
@@ -203,7 +212,8 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
         const approved = await review(request);
         declined = approved === false;
         return approved;
-      }, reopensPin ? 'saved-pin' : opensLink ? 'direct-open' : 'review');
+      }, reopensPin ? 'saved-pin' : opensLink ? 'direct-open' : 'review',
+      updateOf ? access => { updateAccess = access; } : undefined);
     } catch (error) {
       if (declined && (reopensPin || opensLink)) {
         active();
@@ -229,7 +239,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     active();
     const hostInput = publishedHostInput(artifact, admission, descriptor, authority, handle, ports.networkRelays?.() ?? []);
     success = true;
-    return Object.freeze({ descriptor, hostInput, artifact, releaseBody,
+    return Object.freeze({ descriptor, hostInput, artifact, releaseBody, updateAccess,
       assertActive: () => { active(); admission.assertActive(); },
       revoke: () => {
         controller.abort();
@@ -258,59 +268,100 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
   }
 }
 
+type UpdateOptions = {
+  nearbyOnly?: boolean;
+  expectedEventId?: string;
+  exact?: VerifiedNappletArtifact;
+  networkReadGranted?: boolean;
+  assertActive?: () => void;
+};
+
+function updateRequest(selected: NappletDescriptor, previous: VerifiedNappletManifest, next: VerifiedNappletManifest,
+  changed: boolean, neighborhood?: string): PublishedUpdateReview {
+  if (!isNewerPublication(next,previous) || next.kind !== previous.kind || next.pubkey !== selected.publisher ||
+      verifiedPublicationIdentity(next).appId !== selected.appId || (!neighborhood && next.created_at === previous.created_at)) fail();
+  return Object.freeze({publisher:selected.publisher, appId:selected.appId, previousEventId:previous.id, nextEventId:next.id,
+    ...(neighborhood && {neighborhood}), ...(changed && {changedCandidate:true as const}),
+    ...(next.format === 'legacy-path' && {legacyManifest:true as const}),
+    previousVersion:selected.version, nextVersion:next.aggregateHash,
+    previousDomains:Object.freeze([...previous.requiredDomains].sort()),
+    previousOptionalDomains:Object.freeze([...previous.optionalDomains].sort()),
+    domains:Object.freeze([...next.requiredDomains].sort()),
+    optionalDomains:Object.freeze([...next.optionalDomains].sort())});
+}
+
 async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDescriptor,
   signal: AbortSignal, reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-  reviewConsent: ConsentReview, nearbyOnly=false): Promise<PreparedPublishedSession | null> {
-  if (selected.source !== 'published' || snapshotEventId(selected.appId) || !HEX64.test(selected.publisher) ||
-      !HEX64.test(selected.version) || !HEX64.test(selected.eventId ?? '') || !selected.appId) fail();
+  reviewConsent: ConsentReview, options: UpdateOptions): Promise<PreparedPublishedSession | null> {
+  if (selected.source !== 'published' || snapshotEventId(selected.appId) || !HEX64.test(selected.version)) fail();
   const authority = ports.identity.sessionAuthority();
-  const active = () => { if (signal.aborted) fail(); authority.assertActive(); if (signal.aborted) fail(); };
+  const active = () => {
+    authority.assertActive();
+    options.assertActive?.();
+    if (signal.aborted) fail();
+  };
   active();
   const link = pinnedLink(selected);
-  const owner: TrustedApp = Object.freeze({ user: authority.user, publisher: selected.publisher,
-    appId: selected.appId, assertActive: active });
+  const owner = {user:authority.user, publisher:selected.publisher, appId:selected.appId, assertActive:active};
   const cache = await cacheFor(ports, authority, owner);
-  let previous: VerifiedNappletArtifact | null;
-  try { previous = await cache.get(selected.appId, selected.eventId!, { signal }); }
+  let previous: VerifiedNappletManifest | null;
+  try { previous = await cache.manifest(selected.eventId!, {signal}); }
   finally { await cache.close(); }
-  if (!previous && nearbyOnly) return null;
-  if (!previous) previous = await ports.revisions.load(link, { source: ports.source,
-    lookupRelays: ports.lookupRelays(), signal, assertActive: active, pinnedEventId: selected.eventId! }, authority);
-  let candidate: VerifiedNappletArtifact | undefined;
+  active();
+  if (!previous && options.nearbyOnly) return null;
+  if (!previous) previous = await resolvePublishedManifest(link, {source:ports.source, signal, assertActive:active,
+    lookupRelays:ports.lookupRelays(), pinnedEventId:selected.eventId!});
+  active();
+  if (previous.aggregateHash !== selected.version || previous.eventId !== selected.eventId) fail();
+  const nearby = options.nearbyOnly ? await ports.neighborUpdates?.candidate(authority,selected,previous) : null;
+  if (!nearby && options.nearbyOnly) return null;
+  const lookup = () => ({source:ports.source, signal, assertActive:active, lookupRelays:ports.lookupRelays(),
+    ...(options.networkReadGranted ? {networkRelays:ports.networkRelays?.() ?? []} : {})});
+  let candidate = nearby?.artifact ?? (options.exact ? retainPublishedArtifact(options.exact) : undefined);
+  let expected = options.expectedEventId;
   try {
-    active();
-    const previousDescriptor = descriptorForPublishedArtifact(previous, selected.id);
-    if (!samePublishedPin(previousDescriptor, selected)) fail();
-    const nearby = await ports.neighborUpdates?.candidate(authority,selected,previous.manifest);
-    if (!nearby && nearbyOnly) return null;
-    candidate = nearby?.artifact ?? await ports.revisions.load(link, { source: ports.source,
-      lookupRelays: ports.lookupRelays(), signal, assertActive: active }, authority);
-    active();
-    if (candidate.manifest.eventId === selected.eventId) return null;
-    if (!isNewerPublication(candidate.manifest,previous.manifest) || candidate.manifest.kind !== previous.manifest.kind ||
-        candidate.manifest.pubkey !== selected.publisher ||
-        verifiedPublicationIdentity(candidate.manifest).appId !== selected.appId) fail();
-    const request = Object.freeze({ publisher: selected.publisher, appId: selected.appId,
-      previousEventId: selected.eventId!, nextEventId: candidate.manifest.eventId,
-      ...(nearby && {neighborhood:nearby.neighborhood}),
-      ...(candidate.manifest.format === 'legacy-path' && {legacyManifest:true as const}),
-      previousVersion: selected.version, nextVersion: candidate.aggregateHash,
-      domains: Object.freeze([...candidate.manifest.requiredDomains].sort()),
-      optionalDomains: Object.freeze([...candidate.manifest.optionalDomains].sort()) });
-    if (await reviewUpdate(request) !== true) fail();
-    active();
-    nearby?.assertActive();
-    const ready=await preparePublishedSession(ports,{candidate,updateOf:selected},signal,async request=>{
+    // A moving publication can prompt a fresh review, but cannot keep the user in an unbounded loop.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      active();
+      const next = candidate?.manifest ?? await resolvePublishedManifest(link, lookup());
+      active();
+      if (next.id === previous.id) return null;
+      const request = updateRequest(selected, previous, next, !!expected && expected !== next.id, nearby?.neighborhood);
+      if (await reviewUpdate(request) !== true) fail();
+      active();
       nearby?.assertActive();
-      const accepted=await reviewConsent(request);
-      nearby?.assertActive();
-      return accepted;
-    });
-    if (!nearby || !ready) return ready;
-    try {nearby.assertActive();} catch (error) { ready.revoke(); throw error; }
-    return {...ready, assertUpdateSource:nearby.assertActive};
+      expected = next.id;
+      try { candidate ??= await ports.revisions.load(link, lookup(), authority, expected); }
+      catch (error) {
+        if (error instanceof ReviewedRevisionChanged) continue;
+        throw error;
+      }
+      active();
+      const ready = await preparePublishedSession(ports, {candidate, updateOf:selected}, signal, async request => {
+        active();
+        nearby?.assertActive();
+        const accepted = await reviewConsent(request);
+        active();
+        nearby?.assertActive();
+        return accepted;
+      });
+      try {
+        active();
+        if (nearby) {
+          nearby.assertActive();
+          return {...ready, assertUpdateSource:nearby.assertActive};
+        }
+        // Recheck after the last user decision and transfer, before any durable grant or pin change.
+        const latest = await resolvePublishedManifest(link, lookup());
+        active();
+        if (latest.id === expected) return ready;
+      } catch (error) { ready.revoke(); throw error; }
+      ready.revoke();
+      releasePublishedArtifact(candidate);
+      candidate = undefined;
+    }
+    return fail();
   } finally {
-    releasePublishedArtifact(previous);
     if (candidate) releasePublishedArtifact(candidate);
   }
 }
@@ -355,7 +406,7 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
     reopenPinned: async (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview) =>
       (await preparePublishedSession(ports, { pinned: descriptor }, signal, review)) ?? fail(),
     prepareUpdate: (selected: NappletDescriptor, signal: AbortSignal,
-      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview, nearbyOnly=false) =>
-      preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent, nearbyOnly),
+      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview, nearbyOnly=false, options: UpdateOptions = {}) =>
+      preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent, {...options, nearbyOnly}),
   });
 }

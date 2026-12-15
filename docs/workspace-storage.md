@@ -74,6 +74,30 @@ records requested set, supported intersection and profile in the same transactio
 see [admission](nap-support.md). A persisted grant alone does not authorize a live
 generation or approve an operation.
 
+## Home update checks
+
+While the shell is active, Home checks named and publisher-root pins due after
+24 hours. A sweep sends up to four exact public coordinates per request to the
+configured Lookup relays, using the background read queue. It verifies signed
+metadata without fetching HTML or starting a guest. Fixed snapshots and
+bundled fixtures are excluded. Turn off **Check daily** to use **Check now**
+only. A reviewed Discover link can also use Network relays when its original
+caller has that read permission.
+
+The separate `hypergolic-pin-updates-v1.db` stores the preference, successful
+check times, candidate IDs and retry state per account and installed revision.
+A failed or stale check retains the last successful result with its age. Retries
+start at five minutes and stop increasing at six hours. Cached IDs can display
+a badge but confer no authority.
+
+Update review binds the original card and pin, verifies the candidate HTML,
+checks changed access and rechecks the signed release before committing. A
+different release needs another review. A closed pin can supply the old
+instance directly. Its replacement opens a card and keeps the original Home
+position. Multiple open cards require closing the extras first. The workspace,
+changed grant and storage migration commit together. A failed commit leaves
+the old selection and grant in place.
+
 ## Lazy restoration and transitions
 
 Restore initially mounts the focused napplet when its card is open. Other cards

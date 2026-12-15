@@ -1,3 +1,4 @@
+import {packagedEntries} from '../napplets/packaged-entries';
 import {bindNeighborUpdates} from '../neighbor/update-runtime';
 import {neighborUploads} from '../neighbor/upload-native';
 import {getNeighborCatalog} from '../neighbor/catalog-native';
@@ -199,20 +200,21 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     if(relaySettings)relaySettings=withCvmRelayDefaults(relaySettings,cvmNative.configure);else cvmNative.configure([]);
     cvm=new CvmService(cvmNative.port);
     const reviews = new RoutingReviewService(slot);
-    const nappletLinks = createNappletLinkBroker({ identity: transition, runtime: () => runtime, capability, native: routingNative, reviews, reportCapacity });
+    const nappletLinks = createNappletLinkBroker({ identity: transition, runtime: () => runtime, capability, native: routingNative, reviews, reportCapacity,
+      beforeClose(id) { approvals.close(id); uploads.close(id); cvm?.close(id); slot.close(id); } });
     notifyBroker = new NotifyBroker(capability, routingNative, notifyPermissions);
     configBroker = new ConfigBroker(capability, routingNative, await openNativeConfigStore(), slot);
     routingBroker = new RoutingBroker(capability, routingNative, routingCatalog, reviews, createRoutingTargets(transition, () => runtime, reviews, routingNative));
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
-    const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker,publicPreferences)});
+    const routing = Object.freeze({broker: routingBroker, catalog: routingCatalog, reviews, settings: createRoutingSettings(transition, routingNative, routingCatalog, routingBroker, publicPreferences, packagedEntries)});
     const {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia} = createIdentityReaders(
       blockStorage, transition, identityCache, queries, listAccess, shellUser);
     releaseIcons = bindLaunchIconOwner(transition, launchReviewMedia);
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, bookmarks, direct, directReceiver, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
-      { sqlite: SQLite, source: publishedSource, native: loadNativePublishedTransferPort(),
+      { sqlite: SQLite, source: publishedSource, packaged: packagedEntries, backgroundSource: loadNativePublishedArtifactSource(false, 'background'), native: loadNativePublishedTransferPort(),
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
         networkRelays: () => relaySettings?.getSettings().networkRelays ?? [] },

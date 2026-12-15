@@ -1,3 +1,5 @@
+import {updateFromLink, type LinkUpdateRuntime, type LinkUpdateAttempt} from './link-update.ts';
+import {PublishedDuplicateCardsError} from '../napplets/published-session.ts';
 import { parseLinkRequest, linkDenied, NAPPLET_LINK_LEASE_MS } from './link-contract.ts';
 import { PublishedLoadError } from '../napplets/loader.ts';
 import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure.ts';
@@ -12,6 +14,7 @@ import { routingRecord } from '../routing/routing-contract.ts';
 import type { RoutingNativePort } from '../routing/routing-port.ts';
 import type { RoutingReviewRequest, RoutingReviewService } from '../routing/routing-review.ts';
 import { resolveBundledSession } from '../shell/fixtures.ts';
+import {recordIntentFocus} from '../shell/intent-navigation.ts';
 import { showHome } from '../shell/pins.ts';
 import { conflictsWithPublishedRevision, focusNapplet, openNapplet, showOverview, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
 import { ShellStorageError } from '../storage/ports.ts';
@@ -20,7 +23,8 @@ import { assertVerifiedArtifact, releasePublishedArtifact } from '../napplets/ve
 
 type Ports = Readonly<{
   identity: Pick<IdentityTransition, 'getSnapshot' | 'subscribe'>;
-  runtime: () => Pick<RuntimeOwner, 'resolveNappletLink' | 'prepareNappletLink' | 'publishedReadyGeneration' | 'discardPublished'> | null;
+  beforeClose?(id: string): void;
+  runtime: () => LinkUpdateRuntime & Pick<RuntimeOwner, 'resolveNappletLink' | 'prepareNappletLink' | 'publishedReadyGeneration' | 'discardPublished'> | null;
   capability: NativeCapabilityPort;
   native: RoutingNativePort;
   reviews: RoutingReviewService;
@@ -67,11 +71,9 @@ type Launch = Readonly<{
   runtime: NonNullable<ReturnType<Ports['runtime']>>; live: () => void;
 }>;
 type LaunchOutcome = 'opened' | 'rejected' | 'failed' | 'mount-timeout';
-type Attempt = {
-  target: NappletDescriptor | null;
+type Attempt = LinkUpdateAttempt & {
   staged: NappletDescriptor | null;
   created: boolean;
-  declined: boolean;
 };
 
 function requestScope(ports: Ports, captured: Captured, token: string, owner: CapabilityOwner) {
@@ -185,7 +187,14 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     const installed = matches();
     // Different saved revisions continue through the ordinary explicit update flow.
     const coordinate = {publisher, appId, eventId, version};
-    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
+    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) {
+      launch.trace?.stage('Review');
+      const updated = await updateFromLink({runtime, artifact, workspace, signal, active, attempt,
+        source:launch.source, origin:launch.captured.origin, reviews:ports.reviews, beforeClose:ports.beforeClose});
+      if (!updated) return 'rejected';
+      launch.trace?.stage('Startup');
+      return waitForMount(ports,launch,updated,active,signal);
+    }
     const loaded = installed.find(session => runtime.publishedReadyGeneration(session) !== null);
     const existing = loaded ?? installed[0];
     const candidates = existing ? [existing] : [];
@@ -221,7 +230,8 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     }
     attempt.created = !existing;
     attempt.target = next;
-    const opened = openNapplet(current, next);
+    const destination = openNapplet(current, next);
+    const opened = current.intentTrail ? recordIntentFocus(current, destination, launch.source.id, next.id) : destination;
     workspace.change(existing && !loaded ? {...opened, sessions: opened.sessions.map(session => session.id === next.id ? next : session)} : opened);
     await workspace.flush();
     launch.trace?.stage('Startup');
@@ -239,11 +249,14 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     live();
     const current = workspace.getSnapshot();
     // The source owns review and commit. The selected target takes focus only after commit.
-    const focused = attempt.target ?? source;
+    // The atomic update publishes its new focused card before commit returns.
+    const installing = attempt.installing;
+    const installed = installing && current.workspace.focusedId === installing.id ? installing : null;
+    const focused = attempt.target ?? installed ?? source;
     if (signal.aborted || current.error !== null || current.workspace.overview ||
         current.workspace.focusedId !== focused.id ||
         !current.workspace.sessions.some(session => session.id === focused.id && sameTarget(session, focused)) ||
-        (attempt.target === null && ports.native.reviewRevision(origin.generation, revision) !== focusRevision)) throw cancelled();
+        (focused === source && ports.native.reviewRevision(origin.generation, revision) !== focusRevision)) throw cancelled();
   };
   const abort = () => { controller.abort(); ports.reviews.refresh(); };
   const check = () => { try { active(); } catch { abort(); } };
@@ -275,7 +288,8 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
   } catch (error) {
     if (expired && !waitingForReview) message = 'Opening this napplet timed out. Try again.';
     else if (!attempt.declined && !signal.aborted && !(error instanceof ShellStorageError && error.code === 'REVOKED')) {
-      message = publishedOpenFailureText(error);
+      message = error instanceof PublishedDuplicateCardsError
+        ? 'Close extra cards for this napplet before updating.' : publishedOpenFailureText(error);
       if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_PIN_CONFLICT') {
         const {pubkey, identifier} = launch.coordinate;
         const hasOpenCard = workspace.getSnapshot().workspace.sessions.some(card =>

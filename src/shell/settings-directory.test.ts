@@ -6,7 +6,7 @@ const development = {identities: 1, lock: true, published: true, developer: true
 
 test('settings presents the supported rooms in order and reports confirmed workspace lock state', () => {
   const links = settingsLinks(development);
-  assert.deepEqual(links.map(link => link.room), ['open-napplet', 'identity', 'device-privacy', 'display', 'connections', 'nearby', 'access', 'developer', 'about']);
+  assert.deepEqual(links.map(link => link.room), ['open-napplet', 'identity', 'device-privacy', 'display', 'connections', 'nearby', 'access', 'defaults', 'developer', 'about']);
   assert.equal(links[1].detail, '1 saved identity · Signing and backup');
   assert.equal(links[2].detail, 'Lock on · Signing confirmations');
   assert.equal(links[2].accent, true);
