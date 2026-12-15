@@ -77,7 +77,7 @@ const bundle = await build({
 });
 const document = `<!doctype html>
 <html lang="en"><head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; webrtc 'block'; worker-src blob:; child-src 'self'; frame-src 'self'; media-src blob:; object-src 'none'; manifest-src 'none'; base-uri about:; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; webrtc 'block'; worker-src blob:; child-src 'self'; frame-src 'none'; media-src blob:; object-src 'none'; manifest-src 'none'; base-uri about:; form-action 'none'">
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <style>:root{color-scheme:dark;background:${darkPalette.background};color:${darkPalette.text}}@media(prefers-color-scheme:light){:root{color-scheme:light;background:${lightPalette.background};color:${lightPalette.text}}}</style>

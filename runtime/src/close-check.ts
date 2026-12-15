@@ -1,7 +1,27 @@
 import { CLOSE_CHECK_SERVICE, CLOSE_CHECK_TIMEOUT_MS, type CloseState } from '../../src/shell/close-check';
+import type { GuestBindingTransport } from './guest-transport';
+
+export const PRIVATE_CLOSE_CHECK_SERVICE = 'hypergolic.close-check.v2';
+
+// Local event only. Keep the channel, correlation and caller identity inside the binding.
+export function bindCloseCheck(wire: GuestBindingTransport) {
+  wire.listen(value => {
+    if (!value || typeof value !== 'object' || !('type' in value) || value.type !== 'hypergolic.closeCheck' ||
+        !('id' in value) || typeof value.id !== 'string') return;
+    let answered = false;
+    const respond = (state: CloseState) => {
+      if (answered) return;
+      answered = true;
+      wire.send({type:'hypergolic.closeCheck.result', id:value.id,
+        state:state === 'clean' || state === 'dirty' ? state : 'unknown'});
+    };
+    window.dispatchEvent(new CustomEvent('hypergolic.closeCheck', {detail:{respond}}));
+  });
+}
 
 /** Handles only a fixed trusted-host control and replies from its captured live guest. */
-export function installCloseCheck(source: Window, live: () => boolean, report: (id: string, state: CloseState) => void, checkpoint?: Readonly<{idle(): boolean; send(message: object): void}>) {
+export function installCloseCheck(source: Window | null, live: () => boolean, report: (id: string, state: CloseState) => void, checkpoint?: Readonly<{idle(): boolean; send(message: object): void}>,
+  sendPrivate?: (message: object) => void) {
   let pending: {id: string; deadline: number; timer: number} | null = null;
   const clear = () => { if (pending) window.clearTimeout(pending.timer); pending = null; };
   const finish = (state: CloseState) => {
@@ -24,20 +44,31 @@ export function installCloseCheck(source: Window, live: () => boolean, report: (
         if (!checkpoint || (save && !checkpoint.idle())) {finish('unknown'); return;}
         checkpoint.send({type: restore ? 'hypergolic.restoreCheckpoint' : 'hypergolic.checkpoint',
           id: restore ? value.id.replace('restore-', 'resume-') : value.id});
-      } else source.postMessage({type:'hypergolic.closeCheck', id:value.id}, '*');
+      } else {
+        const request = {type:'hypergolic.closeCheck', id:value.id};
+        if (sendPrivate) sendPrivate(request);
+        else if (source) source.postMessage(request, '*');
+        else finish('unknown');
+      }
     }
   };
   window.addEventListener('message', receive);
+  function reply(value: Record<string, unknown>): boolean {
+    if (!live() || !pending || pending.id.startsWith('resume-') || pending.id.startsWith('restore-') ||
+        value?.type !== 'hypergolic.closeCheck.result' || value.id !== pending.id) return false;
+    const state = value.state;
+    const valid = !Array.isArray(value) && Object.keys(value).length === 3 &&
+      (state === 'clean' || state === 'dirty' || state === 'unknown');
+    finish(valid ? state : 'unknown');
+    return valid;
+  }
   return {
     windowReply(event: MessageEvent): boolean {
-      if (!event.isTrusted || event.source !== source || event.origin !== 'null' || !live() || !pending ||
-          pending.id.startsWith('resume-') || pending.id.startsWith('restore-')) return false;
-      const value = event.data;
-      if (value?.type !== 'hypergolic.closeCheck.result' || value.id !== pending.id) return false;
-      const valid = event.ports.length === 0 && Object.keys(value).length === 3 &&
-        ['clean', 'dirty', 'unknown'].includes(value.state) && performance.now() < pending.deadline;
-      finish(valid ? value.state : 'unknown');
-      return valid;
+      return !sendPrivate && event.isTrusted && event.source === source && event.origin === 'null' &&
+        event.ports.length === 0 && reply(event.data);
+    },
+    portReply(value: Record<string, unknown>) {
+      if (sendPrivate) reply(value);
     },
     checkpointResult(value: Record<string, unknown>) {
       if (!live() || !pending || !checkpoint) return;

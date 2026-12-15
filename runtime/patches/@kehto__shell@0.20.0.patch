@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 523bcf1..e7a30d8 100644
+index 523bcf1..addbe8b 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -12,10 +12,17 @@ function hexToBytes(hex) {
@@ -156,7 +156,7 @@ index 523bcf1..e7a30d8 100644
        const msg = event.data;
        if (typeof msg !== "object" || msg === null || typeof msg.type !== "string") return;
        if (msg.type === "shell.ready") {
-@@ -1265,7 +1309,24 @@ function scriptJson(value) {
+@@ -1265,7 +1309,25 @@ function scriptJson(value) {
  }
  function renderNappletNamespacePrelude(options) {
    const domains = uniqueBareDomains(["shell", ...options.domains]);
@@ -170,24 +170,25 @@ index 523bcf1..e7a30d8 100644
 +    requestTimeoutsMs[operation] = timeout;
 +  }
 +  // Only host-owned, self-contained functions may be serialized into the bootstrap.
-+  const bindings = options.privatePort ? (options.guestBindings ?? []).map(binding => {
-+    const functions = binding.map(fn => {
-+      const source = Function.prototype.toString.call(fn);
-+      if (/<\/script/i.test(source)) throw new TypeError("Invalid guest binding");
-+      return "(" + source + ")";
-+    });
-+    return "[" + functions.join(",") + "]";
-+  }) : [];
-+  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)},${scriptJson(requestTimeoutsMs)},(${snapshotAppData.toString()})(${scriptJson(eligibleAppData(options.appData, domains) ?? null)}),${options.privatePort === true},[${bindings.join(",")}]);</script>`;
++  function bindingSource(fn) {
++    const source = Function.prototype.toString.call(fn);
++    if (/<\/script/i.test(source)) throw new TypeError("Invalid guest binding");
++    return "(" + source + ")";
++  }
++  const bindings = options.privatePort ? (options.guestBindings ?? []).map(binding =>
++    "[" + binding.map(bindingSource).join(",") + "]") : [];
++  const capture = options.incPayloadCapture;
++  const incPayload = capture ? "[" + bindingSource(capture[0]) + "," + scriptJson(capture[1]) + "]" : "undefined";
++  return `<script data-kehto-nip5d-injection>(${nappletNamespacePrelude.toString()})(${scriptJson(domains)},${scriptJson(requestTimeoutsMs)},(${snapshotAppData.toString()})(${scriptJson(eligibleAppData(options.appData, domains) ?? null)}),${options.privatePort === true},[${bindings.join(",")}],${incPayload});</script>`;
  }
  function injectNappletNamespacePrelude(html, options) {
    const prelude = renderNappletNamespacePrelude(options);
-@@ -1281,30 +1342,52 @@ function injectNappletNamespacePrelude(html, options) {
+@@ -1281,30 +1343,52 @@ function injectNappletNamespacePrelude(html, options) {
    }
    return `${prelude}${html}`;
  }
 -function nappletNamespacePrelude(domains) {
-+function nappletNamespacePrelude(domains, requestTimeoutsMs = {}, appData, privatePort = false, bindings = []) {
++function nappletNamespacePrelude(domains, requestTimeoutsMs = {}, appData, privatePort = false, bindings = [], incPayloadCapture) {
    const target = window;
    const allowed = new Set(domains);
 +  const policyJSON = JSON.stringify(appData);
@@ -243,7 +244,7 @@ index 523bcf1..e7a30d8 100644
          const incoming = event.data;
          if (typeof incoming !== "object" || incoming === null) return;
          const msg = incoming;
-@@ -1326,7 +1409,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1326,7 +1410,7 @@ function nappletNamespacePrelude(domains) {
        const timer = setTimeout(() => {
          off();
          reject(new Error(`${message.type} timed out`));
@@ -252,7 +253,7 @@ index 523bcf1..e7a30d8 100644
        post(outbound);
      });
    }
-@@ -1418,7 +1501,8 @@ function nappletNamespacePrelude(domains) {
+@@ -1418,7 +1502,8 @@ function nappletNamespacePrelude(domains) {
        const domains2 = freezeStrings(rawDomains);
        const services = freezeStrings(Array.isArray(message.services) ? message.services : []);
        environment = Object.freeze({
@@ -262,7 +263,7 @@ index 523bcf1..e7a30d8 100644
          services
        });
        off();
-@@ -1437,7 +1521,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1437,7 +1522,7 @@ function nappletNamespacePrelude(domains) {
        return Object.freeze(strings);
      }
      function supports(domain) {
@@ -271,7 +272,69 @@ index 523bcf1..e7a30d8 100644
      }
      const shell2 = {
        ready: () => ready,
-@@ -1674,11 +1758,11 @@ function nappletNamespacePrelude(domains) {
+@@ -1535,10 +1620,29 @@ function nappletNamespacePrelude(domains) {
+       }
+       return topic;
+     }
++    function emit(message, payload) {
++      if (payload === void 0) {
++        fire(message);
++        return;
++      }
++      let captured;
++      try {
++        captured = incPayloadCapture ? incPayloadCapture[0](payload, incPayloadCapture[1]) : payload;
++      } catch (error) {
++        if (message.type === "inc.emit" || !(error instanceof RangeError)) throw error;
++        // Only a compact limit notification crosses the port. The host resolves channel ownership.
++        fire({ type: "hypergolic.inc.limit", ...("channelId" in message ? { channelId: message.channelId } : {}), limit: "size" });
++        return;
++      }
++      fire({ ...message, payload: captured });
++    }
+     function closeChannelState(state, closed, notifyShell) {
+       if (state.closed) return;
+       state.closed = closed;
+-      if (notifyShell) fire({ type: "inc.channel.close", channelId: state.channelId });
++      if (notifyShell) {
++        if (closed.reason === "buffer overflow") fire({ type: "hypergolic.inc.limit", channelId: state.channelId, limit: "buffer" });
++        else fire({ type: "inc.channel.close", channelId: state.channelId });
++      }
+       for (const handler of state.closedHandlers) handler(closed);
+     }
+     function makeChannelHandle(state) {
+@@ -1547,7 +1651,7 @@ function nappletNamespacePrelude(domains) {
+         peer: state.peer,
+         emit(payload) {
+           if (state.closed) return;
+-          fire({ type: "inc.channel.emit", channelId: state.channelId, ...payload === void 0 ? {} : { payload } });
++          emit({ type: "inc.channel.emit", channelId: state.channelId }, payload);
+         },
+         on(handler) {
+           if (typeof handler !== "function") throw new TypeError("INC channel event handler must be a function");
+@@ -1600,7 +1704,7 @@ function nappletNamespacePrelude(domains) {
+         if (pending.length >= maxRetainedEvents) {
+           unopenedEvents.delete(channelId);
+           unopenedClosed.set(channelId, { channelId, reason: "buffer overflow" });
+-          fire({ type: "inc.channel.close", channelId });
++          fire({ type: "hypergolic.inc.limit", channelId, limit: "buffer" });
+           return;
+         }
+         pending.push(event);
+@@ -1640,11 +1744,7 @@ function nappletNamespacePrelude(domains) {
+     return {
+       emit(topic, payload) {
+         const transposed = normalizeConventionUri(topic, arguments.length > 1);
+-        fire({
+-          type: "inc.emit",
+-          topic: transposed.topic,
+-          ...transposed.payload === void 0 && payload === void 0 ? {} : { payload: transposed.payload ?? payload }
+-        });
++        emit({ type: "inc.emit", topic: transposed.topic }, transposed.payload ?? payload);
+       },
+       on(topic, callback) {
+         const stableTopic = stableSubscriptionTopic(topic);
+@@ -1674,11 +1774,11 @@ function nappletNamespacePrelude(domains) {
            topicStates.set(stableTopic, state);
            fire({ type: "inc.subscribe", id: subscriptionId, topic: stableTopic });
          }
@@ -286,7 +349,16 @@ index 523bcf1..e7a30d8 100644
            if (current.handlers.size !== 0) return;
            current.offEvent();
            current.offResult();
-@@ -1813,6 +1897,19 @@ function nappletNamespacePrelude(domains) {
+@@ -1717,7 +1817,7 @@ function nappletNamespacePrelude(domains) {
+           );
+         },
+         broadcast(payload) {
+-          fire({ type: "inc.channel.broadcast", ...payload === void 0 ? {} : { payload } });
++          emit({ type: "inc.channel.broadcast" }, payload);
+         }
+       }
+     };
+@@ -1813,6 +1913,19 @@ function nappletNamespacePrelude(domains) {
      "submit"
    ]);
    let keysSmartForwardingInstalled = false;
@@ -306,7 +378,7 @@ index 523bcf1..e7a30d8 100644
    function normalizeKeyName(key) {
      if (typeof key !== "string") return "";
      return key.length === 1 ? key.toUpperCase() : key;
-@@ -1821,6 +1918,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1821,6 +1934,7 @@ function nappletNamespacePrelude(domains) {
      return `${value.ctrl}|${value.alt}|${value.shift}|${value.meta}|${normalizeKeyName(value.key)}`;
    }
    function bindingComboKey(binding) {
@@ -314,7 +386,7 @@ index 523bcf1..e7a30d8 100644
      if (typeof binding !== "string" || binding.trim() === "") return null;
      const parts = binding.split("+");
      const key = parts.pop()?.trim();
-@@ -1904,24 +2002,53 @@ function nappletNamespacePrelude(domains) {
+@@ -1904,24 +2018,53 @@ function nappletNamespacePrelude(domains) {
      if (keysSmartForwardingInstalled) return;
      keysSmartForwardingInstalled = true;
      listen((event) => {
@@ -374,7 +446,7 @@ index 523bcf1..e7a30d8 100644
          keyEvent.preventDefault?.();
          notifyKeyAction(actionId);
          return;
-@@ -1958,7 +2085,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1958,7 +2101,7 @@ function nappletNamespacePrelude(domains) {
          }
          callbacks.add(callback);
          const off = listen((event) => {
@@ -383,7 +455,7 @@ index 523bcf1..e7a30d8 100644
            const msg = event.data;
            if (typeof msg === "object" && msg !== null && msg.type === "keys.action" && msg.actionId === actionId) callback();
          });
-@@ -2033,6 +2160,8 @@ function nappletNamespacePrelude(domains) {
+@@ -2033,6 +2176,8 @@ function nappletNamespacePrelude(domains) {
    }
    function makeConfig() {
      let schema = null;
@@ -392,7 +464,7 @@ index 523bcf1..e7a30d8 100644
      return {
        registerSchema: (nextSchema, version2) => request(
          { type: "config.registerSchema", schema: nextSchema, ...version2 === void 0 ? {} : { version: version2 } },
-@@ -2044,15 +2173,27 @@ function nappletNamespacePrelude(domains) {
+@@ -2044,15 +2189,27 @@ function nappletNamespacePrelude(domains) {
        ),
        get: () => request({ type: "config.get" }, "config.values", (msg) => msg.values ?? {}),
        subscribe(callback) {
@@ -423,7 +495,7 @@ index 523bcf1..e7a30d8 100644
          });
        },
        openSettings: (options) => fire({ type: "config.openSettings", ...options && typeof options === "object" ? options : {} }),
-@@ -2062,7 +2203,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2062,7 +2219,7 @@ function nappletNamespacePrelude(domains) {
            const msg = event.data;
            if (typeof msg === "object" && msg !== null && msg.type === "config.schemaError") callback(msg);
          });
@@ -432,7 +504,7 @@ index 523bcf1..e7a30d8 100644
        },
        get schema() {
          return schema;
-@@ -2071,18 +2212,80 @@ function nappletNamespacePrelude(domains) {
+@@ -2071,18 +2228,80 @@ function nappletNamespacePrelude(domains) {
    }
    function makeResource() {
      const objectUrls = /* @__PURE__ */ new Set();
@@ -515,7 +587,7 @@ index 523bcf1..e7a30d8 100644
              if (objectUrl) {
                URL.revokeObjectURL(objectUrl);
                objectUrls.delete(objectUrl);
-@@ -2090,14 +2293,17 @@ function nappletNamespacePrelude(domains) {
+@@ -2090,14 +2309,17 @@ function nappletNamespacePrelude(domains) {
              }
            }
          };
@@ -534,7 +606,7 @@ index 523bcf1..e7a30d8 100644
          for (const url of objectUrls) URL.revokeObjectURL(url);
          objectUrls.clear();
        }
-@@ -2221,6 +2427,19 @@ function nappletNamespacePrelude(domains) {
+@@ -2221,6 +2443,19 @@ function nappletNamespacePrelude(domains) {
    }
    function makeIntent() {
      const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -554,7 +626,7 @@ index 523bcf1..e7a30d8 100644
      const normalizeRequest = (value) => {
        if (!value || typeof value !== "object" || Array.isArray(value)) {
          throw new TypeError("Intent request must be an object");
-@@ -2229,7 +2448,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2229,7 +2464,7 @@ function nappletNamespacePrelude(domains) {
        if (hasOwn(supplied, "sender")) {
          throw new TypeError("Intent callers cannot supply sender");
        }
@@ -563,7 +635,7 @@ index 523bcf1..e7a30d8 100644
        if (Object.keys(supplied).some((field) => !allowed2.includes(field))) {
          throw new TypeError("Intent request contains unsupported fields");
        }
-@@ -2262,28 +2481,110 @@ function nappletNamespacePrelude(domains) {
+@@ -2262,28 +2497,110 @@ function nappletNamespacePrelude(domains) {
          ...typeof supplied.convention === "string" ? { convention: supplied.convention } : {},
          ...hasOwn(supplied, "payload") ? { payload: supplied.payload } : {},
          ...typeof supplied.handler === "string" ? { handler: supplied.handler } : {},
@@ -613,7 +685,7 @@ index 523bcf1..e7a30d8 100644
 +      if (fragment.length > 2500 || !/^naddr1[0-9a-z]+$/.test(fragment)) throw new TypeError("Invalid intent address");
 +      return request({type:"intent.__decodeAddress", fragment}, "intent.__decodeAddress.result",
 +        message => ({...result, handlerHint:handlerHint(message.hint)}), {timeoutMs:3000});
-     };
++    };
 +    const deliveryHandlers = new Set();
 +    const pendingDeliveries = new Map();
 +    const storeDelivery = pendingDeliveries.set.bind(pendingDeliveries);
@@ -621,7 +693,7 @@ index 523bcf1..e7a30d8 100644
 +    const dropDelivery = pendingDeliveries.delete.bind(pendingDeliveries);
 +    const notify = (handler, delivery) => {
 +      try { handler(delivery); } catch { /* Other subscriptions still receive their delivery. */ }
-+    };
+     };
 +    const deliveryChannel = port ? null : new MessageChannel();
 +    const consume = deliveryChannel ? deliveryChannel.port1.postMessage.bind(deliveryChannel.port1)
 +      : receipt => post({type:"hypergolic.intent.consumed", receipt});
@@ -690,7 +762,7 @@ index 523bcf1..e7a30d8 100644
        available: (archetype) => request(
          { type: "intent.available", archetype },
          "intent.available.result",
-@@ -2367,25 +2668,28 @@ function nappletNamespacePrelude(domains) {
+@@ -2367,25 +2684,28 @@ function nappletNamespacePrelude(domains) {
        open: (url, options) => request(
          { type: "link.open", url, ...options ? { options } : {} },
          "link.open.result",
@@ -725,7 +797,7 @@ index 523bcf1..e7a30d8 100644
        add: (list, items, options) => req("lists.add", { list, items, ...options ? { options } : {} }),
        remove: (list, items, options) => req("lists.remove", { list, items, ...options ? { options } : {} })
      };
-@@ -2396,7 +2700,12 @@ function nappletNamespacePrelude(domains) {
+@@ -2396,7 +2716,12 @@ function nappletNamespacePrelude(domains) {
        encodeNip19: (input) => req("common.encodeNip19", { input }),
        decodeNip19: (value) => req("common.decodeNip19", { value }),
        getProfile: (targetValue) => req("common.getProfile", { target: targetValue }),
@@ -739,7 +811,7 @@ index 523bcf1..e7a30d8 100644
        follow: (...pubkeys) => req("common.follow", { pubkeys }),
        unfollow: (...pubkeys) => req("common.unfollow", { pubkeys }),
        react: (targetEventId, reaction, customEmojiHref) => req("common.react", {
-@@ -2479,7 +2788,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2479,7 +2804,7 @@ function nappletNamespacePrelude(domains) {
      return intent;
    }
    function isProtectedDomain(domain) {
@@ -748,7 +820,7 @@ index 523bcf1..e7a30d8 100644
    }
    function makeDomain(domain, existing) {
      if (domain === "shell") return shell;
-@@ -2487,14 +2796,13 @@ function nappletNamespacePrelude(domains) {
+@@ -2487,14 +2812,13 @@ function nappletNamespacePrelude(domains) {
      if (domain === "identity") return makeProtectedIdentity();
      if (domain === "theme") return makeProtectedTheme();
      if (domain === "intent") return makeProtectedIntent();
@@ -764,7 +836,7 @@ index 523bcf1..e7a30d8 100644
        case "media":
          return makeMedia();
        case "notify":
-@@ -2576,6 +2884,10 @@ function nappletNamespacePrelude(domains) {
+@@ -2576,6 +2900,10 @@ function nappletNamespacePrelude(domains) {
      }
      return guardNappletNamespace(next);
    }
@@ -775,7 +847,7 @@ index 523bcf1..e7a30d8 100644
    let root = buildNappletNamespace(target.napplet);
    Object.defineProperty(target, "napplet", {
      get() {
-@@ -2632,7 +2944,7 @@ function createKeysProxy(deps) {
+@@ -2632,7 +2960,7 @@ function createKeysProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -784,7 +856,7 @@ index 523bcf1..e7a30d8 100644
      }
    };
  }
-@@ -2645,7 +2957,7 @@ function createMediaProxy(deps) {
+@@ -2645,7 +2973,7 @@ function createMediaProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -793,7 +865,7 @@ index 523bcf1..e7a30d8 100644
      }
    };
  }
-@@ -2658,7 +2970,7 @@ function createNotifyProxy(deps) {
+@@ -2658,7 +2986,7 @@ function createNotifyProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -803,7 +875,7 @@ index 523bcf1..e7a30d8 100644
    };
  }
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 0ec36f0..8e1aadd 100644
+index 0ec36f0..bc3b3fd 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -241,7 +241,16 @@ interface WebrtcHooks {
@@ -848,7 +920,7 @@ index 0ec36f0..8e1aadd 100644
      /**
       * Handle an incoming postMessage from a napplet iframe.
       *
-@@ -594,11 +607,22 @@ declare function createShellBridge(hooks: ShellAdapter): ShellBridge;
+@@ -594,11 +607,27 @@ declare function createShellBridge(hooks: ShellAdapter): ShellBridge;
   * ```
   */
  interface NappletNamespacePreludeOptions {
@@ -858,6 +930,11 @@ index 0ec36f0..8e1aadd 100644
 +        (wire: {send(message: object): void; listen(callback: (value: unknown) => void): () => void}, ...helpers: never[]) => void,
 +        ...((...args: never[]) => unknown)[]
 +    ])[];
++    /** Trusted JSON capture applied before any INC payload is sent on either transport. */
++    readonly incPayloadCapture?: readonly [
++        (value: unknown, limits: {readonly payloadBytes: number; readonly payloadDepth: number; readonly payloadNodes: number}) => unknown,
++        {readonly payloadBytes: number; readonly payloadDepth: number; readonly payloadNodes: number}
++    ];
 +    readonly appData?: ShellAppDataPolicy;
      /**
       * Optional bare NAP domain names the shell exposes to this napplet.

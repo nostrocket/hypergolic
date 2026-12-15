@@ -65,22 +65,41 @@ reference. The production policy belongs to `RestrictedNappletHost.swift`; the
 
 Build/runtime verification checks original UTF-8 bytes, HTML SHA-256 and NIP-5A
 aggregate. CSP/namespace injection must not change the bytes used for verification.
-The outer CSP admits only its packaged script and controlled bootstrap. The child
-CSP precedes guest scripts and blocks direct fetch and WebSocket requests,
-external scripts, remote/data workers, external frames, form submission, base
-overrides and object loads. Media URLs remain restricted to selected Blob
-projection. [Local blob workers](local-workers.md) and their generation-isolated
-browser cache have a separate selected policy. The sandbox has no same-origin,
-popup, download, form or top-navigation grant.
+The packaged parent sets `frame-src 'none'` before the host program runs. The
+host checks that directive before creating any iframe. Verified `srcdoc`
+loads locally. The parent policy blocks network frame navigations even before
+the first load. The trusted document sets a neutral base so guest relative
+URLs do not inherit the bundle path.
 
-Both hosts disable WebRTC connection, data-channel and ICE constructors at
-document start in every WebView frame. Android requires document-start script
-support. The runtime also sets the CSP WebRTC directive for engines that
-implement it. Packet-level ICE/STUN and data-channel isolation on supported
-mobile devices still needs independent verification. The trusted document
-sets a neutral base after loading its script so guest relative URLs do not
-inherit the native bundle path. The runtime retires the guest generation when
-it observes a nested document.
+Each verified guest gets a separate CSP as the first element in its head.
+It blocks direct fetch and WebSocket requests with `connect-src 'none'`, plus
+external scripts, remote/data workers, external frames, form submission, base
+overrides and object loads. Selected Blob media and [local Blob workers](local-workers.md)
+have separate policies. The sandbox grants scripts only.
+
+Both native hosts restrict four WebRTC names at document start in every frame.
+Android requires document-start script support. In the verified guest, the
+first injected script locks all own `RTC*` names and the six WebKit and Mozilla
+aliases for peer connections, session descriptions and ICE candidates to
+non-writable, non-configurable `undefined`. If any lock fails verification,
+the script stops the parser and signals teardown before publisher execution or
+port handoff. CSP’s WebRTC directive provides additional protection where supported.
+
+Under the [NIP-5D draft](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#identity)
+the verified guest sends one `napplet.hello` with one unbound port. The host
+rejects malformed first messages and subsequent window messages from that
+guest, closes fresh transfers and the guest’s own port, and retires its session.
+A port already owned by a different frame stays with that frame. The
+[private close check](close-check.md) uses the same bound port. Older path-format
+publications retain a compatibility transport.
+
+The host checks for child contexts on load, on window traffic and before
+dispatching bound guest messages. A child may run before detection and a
+short-lived child can escape observation. The guest script cannot restrict
+a child’s fresh realm. The [browser checks](../runtime/tests/guest-isolation.spec.ts)
+cover the two transports in Chromium and WebKit. Packet-level ICE/STUN isolation,
+all constructor restrictions and navigation behavior on current Android WebView
+and WKWebView builds still need independent verification.
 
 An iOS 26.5 iPhone 17 simulator and Android WebView 133.0.6943.137 emulator
 ran the production document-start script in isolated test apps. The first
@@ -106,7 +125,7 @@ authorize native effects or establish authoritative saved data.
 
 | Component | Selection |
 | --- | --- |
-| Expo / React Native | 58.0.19 / 0.88.1 |
+| Expo / React Native | 58.0.24 / 0.88.1 |
 | AndroidX WebKit | 1.17.0, with runtime feature detection |
 | Kehto shell / runtime / services | 0.20.0 / 0.22.0 / 0.20.0 |
 | Kehto ACL / firewall | 0.18.0 / 0.5.0 |
@@ -115,7 +134,7 @@ authorize native effects or establish authoritative saved data.
 | Fixture SDK | 0.27.2, built separately |
 
 Kehto release source: [f031d5d](https://github.com/kehto/web/tree/f031d5d2264d047cd40e2524bf12b7f68c74caa6).
-Shell capability discovery follows [NAP-SHELL 377bf93](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-SHELL.md).
+Shell capability discovery follows [NAP-SHELL 005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md).
 Earlier native integration references include [SHELL/THEME 5ac0490](https://github.com/napplet/naps/tree/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps),
 [NIP-5A a2494f4](https://github.com/nostr-protocol/nips/blob/a2494f4f81d46684e5814a9bf35e2b1df978f955/5A.md)
 and [NIP-5D draft 24711d9](https://github.com/dskvr/nips/blob/24711d9c47bbdd07908bf1d52bf677d9cbc530f0/5D.md).

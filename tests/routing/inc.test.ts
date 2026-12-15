@@ -68,6 +68,96 @@ test('channel target notification precedes opener result; list and symmetric mes
  await h.dispatch(h.target,{type:'inc.channel.broadcast',payload:{reply:true}}).promise;assert.deepEqual(h.sent[2],{generation:h.source.generation,message:{type:'inc.channel.event',channelId:id,sender:h.peerId(h.target),payload:{reply:true}}});
  assert.equal(h.reviews.getSnapshot(),null);
 });
+test('oversized topic messages are not routed and oversized channel messages close both ends', async t => {
+  const h = await setup(t), id = await channel(h);
+  await h.subscribeTarget();
+  const topic = 'napplet:note/open';
+  const fits = '⚡'.repeat(10_922);
+  const oversized = fits + 'é'.repeat(20);
+  assert.equal(Buffer.byteLength(JSON.stringify(fits)), 32_768);
+  assert.equal(Buffer.byteLength(JSON.stringify(oversized)), 32_808);
+  h.sent.length = 0;
+  await h.dispatch(h.source, {type:'inc.emit', topic, payload:oversized}).promise;
+  assert.equal(h.sent.length, 0);
+  await h.dispatch(h.source, {type:'inc.emit', topic, payload:fits}).promise;
+  assert.deepEqual(h.sent, [{
+    generation:h.target.generation,
+    message:{type:'inc.event', topic, sender:h.peerId(h.source), payload:fits},
+  }]);
+
+  await h.dispatch(h.source, {type:'inc.channel.emit', channelId:id, payload:oversized}).promise;
+  const closed = {type:'inc.channel.closed', channelId:id, reason:'payload too large'};
+  assert.deepEqual(h.sent.slice(1), [
+    {generation:h.source.generation, message:closed},
+    {generation:h.target.generation, message:closed},
+  ]);
+  await h.dispatch(h.source, {type:'inc.channel.emit', channelId:id, payload:fits}).promise;
+  assert.equal(h.sent.length, 3);
+});
+
+test('INC broadcast closes an overflowed recipient and delivers the exact payload on surviving channels', async t => {
+  const h = await setup(t), failedId = await channel(h);
+  const healthy = {...h.source, appId:'third', generation:'third-generation', sessionId:'third-view', instanceId:'third-view', domains:['inc']};
+  await h.register(healthy);
+  const opening = h.dispatch(h.source, {type:'inc.channel.open', id:'second', target:h.peerId(healthy)});
+  const review = await reviewReady(h.reviews);
+  h.reviews.decide(review.id, {allow:true});
+  await opening.promise;
+  const healthyId = opening.reply().channelId;
+  assert.equal(typeof healthyId, 'string');
+  const nativeSend = h.native.send.bind(h.native);
+  h.native.send = (generation, revision, message) =>
+    generation === h.target.generation && message.type === 'inc.channel.event' ? false : nativeSend(generation, revision, message);
+
+  const payload = JSON.parse('{"label":"é / ⚡ +","nested":[null,false,0,{"__proto__":{"literal":true},"empty":""}]}');
+  h.sent.length = 0;
+  await h.dispatch(h.source, {type:'inc.channel.broadcast', payload}).promise;
+  const closed = {type:'inc.channel.closed', channelId:failedId, reason:'buffer overflow'};
+  assert.deepEqual(h.sent, [
+    {generation:h.source.generation, message:closed},
+    {generation:h.target.generation, message:closed},
+    {generation:healthy.generation, message:{type:'inc.channel.event', channelId:healthyId, sender:h.peerId(h.source), payload}},
+  ]);
+  const list = h.dispatch(h.source, {type:'inc.channel.list', id:'surviving'});
+  await list.promise;
+  assert.deepEqual(list.reply().channels, [{id:healthyId, peer:h.peerId(healthy)}]);
+
+  await h.dispatch(h.source, {type:'inc.channel.broadcast', payload:'x'.repeat(32_767)}).promise;
+  assert.deepEqual(h.sent.slice(3), [h.source, healthy].map(endpoint => ({
+    generation:endpoint.generation,
+    message:{type:'inc.channel.closed', channelId:healthyId, reason:'payload too large'},
+  })));
+});
+
+test('INC limit controls cannot close another endpoint’s channel or overload public close', async t => {
+  const h = await setup(t), id = await channel(h);
+  const foreign = {...h.source, appId:'foreign', generation:'foreign-generation', sessionId:'foreign-view', instanceId:'foreign-view', domains:['inc']};
+  const revoked = {...foreign, generation:'revoked-generation'};
+  await h.register(foreign);
+  await h.register(revoked);
+  h.revoke(revoked.generation);
+  h.sent.length = 0;
+  for (const [endpoint, message] of [
+    [h.source, {type:'inc.channel.close'}],
+    [h.source, {type:'inc.channel.close', channelId:id, reason:'buffer overflow'}],
+    [h.source, {type:'inc.channel.close', limit:'size'}],
+    [h.source, {type:'hypergolic.inc.limit', limit:'size'}],
+    [h.source, {type:'inc.__limit', limit:'buffer'}],
+    [h.source, {type:'inc.__limit', limit:'size', sender:'forged'}],
+    [h.source, {type:'inc.__limit', limit:'unknown', channelId:id}],
+    [foreign, {type:'inc.__limit', limit:'size', channelId:id}],
+    [revoked, {type:'inc.__limit', limit:'size', channelId:id}],
+  ] as const) {
+    await h.dispatch(endpoint, message).promise;
+  }
+  assert.equal(h.sent.length, 0);
+  await h.dispatch(h.target, {type:'inc.__limit', limit:'buffer', channelId:id}).promise;
+  assert.deepEqual(h.sent, [h.source, h.target].map(endpoint => ({
+    generation:endpoint.generation,
+    message:{type:'inc.channel.closed', channelId:id, reason:'buffer overflow'},
+  })));
+});
+
 test('unknown, ambiguous, inactive and rejected peers never create a channel', async t => {
  const h=await setup(t);await h.register(h.source);
  const missing=h.dispatch(h.source,{type:'inc.channel.open',id:'missing',target:'missing-peer'});await missing.promise;assert.equal(missing.reply().error,'peer unavailable');

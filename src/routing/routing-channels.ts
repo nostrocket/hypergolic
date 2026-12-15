@@ -1,6 +1,6 @@
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
 import type {RoutingNativePort} from './routing-port.ts';
-import {ROUTING_LIMITS,type RoutingMessage} from './routing-contract.ts';
+import {ROUTING_LIMITS, type RoutingMessage} from './routing-contract.ts';
 export type ChannelEndpoint = Readonly<{registration: NativeRegistration; peerId: string}>;
 type Channel = Readonly<{id: string; a: ChannelEndpoint; b: ChannelEndpoint}>;
 type Terminal = Readonly<{endpoint: ChannelEndpoint; message: Readonly<{type: 'inc.channel.closed'; channelId: string; reason: string}>}>;
@@ -43,9 +43,19 @@ export class RoutingChannels {
     }
     this.flush(revision);
   }
-  close(endpoint: ChannelEndpoint, id: string, revision: number) {
-    this.active(endpoint, revision); const channel = this.channels.get(id);
-    if (channel && this.contains(channel, endpoint)) this.terminal(channel, 'closed', revision);
+  close(endpoint: ChannelEndpoint, id: string | undefined, revision: number, reason: 'closed' | 'payload too large' | 'buffer overflow' = 'closed') {
+    this.active(endpoint, revision);
+    // A guest-side broadcast size failure carries no payload or recipient list.
+    // Resolve its current channels from the authenticated endpoint.
+    if (id === undefined) {
+      if (reason !== 'payload too large') return;
+      for (const channel of this.channels.values()) {
+        if (this.contains(channel, endpoint)) this.terminal(channel, 'payload too large', revision);
+      }
+      return;
+    }
+    const channel = this.channels.get(id);
+    if (channel && this.contains(channel, endpoint)) this.terminal(channel, reason, revision);
   }
   emit(endpoint: ChannelEndpoint, message: RoutingMessage, revision: number) {
     this.active(endpoint, revision); this.flush(revision);

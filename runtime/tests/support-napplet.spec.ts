@@ -74,7 +74,9 @@ for (const fixture of ['napplet-discovery', 'nap-support']) {
     });
     await page.goto(`/assets/runtime/index.html?sessionId=bundled-port&fixture=${fixture}`);
     const body = page.frameLocator('#napplet').locator('body');
-    await body.evaluate(async () => { await (window as any).napplet.shell.ready(); });
+    const services = await body.evaluate(async () => (await (window as any).napplet.shell.ready()).services);
+    expect(services).toContain('hypergolic.close-check.v2');
+    expect(services).not.toContain('hypergolic.close-check.v1');
     await body.evaluate(() => parent.postMessage({type: 'fixture.finished'}, '*'));
     await expect(page.locator('#napplet')).toHaveCount(0);
   });

@@ -1,5 +1,5 @@
 import type { HostOperationContext, NappletMessage } from '@kehto/runtime';
-import { parseRoutingMessage, routingRecord, routingText, routingPayload, ROUTING_LIMITS, routingRole, stableConvention, type RoutingMessage } from '../../src/routing/routing-contract';
+import { INC_LIMIT_CONTROL, parseIncChannelLimit, parseRoutingMessage, routingRecord, routingText, routingPayload, ROUTING_LIMITS, routingRole, stableConvention, type RoutingMessage } from '../../src/routing/routing-contract';
 import { NativeRequestRevoked, type createNativeClient } from './native-client';
 import {isRootRoutingId,isSnapshotRoutingId} from '../../src/napplets/published-identity';
 function capturedMessage(row: Record<string, unknown>): NappletMessage {
@@ -96,5 +96,17 @@ export function createRoutingAdapter(native: ReturnType<typeof createNativeClien
         : request.type === 'intent.handlers' ? { ...base, handlers: [] } : request.type === 'inc.channel.list' ? { ...base, channels: [] } : base;
       send(response as HostOperationContext['message']);
     }
+  };
+}
+
+/** Only the bound, live guest with INC can report a binding limit to the broker. */
+export function createIncLimitReceiver(native: Pick<ReturnType<typeof createNativeClient>, 'routing'>, allowed: boolean, live: () => boolean) {
+  return (value: unknown): boolean => {
+    if (!value || typeof value !== 'object' || !('type' in value) || value.type !== INC_LIMIT_CONTROL) return false;
+    if (allowed && live()) {
+      try { void native.routing(parseIncChannelLimit(value, INC_LIMIT_CONTROL)).catch(() => {}); }
+      catch { /* Ignore malformed controls. */ }
+    }
+    return true;
   };
 }

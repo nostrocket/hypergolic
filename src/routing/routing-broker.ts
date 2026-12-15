@@ -3,7 +3,7 @@ import { ReviewBusyError } from '../shell/review-slot.ts';
 import { decodeNativeRegistration, decodeNativeRequest, CAPABILITY_LIMITS, type NativeRegistration } from '../runtime/capability-protocol.ts';
 import type { NativeCapabilityPort, CapabilityOwner } from '../runtime/capability-broker.ts';
 import { ShellStorageError, type TrustedUser } from '../storage/ports.ts';
-import { namedIntentId, parseRoutingMessage, routingRecord, routingText, ROUTING_LIMITS, type IntentContract, type IntentRequest, type RoutingMessage } from './routing-contract.ts';
+import { namedIntentId, parseIncChannelLimit, parseRoutingMessage, routingRecord, routingText, ROUTING_LIMITS, type IntentContract, type IntentRequest, type RoutingMessage } from './routing-contract.ts';
 import type { CatalogHandler, CatalogSnapshot, RoutingCatalog } from './routing-catalog.ts';
 import type { RoutingNativePort } from './routing-port.ts';
 import { RoutingChannels } from './routing-channels.ts';
@@ -230,6 +230,10 @@ export class RoutingBroker {
     }
     if (message.type === 'inc.channel.list') return {type: 'inc.channel.list.result', id: message.id, channels: this.channels.list(endpoint, revision)};
     if (message.type === 'inc.channel.close') {this.channels.close(endpoint, message.channelId!, revision); return null;}
+    if (message.type === 'inc.__limit') {
+      this.channels.close(endpoint, message.channelId, revision, message.limit === 'size' ? 'payload too large' : 'buffer overflow');
+      return null;
+    }
     if (message.type === 'inc.channel.emit' || message.type === 'inc.channel.broadcast') {this.channels.emit(endpoint, message, revision); return null;}
     if (message.type === 'inc.subscribe') {
       if (!endpoint.topics.has(message.topic!)) {
@@ -261,7 +265,7 @@ export class RoutingBroker {
       if (!Number.isSafeInteger(revision) || (revision as number) < 0 || this.refresh() !== revision) return;
       const rawMessage = wrapper.message;
       const invoke = rawMessage !== null && typeof rawMessage === 'object' && 'type' in rawMessage && rawMessage.type === 'intent.invoke';
-      const control = invoke ? {type:'intent.invoke'} : routingRecord(rawMessage, ['type'], ['id', 'request', 'archetype', 'topic', 'payload', 'target', 'channelId']);
+      const control = invoke ? {type:'intent.invoke'} : routingRecord(rawMessage, ['type'], ['id', 'request', 'archetype', 'topic', 'payload', 'target', 'channelId', 'limit']);
       const domain = control.type === 'routing.__register' ? expected.domains.includes('intent') ? 'intent' : 'inc' : typeof control.type === 'string' && control.type.startsWith('intent.') ? 'intent' : 'inc';
       const generation = expected.generation;
       let endpoint = this.endpoints.get(generation);
@@ -279,7 +283,9 @@ export class RoutingBroker {
       if (control.type === 'routing.__register') { routingRecord(wrapper.message, ['type']); result = null; }
       else {
         let message: RoutingMessage;
-        try { message = parseRoutingMessage(rawMessage); }
+        try {
+          message = control.type === 'inc.__limit' ? parseIncChannelLimit(rawMessage, 'inc.__limit') : parseRoutingMessage(rawMessage);
+        }
         catch (error) {
           if (!invoke || !('id' in rawMessage)) throw error;
           const requestId = routingText(rawMessage.id, ROUTING_LIMITS.id);

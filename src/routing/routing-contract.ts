@@ -13,19 +13,27 @@ export function routingText(value: unknown, max: number): string {
   if (typeof value !== 'string' || !value.length || value.length > max || new TextEncoder().encode(value).length > max || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) return invalid();
   return value;
 }
-export function routingPayload(value: unknown): JsonValue {
+type PayloadLimits = Readonly<Record<'payloadBytes' | 'payloadDepth' | 'payloadNodes', number>>;
+
+/** Self-contained so the injected binding and the routing broker use the same value model. */
+export function captureRoutingPayload(value: unknown, limits: PayloadLimits): JsonValue {
+  const owns = (value: object, name: string): boolean => Object.prototype.hasOwnProperty.call(value, name);
+  const invalid = (): never => { throw new TypeError('INC payload must be bounded JSON data'); };
+  // Unicode mode matches only unpaired surrogates, which the native JSON carrier cannot preserve.
+  const unpairedSurrogate = /[\ud800-\udfff]/u;
   let nodes = 0;
   const ancestors = new Set<object>();
   function clone(input: unknown, depth: number): JsonValue {
-    if (++nodes > ROUTING_LIMITS.payloadNodes || depth > ROUTING_LIMITS.payloadDepth) return invalid();
-    if (input === null || typeof input === 'boolean' || typeof input === 'string') return input;
+    if (++nodes > limits.payloadNodes || depth > limits.payloadDepth) return invalid();
+    if (input === null || typeof input === 'boolean') return input;
+    if (typeof input === 'string') return unpairedSurrogate.test(input) ? invalid() : input;
     if (typeof input === 'number') return Number.isFinite(input) && !Object.is(input, -0) ? input : invalid();
     if (typeof input !== 'object' || ancestors.has(input)) return invalid();
     ancestors.add(input);
     const descriptors = Object.getOwnPropertyDescriptors(input);
     let result: JsonValue;
     if (Array.isArray(input)) {
-      if (Object.getPrototypeOf(input) !== Array.prototype || input.length > ROUTING_LIMITS.payloadNodes || Reflect.ownKeys(descriptors).length !== input.length + 1) return invalid();
+      if (Object.getPrototypeOf(input) !== Array.prototype || input.length > limits.payloadNodes || Reflect.ownKeys(descriptors).length !== input.length + 1) return invalid();
       result = Object.freeze(Array.from({ length: input.length }, (_, index) => {
         const item = descriptors[String(index)];
         return item && owns(item, 'value') && item.enumerable ? clone(item.value, depth + 1) : invalid();
@@ -34,7 +42,7 @@ export function routingPayload(value: unknown): JsonValue {
       if (Object.getPrototypeOf(input) !== Object.prototype) return invalid();
       const keys = Reflect.ownKeys(descriptors);
       result = Object.freeze(Object.fromEntries(keys.map(key => {
-        if (typeof key !== 'string' || !owns(descriptors[key]!, 'value') || !descriptors[key]!.enumerable) return invalid();
+        if (typeof key !== 'string' || unpairedSurrogate.test(key) || !owns(descriptors[key]!, 'value') || !descriptors[key]!.enumerable) return invalid();
         return [key, clone(descriptors[key]!.value, depth + 1)];
       })));
     }
@@ -42,8 +50,15 @@ export function routingPayload(value: unknown): JsonValue {
     return result;
   }
   const captured = clone(value, 0);
-  if (new TextEncoder().encode(JSON.stringify(captured)).length > ROUTING_LIMITS.payloadBytes) return invalid();
+  const encoded = JSON.stringify(captured);
+  if (encoded.length > limits.payloadBytes || new TextEncoder().encode(encoded).length > limits.payloadBytes) {
+    throw new RangeError('INC payload too large');
+  }
   return captured;
+}
+export function routingPayload(value: unknown): JsonValue {
+  try { return captureRoutingPayload(value, ROUTING_LIMITS); }
+  catch { return invalid(); }
 }
 export function routingRole(value: unknown): string {
   const role = routingText(value, ROUTING_LIMITS.role);
@@ -100,7 +115,18 @@ export function parseIntentRequest(value: unknown): IntentRequest {
   }
   return Object.freeze(result);
 }
-export type RoutingMessage = Readonly<{ type: string; id?: string; request?: IntentRequest; archetype?: string; topic?: string; target?: string; channelId?: string; payload?: JsonValue }>;
+export const INC_LIMIT_CONTROL = 'hypergolic.inc.limit';
+type ChannelLimit = 'size' | 'buffer';
+export type RoutingMessage = Readonly<{ type: string; id?: string; request?: IntentRequest; archetype?: string; topic?: string; target?: string; channelId?: string; limit?: ChannelLimit; payload?: JsonValue }>;
+
+/** Validate the source carrier and translate the binding control to the native INC domain. */
+export function parseIncChannelLimit(value: unknown, type: typeof INC_LIMIT_CONTROL | 'inc.__limit'): RoutingMessage {
+  const message = routingRecord(value, ['type', 'limit'], ['channelId']);
+  if (message.type !== type || (message.limit !== 'size' && message.limit !== 'buffer')) return invalid();
+  const channelId = owns(message, 'channelId') ? routingText(message.channelId, ROUTING_LIMITS.id) : undefined;
+  if (message.limit === 'buffer' && channelId === undefined) return invalid();
+  return Object.freeze({type: 'inc.__limit', limit: message.limit, ...(channelId === undefined ? {} : {channelId})});
+}
 export function parseRoutingMessage(value: unknown): RoutingMessage {
   if (!value || typeof value !== 'object') return invalid();
   const descriptor = Object.getOwnPropertyDescriptor(value, 'type');
@@ -119,7 +145,20 @@ export function parseRoutingMessage(value: unknown): RoutingMessage {
   if (owns(message, 'id')) result.id = routingText(message.id, ROUTING_LIMITS.id);
   if (owns(message, 'request')) result.request = parseIntentRequest(message.request);
   if (owns(message, 'archetype')) result.archetype = routingRole(message.archetype);
-  if (owns(message, 'payload')) result.payload = routingPayload(message.payload);
+  if (owns(message, 'channelId')) result.channelId = routingText(message.channelId, ROUTING_LIMITS.id);
+  if (owns(message, 'payload')) {
+    try { result.payload = captureRoutingPayload(message.payload, ROUTING_LIMITS); }
+    catch (error) {
+      if (error instanceof RangeError && (type === 'inc.channel.emit' || type === 'inc.channel.broadcast')) {
+        return Object.freeze({
+          type: 'inc.__limit',
+          ...(result.channelId ? {channelId: result.channelId} : {}),
+          limit: 'size',
+        });
+      }
+      return invalid();
+    }
+  }
   if (owns(message, 'topic')) {
     const topic = routingText(message.topic, ROUTING_LIMITS.topic);
     if (type === 'inc.emit' && /^napplet:[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*[?#]/.test(topic)) {
@@ -129,6 +168,5 @@ export function parseRoutingMessage(value: unknown): RoutingMessage {
     } else result.topic = topic;
   }
   if (owns(message, 'target')) result.target = routingText(message.target, ROUTING_LIMITS.handler);
-  if (owns(message, 'channelId')) result.channelId = routingText(message.channelId, ROUTING_LIMITS.id);
   return Object.freeze(result);
 }

@@ -28,6 +28,54 @@ test('Lean keys preserves registration and duplicate-action replies with an unbo
   } finally { host.close(); }
 });
 
+test('occupied KEYS shortcuts stay with their owner and release on unregister or close', async () => {
+  const holders = new Map<string, string>();
+  const authority = {
+    async claim(key: string, lease: string) {
+      if (holders.has(key)) return false;
+      holders.set(key, lease);
+      return true;
+    },
+    release(key: string, lease: string) {
+      if (holders.get(key) === lease) holders.delete(key);
+    },
+  };
+  type Session = ReturnType<typeof createKeysSession>;
+  const replies: object[] = [];
+  const first = createKeysSession(message => replies.push(message), () => true, authority);
+  const second = createKeysSession(message => replies.push(message), () => true, authority);
+  const third = createKeysSession(message => replies.push(message), () => true, authority);
+  const register = async (session: Session, actionId: string, expected: string | undefined) => {
+    session.receive({type:'keys.registerAction', id:actionId, action:{id:actionId, label:actionId, defaultKey:'q'}});
+    await Promise.resolve();
+    assert.deepEqual(replies.splice(0), [
+      {type:'keys.registerAction.result', id:actionId, actionId, ...(expected ? {binding:expected} : {})},
+      {type:'keys.bindings', bindings:expected ? [{actionId, key:expected}] : []},
+    ]);
+  };
+  const unregister = (session: Session, actionId: string) => {
+    session.receive({type:'keys.unregisterAction', actionId});
+    assert.deepEqual(replies.splice(0), [{type:'keys.bindings', bindings:[]}]);
+  };
+  try {
+    await register(first, 'owner', 'Q');
+    const originalLease = holders.get('Q');
+    await register(second, 'collision', undefined);
+    unregister(second, 'collision');
+    assert.equal(holders.get('Q'), originalLease);
+    unregister(first, 'owner');
+    assert.equal(holders.size, 0);
+    await register(second, 'after-unregister', 'Q');
+    second.close();
+    assert.equal(holders.size, 0);
+    await register(third, 'after-close', 'Q');
+  } finally {
+    first.close();
+    second.close();
+    third.close();
+  }
+});
+
 test('Lean cvm returns a correlated unsupported registry-list reply', async () => {
   const step = loadTrace('cvm').steps[6];
   const scope = {endpoint: 'guest', generation: 'one', sourceRevision: 'one', epoch: 1, identity: '1'.repeat(64),

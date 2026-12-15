@@ -36,3 +36,17 @@ export function observePortLifetime(port: MessagePort, ended: () => void): () =>
     port.removeEventListener('close', ended);
   };
 }
+
+// A transferred endpoint belongs to exactly one document. Reject repeat presentations
+// without closing the first owner's connection, even in a malformed transfer list.
+const owned = new WeakSet<MessagePort>();
+
+export function claimGuestPort(port: MessagePort): boolean {
+  if (owned.has(port)) return false;
+  owned.add(port);
+  return true;
+}
+
+export function closeFreshPorts(event: MessageEvent): void {
+  for (const port of event.ports) if (!owned.has(port)) port.close();
+}
