@@ -278,7 +278,13 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
     private int totalBytes;
     private int eventCount;
     private boolean complete;
-    ResponseCollector(TextStopPolicy stopPolicy) { this.stopPolicy = stopPolicy; this.profile = stopPolicy.profile(); }
+    private final PublishedRelayWssQuery.Timings timings;
+    ResponseCollector(TextStopPolicy stopPolicy) { this(stopPolicy, null); }
+    ResponseCollector(TextStopPolicy stopPolicy, PublishedRelayWssQuery.Timings timings) {
+      this.stopPolicy = stopPolicy;
+      this.profile = stopPolicy.profile();
+      this.timings = timings;
+    }
     void preflight(List<PublishedRelayWebSocketFrames.Event> batch) throws IOException {
       int textCount = 0;
       int textBytes = 0;
@@ -308,6 +314,7 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
       catch (RuntimeException invalid) { throw new IOException("Relay text validation failed", invalid); }
       if (kind == null) throw new IOException("Relay text validation failed");
       if (kind == TextKind.EVENT && ++eventCount > profile.events) throw new IOException("Relay query exceeded event limit");
+      if (timings != null) timings.accepted(kind);
       complete = kind == TextKind.EOSE;
       return complete;
     }

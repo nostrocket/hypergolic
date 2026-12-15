@@ -27,6 +27,7 @@ public final class PublishedRelayWssRequestOwnerProof {
 
     cancellationAndIdempotence();
     outboxClaimAndProfile();
+    measuredReads();
     concurrencyCap();
     System.out.println("PublishedRelayWssRequestOwnerProof: " + checks + " checks passed");
   }
@@ -111,6 +112,27 @@ public final class PublishedRelayWssRequestOwnerProof {
     equal(10_000, deadline.get());
   }
 
+  private static void measuredReads() throws Exception {
+    PublishedRelayWssRequestOwner owner = new PublishedRelayWssRequestOwner((url, request, id, profile, cancel) -> {
+      var timings = ((PublishedRelayWssQuery.TimedRead) cancel).timings();
+      check(timings != null);
+      timings.connected();
+      timings.accepted(PublishedRelayWssQuery.TextKind.OTHER);
+      timings.accepted(PublishedRelayWssQuery.TextKind.EOSE);
+      return Collections.singletonList("[\"EOSE\",\"sub-1\"]");
+    });
+    String id = uuid();
+    rejects(() -> owner.queryMeasured(id, URL, REQ, "sub-1", () -> true));
+    owner.setForeground(true);
+    var result = owner.queryMeasured(id, URL, REQ, "sub-1", () -> true);
+    equal(3, result.size());
+    equal(Collections.singletonList("[\"EOSE\",\"sub-1\"]"), result.get("frames"));
+    check((long) result.get("eoseMs") >= (long) result.get("connectedMs"));
+    check(!result.containsKey("firstEventMs"));
+    rejects(() -> owner.query(id, URL, REQ, "sub-1", () -> true));
+    rejects(() -> owner.queryMeasured(uuid(), URL, REQ, "sub-1", () -> false));
+  }
+
   private static void concurrencyCap() throws Exception {
     CountDownLatch entered = new CountDownLatch(4);
     CountDownLatch release = new CountDownLatch(1);
@@ -135,6 +157,7 @@ public final class PublishedRelayWssRequestOwnerProof {
     }
     check(entered.await(1, TimeUnit.SECONDS));
     rejects(() -> owner.queryOutbox(uuid(), URL, REQ, "sub-1", 10_000, () -> true));
+    rejects(() -> owner.queryMeasured(uuid(), URL, REQ, "sub-1", () -> true));
     release.countDown();
     for (Thread thread : threads) thread.join(2_000L);
     for (Thread thread : threads) check(!thread.isAlive());

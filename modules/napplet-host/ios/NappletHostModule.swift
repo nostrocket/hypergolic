@@ -236,6 +236,19 @@ public final class NappletHostModule: Module {
         throw Exception(name: "RelayTransportException", description: "Relay connection unavailable", code: "ERR_RELAY_TRANSPORT")
       }
     }
+    AsyncFunction("queryPublishedRelayMeasured") { (operationId: String, url: String, requestText: String,
+                                                      subscriptionId: String) async throws -> [String: Any] in
+      do {
+        let timings = PublishedRelayWebSocketQuery.Timings()
+        let frames = try await publishedRelay.query(operationId: operationId, url: url, requestText: requestText,
+                                                     subscriptionId: subscriptionId, timings: timings)
+        var result: [String: Any] = timings.snapshot()
+        result["frames"] = frames
+        return result
+      } catch PublishedRelayWebSocketQuery.Failure.unreachable {
+        throw Exception(name: "RelayTransportException", description: "Relay connection unavailable", code: "ERR_RELAY_TRANSPORT")
+      }
+    }
     AsyncFunction("countRelay") { (token: String, operationId: String, url: String, wire: String, subscriptionId: String) async throws -> [String] in
       try await publishedRelay.count(token: token, operationId: operationId, url: url, wire: wire, subscriptionId: subscriptionId)
     }

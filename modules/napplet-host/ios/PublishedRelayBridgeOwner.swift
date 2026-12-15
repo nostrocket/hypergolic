@@ -59,6 +59,7 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
 
   func query(operationId: String, url: String, requestText: String, subscriptionId: String,
     profile: PublishedRelayWebSocketQuery.ResponseProfile = .standard, timeoutMs: Int = 10_000,
+    timings: PublishedRelayWebSocketQuery.Timings? = nil,
     readAuthorized: @escaping @Sendable () -> Bool = { true }) async throws -> [String] {
     guard UUID(uuidString: operationId)?.uuidString.lowercased() == operationId else { throw Failure.invalidOperation }
     guard (1...10_000).contains(timeoutMs), Self.validRequest(requestText, subscriptionId: subscriptionId, count: profile == .count) else { throw Failure.invalidRequest }
@@ -75,7 +76,7 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         if active && readAuthorized() {
           self.startOperation(operationId: operationId, url: url, requestText: requestText,
-            subscriptionId: subscriptionId, profile: profile, timeoutMs: timeoutMs, readAuthorized: readAuthorized)
+            subscriptionId: subscriptionId, profile: profile, timeoutMs: timeoutMs, timings: timings, readAuthorized: readAuthorized)
         }
         else { self.complete(operationId: operationId, result: .failure(Failure.inactive)) }
       }
@@ -111,14 +112,15 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
   }
 
   private func startOperation(operationId: String, url: String, requestText: String, subscriptionId: String,
-    profile: PublishedRelayWebSocketQuery.ResponseProfile, timeoutMs: Int, readAuthorized: @escaping @Sendable () -> Bool) {
+    profile: PublishedRelayWebSocketQuery.ResponseProfile, timeoutMs: Int, timings: PublishedRelayWebSocketQuery.Timings?,
+    readAuthorized: @escaping @Sendable () -> Bool) {
     lock.lock()
     let allowed = foreground && pending[operationId] != nil
     lock.unlock()
     guard allowed else { return }
     do {
       let operation = try PublishedRelayWebSocketQuery.query(url, subscription: requestText, profile: profile, timeoutMs: timeoutMs,
-        readAuthorized: readAuthorized, classifyText: { text in
+        timings: timings, readAuthorized: readAuthorized, classifyText: { text in
         PublishedRelayEnvelope.classify(text, subscriptionId: subscriptionId, count: profile == .count)
       }) { [weak self] result in
         self?.complete(operationId: operationId, result: readAuthorized() ? result : .failure(Failure.inactive))

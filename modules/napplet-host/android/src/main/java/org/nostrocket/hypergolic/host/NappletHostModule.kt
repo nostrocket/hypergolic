@@ -356,6 +356,17 @@ class NappletHostModule : Module() {
         }
       }
     }
+    AsyncFunction("queryPublishedRelayMeasured") Coroutine { operationId: String, url: String, requestText: String,
+      subscriptionId: String ->
+      val job = currentCoroutineContext()[Job]
+      withContext(Dispatchers.IO) {
+        try {
+          PublishedRelayWssRequestOwner.INSTANCE.queryMeasured(operationId, url, requestText, subscriptionId) { job?.isActive == true }
+        } catch (failure: PublishedRelayWssQuery.TransportFailure) {
+          throw CodedException("ERR_RELAY_TRANSPORT", "Relay connection unavailable", failure)
+        }
+      }
+    }
     AsyncFunction("countRelay") Coroutine { token: String, operationId: String, url: String, wire: String, subscription: String ->
       val leases = CapabilityTransport.leases
       val snapshot = leases.borrowedSnapshot(token) ?: throw java.io.IOException("Inactive count query")

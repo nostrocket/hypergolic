@@ -36,11 +36,12 @@ private final class ResultBox: @unchecked Sendable {
     let request = mode == "auth-announcement"
       ? #"["REQ","proof",{"kinds":[31237],"limit":32,"search":"café jazz"}]"#
       : #"["REQ","proof",{"kinds":[35129]}]"#
+    let timings = PublishedRelayWebSocketQuery.Timings()
     let operation = try PublishedRelayWebSocketQuery.queryForProof(
       "wss://relay.example.org:\(port)/fixture", subscription: request,
       addresses: addresses, anchorDER: mode == "untrusted" ? nil : anchor,
       timeoutMs: mode == "short-deadline" ? 1_000 : 10_000,
-      classifyText: { value in
+      timings: timings, classifyText: { value in
         if mode == "auth-announcement" { return PublishedRelayEnvelope.classify(value, subscriptionId: "proof") }
         switch value {
         case "EVENT": return .event
@@ -57,6 +58,14 @@ private final class ResultBox: @unchecked Sendable {
     }
     guard done.wait(timeout: .now() + 9) == .success, let outcome = result.get() else {
       throw NSError(domain: "proof timed out", code: 1)
+    }
+    if case .success = outcome {
+      let offsets = timings.snapshot()
+      guard let connected = offsets["connectedMs"], let eose = offsets["eoseMs"], eose >= connected,
+            mode == "auth-announcement" ? offsets["firstEventMs"] == nil :
+              offsets["firstEventMs"].map({ (connected...eose).contains($0) }) == true else {
+        throw NSError(domain: "Missing or unordered relay timings", code: 1)
+      }
     }
     switch (mode, outcome) {
     case ("valid", .success(let envelopes)), ("failover", .success(let envelopes)):

@@ -40,22 +40,35 @@ public final class PublishedRelayWssRequestOwner {
 
   public List<String> query(String operationId, String url, String request, String subscriptionId, JobState job)
       throws IOException {
-    return query(operationId, url, request, subscriptionId, ResponseProfile.STANDARD, PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job);
+    return query(operationId, url, request, subscriptionId, ResponseProfile.STANDARD, PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job, null);
+  }
+
+  public Map<String, Object> queryMeasured(String operationId, String url, String request, String subscriptionId, JobState job)
+      throws IOException {
+    PublishedRelayWssQuery.Timings timings = new PublishedRelayWssQuery.Timings();
+    List<String> frames = query(operationId, url, request, subscriptionId, ResponseProfile.STANDARD,
+        PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job, timings);
+    Map<String, Object> result = new HashMap<>();
+    result.put("frames", frames);
+    result.put("connectedMs", timings.connectedMs);
+    if (timings.firstEventMs >= 0) result.put("firstEventMs", timings.firstEventMs);
+    result.put("eoseMs", timings.eoseMs);
+    return result;
   }
 
   List<String> queryOutbox(String operationId, String url, String request, String subscriptionId, int timeoutMs, JobState job)
       throws IOException {
     if (!isJobActive(job)) throw new IOException("Inactive Outbox query");
-    return query(operationId, url, request, subscriptionId, ResponseProfile.OUTBOX, timeoutMs, job);
+    return query(operationId, url, request, subscriptionId, ResponseProfile.OUTBOX, timeoutMs, job, null);
   }
 
   List<String> count(String operationId, String url, String request, String subscriptionId, JobState job)
       throws IOException {
-    return query(operationId, url, request, subscriptionId, ResponseProfile.COUNT, PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job);
+    return query(operationId, url, request, subscriptionId, ResponseProfile.COUNT, PublishedRelayWssQuery.TOTAL_TIMEOUT_MS, job, null);
   }
 
   private List<String> query(String operationId, String url, String request, String subscriptionId,
-      ResponseProfile profile, int timeoutMs, JobState job) throws IOException {
+      ResponseProfile profile, int timeoutMs, JobState job, PublishedRelayWssQuery.Timings timings) throws IOException {
     if (timeoutMs < 1 || timeoutMs > PublishedRelayWssQuery.TOTAL_TIMEOUT_MS) throw new IOException("Invalid relay deadline");
     if (!isCanonicalUuid(operationId)) throw new IOException("Invalid relay operation id");
     if (subscriptionId == null || !subscriptionId.matches("[A-Za-z0-9_-]{1,64}")) {
@@ -72,6 +85,7 @@ public final class PublishedRelayWssRequestOwner {
     try {
       List<String> result = query.run(url, request, subscriptionId, profile, new PublishedRelayWssQuery.TimedRead() {
         @Override public int timeoutMs() { return timeoutMs; }
+        @Override public PublishedRelayWssQuery.Timings timings() { return timings; }
         @Override public boolean isCancelled() { return operation.cancelled || !foreground || !isJobActive(job); }
       });
       ensureLive(operationId, operation, job);
