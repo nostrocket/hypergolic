@@ -838,9 +838,8 @@ final class WorkspaceTests: XCTestCase {
       throw Failure.invalid("Restored published session control did not include a UUID")
     }
     try nativeTap(olderCheck, name: "check-older-revision")
-    let olderStatus = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "current version remains open")).firstMatch
-    let latestStatus = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "latest verified version")).firstMatch
-    try until("Older signed revision rejected without review") { olderStatus.exists || latestStatus.exists }
+    let olderStatus = app.staticTexts["Update cancelled or unavailable. Your current version is still selected."]
+    try until("Older signed revision rejected without review") { olderStatus.exists }
     let olderWasRejected = !app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "published-update-review-")).firstMatch.exists
       && app.staticTexts.matching(NSPredicate(format: "label == %@", "Pinned event " + newEvent)).firstMatch.exists
     try identityPress("settings-room-back")

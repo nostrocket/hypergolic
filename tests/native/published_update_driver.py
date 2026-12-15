@@ -226,7 +226,10 @@ class PublishedUpdateDriver(base.Driver):
         self.scroll_until(lambda n: resource_id_is(n, 'settings-napplet-address'),
                           'first-open naddr field')
         self.tap_id('settings-napplet-address', 'public naddr field')
-        self.adb_run('shell', 'input', 'text', address)
+        # Pace input so the controlled field can keep up on a busy emulator.
+        for offset in range(0, len(address), 4):
+            self.adb_run('shell', 'input', 'text', address[offset:offset + 4])
+            time.sleep(0.13)
         self.adb_run('shell', 'input', 'keyevent', '4')
         self.scroll_until(lambda n: resource_id_is(n, 'settings-open-napplet'),
                           'verify and open action')
@@ -338,7 +341,7 @@ class PublishedUpdateDriver(base.Driver):
         restarted_session_id = resource_id_suffix(check).removeprefix('published-update-check-')
         self.tap(check)
         _, nodes = self.wait(lambda observed: any(
-            'current version remains open' in label(n) or 'latest verified version' in label(n)
+            label(n) == 'Update cancelled or unavailable. Your current version is still selected.'
             for n in observed), 'older fixture revision rejected without review')
         if any(resource_id_suffix(n).startswith('published-update-review-') for n in nodes) or not any(
                 label(n) == 'Pinned event ' + FIXTURE['newEvent'] for n in nodes):

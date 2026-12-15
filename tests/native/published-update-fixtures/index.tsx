@@ -1,5 +1,7 @@
 import { publicFixtureSigningMethods } from '../public-signing-methods';
-import { registerRootComponent } from 'expo';
+import { registerRootComponent, requireNativeModule } from 'expo';
+import { bindLinkOwner, type NativeLinkOwner } from '../../../src/links/link-owner';
+import { bindRoutingOwner, type NativeRoutingOwner } from '../../../src/routing/routing-owner';
 import * as SQLite from 'expo-sqlite';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -17,6 +19,7 @@ import { IdentityTransition } from '../../../src/security/identity-transition';
 import { VaultError, type VaultSnapshot } from '../../../src/security/identity-vault';
 import type { TrustedIdentityOwner } from '../../../src/security/trusted-identity-owner';
 import { assertWorkspaceAvailability } from '../../../src/shell/fixtures';
+import { runtimeStatus } from '../../../src/shell/runtime-status';
 import { IdentityShell } from '../../../src/shell/IdentityShell';
 import { emptyWorkspace } from '../../../src/shell/workspace';
 import { colors } from '../../../src/shell/theme';
@@ -31,6 +34,37 @@ const identity: VaultSnapshot = Object.freeze({ vaultId: 'public_published_updat
   selectedPubkey: PUBLIC_IDENTITY, identities: Object.freeze([Object.freeze({ pubkey: PUBLIC_IDENTITY,
     addedAt: 1, origin: 'generated' as const, status: 'active' as const })]), pendingDeletion: null });
 
+// The normal shell hides connected status. The public fixture reports the exact
+// native generation that passed admission so both UI drivers can observe it.
+let connected: {session: string; generation: string} | null = null;
+function reportConnection(value: typeof connected) {
+  connected = value;
+  for (const listener of listeners) listener();
+}
+
+function observeHost(owner: RuntimeOwner): RuntimeOwner {
+  return {
+    ...owner,
+    async openPublished(...args) {
+      const host = await owner.openPublished(...args);
+      let link: typeof connected = null;
+      return {
+        ...host,
+        ready(generation) {
+          host.ready(generation);
+          if (host.readyGeneration() !== generation) return;
+          link = { session: args[0].id, generation };
+          reportConnection(link);
+        },
+        revoke() {
+          if (link && connected === link) reportConnection(null);
+          host.revoke();
+        },
+      };
+    },
+  };
+}
+
 async function openPublicFixture(): Promise<TrustedIdentityOwner> {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') throw new Error('PUBLIC_FIXTURE_UNAVAILABLE');
   const database = await openShellDatabase(SQLite, Platform.OS);
@@ -40,6 +74,10 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
   });
   const transition = await IdentityTransition.open({ vault, database,
     seed: emptyWorkspace, assertAvailable: assertWorkspaceAvailability });
+  // Published hosts register a routing endpoint even when the napplet requests only Theme.
+  bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
+  // The native artifact cache uses the link owner to authorize a cold reopen.
+  bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
   let runtime: RuntimeOwner | null = null;
   const approvals = new ApprovalService(loadNativeApprovalPort(), createApprovalOwner(transition, origin => {
     if (!runtime) throw new Error('PUBLIC_FIXTURE_SIGNING_UNAVAILABLE');
@@ -52,7 +90,7 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
     { service: approvals, destinations: () => Object.freeze([...defaults.networkRelays]) },
     { sqlite: SQLite, source, native: loadNativePublishedTransferPort(),
       lookupRelays: () => Object.freeze([...defaults.lookupRelays]) });
-  return Object.freeze({ transition, formatNpub, approvals, runtime, relaySettings: null, resourceSettings: null });
+  return Object.freeze({ transition, formatNpub, approvals, runtime: observeHost(runtime), relaySettings: null, resourceSettings: null });
 }
 
 let state: Readonly<{ owner: TrustedIdentityOwner | null; error: boolean }> = Object.freeze({ owner: null, error: false });
@@ -74,11 +112,13 @@ function start() {
 
 function PublishedUpdateFixture() {
   const current = useSyncExternalStore(subscribe, snapshot);
+  const ready = useSyncExternalStore(subscribe, () => connected);
   const [released, setReleased] = useState(false);
   const [changedAccessReleased, setChangedAccessReleased] = useState(false);
   useEffect(start, []);
   return <GestureHandlerRootView style={styles.root}><SafeAreaProvider><View style={styles.root}>
     <SafeAreaView edges={['top']} style={styles.notice}>
+      {ready && <Text style={styles.label} testID={'runtime-status-' + ready.session}>{runtimeStatus({type: 'ready'})}</Text>}
       <Text testID="update-fixture-label" style={styles.label}>Published update QA · public identity · signing unavailable</Text>
       <Text selectable testID="update-fixture-address" style={styles.address}>{ORIGINAL_PUBLISHED_UPDATE_ADDRESS}</Text>
       <Pressable accessibilityRole="button" testID="update-fixture-release" disabled={released}
