@@ -1,3 +1,4 @@
+import {nativeRelayReads} from '../network/relay-read-queue';
 import {createNativeAppDataPlanner} from '../app-data/native-app-data-plan';
 import {createNativeCommonSocialPlanner} from '../common/native-social-plan';
 import {createOutboxPublicationPlanner} from './publication-plan';
@@ -14,8 +15,8 @@ import type {OutboxRelayListCache} from './relay-list-cache';
 export function loadNativeOutboxReadService(cache: OutboxRelayListCache, settings: () => RelaySettingsSnapshot,signer:(user:string,active:()=>void)=>Promise<boolean> = async()=>false) {
   const native = requireNativeModule<NativePublishedRelayPort & NativeOutboxQueryPort>('HypergolicNappletHost');
   const verifier = createNativeEventVerifier(requireNativeModule<PublicVerificationModule>('HypergolicSignerCore'),()=>native.newInstanceId());
-  const discovery = createNativeRelayQuery(native, () => settings().lookupRelays);
+  const discovery = createNativeRelayQuery(native, () => settings().lookupRelays, undefined, {queue:nativeRelayReads});
   const resolver=createOutboxAuthorResolver(cache,discovery);
   const publication=createOutboxPublicationPlanner(resolver,settings);
-  return Object.freeze({...createOutboxReadService(resolver,native,settings,Date.now,verifier),publication,appData:createNativeAppDataPlanner(native,settings,publication,verifier),common:createNativeCommonSocialPlanner(native,resolver,settings,publication,signer)});
+  return Object.freeze({...createOutboxReadService(resolver,native,settings,Date.now,verifier,nativeRelayReads),publication,appData:createNativeAppDataPlanner(native,settings,publication,verifier),common:createNativeCommonSocialPlanner(native,resolver,settings,publication,signer)});
 }

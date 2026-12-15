@@ -1,3 +1,4 @@
+import {nativeRelayReads} from '../network/relay-read-queue.ts';
 import {createAppDataPlanner} from './app-data-plan.ts';
 import {createNativeRelayQuery} from '../network/native-relay-query.ts';
 import type {QueryBatchVerifier} from '../network/native-event-verifier.ts';
@@ -9,7 +10,7 @@ export function createNativeAppDataPlanner(native:NativePublishedRelayPort,setti
   publication:OutboxPublicationPlanner,verifyBatch:QueryBatchVerifier){
   return createAppDataPlanner({settings,
     async query(filters,relays,signal,active){
-      active();return createNativeRelayQuery(native,()=>relays,15_000,{outbox:true,verifyBatch}).queryDetailed(filters,signal,active);
+      active();return createNativeRelayQuery(native,()=>relays,15_000,{outbox:true,verifyBatch,queue:nativeRelayReads}).queryDetailed(filters,signal,active);
     },
     publication:(request,user,signal,active)=>publication.plan(request,user,signal,active),
   });

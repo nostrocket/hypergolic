@@ -1,3 +1,4 @@
+import {scheduledPublicationPort, type RelayReadQueue} from '../network/relay-read-queue.ts';
 import { authenticateManifestEvent } from './verified-artifact.ts';
 import { MAX_RELAYS_PER_ROLE, normalizeRelayUrl } from '../network/relay-settings.ts';
 import type { NappletLookupCoordinate } from './loader.ts';
@@ -74,9 +75,9 @@ function encodedCandidate(event: unknown): string {
   } catch { return fail(); }
 }
 
-/** Bound an unresponsive peer independently of the entire lookup, including queued peers. */
+/** Release an unresponsive slot when the lookup still has peers waiting for their first turn. */
 function queryPeer(port: NativePublishedRelayPort, outstanding: Map<string, () => void>, id: string,
-  relay: string, request: ReturnType<typeof buildPublishedRelayRequest>, timeoutMs: number): Promise<string[]> {
+  relay: string, request: ReturnType<typeof buildPublishedRelayRequest>, timeoutMs: number, shouldYield: () => boolean): Promise<string[]> {
   return new Promise<string[]>((resolve, reject) => {
     const cleanup = () => { clearTimeout(timer); return outstanding.delete(id); };
     const cancel = () => {
@@ -84,7 +85,7 @@ function queryPeer(port: NativePublishedRelayPort, outstanding: Map<string, () =
       try { port.cancelPublishedRelay(id); } catch { /* The native deadline remains a backstop. */ }
       reject(new NativePublishedRelayError());
     };
-    const timer = setTimeout(cancel, timeoutMs);
+    const timer = setTimeout(() => { if (shouldYield()) cancel(); }, timeoutMs);
     outstanding.set(id, cancel);
     try {
       port.queryPublishedRelay(id, relay, request.wire, request.subscriptionId).then(
@@ -93,24 +94,24 @@ function queryPeer(port: NativePublishedRelayPort, outstanding: Map<string, () =
   });
 }
 
-function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: string, retry: boolean) => Promise<boolean>,
+function queryReplaceableRelays(relays: readonly string[], queryRelay: (relay: string, shouldYield: () => boolean) => Promise<boolean>,
   live: () => boolean, hasCandidates: () => boolean): Promise<boolean> {
-  let next = 0, inFlight = 0, firstPending = relays.length, matched = false;
+  let next = 0, inFlight = 0;
+  const waitingForFirstAttempt = () => next < relays.length;
   const failed = new Set<string>();
   const retries: string[] = [];
   return new Promise((resolve, reject) => {
     function pump(): void {
-      if (!live()) {resolve(false); return;}
+      if (!live()) { resolve(false); return; }
       while (live() && inFlight < MAX_NATIVE_RELAY_OPERATIONS) {
-        const first = next < relays.length;
-        if (!first && (hasCandidates() || (!matched && firstPending > 0))) break;
+        const first = waitingForFirstAttempt();
+        if (!first && hasCandidates()) break;
         const relay = first ? relays[next++] : retries.shift();
         if (relay === undefined) break;
         inFlight++;
-        void queryRelay(relay, !first).then(complete => {
+        void queryRelay(relay, waitingForFirstAttempt).then(complete => {
           inFlight--;
-          if (first) firstPending--;
-          if (complete) {matched = true; failed.delete(relay);}
+          if (complete) failed.delete(relay);
           else {
             failed.add(relay);
             if (first) retries.push(relay);
@@ -126,9 +127,10 @@ function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: stri
 
 /**
  * Query selected, normalized destinations through the app-only native WSS port.
- * One deadline covers fan-out and retries for incomplete empty reads.
- * Aborts, deadline expiry,
- * and shared budget violations cancel outstanding work. Individual relay
+ * One deadline covers fan-out and retries. First attempts yield to untried
+ * peers when necessary. After all selected peers start, an outstanding read
+ * can use the remaining time without restarting DNS, TLS and REQ.
+ * Abort, deadline expiry and shared budget violations cancel outstanding work. Individual relay
  * failures are isolated while another selected relay can still provide results.
  * Returned events are parsed envelopes only and remain unverified until the
  * artifact loader verifies signatures and content.
@@ -136,6 +138,7 @@ function queryDiscoverRelays(relays: readonly string[], queryRelay: (relay: stri
 export function createNativePublishedRelayLookup(
   port: NativePublishedRelayPort,
   timeoutMs = DEFAULT_RELAY_TIMEOUT_MS,
+  admission?: {queue:RelayReadQueue; priority:'open'|'background'},
 ): NativePublishedRelayLookup {
   if (typeof port?.newInstanceId !== 'function' || typeof port.queryPublishedRelay !== 'function' ||
       typeof port.cancelPublishedRelay !== 'function' || typeof port.revokeAllPublishedRelay !== 'function' ||
@@ -155,12 +158,14 @@ export function createNativePublishedRelayLookup(
 
       return new Promise((resolve, reject) => {
         const outstanding = new Map<string, () => void>();
+        const replaceable = discovery === true || (coordinate.kind === 35129 && pinnedEventId === null);
         const rounds = Math.ceil(relays.length / MAX_NATIVE_RELAY_OPERATIONS);
-        // A second cold DNS/TLS/REQ exchange may need longer than the initial search.
-        // Keep a fair share for other relay batches and the existing whole-lookup deadline.
-        const retryTimeout = Math.min(Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
-        const peerTimeout = Math.min(2_000, retryTimeout);
+        const peerTimeout = Math.min(2_000, Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
         const attempted = new Set<string>();
+        const current = admission?.queue.capture();
+        const transport = admission
+          ? scheduledPublicationPort(port, admission.queue, admission.priority, relay => attempted.add(relay))
+          : port;
         const usedIds = new Set<string>();
         const events: unknown[] = [];
         const candidatePayloads = new Set<string>();
@@ -181,25 +186,25 @@ export function createNativePublishedRelayLookup(
           closed = true;
           cleanup();
           cancelOutstanding();
-          if (success && !signal.aborted) {
+          if (success && !signal.aborted && (!current || current()) && (!replaceable || attempted.size === relays.length)) {
             // Preserve the loader's distinction between empty and invalid replies.
             resolve(Object.freeze(events.length === 0 && invalidCandidate !== undefined ? [invalidCandidate] : events));
           }
           else reject(new NativePublishedRelayError());
         };
         const abort = (): void => finish(false);
-        timer = setTimeout(() => finish(discovery === true && attempted.size === relays.length && (events.length > 0 || invalidCandidate !== undefined)), timeoutMs);
+        timer = setTimeout(() => finish(replaceable && attempted.size === relays.length && (events.length > 0 || invalidCandidate !== undefined)), timeoutMs);
         signal.addEventListener('abort', abort, { once: true });
         if (signal.aborted) { abort(); return; }
 
-        const queryRelay = async (relay: string, retry = false): Promise<boolean> => {
+        const queryRelay = async (relay: string, shouldYield: () => boolean): Promise<boolean> => {
           let id: string;
           try { id = port.newInstanceId(); } catch { return false; }
           if (closed || typeof id !== 'string' || !UUID.test(id) || usedIds.has(id)) return false;
           usedIds.add(id);
-          attempted.add(relay);
+          if (!admission) attempted.add(relay);
           let frames: string[];
-          try { frames = await queryPeer(port, outstanding, id, relay, request, retry ? retryTimeout : peerTimeout); }
+          try { frames = await queryPeer(transport, outstanding, id, relay, request, peerTimeout, shouldYield); }
           catch { return false; }
           if (closed) return false;
           let relayEvents: unknown[];
@@ -226,26 +231,21 @@ export function createNativePublishedRelayLookup(
           }
           return true;
         };
-        const queryRound = async (queue: readonly string[], retry = false): Promise<string[]> => {
+        const querySelected = async (): Promise<boolean> => {
           let next = 0;
-          const failed: string[] = [];
+          let complete = true;
           const worker = async (): Promise<void> => {
-            while (!closed && next < queue.length) {
-              const relay = queue[next++]!;
-              if (!await queryRelay(relay, retry)) failed.push(relay);
+            while (!closed && next < relays.length) {
+              if (!await queryRelay(relays[next++]!, () => true)) complete = false;
             }
           };
-          await Promise.all(Array.from({ length: Math.min(MAX_NATIVE_RELAY_OPERATIONS, queue.length) }, worker));
-          return failed;
+          await Promise.all(Array.from({ length: Math.min(MAX_NATIVE_RELAY_OPERATIONS, relays.length) }, worker));
+          return complete || events.length > 0 || invalidCandidate !== undefined;
         };
-        const complete = discovery
-          ? queryDiscoverRelays(relays, queryRelay, () => !closed, () => events.length > 0)
-          : queryRound(relays).then(async failed => {
-            if (failed.length === 0 || events.length > 0 || invalidCandidate !== undefined) return true;
-            if (closed || coordinate.kind !== 35129 || pinnedEventId !== null) return false;
-            const stillFailed = await queryRound(failed, true);
-            return stillFailed.length === 0 || events.length > 0 || invalidCandidate !== undefined;
-          });
+        const complete = replaceable
+          ? queryReplaceableRelays(relays, queryRelay, () => !closed, () => events.length > 0)
+            .then(foundOrComplete => foundOrComplete || invalidCandidate !== undefined)
+          : querySelected();
         void complete.then(finish, () => finish(false));
       });
     },

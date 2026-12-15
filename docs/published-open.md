@@ -21,6 +21,17 @@ Settings accepts a kind-15129 `naddr` with an empty identifier. The shell querie
 3. Native review shows the requesting napplet, the verified target and publisher, and the required and optional capabilities. Technical details include the event ID and hashes. Approval authorizes the reviewed artifact. Settings uses the same first-open review.
 4. The shell rechecks capacity after approval and at commit. It focuses a matching mounted napplet or stages the approved artifact and opens it in the workspace. When capacity prevents an open, the shell explains how to free room and returns the ordinary policy denial to the caller. A different saved revision goes through the normal update flow. Closing the caller, losing focus before commit or changing identity can cancel the request.
 
+An unpinned named lookup uses at most four relay operations within one ten-second deadline. The scheduler can release a slow slot while first attempts are still queued. Once every eligible relay has started, active reads can use the remaining time. If there is no authenticated match, an incomplete peer can retry once after first attempts have started. A matching reply still waits for other in-flight peers within the deadline so a newer publication or a signed conflict can surface. An incomplete empty lookup reports an unavailable search. An exact saved pin can finish as soon as its authorized event verifies.
+
+The shell distinguishes an incomplete relay lookup from a completed search
+with no matching publication. A published file that cannot be downloaded or
+verified has its own message. The saved card names the stage that failed
+when it can establish it, including interrupted review, staging and startup.
+Retrying a saved card asks for its exact revision again. A replaceable card
+can also check for a different release through the update review.
+
+The controlled lookup tests vary peer count, response delay and coverage. Including an authorised relay with a unique publication can improve coverage at the same request count. Adding a slow replica can increase completion time without adding coverage. The localhost comparison in `tests/relay/published-read-reuse-benchmark.mjs` measures two fresh connections against sequential reads over one TLS WebSocket. It checks late subscription frames and server closure separately from timing. Use physical Android and iPhone runs to evaluate native connection reuse and energy.
+
 Use the open napplet’s workspace menu to pin it to Home. Shortcuts belong to the selected account. See [workspace storage](workspace-storage.md).
 
 ## Guest transport
@@ -36,3 +47,12 @@ A release that signs a file listing can still open through legacy compatibility.
 ## Opening a snapshot from Settings
 
 Settings also accepts a lowercase NIP-19 `nevent` link for a kind-5129 snapshot. The shell queries the configured Lookup relays and verifies the exact signed event, including any publisher or kind supplied in the link. The snapshot’s signed hash and capabilities govern verification and access. Snapshots retain separate grants and data and reopen by exact event ID.
+
+### Timing a named link
+
+When the source napplet has diagnostic recording enabled, a named link adds
+one local entry with elapsed times for admission, publication resolution,
+review, preparation and startup as each stage is reached. Resolution includes
+retrieval and verification. Review time is separate from startup. The entry
+contains no address, publication identifier, relay, account or raw exception.
+A website handoff and an exact Home reopen follow separate paths.

@@ -5,6 +5,29 @@ capability lease → app-owned native WSS → validated reply. The normal applic
 uses the current trusted Network settings. Feed Lab is an unsigned, reviewed
 embedded fixture; it requests `relay` and has optional theme access.
 
+## Scheduling public reads
+
+Both native owners limit one-shot reads to four concurrent operations. The shell
+keeps one place available for a publication open. Pending opens run before
+ordinary reads. At most one low-priority read runs at a time. Optional directory
+enrichment uses that priority. A future automatic update sweep should use the
+background publication source and submit one pin at a time. Manual checks stay
+interactive. Streaming, publishing and signing use their own owners.
+
+Each operation retains its own grant, route, timer and cancellation. Waiting
+counts against the original deadline. Backgrounding, a path transition or a
+saved relay settings change invalidates queued reads. Starting a new request
+requires a fresh route and ticket. No event or connection is shared by the queue.
+
+Run `pnpm run test:query` to exercise two feeds and a launch with zero, one, 16
+and 64 simulated pin checks. For an isolated comparison of two sequential
+public reads, run `node --experimental-strip-types tests/relay/published-read-reuse-benchmark.mjs`.
+It starts a local TLS server and alternates fresh and reused sockets. The
+reported elapsed time includes signed event verification. Stream bytes exclude
+TLS record overhead. Peak resident memory covers the whole test process. Both
+mobile transports still use fresh sockets. Measure a complete mobile open,
+energy, memory, stale sessions and permission isolation before enabling reuse.
+
 ## Selected contracts and limits
 
 The owning [NAP-RELAY draft](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md)

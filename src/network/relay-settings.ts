@@ -143,7 +143,7 @@ export interface RelaySettingsService {
 }
 
 /** Loads once, seeds shipped defaults only when storage has no value, and persists each edit. */
-export async function openRelaySettings(storage: RelaySettingsStoragePort): Promise<RelaySettingsService> {
+export async function openRelaySettings(storage: RelaySettingsStoragePort, onChange?: () => void): Promise<RelaySettingsService> {
   const stored = await storage.getItem(RELAY_SETTINGS_STORAGE_KEY);
   let settings: RelaySettingsSnapshot;
   if (stored === null) {
@@ -164,6 +164,7 @@ export async function openRelaySettings(storage: RelaySettingsStoragePort): Prom
       if (next === settings) return settings;
       await storage.setItem(RELAY_SETTINGS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, ...next }));
       settings = next;
+      onChange?.();
       return settings;
     });
     writes = operation.then(() => undefined, () => undefined);
