@@ -128,9 +128,29 @@ last removed shortcut to its position. Done closes editing, and All napplets
 opens the switcher. Screen readers offer an Unpin action on each shortcut.
 The minus remains visible with reduced motion enabled.
 
-Signed content-addressed artwork uses the existing bounded native image loader;
-missing or unavailable artwork uses a title monogram. Discover uses bundled brand
-artwork. No arbitrary remote image URL is passed to the native image component.
+### Signed shortcut artwork
+
+Home can show a verified image from memory immediately. Otherwise the shortcut
+stays usable with a title monogram while visible icons load. Discover uses
+bundled brand artwork. After 150 ms at rest, Home checks the next row against
+local storage only. At most two Home reads run at once, leaving a third slot
+for launch review. Views requesting the same signed image from the same sources
+share a read. Leaving a view cancels only its own interest.
+
+The shell checks the signed SHA-256 digest, media type, dimensions and 768 KiB
+limit on downloads and disk reads. It supplies a data URI to the native image
+component and preserves the original verified bytes for Neighbor. Memory holds
+up to 64 entries or 4 Mi characters of encoded data, whichever comes first.
+Changing the active account or session clears memory and cancels pending reads.
+
+Only installed pins can persist artwork. The separate SQLite cache
+`hypergolic-launch-icons-v1.db` keys original bytes by account public key, media
+type and hash. It omits mirror URLs. It discards entries after 30 idle days and
+evicts older images above 16 MiB per account or 32 MiB across all accounts.
+The shell also clears removed accounts’ entries when it reconciles active
+identities. Unpinning or accepting a replacement drops images no other pin needs. A proposed
+update leaves the installed image intact. Cache failures leave the workspace
+usable. Images never replace artifact verification or permission checks.
 
 ### Game controls
 
