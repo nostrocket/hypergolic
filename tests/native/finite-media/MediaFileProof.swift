@@ -383,6 +383,9 @@ struct MediaFileProof {
   }
 
   static func main() throws {
+    precondition(ListeningHost.supports("space.hypergolic"))
+    precondition(ListeningHost.supports("org.nostrocket.hypergolic.dev"))
+    precondition(!ListeningHost.supports("space.hypergolic.other") && !ListeningHost.supports(nil))
     let padding = Data(repeating: 0, count: 16)
     precondition(MediaHTTPSFile.detectAudio(padding) == nil)
     precondition(MediaHTTPSFile.detectAudio(Data("ID3".utf8) + padding) == "mp3")

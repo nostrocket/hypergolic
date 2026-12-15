@@ -31,6 +31,7 @@ export function verifyReleasePermissions(aaptOutput, applicationId) {
     'android.permission.BLUETOOTH_SCAN',
     'android.permission.CAMERA',
     'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.INTERNET',
     'android.permission.NFC',

@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
                 or "MediaHttpsFile.TOTAL_MS" in attempt):
             raise AssertionError("Independent saves must use the remaining reviewed job lifetime.")
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+            android / name for name in ["ListeningHost.java", "ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
         ], Path(__file__).with_name("MediaFileProof.java"), Path(__file__).with_name("M4aStartupProof.java")], check=True)
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         viewport.write_text("import CoreGraphics\nenum Viewport {\n" + host[start:end] + "\n}\n")
         subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
             viewport, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
-            ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
+            ios / "ListeningHost.swift", ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)
         # Run the real transfer command and retirement paths without UIKit.
@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         proof_records.write_text(records.replace(app_support, "OfflineSaveProofSpace.root"))
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
             proof_worker, proof_records, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift",
-            ios / "PublishedHTTPResponse.swift", ios / "ListeningCheckpoint.swift",
+            ios / "PublishedHTTPResponse.swift", ios / "ListeningHost.swift", ios / "ListeningCheckpoint.swift",
             Path(__file__).with_name("OfflineSaveDeadlineProof.swift"), "-o", target / "save-deadline-proof"], check=True)
         subprocess.run([target / "save-deadline-proof", target / "offline-proof-store", target / "audio-ok-chapters"], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

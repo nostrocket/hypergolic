@@ -2,6 +2,7 @@ import type {GuestBindingTransport} from './guest-transport.ts';
 import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire.ts';
 
 declare const __MEDIA_PREVIEW__: boolean;
+declare const __FEED_BASE_PREVIEW__: boolean;
 
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
@@ -16,7 +17,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
     if (request?.revision) request.settle({});
     return;
   }
-  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
+  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
     const request = pending.get(message.id);
     if (request?.revision === 'feed') request.settle({directory:message.directory});
     return;
@@ -45,7 +46,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
     request.settle({sessionId: message.sessionId, owner: message.owner});
     return;
   }
-  // Preview replies above have no session. Production excludes them at the wire.
+  // Lookup replies above have no session.
   const session = sessions.get((message as Extract<MediaEvent, {sessionId: string}>).sessionId);
   if (!session || session.ended) return;
   let value: unknown;
@@ -91,7 +92,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   for (const handler of handlers) notify(handler, value);
 }
 
-/** Serialized only into development guests. It closes over the installed Media binding. */
+/** Serialized into packaged guests with Media access. It closes over the installed Media binding. */
 export function createListeningPreview({pending, post, send, subscribe, isClosed}: {
   pending: Map<string, Request>;
   post(message: object): void;
@@ -127,10 +128,10 @@ export function createListeningPreview({pending, post, send, subscribe, isClosed
     independentSaveVersion: 1,
     saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
     cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
-    feedBase(url: string) {
+    ...(typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && {feedBase(url: string) {
       return lookup('feed', {type:'media.experimental.feedBase', url}, url,
         value => 'directory' in value && value.directory || null, 600);
-    },
+    }}),
     recover(revision: string) {
       return lookup('resume', {type:'media.experimental.recover', revision}, revision,
         result => 'position' in result ? result : null, 900);

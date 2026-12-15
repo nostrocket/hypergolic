@@ -209,6 +209,9 @@ final class MediaFileProof {
   }
 
   public static void main(String[] args) throws Exception {
+    require(ListeningHost.supports("space.hypergolic"), "production listening");
+    require(ListeningHost.supports("org.nostrocket.hypergolic.dev"), "development listening");
+    require(!ListeningHost.supports("space.hypergolic.other") && !ListeningHost.supports(null), "untrusted listening host");
     M4aStartupProof.run();
     proveCheckpoint(new File(args[0]));
     byte[] sample = new byte[16];

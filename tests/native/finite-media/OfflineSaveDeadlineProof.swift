@@ -7,7 +7,7 @@ enum OfflineSaveProofSpace {
 
 struct Bundle {
   static let main = Self()
-  let bundleIdentifier = "org.nostrocket.hypergolic.dev"
+  let bundleIdentifier = "space.hypergolic"
 }
 
 enum UIBackgroundTaskIdentifier { case invalid, active }
@@ -65,7 +65,15 @@ struct RoutingTransport {
     let owner = OfflineAudioOwner(user: "fixture", publisher: "publisher", app: "podcast")
     let scope = OfflineAudioScope(owner: owner, version: "fixture-v1", epoch: 1)
     let worker = OfflineAudioSave.shared
+    func denied(_ approval: String) -> Bool {
+      worker.start(generation: "fixture", approval: approval, scope: scope,
+        revision: String(repeating: "a", count: 32), urls: ["https://example.org/episode.m4a"],
+        wifi: true) { _ in preconditionFailure("unapproved transfer") } == nil
+    }
+    precondition(denied("reviewed"), "missing cancellation controls")
     OfflineAudioSaveAuthority.shared.setControls(true)
+    precondition(denied("stale"), "missing user approval")
+    precondition(PublishedPinnedHTTPS.deadlines.isEmpty)
     var terminal: OfflineAudioSaveRecord.State?
     let before = DispatchTime.now()
     let id = worker.start(generation: "fixture", approval: "reviewed", scope: scope,
