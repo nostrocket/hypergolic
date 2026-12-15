@@ -1,3 +1,4 @@
+import {createMarkupCheck} from './guest-realm';
 import {captureLegacyReadOnly, type LegacyReadOnlyContext} from '../../src/napplets/legacy-read-only.ts';
 import {captureRootIdentity,captureSnapshotIdentity,type RootIdentity,type SnapshotIdentity} from '../../src/napplets/published-identity';
 import {captureNativeMeshContext, type NativeMeshContext} from './mesh-native.ts';
@@ -133,5 +134,6 @@ export async function readPublishedArtifact(native: NativeHost, generation: stri
 /** Keep untrusted prefix comments outside all CSP and bootstrap replacements. */
 export function publishedCspParts(html: string, csp: string): readonly [string, string] {
   const {headEnd} = publishedHtmlHead(html);
+  createMarkupCheck()(html);
   return [html.slice(0, headEnd), `<meta http-equiv="Content-Security-Policy" content="${csp}">` + html.slice(headEnd)];
 }

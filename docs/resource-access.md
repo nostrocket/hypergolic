@@ -139,6 +139,8 @@ populate this cache.
 
 Cache and Object URLs live only while that napplet realm is loaded. Equivalent Blossom references share verified bytes by hash. Disabling Blossom blocks cached Blossom delivery too. Switching preserves its cache and place; cold launch refetches. Revocation clears the cache and private transfers. SDK URL helpers revoke on release, including revocation before asynchronous readiness; late completion cannot allocate a fresh URL.
 
+The [NIP-5D conservative baseline](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#L294-L298) disables media. Hypergolic keeps that default unless the guest has Resource or Media. Either grant allows `media-src blob:` for local playback, including napplet-owned players. This permits guest-created blobs as well as broker results. It does not allow HTTP(S) media sources or relax `connect-src 'none'`. A baseline comparison will flag this deliberate difference even for a Resource guest that only requests images.
+
 Audio/video uses complete grant-scoped Blob bytes. Trusted native focus/background handling pauses playback; the guest prelude rejects inactive/autoplay attempts and requires a fresh trusted gesture to Play. Returning retains position while loaded and waits for manual Play. iOS enables inline playback and disables AirPlay/Picture in Picture. A Web Audio context connected to a guest game also suspends when the card loses focus. The next focused user gesture can resume a context that was running. Android WebViews with per-view muting support also mute the renderer while the card is inactive. Closing/replacement destroys the player. No background player, direct network media, stream or OS attachment-save workflow is claimed.
 
 

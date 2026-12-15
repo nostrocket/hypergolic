@@ -93,6 +93,18 @@ A port already owned by a different frame stays with that frame. The
 [private close check](close-check.md) uses the same bound port. Older path-format
 publications retain a compatibility transport.
 
+For [child contexts](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#L73-L76)
+and [speculative connection hints](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#L299-L301),
+the shared runtime checks verified markup before assigning the guest document.
+It inspects candidate markup in a detached HTML document, including template
+contents. It rejects child frame and plugin elements and links requesting
+DNS prefetch, preconnect or prerender. Ordinary icon links remain available.
+The first guest script also guards element creation, HTML parsing, relation
+attributes and link token lists. Streaming document writes are disabled.
+Blocked calls throw before the guarded DOM operation runs.
+
+These checks cover specific browser APIs. They do not establish packet-level
+isolation or cover every parser context and future browser API.
 The host checks for child contexts on load, on window traffic and before
 dispatching bound guest messages. A child may run before detection and a
 short-lived child can escape observation. The guest script cannot restrict

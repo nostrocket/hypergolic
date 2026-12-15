@@ -8,8 +8,8 @@ const sessionId = '12345678-1234-4234-9234-123456789abc';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const url = '/assets/runtime/index.html?source=published&sessionId=' + sessionId;
 
-async function launch(page: Page, script: string, modern = true) {
-  const html = '<!doctype html><html><head><script>' + script + '</script></head><body>Verified</body></html>';
+async function launch(page: Page, script: string, modern = true, markup = '') {
+  const html = '<!doctype html><html><head><script>' + script + '</script></head><body>Verified' + markup + '</body></html>';
   const htmlHash = hash(html);
   const length = Buffer.byteLength(html);
   const header = {
@@ -76,6 +76,55 @@ for (const modern of [true, false]) {
     await expect.poll(async () => (await probe(page)).native).toContain('ready');
     expect((await probe(page)).transfers).toBe(modern ? 1 : 0);
   });
+
+  test(lane + ' denies child elements and speculative links before any attachment', async ({page}) => {
+    await launch(page, 'window.napplet.shell.ready()', modern);
+    const results = await page.frameLocator('#napplet').locator('body').evaluate(() => {
+      const denied = (fn: () => unknown) => { try { fn(); return false; } catch { return true; } };
+      const box = document.createElement('div');
+      const html = '<iframe></iframe>';
+      const checks = [
+        denied(() => document.createElement('iFrame')),
+        denied(() => document.createElementNS('http://www.w3.org/1999/xhtml', 'iframe')),
+        denied(() => { box.innerHTML = html; }),
+        denied(() => { box.innerHTML = '<template>' + html + '</template>'; }),
+        denied(() => box.insertAdjacentHTML('afterbegin', html)),
+        denied(() => document.createRange().createContextualFragment(html)),
+        denied(() => new DOMParser().parseFromString(html, 'text/html')),
+        denied(() => document.implementation.createHTMLDocument().createElement('iframe')),
+      ];
+      if ('setHTMLUnsafe' in box) checks.push(denied(() => box.setHTMLUnsafe(html)));
+      for (const token of ['preconnect', 'prerender', 'dns-prefetch']) {
+        const link = document.createElement('link');
+        link.rel = 'icon';
+        checks.push(
+          denied(() => { link.rel = 'icon ' + token; }),
+          denied(() => link.setAttribute('REL', token.toUpperCase())),
+          denied(() => link.setAttributeNS(null, 'rel', token)),
+          denied(() => { link.getAttributeNode('rel')!.value = token; }),
+          denied(() => { link.getAttributeNode('rel')!.textContent = token; }),
+          denied(() => link.relList.add(token)),
+          denied(() => link.relList.replace('icon', token)),
+          denied(() => { link.relList.value = token; }),
+          denied(() => { box.innerHTML = '<link rel="' + token + '">'; }),
+          link.rel === 'icon',
+        );
+      }
+      box.classList.add('preconnect');
+      box.innerHTML = '<link rel="icon"><strong>OK</strong>';
+      return {denied: checks.every(Boolean), ordinary: box.textContent, children: window.length};
+    });
+    expect(results).toEqual({denied: true, ordinary: 'OK', children: 0});
+    await expect.poll(async () => (await probe(page)).native).toEqual(['ready']);
+  });
+
+  for (const markup of ['<iframe></iframe>', '<link rel="icon PRE&#67;ONNECT">']) {
+    test(lane + ' rejects unsafe verified markup before handoff ' + markup, async ({page}) => {
+      await launch(page, 'window.napplet.shell.ready()', modern, markup);
+      await expect(page.getByRole('alert')).toBeVisible();
+      expect(await probe(page)).toMatchObject({native:['error'], transfers:0});
+    });
+  }
 
   for (const fault of ['nonconfigurable','silent failure','accessor']) {
     test(lane + ' stops parsing before handoff or publisher script on ' + fault, async ({page}) => {
@@ -155,10 +204,14 @@ test('second hello closes both bound and fresh ports', async ({page}) => {
 });
 
 test('child context retires the bound guest before dispatching the exposing port message', async ({page}) => {
+  // Simulate a native frame appearing independently of the guest's guarded APIs.
+  await page.addInitScript(() => {
+    if (window !== top) (window as any).testChild = document.createElement('iframe');
+  });
   await launch(page, 'window.napplet.shell.ready()');
   await expect.poll(async () => (await probe(page)).native).toEqual(['ready']);
   await page.frameLocator('#napplet').locator('body').evaluate(() => {
-    document.body.append(document.createElement('iframe'));
+    document.body.append((window as any).testChild);
     void (window as any).napplet.storage.setItem('child','rejected');
   });
   await expect(page.getByRole('alert')).toBeVisible();
