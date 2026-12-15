@@ -14,6 +14,7 @@ import {createNativeFixturePublisher} from '../fixture-release/native-publisher'
 import type {FixturePublisher} from '../fixture-release/publisher';
 import type {DurableDelivery} from '../outbox/durable-delivery';
 import {openOwnerDelivery} from '../outbox/delivery-owner';
+import {bindOfflineSaves, type OfflineSavePort, type OfflineSaves} from '../runtime/offline-saves';
 import {loadNativeOutboxSubscriptions} from '../outbox/native-subscription-port';
 import {openOutboxRelayListCache} from '../outbox/relay-list-cache';
 import {loadNativeOutboxReadService} from '../outbox/native-read-port';
@@ -98,6 +99,7 @@ export interface TrustedIdentityOwner {
   readonly actions?: IdentitySettingsActions;
   readonly runtime?: RuntimeOwner;
   readonly approvals?: ApprovalService;
+  readonly offlineSaves?: OfflineSaves | null;
   readonly uploads?: UploadService;
   readonly reviewSlot?: ReviewSlot;
   readonly fixturePublisher?: FixturePublisher;
@@ -144,7 +146,7 @@ function createIdentityReaders(blockStorage: SQLiteStorage, transition: Identity
   return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
 }
 
-async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage): Promise<{ cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
+async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage): Promise<{ cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; offlineSaves: OfflineSaves | null; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
   const database = await openShellDatabase(SQLite, platform).catch(() => { throw new WorkspaceStartupError(); });
   let relaySettings: NativeRelaySettings | null = null;
   let resourceSettings: NativeResourceSettings | null = null;
@@ -163,6 +165,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
   let identityCache: Awaited<ReturnType<typeof openIdentityCache>> | null = null;
   let outboxCache: Awaited<ReturnType<typeof openOutboxRelayListCache>> | null = null;
   let delivery: DurableDelivery | null = null;
+  let offlineSaves: OfflineSaves | null = null;
   try {
     try { relaySettings = await openNativeRelaySettings(SQLite, platform); } catch { relaySettings = null; }
     try { resourceSettings = await openNativeResourceSettings(SQLite); } catch { resourceSettings = null; }
@@ -214,8 +217,10 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
       loadNativeRelaySubscriptions(() => relaySettings?.getSettings().networkRelays ?? []),
       loadNativeResourceHost(() => resourceSettings?.servers() ?? [], queries), uploads, identityData, routing, notifyBroker, configBroker, outbox, loadNativeOutboxSubscriptions(outbox), nappletLinks,cvm);
     const fixturePublisher = developerToolsEnabled ? createNativeFixturePublisher(vault,transition) : undefined;
-    return { cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
+    if (developerToolsEnabled) offlineSaves = bindOfflineSaves(database, requireNativeModule<OfflineSavePort>('HypergolicNappletHost'));
+    return { offlineSaves, cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
+    try { offlineSaves?.close(); } catch { /* Continue owner cleanup. */ }
     cvm?.dispose(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
     const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache, delivery,
       uploadSettings, resourceSettings, relaySettings, database];

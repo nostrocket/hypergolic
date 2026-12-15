@@ -32,7 +32,30 @@ ios = root / "modules/napplet-host/ios"
 java_bin = Path(os.environ["JAVA_HOME"]) / "bin" if "JAVA_HOME" in os.environ else Path("/usr/bin")
 reference = box(b"url ", b"\0\0\0\1")
 valid = media(reference)
+manifest_id = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
+manifest = box(b"uuid", manifest_id, bytes(4), b"manifest\0", bytes(8), box(b"jumb", b"opaque"))
+def chapter(codec, ref=reference, number=1):
+    local = box(b"dinf", box(b"dref", struct.pack(">II", 0, 1), ref))
+    entry = box(codec, bytes(6), struct.pack(">H", number), bytes(16), struct.pack(">HH", 500, 500), bytes(50))
+    desc = box(b"stsd", struct.pack(">II", 0, 1), entry)
+    return box(b"trak", box(b"mdia", box(b"minf", local, box(b"stbl", desc))))
+
+
+chapters = chapter(b"tx3g") + chapter(b"jpeg")
 cases = {
+    "audio-ok-chapters": media(reference, codec=b"mp4a", extra=chapters),
+    "audio-reject-many": media(reference, codec=b"mp4a", extra=chapters + chapter(b"jpeg")),
+    "audio-reject-unbound": media(reference, codec=b"mp4a", extra=chapter(b"jpeg", number=2)),
+    "audio-reject-remote-chapters": media(reference, codec=b"mp4a", extra=chapter(b"tx3g", box(b"url ", bytes(4)))),
+    "audio-reject-moving-chapters": media(reference, codec=b"mp4a", ticks=4_200_000, extra=chapter(b"avc1")),
+    "reject-aux-video": media(reference, extra=chapters),
+    "ok-c2pa": valid[:20] + manifest + valid[20:],
+    "reject-other-uuid": valid + manifest.replace(manifest_id, bytes(16)),
+    "reject-nested-uuid": media(reference, extra=manifest),
+    "reject-duplicate-uuid": valid + manifest + manifest,
+    "reject-mismatched-jumb": valid + manifest.replace(b"jumb", b"abcd"),
+    "reject-malformed-jumb": valid + manifest.replace(b"\x0ejumb", b"\x0fjumb"),
+    "reject-short-uuid": valid + box(b"uuid", manifest_id),
     "ok-local": valid,
     "ok-portrait": media(reference, dims=(2160, 3840)),
     "ok-version-one-duration": media(reference, version=1),
@@ -74,11 +97,19 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         f.truncate(256 * 1024 * 1024 + 1)
     inputs = [str(target / name) for name in [*cases, large.name, "reject-too-large"]]
     if platform in (None, "android"):
+        worker = (android / "IndependentAudioSave.kt").read_text()
+        attempt = worker.split("  private fun download(", 1)[1].split("\n  private fun ", 1)[0]
+        # Keep the reviewed job's shrinking budget wired through the native owner.
+        if ("(job.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)" not in attempt
+                or "Deadline.afterMillis(remaining)" not in attempt
+                or "guard, deadline, part," not in attempt
+                or "MediaHttpsFile.TOTAL_MS" in attempt):
+            raise AssertionError("Independent saves must use the remaining reviewed job lifetime.")
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
-                "PublishedHttpsMediaReader.java", "ProgressiveAudioWindows.java",
+            android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+                "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
-        ], Path(__file__).with_name("MediaFileProof.java")], check=True)
+        ], Path(__file__).with_name("MediaFileProof.java"), Path(__file__).with_name("M4aStartupProof.java")], check=True)
         subprocess.run([java_bin / "java", "-Xmx24m", "-cp", target,
             "org.nostrocket.hypergolic.host.MediaFileProof", str(target), *inputs], check=True)
     if platform in (None, "ios"):
@@ -90,6 +121,49 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         viewport.write_text("import CoreGraphics\nenum Viewport {\n" + host[start:end] + "\n}\n")
         subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
             viewport, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
+            ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)
+        # Run the real transfer command and retirement paths without UIKit.
+        video = (ios / "NativeFiniteVideo.swift").read_text()
+        worker = (ios / "OfflineAudioSave.swift").read_text()
+        template = Path(__file__).with_name("OfflineSaveCommandProof.swift").read_text()
+        command_start = video.index('    case "pause": pause(row, reason: "user")')
+        command_end = video.index('    case "seek":', command_start)
+        destroy = next(
+            line for line in video.splitlines() if 'if request["type"] as? String == "media.session.destroy"' in line)
+        pause_start = video.index("  private func pause(_ row: Session")
+        pause_end = video.index("    rememberOnStop(row)\n", pause_start)
+        focus_start = video.index("  func focusChanged(")
+        focus_end = video.index("  private func cancelTimer(", focus_start)
+        retire_start = video.index("  func retire(")
+        retire_end = video.index("  private func releasePlayer", retire_start)
+        cancel_start = worker.index("  func cancel(id:")
+        cancel_end = worker.index("  func cancel(scope:", cancel_start)
+        commands = target / "OfflineSaveCommandProof.swift"
+        commands.write_text(template.replace("  // INSERT_WORKER_CANCEL", worker[cancel_start:cancel_end].rstrip())
+                            .replace("    // INSERT_DESTROY", destroy)
+                            .replace("    // INSERT_COMMANDS", video[command_start:command_end].rstrip())
+                            .replace("  // INSERT_VIDEO_METHODS", video[pause_start:pause_end] +
+                                     "  }\n" + video[focus_start:focus_end] + video[retire_start:retire_end].rstrip()))
+        subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path",
+                        target / "swiftcache", commands, "-o", target / "command-proof"], check=True)
+        subprocess.run([target / "command-proof"], check=True)
+        # Keep UIKit and the network out of this proof while exercising the real job and file sink.
+        proof_worker = target / "OfflineSaveWorker.swift"
+        if worker.count("FileManager.default.temporaryDirectory") != 1:
+            raise AssertionError("Offline save proof must isolate the worker staging directory.")
+        proof_worker.write_text(worker.replace("import Network\n", "").replace("import UIKit\n", "")
+                                .replace("FileManager.default.temporaryDirectory", "OfflineSaveProofSpace.root"))
+        records = (ios / "OfflineAudioSaveRecords.swift").read_text()
+        app_support = "FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first"
+        if records.count(app_support) != 1:
+            raise AssertionError("Offline save proof must isolate the private receipt directory.")
+        proof_records = target / "OfflineSaveRecords.swift"
+        proof_records.write_text(records.replace(app_support, "OfflineSaveProofSpace.root"))
+        subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
+            proof_worker, proof_records, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift",
+            ios / "PublishedHTTPResponse.swift", ios / "ListeningCheckpoint.swift",
+            Path(__file__).with_name("OfflineSaveDeadlineProof.swift"), "-o", target / "save-deadline-proof"], check=True)
+        subprocess.run([target / "save-deadline-proof", target / "offline-proof-store", target / "audio-ok-chapters"], check=True)
     print(f"Native Media checks passed {len(inputs)} local cases, including a 161 MiB sparse file.")

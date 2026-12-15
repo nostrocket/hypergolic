@@ -10,7 +10,8 @@ internal object RoutingTransport {
   private val main = Handler(Looper.getMainLooper())
   private data class Row(val config: CapabilityConfiguration, var push: ((String) -> Unit)? = null,
     var checkpoint: String? = null, var suspended: Boolean = false,
-    var delivery: Long = 0, val credits: RoutingPushCredits = RoutingPushCredits())
+    var delivery: Long = 0, val credits: RoutingPushCredits = RoutingPushCredits(),
+    var offlineSaveUsable: Boolean = true)
   private val rows = mutableMapOf<String, Row>()
   private var sink: ((String) -> Unit)? = null
   @Synchronized fun observeLifecycle(value: ((String) -> Unit)?) { sink = value }
@@ -23,6 +24,8 @@ internal object RoutingTransport {
     if (before != endpoints.revision()) {
       rows.values.forEach { it.checkpoint = null }
       if (replaced || !available) {
+        rows.values.forEach { it.offlineSaveUsable = false }
+        IndependentAudioSave.ownerChanged(user, epoch, available)
         val generations = rows.keys.toSet()
         main.post { NativeFiniteVideo.revokeGenerations(generations); NativeLiveRadio.revokeGenerations(generations); NativeGuestMedia.revokeGenerations(generations) }
       }
@@ -44,7 +47,7 @@ internal object RoutingTransport {
     if (!trackPublished && config.grantedDomains.none { it == "intent" || it == "inc" || it == "notify" || it == "config" || it == "link" }) return true
     if (!endpoints.register(generation, config.user, config.epoch, config.grantedDomains.contains("intent"), config.grantedDomains.contains("inc"),
       config.grantedDomains.contains("notify"), config.grantedDomains.contains("config"), trackPublished, config.grantedDomains.contains("link"))) return false
-    rows[generation] = Row(config); return true
+    rows[generation] = Row(config, offlineSaveUsable = !IndependentAudioSave.changing(config)); return true
   }
   @Synchronized fun ready(generation: String) { endpoints.ready(generation) }
   @Synchronized fun focus(generation: String, value: Boolean) { if (endpoints.focus(generation, value)) {
@@ -85,6 +88,28 @@ internal object RoutingTransport {
   @Synchronized fun liveMediaRevision(generation: String): String? {
     if (rows[generation]?.config?.mediaProfile !in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1")) return null
     return mediaRevision(generation)?.let { "$it:finite-live-mp3-v1" }
+  }
+  @Synchronized fun offlineSaveEndpointAvailable(generation: String, scope: CapabilityConfiguration): Boolean {
+    val row = rows[generation] ?: return false
+    return row.offlineSaveUsable && row.config === scope && backgroundMediaAllowed(generation)
+  }
+  @Synchronized fun offlineSaveReviewAvailable(generation: String, scope: CapabilityConfiguration): Boolean =
+    offlineSaveEndpointAvailable(generation, scope) && mediaRevision(generation) != null
+  @Synchronized fun <T> withOfflineSaveReview(generation: String, scope: CapabilityConfiguration, action: () -> T): T? =
+    if (offlineSaveReviewAvailable(generation, scope)) action() else null
+  @Synchronized fun setOfflineSaveControls(available: Boolean) {
+    if (!available) rows.values.forEach { it.offlineSaveUsable = false }
+    IndependentAudioSave.setControls(available)
+  }
+  @Synchronized fun setOfflineSaveGrantChanging(user: String, publisher: String, app: String, applying: Boolean) {
+    if (applying) rows.values.filter { it.config.user == user && it.config.publisher == publisher && it.config.appId == app }
+      .forEach { it.offlineSaveUsable = false }
+    IndependentAudioSave.setGrantChanging(user, publisher, app, applying)
+  }
+  @Synchronized fun <T> withOfflineSaveOwner(user: String, epoch: Long, action: () -> T): T? {
+    if (!endpoints.ownerAvailable() || endpoints.user() != user || endpoints.epoch() != epoch ||
+        endpoints.revision() >= 9_007_199_254_740_991L) return null
+    return action()
   }
   @Synchronized fun backgroundMediaAllowed(generation: String): Boolean {
     val row = rows[generation] ?: return false

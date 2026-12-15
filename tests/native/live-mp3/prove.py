@@ -25,6 +25,12 @@ with tempfile.TemporaryDirectory(prefix='hypergolic-live-mp3-') as name:
  start='struct CapabilityConfiguration {';end='/// Lease queries are synchronous across threads;'
  assert production.count(start)==1 and production.count(end)==1
  configuration=out/'CapabilityConfiguration.swift'
- configuration.write_text('import Foundation\nimport CoreFoundation\n'+start+production.split(start,1)[1].split(end,1)[0])
+ # CapabilityConfiguration refers to two operation constants. Include their
+ # production definitions without loading the unrelated publication transport.
+ outbox=(IOS/'NativeOutboxPlan.swift').read_text().splitlines()
+ constants=[line for line in outbox if line.strip().startswith(('static let bookmarkPublish =','static let directPublish ='))]
+ assert len(constants)==2
+ configuration.write_text('import Foundation\nimport CoreFoundation\nenum NativeOutboxPlan {\n' +
+                          '\n'.join(constants)+'\n}\n'+start+production.split(start,1)[1].split(end,1)[0])
  executable=out/'LiveMP3ConfigurationProof'
  run(['swiftc','-swift-version','6','-module-cache-path',out/'swiftcache',IOS/'NativeCanonicalJSON.swift',IOS/'NativeAppDataPolicy.swift',IOS/'LegacyReadOnlyContext.swift',configuration,HERE/'LiveMP3ConfigurationProof.swift','-o',executable]);run([executable])

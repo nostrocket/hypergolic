@@ -15,6 +15,12 @@ struct MediaFileProof {
 
   static func proveRanges() throws {
     let range = try MediaHTTPRange(start: 0)
+    let m4a = try MediaHTTPRange.initial("m4a")
+    precondition(m4a.end == 1_048_575)
+    for format in ["mp3", "aac", "detect"] {
+      let other = try MediaHTTPRange.initial(format)
+      precondition(other.end == 262_143)
+    }
     let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n"
     let matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n"
     let first = MediaHTTPRange.Sink(range: range)
@@ -100,6 +106,7 @@ struct MediaFileProof {
       try last.append(response(tail + tag + dates.replacingOccurrences(of: "08:50", with: "08:51")) + bytes)
       try last.finish()
       precondition(last.response?.bytes == bytes)
+      try reject("HTTP/1.1 302 Found\r\nLocation: /changed\r\n", range)
       if condition.isEmpty { continue }
       for wrong in [tag, tag + dates.replacingOccurrences(of: "08:49:37", with: "08:49:36"),
                     tag + dates.replacingOccurrences(of: "08:50:37", with: "08:50:36"),
@@ -223,7 +230,164 @@ struct MediaFileProof {
     } catch PublishedHTTPResponse.Failure.tooLarge {}
   }
 
+  static func proveListeningCheckpoint(_ root: URL) throws {
+    let directory = root.appendingPathComponent("swift-listening-checkpoint", isDirectory: true)
+    let path = directory.appendingPathComponent("position")
+    let files = FileManager.default
+    let revision = String(repeating: "ad", count: 16)
+    func record(user: String = "disposable-account", publisher: String = "test-publisher",
+                app: String = "test-napplet", version: String = "signed-release", revision: String = revision) -> ListeningCheckpoint? {
+      ListeningCheckpoint(directory: directory, user: user, publisher: publisher, app: app, version: version, revision: revision)
+    }
+    let now: UInt64 = 1_800_000_000_000
+    let checkpoint = record()!
+    let playing = ListeningCheckpoint.Point(index: 1, millis: 18_250)
+    let pausedAfterRewind = ListeningCheckpoint.Point(index: 1, millis: 3_250)
+    precondition(checkpoint.read(now: now) == nil)
+    for invalid in ["", revision + "\n", revision.uppercased(), String(repeating: "ü", count: 16)] {
+      precondition(record(revision: invalid) == nil)
+    }
+    try checkpoint.save(playing, now: now)
+    let bytes = try Data(contentsOf: path)
+    let resources = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    precondition(resources.isExcludedFromBackup == true)
+    precondition(bytes.count == 48)
+    precondition(bytes.range(of: Data("disposable-account".utf8)) == nil && bytes.range(of: Data(revision.utf8)) == nil)
+    // Cold open, then use the newest result even if the listener moved backward.
+    precondition(record()?.read(now: now + 1) == playing)
+    try checkpoint.save(pausedAfterRewind, now: now + 2)
+    for other in [record(user: "other"), record(publisher: "other"), record(app: "other"),
+                  record(version: "other"), record(revision: String(repeating: "0", count: 32))] {
+      precondition(other?.read(now: now + 3) == nil)
+      other?.clear(now: now + 3)
+    }
+    precondition(record()?.read(now: now + 3) == pausedAfterRewind)
+    // End of the item or policy retirement clears only the matching scope.
+    checkpoint.clear(now: now + 3)
+    precondition(record()?.read(now: now + 3) == nil)
+    let replay = ListeningCheckpoint.Point(index: 1, millis: 0)
+    try checkpoint.save(replay, now: now)
+    precondition(checkpoint.read(now: now + ListeningCheckpoint.ttlMillis - 1) == replay)
+    precondition(checkpoint.read(now: now + ListeningCheckpoint.ttlMillis) == nil)
+    precondition(!files.fileExists(atPath: path.path))
+
+    try checkpoint.save(playing, now: now)
+    precondition(checkpoint.read(now: now - 1) == nil)
+    var invalidIndex = bytes
+    invalidIndex[43] = 4
+    var invalidPosition = bytes
+    invalidPosition[44] = 3
+    for invalid in [Data(), bytes.dropLast(), bytes + Data([0]), invalidIndex, invalidPosition] {
+      try invalid.write(to: path)
+      precondition(checkpoint.read(now: now + 1) == nil)
+      precondition(!files.fileExists(atPath: path.path))
+    }
+    for invalid in [ListeningCheckpoint.Point(index: -1, millis: 0), .init(index: 0, millis: 43_200_001)] {
+      do {
+        try checkpoint.save(invalid, now: now)
+        preconditionFailure("Invalid listening position was saved")
+      } catch {
+        precondition(!files.fileExists(atPath: path.path))
+      }
+    }
+  }
+
+  static func proveOfflineSaveRecords(_ root: URL) throws {
+    let files = FileManager.default
+    precondition(OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: false))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: false, cellular: true))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: true, wifi: true, cellular: true))
+    precondition(!OfflineAudioFiles.usesOnlyWiFi(satisfied: false, wifi: true, cellular: false))
+    let owner = OfflineAudioOwner(user: "account-a", publisher: "publisher", app: "napplet")
+    let other = OfflineAudioOwner(user: "account-b", publisher: "publisher", app: "napplet")
+    let scope = OfflineAudioScope(owner: owner, version: "v1", epoch: 3)
+    let revision = String(repeating: "ab", count: 16)
+    let scopeKey = OfflineAudioSaveRecord.scopeKey(scope, revision: revision)
+    let otherKeys = [
+      OfflineAudioSaveRecord.scopeKey(.init(owner: other, version: scope.version, epoch: scope.epoch), revision: revision),
+      OfflineAudioSaveRecord.scopeKey(.init(owner: owner, version: "v2", epoch: scope.epoch), revision: revision),
+      OfflineAudioSaveRecord.scopeKey(scope, revision: String(repeating: "00", count: 16))
+    ]
+    precondition(otherKeys.allSatisfy { $0 != scopeKey })
+    // A receipt remains a lookup after a process change. It has no active lease.
+    precondition(scopeKey == OfflineAudioSaveRecord.scopeKey(.init(owner: owner, version: "v1", epoch: 4), revision: revision))
+    let authority = OfflineAudioSaveAuthority()
+    precondition(!authority.accept("job-1", owner: owner))
+    authority.setControls(true)
+    precondition(authority.accept("job-1", owner: owner))
+    precondition(authority.active("job-1") && !authority.accept("job-2", owner: other))
+    authority.grantChanging(other, true)
+    precondition(authority.active("job-1"))
+    authority.grantChanging(owner, true)
+    authority.grantChanging(owner, true)
+    precondition(!authority.active("job-1") && !authority.stableGrant(owner))
+    precondition(authority.withJob("job-1", { true }) == nil)
+    authority.grantChanging(owner, false)
+    precondition(!authority.accept("job-2", owner: owner))
+    authority.grantChanging(owner, false)
+    precondition(authority.stableGrant(owner) && authority.accept("job-2", owner: owner))
+    authority.revokeAccount()
+    precondition(!authority.active("job-2"))
+    authority.setControls(false)
+    authority.grantChanging(other, false)
+    authority.setControls(true)
+    precondition(authority.accept("job-3", owner: other))
+    authority.release("job-1")
+    precondition(authority.active("job-3"))
+    precondition(authority.withJob("job-3", { true }) == true)
+    authority.setControls(false)
+    precondition(!authority.active("job-3"))
+    authority.setControls(true)
+    precondition(!authority.active("job-3"))
+
+    let source = "https://example.test/private.mp3?secret=synthetic-membership-credential"
+    let fileKey = OfflineAudioFiles.hash([owner.user, owner.publisher, owner.app, source])
+    let directory = root.appendingPathComponent("swift-save-receipt", isDirectory: true)
+    let path = directory.appendingPathComponent("status")
+    let now: UInt64 = 1_800_000_000_000
+    var record = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey], wifi: true, created: now, state: .working)
+    try record.save(at: path)
+    let raw = try String(contentsOf: path, encoding: .utf8)
+    let resources = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    precondition(resources.isExcludedFromBackup == true && !raw.contains(source) && !raw.contains("synthetic-membership-credential"))
+    let reopened = OfflineAudioSaveRecord.read(at: path, now: now + 1)
+    precondition(reopened?.scope == scopeKey && reopened?.keys == [fileKey] && reopened?.wifi == true)
+    precondition(reopened?.reconciledState(completed: 0) == .interrupted)
+    precondition(reopened?.reconciledState(completed: 1) == .completed)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now - 1) == nil)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now + ListeningCheckpoint.ttlMillis) == nil)
+    record.state = .cancelled
+    try record.save(at: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now)?.state == .cancelled)
+    precondition(record.reconciledState(completed: 0) == .cancelled)
+    precondition(record.reconciledState(completed: 1) == .cancelled)
+    let keys = (0..<4).map { OfflineAudioFiles.hash([fileKey, String($0)]) }
+    let queued = OfflineAudioSaveRecord(scope: scopeKey, keys: keys, wifi: true, created: now, state: .completed)
+    let installed = keys.map { directory.appendingPathComponent($0).appendingPathExtension("m4a") }
+    for mask in 0..<16 {
+      for (index, file) in installed.enumerated() {
+        if mask & (1 << index) != 0 { try Data([UInt8(index)]).write(to: file) }
+        else if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
+      }
+      let exact = queued.installedFiles(in: directory)
+      let firstMissing = (0..<keys.count).first { mask & (1 << $0) == 0 } ?? keys.count
+      precondition(exact.savedMask == mask && exact.completed == firstMissing)
+      precondition(queued.reconciledState(completed: exact.completed) == (mask == 15 ? .completed : .interrupted))
+    }
+    print("iOS offline receipt preserves all sixteen saved-file patterns after removal.")
+    let malformed = OfflineAudioSaveRecord(scope: scopeKey, keys: [fileKey, fileKey], wifi: true, created: now, state: .working)
+    try malformed.save(at: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
+    try Data(repeating: 0, count: 1025).write(to: path)
+    precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
+  }
+
   static func main() throws {
+    let padding = Data(repeating: 0, count: 16)
+    precondition(MediaHTTPSFile.detectAudio(padding) == nil)
+    precondition(MediaHTTPSFile.detectAudio(Data("ID3".utf8) + padding) == "mp3")
+    precondition(MediaHTTPSFile.detectAudio(Data([255, 241]) + padding) == "aac")
+    precondition(MediaHTTPSFile.detectAudio(Data("0000ftyp".utf8) + padding) == "m4a")
     let host = CGRect(x: 0, y: 0, width: 390, height: 808)
     let player = CGRect(x: 0, y: 678, width: 390, height: 130)
     let guest = Viewport.guestViewport(in: host, cards: [player])
@@ -237,6 +401,8 @@ struct MediaFileProof {
     try proveRanges()
     try proveConditionalRanges()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    try proveListeningCheckpoint(root)
+    try proveOfflineSaveRecords(root)
     let directory = root.appendingPathComponent("swift-sink")
     let destination = directory.appendingPathComponent("video.mp4")
     let fm = FileManager.default
@@ -248,6 +414,41 @@ struct MediaFileProof {
       if url.lastPathComponent.hasPrefix("audio-") {
         let audio = FiniteMP4.accepts(url, audioOnly: true, check: {})
         precondition(audio == url.lastPathComponent.hasPrefix("audio-ok-"), url.lastPathComponent)
+      }
+      if url.lastPathComponent == "audio-ok-chapters" {
+        let staged = url.deletingLastPathComponent().appendingPathComponent("staged.m4a")
+        try fm.copyItem(at: url, to: staged)
+        precondition(FiniteMP4.accepts(staged, audioOnly: true, staging: true, check: {}))
+        let bytes = try Data(contentsOf: staged)
+        precondition(String(decoding: bytes, as: UTF8.self).components(separatedBy: "free").count == 3)
+        precondition(FiniteMP4.accepts(staged, audioOnly: true, check: {}))
+        let original = try Data(contentsOf: url)
+        let whole = MediaHTTPRange.Response(total: original.count, tag: nil, bytes: original, modified: nil)
+        let small = ProgressiveAudioWindows(first: whole, format: "m4a")
+        precondition(small.bytes(at: 0, wanted: original.count) == bytes)
+        let window = MediaHTTPRange.window
+        let padding = 3 * window
+        func word(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).bigEndian) { Data($0) } }
+        var leading = Data(original.prefix(20))
+        leading.append(word(original.count - 34 + padding))
+        leading.append(Data("moov".utf8))
+        leading.append(word(padding))
+        leading.append(Data("free".utf8))
+        leading.append(Data(repeating: 0, count: padding - 8))
+        leading.append(original.dropFirst(28))
+        let first = MediaHTTPRange.Response(total: leading.count, tag: nil, bytes: leading.prefix(window), modified: nil)
+        var large = ProgressiveAudioWindows(first: first, format: "m4a")
+        precondition(large.needsPrefix && large.bytes(at: 0, wanted: 1) == nil)
+        let range = try large.request(at: window)
+        precondition(range.start == window && range.end == leading.count - 15)
+        let body = leading.subdata(in: window..<(range.end + 1))
+        large.store(.init(total: leading.count, tag: nil, bytes: body, modified: nil), for: range)
+        precondition(!large.needsPrefix && !large.rejectedPrefix)
+        precondition(large.bytes(at: padding + 28, wanted: bytes.count - 42) == bytes.subdata(in: 28..<(bytes.count - 14)))
+        var bad = ProgressiveAudioWindows(first: first, format: "m4a")
+        bad.store(.init(total: leading.count, tag: nil, bytes: body.dropLast(), modified: nil), for: range)
+        precondition(bad.rejectedPrefix && bad.bytes(at: 0, wanted: 16) == nil)
+        try fm.removeItem(at: staged)
       }
       if url.lastPathComponent == "ok-mdat-before-moov" { precondition(windows <= 3, "large mdat was not skipped") }
     }
@@ -291,6 +492,10 @@ struct MediaFileProof {
     }
     let expired = make(until: .now() - .seconds(1))
     reject(expired) { try expired.append(response(head + "Content-Length: 3\r\n")) }
+    do {
+      _ = try expired.finish()
+      preconditionFailure("Expired transfer reached file validation")
+    } catch MediaHTTPSFile.Failure.cancelled {}
     let invalidFile = make()
     reject(invalidFile) {
       try invalidFile.append(response(head + "Content-Length: 3\r\n") + Data([0, 0, 0]))

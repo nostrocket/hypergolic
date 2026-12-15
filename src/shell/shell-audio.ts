@@ -1,15 +1,17 @@
-export type AudioAction = 'play' | 'pause' | 'stop';
+export type AudioAction = 'play' | 'pause' | 'stop' | 'remove-offline' | 'rewind' | 'forward'
+  | 'rate-1' | 'rate-1.25' | 'rate-1.5' | 'rate-2'
+  | 'sleep-off' | 'sleep-15' | 'sleep-30' | 'sleep-60' | 'sleep-end';
 type Track = Readonly<{
   mediaId: string; title: string; artist: string; host: string;
   status: 'playing' | 'paused' | 'buffering' | 'stopped';
-  position: number; duration: number;
+  position: number; duration: number; saved?: boolean; download?: number; speed?: number; sleep?: string; seekable?: boolean;
 }>;
 export type ShellAudioEvent = Readonly<{
   type: 'shell-audio'; sessionId: string; generation: string;
-  audio: Track | {mediaId: string; status: 'retired'} | {mediaId: string; status: 'approval'};
+  audio: Track | {mediaId: string; status: 'retired'} | {mediaId: string; status: 'approval'; kind?: 'audio' | 'video'};
 }>;
 export type ShellTrack = Track & {sessionId: string; generation: string; progress: number; playing: boolean};
-type HeaderAudio = ShellTrack | Readonly<{status: 'approval'; sessionId: string; mediaId: string}>;
+type HeaderAudio = ShellTrack | Readonly<{status: 'approval'; kind?: 'audio' | 'video'; sessionId: string; mediaId: string}>;
 
 export function audioInitials(name: string): string {
   return name.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();

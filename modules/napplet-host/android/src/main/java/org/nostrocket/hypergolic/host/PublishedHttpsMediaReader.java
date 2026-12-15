@@ -1,6 +1,16 @@
 package org.nostrocket.hypergolic.host;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import javax.net.ssl.HttpsURLConnection;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.AddressPolicy;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.BoundTransfer;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.HostResolver;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.ReadProfile;
+import org.nostrocket.hypergolic.host.PublishedHttpsTransport.RoutedReader;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.DNS;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.defaultSocketFactory;
+import static org.nostrocket.hypergolic.host.PublishedHttpsTransport.fetchWithTransport;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.text.ParseException;
@@ -29,6 +39,51 @@ import static org.nostrocket.hypergolic.host.PublishedHttpsResponseReader.unique
 /** Reads bounded HTTP responses for one finite media representation. */
 final class PublishedHttpsMediaReader {
   private PublishedHttpsMediaReader() {}
+
+  // Changing between sequential and ranged reads must not grant another
+  // redirect chain. The new connection still checks DNS and TLS.
+  static <T> RoutedReader<T> routed(boolean resolved, RoutedReader<T> reader) {
+    if (!resolved) return reader;
+    return (input, abort, destination) -> {
+      try { return reader.read(input, abort, destination); }
+      catch (ResourceRedirect redirect) { throw new IOException("Resolved Media destination redirected"); }
+    };
+  }
+
+  static <T> T getMedia(String rawUrl, AddressPolicy policy, Cancellation cancellation, Deadline deadline,
+      int idleMs, RoutedReader<T> reader) throws IOException {
+    TransferIdle idle = new TransferIdle(idleMs);
+    Cancellation active = () -> idle.expired() || (cancellation != null && cancellation.isCancelled());
+    HostResolver resolver = cancellation instanceof BoundTransfer bound ? bound : InetAddress::getAllByName;
+    return fetchWithTransport(rawUrl, policy, active, resolver, DNS,
+        defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+        deadline, idleMs, idle, "",
+        (input, abort, destination) -> reader.read(new java.io.BufferedInputStream(input), abort, destination));
+  }
+  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      MediaHttpRange range, MediaHttpRange.Response representation, boolean resolved) throws IOException {
+    return getMediaRange(rawUrl, policy, cancellation, range, representation, resolved, null);
+  }
+
+  static MediaHttpRange.Response getMediaRange(String rawUrl, AddressPolicy policy, Cancellation cancellation,
+      MediaHttpRange range, MediaHttpRange.Response representation, boolean resolved,
+      java.util.function.Consumer<MediaHttpRange.Response> onPrefix) throws IOException {
+    var active = new PublishedHttpsMediaReader.RangeGuard(cancellation, representation != null);
+    // Resume at the already validated destination instead of replaying every redirect
+    // for the movie index and subsequent windows. DNS and TLS are checked on every read.
+    String target = representation != null ? representation.effectiveUrl() : rawUrl;
+    try {
+      return fetchWithTransport(target, policy, active, InetAddress::getAllByName, DNS,
+          defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
+          active.deadline, active.idleMs, active.idle, range.header(representation),
+          // Avoid one socket timeout update and TLS call per header byte.
+          routed(resolved, (input, abort, url) ->
+              PublishedHttpsMediaReader.readMediaRange(new java.io.BufferedInputStream(input),
+                  range, representation, abort::isCancelled, url, onPrefix)));
+    } catch (IOException failure) {
+      throw active.failure(failure);
+    }
+  }
 
   // The abort monitor can close a stalled TLS socket before read() throws
   // SocketTimeoutException. Remember which signal actually triggered the abort.
@@ -68,7 +123,15 @@ final class PublishedHttpsMediaReader {
     }
   }
 
-  static int readMediaLength(InputStream input, int maxBytes) throws IOException {
+  // Discard the whole response before reading its body if this MP3 origin can
+  // support validated random reads. The range reader checks the destination again.
+  static final class SeekableCandidate extends IOException {
+    private static final long serialVersionUID = 1L;
+    final String destination;
+    SeekableCandidate(String destination) { this.destination = destination; }
+  }
+
+  static int readMediaLength(InputStream input, int maxBytes, String mp3Destination) throws IOException {
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
     if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");
     for (int i = 0; i < block.text.length(); i++) {
@@ -94,6 +157,13 @@ final class PublishedHttpsMediaReader {
     }
     long length = parseLength(rawLength);
     if (length < 1 || length > maxBytes) throw new IOException("Invalid Media body length");
+    if (mp3Destination != null && !"none".equalsIgnoreCase(uniqueHeader(headers, "accept-ranges"))) {
+      String tag = uniqueHeader(headers, "etag");
+      if (MediaHttpRange.strongTag(tag) || MediaHttpRange.strongDate(tag,
+          uniqueHeader(headers, "last-modified"), uniqueHeader(headers, "date")) != null) {
+        throw new SeekableCandidate(mp3Destination);
+      }
+    }
     return (int)length;
   }
 
@@ -101,9 +171,18 @@ final class PublishedHttpsMediaReader {
   static final class MediaHttpRange {
     static final class Unavailable extends IOException {
       private static final long serialVersionUID = 1L;
-      Unavailable() { super("Origin requires a sequential Media download"); }
+      final String destination;
+      Unavailable(String destination) {
+        super("Origin requires a sequential Media download");
+        this.destination = destination;
+      }
     }
     static final int WINDOW = 256 * 1024;
+    static final int M4A_PREFIX = 4 * WINDOW;
+
+    static MediaHttpRange initial(String format) {
+      return new MediaHttpRange(0, "m4a".equals(format) ? M4A_PREFIX : WINDOW);
+    }
     static final int MAX_TAIL = 2 * 1024 * 1024;
     static final long MAX_LENGTH = 256L * 1024 * 1024;
     static final long MAX_TRANSFER = 2 * MAX_LENGTH;
@@ -118,7 +197,17 @@ final class PublishedHttpsMediaReader {
     }
 
     MediaHttpRange(long start, int length) {
-      if (start < 0 || start >= MAX_LENGTH || length < 1 || length > MAX_TAIL || start == 0 && length > WINDOW) {
+      this(start, length, false);
+    }
+
+    static MediaHttpRange coalescedM4a(int length) {
+      if (length <= M4A_PREFIX) throw new IllegalArgumentException("Invalid coalesced M4A range");
+      return new MediaHttpRange(0, length, true);
+    }
+
+    private MediaHttpRange(long start, int length, boolean coalesced) {
+      if (start < 0 || start >= MAX_LENGTH || length < 1 || length > MAX_TAIL ||
+          start == 0 && length > WINDOW && length != M4A_PREFIX && !coalesced) {
         throw new IllegalArgumentException("Invalid Media range");
       }
       this.start = start;
@@ -131,23 +220,35 @@ final class PublishedHttpsMediaReader {
       return range + "If-Range: " + previous.modified() + "\r\n";
     }
 
+    record ContentRange(long start, long end, long total) {
+      static ContentRange parse(String value) throws IOException {
+        Matcher match = CONTENT_RANGE.matcher(value == null ? "" : value);
+        if (!match.matches()) throw new IOException("Invalid Media Content-Range");
+        long start = Long.parseLong(match.group(1));
+        long end = Long.parseLong(match.group(2));
+        long total = Long.parseLong(match.group(3));
+        if (start > end || end >= total || total > MAX_LENGTH) throw new IOException("Invalid Media range bounds");
+        return new ContentRange(start, end, total);
+      }
+    }
+
     long validateLength(String contentRange, long length) throws IOException {
-      Matcher match = CONTENT_RANGE.matcher(contentRange == null ? "" : contentRange);
-      if (!match.matches()) throw new IOException("Invalid Media Content-Range");
-      long start = Long.parseLong(match.group(1));
-      long end = Long.parseLong(match.group(2));
-      long total = Long.parseLong(match.group(3));
-      if (start != this.start || total <= start || total > MAX_LENGTH || end != Math.min(this.end, total - 1) || length != end - start + 1) {
+      ContentRange value = ContentRange.parse(contentRange);
+      if (value.start != start || value.end != Math.min(end, value.total - 1) || length != value.end - value.start + 1) {
         throw new IOException("Unexpected Media range length");
       }
-      return total;
+      return value.total;
     }
 
     record Response(long total, String tag, byte[] bytes, String modified, String effectiveUrl) {}
 
+    static boolean strongTag(String tag) {
+      return tag != null && STRONG_ETAG.matcher(tag).matches();
+    }
+
     // RFC 9110 §§8.8.2.2 and 13.1.5. Allow a conservative clock margin and
     // never interpret a weak or unsupported quoted entity-tag as a missing tag.
-    private static String strongDate(String tag, String modified, String date) {
+    static String strongDate(String tag, String modified, String date) {
       if (tag != null && !UNQUOTED_TOKEN.matcher(tag).matches()) return null;
       if (modified == null || date == null || modified.length() != 29 || date.length() != 29) return null;
       SimpleDateFormat imf = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
@@ -166,7 +267,13 @@ final class PublishedHttpsMediaReader {
   static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
       MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
       String effectiveUrl) throws IOException {
-    boolean conditional = representation != null && representation.modified() != null;
+    return readMediaRange(input, range, representation, cancellation, effectiveUrl, null);
+  }
+
+  static MediaHttpRange.Response readMediaRange(InputStream input, MediaHttpRange range,
+      MediaHttpRange.Response representation, PublishedHttpsTransport.Cancellation cancellation,
+      String effectiveUrl, java.util.function.Consumer<MediaHttpRange.Response> onPrefix) throws IOException {
+    boolean conditional = representation != null;
     if (conditional && !representation.effectiveUrl().equals(effectiveUrl)) throw new IOException("Media range URL changed");
     HeaderBlock block = readHeaders(input, PublishedHttpsTransport.MAX_RESPONSE_HEADER_BYTES);
     if (!block.text.startsWith("HTTP/1.1 ")) throw new IOException("Invalid Media response version");
@@ -189,27 +296,46 @@ final class PublishedHttpsMediaReader {
     }
     long length = parseLength(rawLength);
     if (status == 200 && representation == null && range.start == 0 && !headers.containsKey("content-range") &&
-        length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable();
+        length > 0 && length <= MediaHttpRange.MAX_LENGTH) throw new MediaHttpRange.Unavailable(effectiveUrl);
     if (status != 206) throw new IOException("Origin does not offer bounded Media ranges");
     long total = range.validateLength(uniqueHeader(headers, "content-range"), length);
     String lastModified = uniqueHeader(headers, "last-modified");
     String date = uniqueHeader(headers, "date");
-    boolean strongTag = tag != null && MediaHttpRange.STRONG_ETAG.matcher(tag).matches();
+    boolean strongTag = MediaHttpRange.strongTag(tag);
     String modified = strongTag ? null : MediaHttpRange.strongDate(tag, lastModified, date);
     if (representation != null && (representation.total() != total || !Objects.equals(representation.tag(), tag) ||
         !Objects.equals(representation.modified(), modified))) {
       throw new IOException("Media representation changed during playback");
     }
+    // A hint for one concurrent conditional read. Never expose the prefix
+    // to the decoder until both exact response lengths and EOF are checked.
+    if (onPrefix != null && representation == null && range.start == 0 &&
+        (strongTag || modified != null) && length == MediaHttpRange.M4A_PREFIX && total >= 4 * length) {
+      byte[] prefix = readExact(input, 64, cancellation);
+      if (largeLeadingIndex(prefix)) {
+        onPrefix.accept(new MediaHttpRange.Response(total, tag, prefix, modified, effectiveUrl));
+      }
+      input = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(prefix), input);
+    }
     byte[] bytes = readExact(input, (int)length, cancellation);
     if (input.read() != -1) throw new IOException("Trailing Media range bytes");
     if (!strongTag && (modified == null || (representation == null && range.start != 0))) {
-      if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable();
+      if (range.start == 0 && representation == null) throw new MediaHttpRange.Unavailable(effectiveUrl);
       throw new IOException("Media range requires a strong validator");
     }
     return new MediaHttpRange.Response(total, tag, bytes, modified, effectiveUrl);
   }
 
-  private static boolean mediaConnectionCloses(String value) {
+  static boolean largeLeadingIndex(byte[] prefix) {
+    if (prefix.length < 16 || java.nio.ByteBuffer.wrap(prefix).getInt(4) != 0x66747970) return false;
+    var boxes = java.nio.ByteBuffer.wrap(prefix);
+    int offset = boxes.getInt(0);
+    if (offset < 8 || offset > prefix.length - 8 || boxes.getInt(offset + 4) != 0x6d6f6f76) return false;
+    int size = boxes.getInt(offset);
+    return size > 2 * MediaHttpRange.WINDOW && size <= MediaHttpRange.M4A_PREFIX - offset;
+  }
+
+  static boolean mediaConnectionCloses(String value) {
     if (value == null) return true;
     boolean close = false;
     for (String token : value.split(",", -1)) {

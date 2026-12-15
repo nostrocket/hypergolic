@@ -25,6 +25,7 @@ struct PublishedHTTPResponse {
   let status: Int
   let headers: [String: String]
   let body: Data
+  var resourceSource: String?
 
   static func validLimit(_ bytes: Int, resource: Bool, upload: Bool, recovery: Bool, artifact: Bool) -> Bool {
     guard [resource, upload, recovery, artifact].filter({ $0 }).count <= 1 else { return false }
@@ -40,7 +41,8 @@ struct PublishedHTTPResponse {
     let separator = Data([13, 10, 13, 10])
     guard let boundary = wire.range(of: separator), boundary.lowerBound <= maximumHeaderBytes else { throw Failure.invalidResponse }
     let (status, headers) = try parseHead(wire.prefix(upTo: boundary.lowerBound),
-      allowsRepeatedInformational: resourceProfile || uploadProfile || recoveryProfile || artifactProfile)
+      allowsRepeatedInformational: resourceProfile || uploadProfile || recoveryProfile || artifactProfile,
+      resourceConnection: resourceProfile)
     if (resourceProfile || artifactProfile) && [301,302,303,307,308].contains(status) {
       guard let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else { throw Failure.resourcePolicy }
       throw Failure.resourceRedirect(location)
@@ -79,7 +81,7 @@ struct PublishedHTTPResponse {
     return try complete(body)
   }
 
-  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool, additionalSingular: Set<String> = []) throws -> (Int, [String: String]) {
+  static func parseHead(_ rawHead: Data, allowsRepeatedInformational: Bool, additionalSingular: Set<String> = [], resourceConnection: Bool = false) throws -> (Int, [String: String]) {
     guard rawHead.allSatisfy({ $0 >= 32 && $0 <= 126 || $0 == 13 || $0 == 10 }),
           let head = String(data: rawHead, encoding: .ascii) else { throw Failure.invalidResponse }
     let lines = head.components(separatedBy: "\r\n")
@@ -91,10 +93,19 @@ struct PublishedHTTPResponse {
     else { throw Failure.invalidResponse }
     let singular = additionalSingular.union(["content-length", "transfer-encoding", "content-encoding", "location", "connection"])
     var headers: [String: String] = [:]
+    var splitConnection = false
     for line in lines.dropFirst() {
       guard let colon = line.firstIndex(of: ":") else { throw Failure.invalidResponse }
       let name = String(line[..<colon]).lowercased()
       let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+      // A CDN can split these two connection options across header lines.
+      if resourceConnection, name == "connection", let prior = headers[name] {
+        guard !splitConnection, Set([prior.lowercased(), value.lowercased()]) == ["close", "transfer-encoding"]
+        else { throw Failure.invalidResponse }
+        headers[name] = "close"
+        splitConnection = true
+        continue
+      }
       guard !name.isEmpty, name.utf8.allSatisfy({ byte in
         (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45
       }), (!headers.keys.contains(name) || allowsRepeatedInformational && !singular.contains(name)), !value.contains("\r"), !value.contains("\n")
@@ -102,6 +113,7 @@ struct PublishedHTTPResponse {
       // Resource headers never enter the SDK; repeated informational values have no authority.
       if headers[name] == nil { headers[name] = value }
     }
+    if splitConnection && headers["transfer-encoding"]?.lowercased() != "chunked" { throw Failure.invalidResponse }
     return (status, headers)
   }
 
@@ -203,6 +215,11 @@ protocol PublishedHTTPStreamSink: AnyObject {
 /// The platform player can only read a bounded window of one immutable representation at a time.
 struct MediaHTTPRange: Sendable {
   static let window = 256 * 1024
+  private static let m4aPrefix = 4 * window
+
+  static func initial(_ format: String) throws -> MediaHTTPRange {
+    try MediaHTTPRange(start: 0, count: format == "m4a" ? m4aPrefix : window)
+  }
   static let maximumIndex = 2 * 1024 * 1024
   static let maximumLength = 256 * 1024 * 1024
   static let maximumTransfer = 2 * maximumLength
@@ -210,9 +227,12 @@ struct MediaHTTPRange: Sendable {
   let end: Int
   let previous: Response?
 
-  init(start: Int, previous: Response? = nil, count: Int = Self.window) throws {
+  init(start: Int, previous: Response? = nil, count: Int = Self.window, leadingEnd: Int? = nil) throws {
     guard (0..<Self.maximumLength).contains(start), (1...Self.maximumIndex).contains(count),
-          count <= Self.window || (start >= Self.window && previous?.total == start + count) else {
+          count <= Self.window || (start >= Self.window && previous?.total == start + count) ||
+          (start == 0 && previous == nil && count == Self.m4aPrefix) ||
+          (start >= Self.window && previous?.bytes.count == start &&
+            start + count <= (previous?.total ?? 0) && leadingEnd == start + count) else {
       throw PublishedHTTPResponse.Failure.tooLarge
     }
     self.start = start; end = min(start + count, Self.maximumLength) - 1
@@ -271,7 +291,7 @@ struct MediaHTTPRange: Sendable {
         let (status, headers) = try PublishedHTTPResponse.parseHead(head.prefix(upTo: split.lowerBound),
           allowsRepeatedInformational: true, additionalSingular: ["content-range", "etag", "date", "last-modified"])
         if [301, 302, 303, 307, 308].contains(status) {
-          guard previous?.modified == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
+          guard previous == nil, let location = headers["location"], !location.isEmpty, location.utf8.count <= 8192 else {
             throw PublishedHTTPResponse.Failure.resourcePolicy
           }
           throw PublishedHTTPResponse.Failure.resourceRedirect(location)

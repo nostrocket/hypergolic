@@ -510,3 +510,190 @@ test('independent shell and napplet publishers retain scoped lifecycle when outp
   expect(result).toEqual({end:{sessionId:shellId,reason:'user'},states:[{status:'paused',volume:1},
     {status:'playing',position:4212},{status:'stopped',reason:'ended',position:5000}]});
 });
+
+test('extensionless finite audio reaches native detection without autoplay or an invented MIME type', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const url = 'https://audio.example.org/release/123?preview=true';
+  const result = await guest.evaluate(url => (window as any).napplet.media.createSession({
+    owner: 'shell', source: {url}, metadata: {mediaType: 'audio'}, autoplay: true,
+  }), url);
+  expect(result).toEqual({sessionId:media,owner:'shell'});
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url,format:'detect',metadata:{mediaType:'audio'}},
+  ]);
+});
+
+for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).directory = api.feedBase('https://podcast.example/feed.xml');
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(1);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {id:requests[0].id, type:'media.experimental.feedDirectory', directory:'https://cdn.example/feed/'};
+    push({...event, directory:'https://cdn.example/feed/?secret=x'});
+    push({...event, token:'unexpected'});
+    push(event);
+  });
+  expect(await guest.evaluate(() => (window as any).directory)).toEqual('https://cdn.example/feed/');
+});
+
+for (const modern of [true,false]) test('recovery requires the requested plan and a bounded native position, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).recovery = api.recover('a'.repeat(32));
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(1);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {...requests[0], type:'media.experimental.recovered', index:1, position:109.694};
+    push({...event, revision:'b'.repeat(32)});
+    push({...event, index:4});
+    push({...event, position:-1});
+    push({...event, url:'https://example.org/'});
+    push(event);
+  });
+  expect(await guest.evaluate(() => (window as any).recovery)).toEqual({revision:'a'.repeat(32),index:1,position:109.694});
+});
+
+for (const modern of [true, false]) test('development listening controls are scoped and opt-in, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const {sessionId} = await api.createSession({owner:'shell',source:{url:'https://audio.example.org/show.mp3'}});
+    const test = api.experimentalListening;
+    (window as any).changes = [];
+    test.watch(sessionId, (snapshot:unknown) => (window as any).changes.push(snapshot));
+    test.setRate(sessionId, 8);
+    test.setSleep(sessionId, 'forever');
+    test.setRate('unknown', 1);
+    test.setRate(sessionId, 1.5);
+    test.setSleep(sessionId, 'end');
+  });
+  const wire = () => page.evaluate(() => (window as any).__mediaProof.requests.slice(1));
+  await expect.poll(wire).toEqual(['observe','rate-1.5','sleep-end'].map(action => ({
+    type:'media.experimental.listening', sessionId:media, action,
+  })));
+  const snapshot = {ready:true, rate:1.5, sleep:'end', saved:true, fast:true, download:-1};
+  await page.evaluate(({media,snapshot}) => {
+    const {push} = (window as any).__mediaProof;
+    const message = {type:'media.experimental.snapshot',sessionId:media,...snapshot};
+    push({...message,rate:9});
+    push({...message,download:150});
+    push({...message,url:'https://hidden.example.org/'});
+    push({type:'media.session.ended',sessionId:media,reason:'destroyed'});
+    push({...message,rate:2});
+  },{media,snapshot});
+  await expect.poll(() => guest.evaluate(() => (window as any).changes)).toEqual([snapshot]);
+});
+
+test('only a bounded, explicit listening request reaches the development shell', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const items = ['a','b'].map(key => ({url:'https://example.org/'+key+'.mp3',title:key,artist:'Show',position:12,rate:1.25}));
+  const plan = {mode:'play',revision:'0123456789abcdef0123456789abcdef',items};
+  const result = await guest.evaluate(async plan => {
+    const media = (window as any).napplet.media;
+    const first = plan.items[0]!;
+    const second = plan.items[1]!;
+    const submit = (experimentalPlan:object) => media.createSession({owner:'shell',source:{url:first.url},experimentalPlan});
+    const invalid = [
+      {...plan,mode:'autoplay'}, {...plan,items:[]}, {...plan,items:[second]}, {...plan,items:[first,first]},
+      {...plan,items:[first,{...second,url:'http://example.org/b.mp3'}]},
+      {...plan,mode:'remove'}, {...plan,revision:'old'}, {...plan,items:[{...first,rate:3}]},
+      {...plan,items:Array.from({length:5},(_,i)=>({...first,url:i?first.url+i:first.url}))},
+    ];
+    for (const bad of invalid) if (!(await submit(bad)).error) return false;
+    const {sessionId} = await submit(plan);
+    media.experimentalListening.cancelNext(sessionId);
+    return !!sessionId;
+  },plan);
+  expect(result).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    {type:'media.session.create',id:expect.any(String),owner:'shell',url:items[0]!.url,format:'mp3',plan},
+    {type:'media.experimental.listening',sessionId:media,action:'cancel-next'},
+  ]);
+});
+
+for (const modern of [true,false]) test('independent save actions match only their own preview receipts, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern);
+  const revision = 'a'.repeat(32);
+  await guest.evaluate(revision => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).saveProbe = Promise.all([
+      api.saveStatus(revision), api.cancelSave(revision), api.saveStatus(revision),
+      api.saveStatus('bad').catch(() => 'invalid revision'),
+    ]);
+  }, revision);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(3);
+  const requests = await page.evaluate(revision => {
+    const {requests,push} = (window as any).__mediaProof;
+    const event = {id:requests[0].id, type:'media.experimental.saveStatus.result', revision,
+      state:'working', completed:1, index:1};
+    push({...event, revision:'b'.repeat(32)});
+    push({...event, source:'https://private.example.org'});
+    push({...event, completed:5});
+    push({type:'media.experimental.recovered',id:requests[0].id,revision,index:0,position:18});
+    push({...event, savedMask:3});
+    push({...event, id:requests[1].id, state:'cancelled', completed:0, index:0, savedMask:2});
+    push({...event, id:requests[2].id, state:'interrupted', completed:0, index:0, savedMask:16});
+    return requests;
+  }, revision);
+  expect(requests).toEqual([
+    {type:'media.experimental.saveStatus', id:expect.any(String), revision},
+    {type:'media.experimental.cancelSave', id:expect.any(String), revision},
+    {type:'media.experimental.saveStatus', id:expect.any(String), revision},
+  ]);
+  expect(await guest.evaluate(() => (window as any).saveProbe)).toEqual([
+    {revision,state:'working',completed:1,index:1}, {revision,state:'cancelled',completed:0,index:0,savedMask:2},
+    {revision,state:'interrupted',completed:0,index:0}, 'invalid revision',
+  ]);
+});
+
+test('independent downloads may be requested only for save and Wi-Fi plans', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const result = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media;
+    const item = {url:'https://media.example.org/episode.mp3',title:'Episode',artist:'Show',position:0,rate:1};
+    const submit = (mode:string, independent:unknown) => api.createSession({owner:'shell',source:{url:item.url},
+      experimentalPlan:{revision:'2'.repeat(32), mode, items:[item], independent}});
+    return {available: api.experimentalListening.independentSaveVersion, denied: await Promise.all([
+      submit('play', true), submit('remove', true), submit('save', 'true'),
+    ]), accepted:await submit('wifi', true)};
+  });
+  expect(result.available).toBe(1);
+  expect(result.denied).toEqual(Array(3).fill({error:expect.any(String)}));
+  expect(result.accepted).toEqual({owner:'shell',sessionId:media});
+  expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([
+    expect.objectContaining({plan:expect.objectContaining({mode:'wifi',independent:true})}),
+  ]);
+});
+
+test('an unsent independent cancel differs from a native unavailable reply', async ({page}) => {
+  const guest = await open(page, true, false, false, true);
+  const local = await guest.evaluate(async () => {
+    const api = (window as any).napplet.media.experimentalListening;
+    const revision = 'a'.repeat(32);
+    (window as any).saveLookups = Promise.all(Array.from({length:4}, () => api.saveStatus(revision)));
+    return api.cancelSave(revision).catch((error: Error) => error.message);
+  });
+  expect(local).toMatch(/Could not confirm cancellation/);
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(4);
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    for (const {id} of requests) push({type:'media.experimental.unavailable',id});
+  });
+  expect(await guest.evaluate(() => (window as any).saveLookups)).toEqual([null, null, null, null]);
+  await guest.evaluate(() => {
+    const api = (window as any).napplet.media.experimentalListening;
+    (window as any).saveCancel = api.cancelSave('a'.repeat(32));
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.at(-1).type)).toBe('media.experimental.cancelSave');
+  await page.evaluate(() => {
+    const {requests,push} = (window as any).__mediaProof;
+    push({type:'media.experimental.unavailable',id:requests.at(-1).id});
+  });
+  expect(await guest.evaluate(() => (window as any).saveCancel)).toBeNull();
+});

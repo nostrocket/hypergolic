@@ -905,3 +905,131 @@ test('development snapshots enter ordinary signature, HTML, consent, cache and t
   assert.equal(reads, 8);
   reopened.revoke();
 });
+
+test('an embedded named media release uses normal access review and an exact published pin offline', async t => {
+  const {database, sqlite} = await setup(t);
+  const html = getEmbeddedTestHtmlBytes();
+  const hash = createHash('sha256').update(html).digest('hex');
+  const identifier = 'embedded-audio';
+  const event = finalizeEvent({kind:35129, created_at:1_800_000_001, content:'Embedded audio test', tags:[
+    ['d',identifier],['x',hash],['R','media'],['R','storage'],['O','resource'],
+  ]}, new Uint8Array(32).fill(7));
+  const coordinate = {kind:35129 as const, pubkey:event.pubkey, identifier, relayHints:[]};
+  const manifest = await verifyManifest(coordinate,event);
+  const corrupt = html.slice();
+  corrupt[0] = corrupt[0]! ^ 1;
+  await assert.rejects(verifyArtifact(manifest,corrupt));
+  await assert.rejects(verifyManifest({...coordinate,identifier:'other'},event));
+  const artifact = await verifyArtifact(manifest,html);
+  const calls:string[] = [];
+  const offline = async ():Promise<never> => assert.fail('Unexpected network request');
+  const service = createPublishedSessionCoordinator({
+    database, sqlite, native:native(calls), newInstanceId:()=>SESSION,
+    identity:{sessionAuthority:()=>({user:USER,epoch:3,assertActive:()=>{}}),
+      getSnapshot:()=>({session:{epoch:3}})} as PublishedSessionDependencies['identity'],
+    lookupRelays:()=>[], source:{query:offline, readHtml:offline},
+  });
+  const signal = new AbortController().signal;
+  const launch = (accept:boolean) => service.prepareExact(artifact,{assertActive:()=>{},
+    reviewLaunch:async changes => { assert.equal(changes,true); return accept; }},signal);
+  await assert.rejects(launch(false));
+  assert.deepEqual(calls,[]);
+  const ready = await launch(true);
+  assert.ok(ready);
+  assert.equal(ready.descriptor.source,'published');
+  assert.equal(ready.descriptor.eventId,event.id);
+  const config = JSON.parse(JSON.parse(ready.hostInput).configuration);
+  assert.equal(config.mediaProfile,'owners-background-audio-v1');
+  assert.equal(config.fixture,'published');
+  assert.deepEqual(config.domains,['media','resource','storage']);
+  ready.revoke();
+  const restored = await service.reopenPinned(ready.descriptor,signal,offline);
+  assert.equal(JSON.parse(restored.hostInput).eventId,event.id);
+  restored.revoke();
+});
+
+test('packaged audio opens offline with ordinary consent and updates without crossing account boundaries', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace({user: USER, assertActive() {}}), emptyWorkspace, () => {});
+  const identity = {
+    sessionAuthority: () => ({user:USER, epoch:1, assertActive() {}}),
+    getSnapshot: () => ({session:{epoch:1, workspace:controller}}),
+  } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
+  const html = getEmbeddedTestHtmlBytes();
+  const newer = new TextEncoder().encode(new TextDecoder().decode(html).replace('fixture-loaded', 'new-edition'));
+  const appId = 'listening-test';
+  const sign = (bytes:Uint8Array, created_at:number) => finalizeEvent({
+    kind:35129, created_at, content:'Listening test', tags:[
+      ['d',appId],['x',createHash('sha256').update(bytes).digest('hex')],['R','media'],['R','storage'],['O','resource'],
+    ],
+  },new Uint8Array(32).fill(23));
+  const first = sign(html,1_800_000_001);
+  const second = sign(newer,1_800_000_002);
+  const link = naddrEncode({kind:35129,pubkey:first.pubkey,identifier:appId});
+  const calls:string[] = [];
+  const nativePort = Object.assign(new NativeLeases(), native(calls));
+  const packaged = [{eventId:first.id, signedEvent:first, readHtml:() => html}];
+  let online = false;
+  const query = async () => { assert(online, 'unrequested network access'); return [second]; };
+  const readHtml = async () => { assert(online, 'unrequested artifact fetch'); return newer; };
+  const owner = createRuntimeOwner(database,identity,nativePort,undefined,{
+    sqlite, native:nativePort, lookupRelays:()=>['wss://relay.example.org'], source:{query,readHtml}, packaged,
+  });
+  const signal = new AbortController().signal;
+  const open = (id:string) => owner.openPublishedLink(link,signal,async () => true,id);
+  await assert.rejects(open(second.id));
+  await assert.rejects(owner.openPublishedLink(link,signal,async () => false,first.id));
+  packaged[0]!.signedEvent = second;
+  await assert.rejects(open(first.id));
+  packaged[0]!.signedEvent = first;
+  packaged[0]!.readHtml = () => newer;
+  await assert.rejects(open(first.id));
+  assert.deepEqual(calls,[]);
+  packaged[0]!.readHtml = () => html;
+  const card = await owner.openPublishedLink(link,signal,async review => {
+    assert.equal(review.publisher,first.pubkey);
+    assert.equal(review.eventId,first.id);
+    return true;
+  },first.id);
+  assert.equal(card.source,'published');
+  controller.change(openNapplet(controller.getSnapshot().workspace,card));
+  await controller.flush();
+  const noPrompt = async ():Promise<never> => assert.fail('unexpected review');
+  const before = await owner.openPublished(card,signal,noPrompt);
+  const config = JSON.parse(JSON.parse(before.publishedArtifact).configuration);
+  assert.equal(config.mediaProfile,'owners-background-audio-v1');
+  assert.equal(config.fixture,'published');
+  const scope = {user:USER,publisher:first.pubkey,appId,version:card.version,instanceId:card.id,assertActive() {}};
+  const key = 'podcast.library.v1';
+  const state = JSON.stringify({queue:['b'],current:'a',positions:{a:1200},bookmarks:[{id:'a',time:25}],
+    followed:{show:'Test'},rates:{show:1.5},offline:['b'],pendingWifi:['c']});
+  await database.bindStorage(scope).port.set(key,state);
+  online = true;
+  const next = await owner.preparePublishedUpdate(card,signal,async review => review.nextEventId === second.id,noPrompt);
+  assert(next);
+  await owner.commitPublishedUpdate(card,next,()=>{});
+  owner.discardPublished(card.id);
+  assert.throws(() => before.readyGeneration());
+  online = false;
+  const after = await owner.openPublished(next,signal,noPrompt);
+  assert.equal(JSON.parse(after.publishedArtifact).eventId, second.id);
+  const updated = {...scope,version:next.version,instanceId:next.id};
+  assert.equal(await database.bindStorage(updated).port.get(key),state);
+  for (const outsider of [{user:'37'.repeat(32)}, {publisher:'41'.repeat(32)}, {appId:'other'}]) {
+    assert.equal(await database.bindStorage({...updated,...outsider}).port.get(key),null);
+  }
+  after.revoke();
+  owner.discardPublished(next.id);
+  const control = database.bindApp(updated).port;
+  const grant = await control.readAccessGrant();
+  assert(grant);
+  await control.revokeAccessGrant(grant.revision);
+  let reviewed = false;
+  await assert.rejects(owner.openPublished(next,signal,async request => {
+    reviewed = true;
+    assert.equal(request.eventId,second.id);
+    return false;
+  }));
+  assert(reviewed);
+  assert.equal(await database.bindStorage(updated).port.get(key),state);
+});

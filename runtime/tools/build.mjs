@@ -67,6 +67,7 @@ const bundle = await build({
   root: root.pathname,
   define: {
     __BUNDLED_FIXTURES__: JSON.stringify(fixtures),
+    __MEDIA_PREVIEW__: JSON.stringify(variant === 'development'),
   },
   build: {
     outDir: 'dist', emptyOutDir: true, target: 'es2022', sourcemap: false,

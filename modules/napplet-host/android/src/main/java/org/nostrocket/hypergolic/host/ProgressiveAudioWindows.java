@@ -64,6 +64,14 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     charged = new AtomicLong(initial.bytes().length);
   }
 
+  void installTail(MediaHttpRange.Response result) throws IOException {
+    int size = result.bytes().length;
+    if (total != result.total() || size != 4 * MediaHttpRange.WINDOW || size > total - first.bytes.length || tail != null)
+      throw new IOException("Invalid initial tail");
+    charged.addAndGet(size);
+    tail = new Window(total - size, result.bytes());
+  }
+
   @Override public boolean isCancelled() { return closed || cancelled.isCancelled(); }
   void close() { close(null); }
 
@@ -110,12 +118,15 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
   }
 
-  @Override public void beforeMovieIndex(int dataStart, int dataEnd) {
-    // Only plan a tail when the first window contains the mdat header. Leave
-    // room for decoder probes just before the movie index, without rereading the prefix.
+  @Override public void afterMediaData(int dataStart, int dataEnd) {
+    // A leading movie can still have several padding boxes after mdat.
+    // Validate their headers together without displacing the playback window.
+    // Include decoder probes just before a trailing index, never the prefix.
     if (dataStart > first.bytes.length || dataEnd < first.bytes.length ||
         total - dataEnd < 8 || total - dataEnd > MediaHttpRange.MAX_TAIL) return;
     long start = Math.max(first.bytes.length, Math.max(dataEnd - 64 * 1024L, total - MediaHttpRange.MAX_TAIL));
+    if (tail != null && tail.contains(dataEnd)) return;
+    if (tail != null) tail = null;
     pendingTail = new MediaHttpRange(start, (int)(total - start));
   }
 
@@ -127,8 +138,21 @@ final class ProgressiveAudioWindows implements FiniteMp4.ReadWindow, PublishedHt
     }
   }
 
+  // The original range cache stays byte-exact. Replace only the trak tag
+  // in decoder reads, even when a read straddles a four-byte type field.
+  private final ArrayDeque<Integer> chapterTags = new ArrayDeque<>();
+  private static final byte[] FREE = {'f','r','e','e'};
+
+  @Override public void omitChapterTrack(int typeOffset) { chapterTags.add(typeOffset); }
+
   int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
-    return copy(position, buffer, offset, size, true);
+    int copied = copy(position, buffer, offset, size, true);
+    if (copied <= 0 || chapterTags.isEmpty()) return copied;
+    for (int tag : chapterTags) {
+      long from = Math.max(tag, position), end = Math.min(tag + 4L, position + copied);
+      if (end > from) System.arraycopy(FREE, (int)(from - tag), buffer, offset + (int)(from - position), (int)(end - from));
+    }
+    return copied;
   }
 
   private synchronized int copy(long position, byte[] buffer, int offset, int size, boolean decoder) throws IOException {

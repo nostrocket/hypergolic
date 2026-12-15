@@ -1,17 +1,42 @@
-import type {GuestBindingTransport} from './guest-port';
-import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState} from './media-wire';
+import type {GuestBindingTransport} from './guest-transport.ts';
+import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire.ts';
+
+declare const __MEDIA_PREVIEW__: boolean;
 
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
 type Session = {owner: MediaOwner; ended: boolean; latest: Map<Topic, unknown>; handlers: Map<Topic, Set<Handler>>};
-type Request = {owner: unknown; settle(result: object): void};
+type Request = {owner: unknown; revision?: string; save?: true; settle(result: object): void};
 
 export function deliverMediaEvent(raw: object, pending: Map<string, Request>, sessions: Map<string, Session>,
     notify: (handler: Handler, value: unknown) => void): void {
   const message = raw as MediaEvent;
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.unavailable') {
+    const request = pending.get(message.id);
+    if (request?.revision) request.settle({});
+    return;
+  }
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
+    const request = pending.get(message.id);
+    if (request?.revision === 'feed') request.settle({directory:message.directory});
+    return;
+  }
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
+    const request = pending.get(message.id);
+    if (request?.revision === message.revision && !request.save)
+      request.settle({revision:message.revision, index:message.index, position:message.position});
+    return;
+  }
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.saveStatus.result') {
+    const request = pending.get(message.id);
+    const {revision, state, completed, index, savedMask} = message;
+    if (request?.save && request.revision === revision)
+      request.settle({revision, state, completed, index, ...(savedMask === undefined ? {} : {savedMask})});
+    return;
+  }
   if (message.type === 'media.session.create.result') {
     const request = pending.get(message.id);
-    if (!request) return;
+    if (!request || (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && request.revision)) return;
     if ('error' in message) {request.settle({error: message.error}); return;}
     if (typeof message.sessionId !== 'string' || !message.sessionId || sessions.has(message.sessionId) || message.owner !== request.owner) {
       request.settle({error: 'Invalid media session result.'}); return;
@@ -20,7 +45,8 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
     request.settle({sessionId: message.sessionId, owner: message.owner});
     return;
   }
-  const session = sessions.get(message.sessionId);
+  // Preview replies above have no session. Production excludes them at the wire.
+  const session = sessions.get((message as Extract<MediaEvent, {sessionId: string}>).sessionId);
   if (!session || session.ended) return;
   let value: unknown;
   switch (message.type) {
@@ -28,6 +54,13 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
       if (session.owner !== 'napplet') return;
       const {action, value: parameter, reason} = message;
       value = Object.freeze({action, ...(parameter !== undefined && {value: parameter}), ...(reason !== undefined && {reason})});
+      break;
+    }
+    case 'media.experimental.snapshot': {
+      if (!(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__) || session.owner !== 'shell') return;
+      const {ready, rate, sleep, saved, download, fast} = message;
+      const {revision, index, waiting} = message;
+      value = Object.freeze({ready, rate, sleep, saved, download, fast, ...(revision && {revision, index, waiting})});
       break;
     }
     case 'media.state': {
@@ -58,8 +91,64 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   for (const handler of handlers) notify(handler, value);
 }
 
+/** Serialized only into development guests. It closes over the installed Media binding. */
+export function createListeningPreview({pending, post, send, subscribe, isClosed}: {
+  pending: Map<string, Request>;
+  post(message: object): void;
+  send(sessionId: string, owner: 'shell', message: object): void;
+  subscribe(sessionId: string, topic: 'media.experimental.snapshot', handler: Handler): {close():void};
+  isClosed(): boolean;
+}) {
+  const lookup = <T>(prefix: 'feed'|'resume'|'save', message: object, revision: string,
+      select: (result: object) => T | null, timeout: number, failure?: string) => {
+    const pattern = prefix === 'feed' ? /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/ : /^[a-f0-9]{32}$/;
+    if (isClosed() || pending.size >= 4 || typeof revision !== 'string' || revision.length > 1024 || !pattern.test(revision))
+      return failure ? Promise.reject(new Error(failure)) : Promise.resolve(null);
+    const id = prefix + '-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
+    return new Promise<T | null>((resolve, reject) => {
+      const settle = (result: object) => {
+        pending.delete(id); clearTimeout(timer);
+        if (failure && 'error' in result) { reject(new Error(failure)); return; }
+        resolve(select(result));
+      };
+      const timer = setTimeout(() => settle({error:true}), timeout);
+      pending.set(id, {owner:'shell', revision: prefix === 'feed' ? 'feed' : revision, ...(prefix === 'save' && {save:true}), settle});
+      try { post({...message, id}); } catch { settle({error:true}); }
+    });
+  };
+  const querySave = (type: 'media.experimental.saveStatus'|'media.experimental.cancelSave', revision: string) => {
+    const failure = type === 'media.experimental.cancelSave'
+      ? 'Could not confirm cancellation. See Offline audio on Hypergolic Home.'
+      : 'Could not check offline audio status.';
+    return lookup('save', {type, revision}, revision, result => 'state' in result ? result as SaveStatus : null, 900, failure);
+  };
+  return Object.freeze({
+    planVersion: 1,
+    independentSaveVersion: 1,
+    saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
+    cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
+    feedBase(url: string) {
+      return lookup('feed', {type:'media.experimental.feedBase', url}, url,
+        value => 'directory' in value && value.directory || null, 600);
+    },
+    recover(revision: string) {
+      return lookup('resume', {type:'media.experimental.recover', revision}, revision,
+        result => 'position' in result ? result : null, 900);
+    },
+    cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
+    watch(sessionId: string, handler: Handler) {
+      const sub = subscribe(sessionId, 'media.experimental.snapshot', handler);
+      send(sessionId, 'shell', {type:'media.experimental.listening', action:'observe'});
+      return sub;
+    },
+    setRate: (sessionId: string, rate: number) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'rate-' + rate}),
+    setSleep: (sessionId: string, mode: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'sleep-' + mode}),
+  });
+}
+
 /** Runs in the verified guest bootstrap before publisher scripts. */
-export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent): void {
+export function installMediaFacade(wire: GuestBindingTransport | undefined, deliver: typeof deliverMediaEvent,
+    preview?: typeof createListeningPreview): void {
   const guest = window as Window & {napplet?: {media?: object}};
   const parentWindow = window.parent;
   const post = wire?.send ?? ((value: object) => parentWindow.postMessage(value, '*'));
@@ -104,6 +193,9 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
     send(sessionId, 'shell', {...command, type: 'media.command'});
   };
   const facade = Object.freeze({
+    ...(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && preview && {experimentalListening: preview({
+      pending, post, send, subscribe, isClosed: () => closed,
+    })}),
     createSession(options: {owner?: unknown}) {
       if (closed) return Promise.resolve({error: 'Media endpoint closed.'});
       if (pending.size >= 4 || sessions.size >= 64) return Promise.resolve({error: 'Media session limit exceeded.'});
@@ -136,5 +228,6 @@ export function installMediaFacade(wire: GuestBindingTransport | undefined, deli
 export function injectMediaFacade(html: string): string {
   const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
   if (!head.test(html)) throw Error('Media binding requires the leading host CSP');
-  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()});</script>`);
+  const preview = typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ ? ', ' + createListeningPreview.toString() : '';
+  return html.replace(head, value => `${value}<script>(${installMediaFacade.toString()})(undefined, ${deliverMediaEvent.toString()}${preview});</script>`);
 }

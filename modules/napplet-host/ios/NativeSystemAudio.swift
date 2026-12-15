@@ -3,7 +3,7 @@ import MediaPlayer
 
 /// One native system control surface for the currently approved shell-owned audio session.
 @MainActor final class NativeSystemAudio {
-  enum Action: Sendable { case play, pause, toggle, stop, seek(Double) }
+  enum Action: Sendable { case play, pause, toggle, stop, seek(Double), skip(Double), rate(Float), sleep(String) }
   private let commands = MPRemoteCommandCenter.shared()
   private let center = MPNowPlayingInfoCenter.default()
   private var targets: [(MPRemoteCommand, Any)] = []
@@ -24,6 +24,11 @@ import MediaPlayer
     register(commands.pauseCommand, action: .pause)
     register(commands.togglePlayPauseCommand, action: .toggle)
     register(commands.stopCommand, action: .stop)
+    for command in [commands.skipBackwardCommand, commands.skipForwardCommand] {
+      command.preferredIntervals = [15]
+      register(command, action: .skip(command === commands.skipBackwardCommand ? -15 : 15))
+      command.isEnabled = false
+    }
     let seek = commands.changePlaybackPositionCommand
     seek.isEnabled = false
     let target = seek.addTarget { event in
@@ -40,9 +45,11 @@ import MediaPlayer
     catch { return false }
   }
 
-  func update(title: String, status: String, duration: Double?, position: Double?, seekable: Bool) {
+  func update(title: String, status: String, duration: Double?, position: Double?, seekable: Bool, speed: Float) {
+    commands.skipBackwardCommand.isEnabled = seekable
+    commands.skipForwardCommand.isEnabled = seekable
     commands.changePlaybackPositionCommand.isEnabled = seekable
-    var next: [String: Any] = [MPMediaItemPropertyTitle: title, MPNowPlayingInfoPropertyPlaybackRate: status == "playing" ? 1.0 : 0.0,
+    var next: [String: Any] = [MPMediaItemPropertyTitle: title, MPNowPlayingInfoPropertyPlaybackRate: status == "playing" ? speed : 0,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue]
     next[MPMediaItemPropertyPlaybackDuration] = duration
     next[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position

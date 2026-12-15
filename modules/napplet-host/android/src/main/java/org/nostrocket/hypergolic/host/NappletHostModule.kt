@@ -114,6 +114,7 @@ class NappletHostModule : Module() {
       OutboxPublicationOwner.onNeighborPublished = { event -> sendEvent("onNeighborPublished",event) }
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
+      appContext.runtime.reactContext?.cacheDir?.let(IndependentAudioSave::removeAbandonedFile)
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
       UploadTransport.configureRecovery(appContext.runtime.reactContext?.noBackupFilesDir)
       UploadTransport.observeProgress { event -> sendEvent("onUploadProgress", event) }
@@ -133,6 +134,14 @@ class NappletHostModule : Module() {
       ResourceHttpsRequestOwner.INSTANCE.setForeground(foreground)
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(foreground)
     }
+    Function("setOfflineSaveControlAvailable") { available: Boolean ->
+      RoutingTransport.setOfflineSaveControls(available)
+    }
+    Function("setOfflineSaveGrantChanging") { user: String, publisher: String, appId: String, applying: Boolean ->
+      RoutingTransport.setOfflineSaveGrantChanging(user, publisher, appId, applying)
+    }
+    AsyncFunction("offlineSaveStatus") { IndependentAudioSave.status() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelOfflineSave") { id: String -> IndependentAudioSave.cancel(id) }.runOnQueue(Queues.MAIN)
     AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
       NativeFiniteVideo.controlAudio(generation, mediaId, action)
     }.runOnQueue(Queues.MAIN)
@@ -213,6 +222,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
       PublishedBodyStore.foreground(false)
@@ -276,8 +286,10 @@ class NappletHostModule : Module() {
         val result = org.json.JSONObject()
         if (generation == null) result.put("ok", false).put("error", "blocked-by-policy")
         else try {
-          val length = ResourceHttpsRequestOwner.INSTANCE.fetch(operationId, token, generation, url,
+          val authority = ResourceHttpsRequestOwner.ReadAuthority(
             { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true })
+          val length = ResourceHttpsRequestOwner.INSTANCE.fetch(operationId, token, generation, url,
+            authority, appContext.reactContext?.packageName == "org.nostrocket.hypergolic.dev")
           result.put("ok", true).put("length", length)
         } catch (error: ResourceHttpsRequestOwner.Failure) { result.put("ok", false).put("error", error.code) }
         catch (_: Exception) { result.put("ok", false).put("error", "network-error") }

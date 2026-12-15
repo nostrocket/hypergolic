@@ -7,6 +7,7 @@ import type { SQLiteModule, TrustedApp, TrustedUser } from '../storage/ports.ts'
 import type {CatalogHandler} from '../routing/routing-catalog.ts';
 import { conflictsWithPublishedRevision, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
 import { requestFirstOpenConsent, type NappletConsentReview } from './first-open-consent.ts';
+import { readPackagedPublication, type PackagedPublication } from './packaged-publication.ts';
 import { developmentSnapshotSource } from './development-snapshot.ts';
 import { createPublishedRevisionReads } from './published-revision-reads.ts';
 import { PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
@@ -48,6 +49,7 @@ export interface PublishedSessionDependencies {
   readonly database: ShellDatabase;
   readonly sqlite: SQLiteModule;
   readonly source: PublishedArtifactSource;
+  readonly packaged?: readonly PackagedPublication[];
   readonly lookupRelays: () => readonly string[];
   readonly networkRelays?: () => readonly string[];
   readonly native: NativePublishedTransferPort;
@@ -85,7 +87,7 @@ function pinnedLink(pin: NappletDescriptor): string {
     : naddrEncode(reference);
 }
 
-type PrepareRequest = Readonly<{ link?: string; pinned?: NappletDescriptor;
+type PrepareRequest = Readonly<{ link?: string; packagedEventId?: string; pinned?: NappletDescriptor;
   candidate?: VerifiedNappletArtifact; updateOf?: NappletDescriptor; exactOpen?: ExactOpenPreparation }>;
 type ExactOpenPreparation = Readonly<{ existing?: NappletDescriptor; assertActive: () => void;
   reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean) => Promise<boolean | typeof LEGACY_READ_ONLY_PROFILE> }>;
@@ -105,6 +107,12 @@ async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
     finally { await cache.close(); }
   }
   const cacheHit = Boolean(selected && artifact);
+  const eventId = request.packagedEventId ?? selected?.eventId;
+  if (!artifact && eventId && ports.packaged?.length) {
+    artifact = await readPackagedPublication(ports.packaged, link, eventId, active);
+  }
+  // An explicit package open must never fall through to a different revision.
+  if (request.packagedEventId !== undefined && !artifact) throw new PublishedLoadError();
   const local = !artifact && ports.source.readDevelopmentSnapshot
     ? await developmentSnapshotSource(link, ports.source.readDevelopmentSnapshot, active) : null;
   if (!artifact) artifact = await ports.revisions.load(link, { source: local ?? ports.source,
@@ -321,8 +329,8 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
         finally { if (artifact) releasePublishedArtifact(artifact); }
       } finally { await cache.close(); }
     },
-    openLink: async (link: string, signal: AbortSignal, review: ConsentReview) =>
-      (await preparePublishedSession(ports, { link }, signal, review)) ?? fail(),
+    openLink: async (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string) =>
+      (await preparePublishedSession(ports, { link, packagedEventId }, signal, review)) ?? fail(),
     resolveExact: (link: string, signal: AbortSignal, assertActive: () => void, networkReadGranted = false) =>
       revisions.load(link, { source: ports.source, lookupRelays: ports.lookupRelays(),
         ...(networkReadGranted ? {networkRelays: ports.networkRelays?.() ?? []} : {}),

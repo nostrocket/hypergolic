@@ -16,6 +16,8 @@ A resource grant permits any validated public HTTPS hostname. Each connection re
 
 The [default Resource policy](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md#default-resource-policy) requires SVG conversion to PNG or WebP. Hypergolic returns PNG pixels for supported static SVG illustrations. Conversion runs in a fresh, network-free WebView with no native bridge. The converter accepts up to 256 KiB of UTF-8 input, 4,096 descendants and 1,024 pixels per dimension. It supports basic shapes, paths, groups and gradients. Unsupported features such as scripts, external images, stylesheets and animation fail that item. The converted PNG counts toward the ordinary cache and delivery limits. The conversion deadline is four seconds. Other supported items retain their order in a mixed batch.
 
+Some podcast hosts split the `Connection` options `close` and `Transfer-Encoding` across two lines in a chunked response. The bounded Resource reader accepts this specific pair in either order. Duplicate framing headers, competing lengths and other repeated connection options still fail. This exception does not change the media or signed artifact readers.
+
 ## Selected schemes
 
 | Scheme | Behavior |
@@ -88,6 +90,8 @@ The runtime waits for an ordinary native slot before posting Resource requests o
 
 MIME comes from bytes. The profile admits bounded PNG/GIF/JPEG/WebP headers, WAV/MPEG audio, selected MP4/M4A brands, PDF, fatal UTF-8 text, valid JSON, [GLB v2](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#binary-gltf-layout) and [gzip](https://www.rfc-editor.org/rfc/rfc1952.html). GLB uses at most 16 chunks and a valid UTF-8 JSON asset declaration of at most 2 MiB. Gzip headers are bounded to 64 KiB. The runtime delivers both formats as opaque bytes. Guest code owns model decoding and decompression. Active HTML/XML/raw SVG and unknown/malformed bytes fail. Header parsing is not full codec validation. JPEG dimensions follow [T.81 frame headers](https://www.w3.org/Graphics/JPEG/itu-t81.pdf); WebP canvas dimensions follow [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html). Codec support and malformed-media behavior require target-platform evidence. Resource SVG conversion runs before delivery. Raw SVG is never returned.
 
+Bounded public HTTPS RSS and Atom reads accept inert feed XML. Each explicit read checks the current network response, so a refresh can see a changed feed and the development preview can return the directory for those same bytes. The Resource cache still applies to other supported formats.
+
 ## Map PBF resources
 
 The shared app/runtime byte classifier recognizes two specific core schemas,
@@ -118,6 +122,8 @@ missing public assets. Existing active-document handling, fetch/hash checks,
 size/quota/rate/concurrency, cancellation and caller/cache binding are unchanged.
 The existing gzip classifier still returns opaque gzip bytes; this change does
 not add automatic decompression or trust Content-Encoding.
+
+For ordinary public HTTPS byte requests the host and runtime can also recognize UTF-8 RSS and Atom envelopes up to 2 MiB. A recognized feed is returned as inert bytes labeled `application/rss+xml` or `application/atom+xml`. The classifier rejects DTDs, entity declarations, embedded script, SVG and HTML elements and processing instructions other than an initial XML declaration. It checks the outer structure only. The guest must parse the document safely, validate items and independently request any enclosures. The response does not report a redirected base URL. Image-only, content-addressed and update delivery do not use this feed classifier.
 
 Validated map PBF framing is recognized before the text-prefix probe: protobuf field and length bytes can decode as whitespace followed by `<`. Unrecognized HTML/XML/SVG still fails the active-document check; a text prefix alone cannot override a complete known binary structure.
 

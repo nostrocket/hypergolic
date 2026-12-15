@@ -98,18 +98,28 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
     guard length > 0, written == length, let file, let output else { throw Failure.framing }
     try output.close()
     self.output = nil
+    var result = file
     if let format {
-      if format == "m4a" {
-        guard FiniteMP4.accepts(file, audioOnly: true, check: check) else { throw Failure.invalidVideo }
-      } else {
-        let input = try FileHandle(forReadingFrom: file)
-        defer { try? input.close() }
-        guard let bytes = try input.read(upToCount: 16), Self.validAudioPrefix(bytes, format: format) else { throw Failure.invalidVideo }
+      let input = try FileHandle(forReadingFrom: file)
+      defer { try? input.close() }
+      guard let bytes = try input.read(upToCount: 16),
+            let kind = format == "detect" ? Self.detectAudio(bytes) : format,
+            Self.validAudioPrefix(bytes, format: kind) else { throw Failure.invalidVideo }
+      if kind == "m4a", !FiniteMP4.accepts(file, audioOnly: true, staging: true, check: check) { throw Failure.invalidVideo }
+      if format == "detect" {
+        result = file.deletingPathExtension().appendingPathExtension(kind)
+        try check()
+        try FileManager.default.moveItem(at: file, to: result)
+        self.file = result
       }
     } else if !FiniteMP4.accepts(file, check: check) { throw Failure.invalidVideo }
     try check()
     self.file = nil
-    return file
+    return result
+  }
+
+  static func detectAudio(_ bytes: Data) -> String? {
+    ["m4a", "aac", "mp3"].first { validAudioPrefix(bytes, format: $0) }
   }
 
   static func validAudioPrefix(_ bytes: Data, format: String) -> Bool {
@@ -139,6 +149,10 @@ final class MediaHTTPSFile: PublishedHTTPFileSink {
 /// validated responses enter the cache. Discard all windows on close.
 struct ProgressiveAudioWindows {
   let first: MediaHTTPRange.Response
+  private var prefix: Data?
+  private var movieEnd: Int?
+  var needsPrefix: Bool { movieEnd != nil && prefix == nil }
+  private(set) var rejectedPrefix = false
   private var indexStart: Int?
   private var index: Data?
   // AVFoundation can revisit recent audio while replacing a loading request.
@@ -148,6 +162,14 @@ struct ProgressiveAudioWindows {
   init(first: MediaHTTPRange.Response, format: String) {
     self.first = first
     charged = first.bytes.count
+    if format == "m4a", let end = FiniteMP4.leadingMovie(in: first.bytes, total: first.total),
+       end <= first.bytes.count + MediaHTTPRange.maximumIndex {
+      if end > first.bytes.count { movieEnd = end }
+      else {
+        prefix = FiniteMP4.audioPrefix(first.bytes, movieEnd: end)
+        rejectedPrefix = prefix == nil
+      }
+    }
     if format == "m4a", let end = FiniteMP4.trailingIndex(in: first.bytes, total: first.total) {
       // A decoder may probe just before the first index box.
       let start = max(first.bytes.count, end - 64 * 1024)
@@ -156,8 +178,11 @@ struct ProgressiveAudioWindows {
   }
 
   func bytes(at offset: Int, wanted: Int) -> Data? {
+    guard !needsPrefix, !rejectedPrefix else { return nil }
     let bytes: Data, from: Int
-    if offset < first.bytes.count {
+    if let prefix, offset < prefix.count {
+      bytes = prefix; from = offset
+    } else if offset < first.bytes.count {
       bytes = first.bytes; from = offset
     } else if let indexStart, offset >= indexStart, let index {
       bytes = index; from = offset - indexStart
@@ -171,7 +196,10 @@ struct ProgressiveAudioWindows {
   mutating func request(at offset: Int) throws -> MediaHTTPRange {
     guard (first.bytes.count..<first.total).contains(offset) else { throw PublishedHTTPResponse.Failure.invalidResponse }
     let start: Int, count: Int
-    if let indexStart, offset >= indexStart {
+    if let movieEnd, needsPrefix {
+      start = first.bytes.count
+      count = movieEnd - start
+    } else if let indexStart, offset >= indexStart {
       start = indexStart
       count = first.total - start
     } else {
@@ -180,10 +208,16 @@ struct ProgressiveAudioWindows {
     }
     charged += count
     guard charged <= MediaHTTPRange.maximumTransfer else { throw PublishedHTTPResponse.Failure.tooLarge }
-    return try MediaHTTPRange(start: start, previous: first, count: count)
+    return try MediaHTTPRange(start: start, previous: first, count: count, leadingEnd: movieEnd)
   }
 
   mutating func store(_ response: MediaHTTPRange.Response, for range: MediaHTTPRange) {
+    if let end = movieEnd, needsPrefix, range.start == first.bytes.count {
+      prefix = FiniteMP4.audioPrefix(first.bytes + response.bytes, movieEnd: end)
+      movieEnd = nil
+      rejectedPrefix = prefix == nil
+      return
+    }
     if range.start == indexStart { index = response.bytes }
     else {
       recent.removeAll { $0.start == range.start }
@@ -194,5 +228,6 @@ struct ProgressiveAudioWindows {
 
   mutating func connectionFailed(_ range: MediaHTTPRange) {
     if range.start == indexStart { indexStart = nil }
+    // The leading movie is mandatory once selected. Retry the exact extent.
   }
 }

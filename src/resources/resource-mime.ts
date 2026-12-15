@@ -103,7 +103,7 @@ function classifyGzip(bytes: Uint8Array, view: DataView): string {
   return 'application/gzip';
 }
 /** Byte classification, never an upstream Content-Type. Native/browser decoding remains separately tested. */
-export function classifyResourceBytes(bytes: Uint8Array): string {
+export function classifyResourceBytes(bytes: Uint8Array, publicFeed = false): string {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength > RESOURCE_LIMITS.fileBytes) throw new ResourceError('too-large');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length >= 24 && ascii(bytes, 1, 'PNG\r\n\x1a\n') && bytes[0] === 137 && ascii(bytes, 12, 'IHDR')) {
@@ -135,11 +135,35 @@ export function classifyResourceBytes(bytes: Uint8Array): string {
   // Unrecognized HTML/XML remains denied even with a lying server header.
   let text: string|undefined;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* Unknown non-text bytes are denied below. */ }
-  if (text?.trimStart().startsWith('<')) return bad();
+  if (text?.trimStart().startsWith('<')) {
+    if (!publicFeed || bytes.length > 2 * 1024 * 1024) return bad();
+    return feedMime(text);
+  }
   if (text===undefined) return bad();
   const trimmed = text.trimStart();
   if (/^[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(trimmed) ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return bad();
   if (/^[{[]/.test(trimmed)) { try { JSON.parse(text); return 'application/json'; } catch { return bad(); } }
   return 'text/plain';
+}
+
+// Sniff only the feed envelope. The shell never resolves entities, renders XML,
+// or requests enclosures. The receiving napplet must parse and validate items.
+function feedMime(text: string): string {
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]|<!\s*(?:DOCTYPE|ENTITY)|<(?:[\w.-]+:)?(?:svg|html|script|iframe)\b/i.test(text)) return bad();
+  const source = text.trim().replace(/^<\?xml\s[^?]{1,256}\?>\s*/, '');
+  if (source.includes('<?')) return bad();
+  let root = source;
+  for (let count = 0; root.startsWith('<!--'); count++) {
+    const end = root.indexOf('-->', 4);
+    if (count >= 32 || end < 0) return bad();
+    root = root.slice(end + 3).trimStart();
+  }
+  const opening = root.slice(0, 8192).split('>', 1)[0] ?? '';
+  if (/^<rss(?:\s|$)/.test(opening) && /<channel(?:\s|>)/.test(root) && /<\/channel\s*>\s*<\/rss\s*>$/.test(root)) {
+    return 'application/rss+xml';
+  }
+  if (/^<feed(?:\s|$)/.test(opening) && /\sxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2005\/Atom["']/.test(opening) &&
+      /<\/feed\s*>$/.test(root)) return 'application/atom+xml';
+  return bad();
 }

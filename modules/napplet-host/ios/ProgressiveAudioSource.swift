@@ -52,6 +52,11 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
     guard let request = requests.first else { return }
     guard active() else { fail(PublishedPinnedHTTPS.Failure.cancelled); return }
     guard let first = windows?.first else { return }
+    if windows?.rejectedPrefix == true { fail(MediaHTTPSFile.Failure.invalidVideo); return }
+    if windows?.needsPrefix == true {
+      if operation == nil { fetch(first.bytes.count) }
+      return
+    }
     if let info = request.contentInformationRequest {
       info.contentType = format == "m4a" ? UTType.mpeg4Audio.identifier : format == "mp3" ? UTType.mp3.identifier : "public.aac-audio"
       info.contentLength = Int64(first.total)
@@ -108,7 +113,9 @@ final class ProgressiveAudioSource: NSObject, AVAssetResourceLoaderDelegate, @un
             // A large index can time out on a slow origin. Retry at the
             // decoder's actual offset using the ordinary bounded window.
             self.windows?.connectionFailed(range)
-            if let data = self.requests.first?.dataRequest, data.currentOffset == Int64(offset) {
+            if self.windows?.needsPrefix == true, !self.requests.isEmpty {
+              self.fetch(offset, retry: false)
+            } else if let data = self.requests.first?.dataRequest, data.currentOffset == Int64(offset) {
               self.fetch(offset, retry: false)
             } else {
               self.pump()

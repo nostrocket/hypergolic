@@ -61,7 +61,7 @@ async function readResource(native: NativeResourceClient, descriptor: unknown, a
     const sha=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));active();
     if(Array.from(sha,byte=>byte.toString(16).padStart(2,'0')).join('')!==digest)throw new ResourceError('decode-failed');
   }
-  if ((digest?updateResourceMime(bytes):classifyResourceBytes(bytes)) !== transfer.mime) throw new ResourceError('decode-failed');
+  if ((digest?updateResourceMime(bytes):classifyResourceBytes(bytes, !legacyImage && /^https:/i.test(url))) !== transfer.mime) throw new ResourceError('decode-failed');
   // Legacy image delivery uses its own private port and transfers a Blob directly.
   const blob = chunks ? btoa(chunks.join('')) : new Blob([bytes], {type: transfer.mime});
   return {blob, mime: transfer.mime};

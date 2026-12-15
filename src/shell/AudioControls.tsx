@@ -12,6 +12,7 @@ import {ShellAudioContext} from './ShellAudioContext';
 
 const empty = new ShellAudio();
 const icons = {
+  video: 'M3 5h12v14H3z M15 10l6-4v12l-6-4z',
   speaker: 'M3 9h4l5-4v14l-5-4H3z M15.5 9a4.5 4.5 0 0 1 0 6 M18.5 6a8.5 8.5 0 0 1 0 12',
   play: 'M7 4l12 8-12 8z',
   pause: 'M8 5v14 M16 5v14',
@@ -41,7 +42,8 @@ type ControlsProps = {disabled: boolean; onOpen(id: string): void};
 function Player({track, disabled, onOpen}: ControlsProps & {track: ShellTrack}) {
   const {styles, colors} = useShellStyles(createStyles);
   const action = track.playing ? 'pause' : 'play';
-  const detail = track.status === 'buffering' ? 'Buffering…' : track.artist;
+  const detail = track.download !== undefined && track.download >= 0 ? `Downloading ${track.download}%`
+    : track.status === 'buffering' ? 'Buffering…' : track.saved ? 'Saved offline' : track.artist;
   return <View style={styles.player}>
     <View style={styles.row}>
       <ShellPressable accessibilityRole="button" accessibilityLabel={`Return to ${track.title}, ${track.artist}`}
@@ -74,6 +76,36 @@ export function HomePlayer(props: ControlsProps) {
   return track && <View testID="home-audio" style={styles.dock}><Player track={track} {...props} /></View>;
 }
 
+const rates = [1, 1.25, 1.5, 2] as const;
+const timers = [['off', 'Off'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hour'], ['end', 'End of episode']] as const;
+
+function ListeningControls({track}: {track: ShellTrack}) {
+  const {styles} = useShellStyles(createStyles);
+  function choice(action: AudioAction, label: string, selected?: boolean) {
+    return <ShellPressable key={action} accessibilityRole="button" accessibilityState={{selected}}
+      style={[styles.choice, selected && styles.active]} onPress={() => void send(track, action)}>
+      <Text style={selected ? styles.done : styles.detail}>{label}</Text>
+    </ShellPressable>;
+  }
+  if (track.duration <= 0) return null;
+  return <>
+    {track.saved && <ShellPressable accessibilityRole="button" style={styles.choice}
+      onPress={() => Alert.alert('Remove offline audio?', 'This stops playback. Bookmarks and listening progress stay in the napplet.', [
+        {text: 'Cancel', style: 'cancel'},
+        {text: 'Remove', style: 'destructive', onPress: () => void send(track, 'remove-offline')},
+      ])}><Text style={styles.detail}>Remove offline audio</Text></ShellPressable>}
+    {track.seekable && <View style={styles.wrap}>
+      {choice('rewind', 'Back 15 s')}{choice('forward', 'Forward 15 s')}
+    </View>}
+    <Text accessibilityRole="header" style={styles.title}>Playback speed</Text>
+    <View style={styles.wrap}>{rates.map(rate => choice(`rate-${rate}`, `${rate}×`, track.speed === rate))}</View>
+    {track.status !== 'stopped' && <>
+      <Text accessibilityRole="header" style={styles.title}>Sleep timer</Text>
+      <View style={styles.wrap}>{timers.map(([key, label]) => choice(`sleep-${key}`, label, track.sleep === key))}</View>
+    </>}
+  </>;
+}
+
 function Speaker({track, disabled, onOpen}: ControlsProps & {track: ShellTrack}) {
   const [expanded, setExpanded] = useState(false);
   const {styles, colors} = useShellStyles(createStyles);
@@ -97,16 +129,18 @@ function Speaker({track, disabled, onOpen}: ControlsProps & {track: ShellTrack})
           </View>
           <Player track={track} disabled={disabled} onOpen={id => { dismiss(); onOpen(id); }} />
           <Text style={styles.detail}>{track.host}</Text>
+          <ListeningControls track={track} />
         </ScrollView>
       </View>
     </ShellModal>}
   </>;
 }
 
-function ApprovalSpeaker() {
+function ApprovalIndicator({video}: {video: boolean}) {
   const {styles, colors} = useShellStyles(createStyles);
-  return <View testID="audio-approval-speaker" style={styles.indicator} accessible accessibilityLabel="Audio approval">
-    <View style={[styles.badge, styles.active]}><AudioIcon name="speaker" color={colors.accent} /></View>
+  return <View testID={video ? 'video-approval-camera' : 'audio-approval-speaker'} style={styles.indicator}
+    accessible={false}>
+    <View style={[styles.badge, styles.active]}><AudioIcon name={video ? 'video' : 'speaker'} color={colors.accent} /></View>
   </View>;
 }
 
@@ -114,11 +148,13 @@ export function AudioButton({hidden, disabled, onOpen, focusedId}: {hidden: bool
   const audio = useContext(ShellAudioContext) ?? empty;
   const track = useSyncExternalStore(audio.subscribe, audio.getHeaderSnapshot);
   if (!track || hidden || !onOpen) return null;
-  if (track.status === 'approval') return track.sessionId === focusedId ? <ApprovalSpeaker /> : null;
+  if (track.status === 'approval') return track.sessionId === focusedId ? <ApprovalIndicator video={track.kind === 'video'} /> : null;
   return <Speaker key={track.mediaId} track={track} disabled={disabled} onOpen={onOpen} />;
 }
 
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
+  wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
+  choice: {alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.raised},
   indicator: {width: 44, alignItems: 'center'},
   button: {alignItems: 'center', justifyContent: 'center'},
   badge: {width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raised},

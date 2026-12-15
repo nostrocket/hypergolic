@@ -8,6 +8,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     var push: Push?
     var checkpoint: String?
     var suspended = false
+    var offlineSaveUsable: Bool
     var delivery: UInt64 = 0
     var credits = RoutingPushCredits()
   }
@@ -30,8 +31,15 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     if before.revision != endpoints.state().revision {
       for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil }
       if before.user != user || before.epoch != epoch || !available {
+        OfflineAudioSaveAuthority.shared.revokeAccount()
         let generations = Set(rows.keys)
-        Task { @MainActor in NativeFiniteVideo.revokeGenerations(generations);NativeLiveRadio.revokeGenerations(generations);NativeGuestMedia.revokeGenerations(generations) }
+        for generation in generations { rows[generation]?.offlineSaveUsable = false }
+        Task { @MainActor in
+          OfflineAudioSave.shared.revokeIfInactive()
+          NativeFiniteVideo.revokeGenerations(generations)
+          NativeLiveRadio.revokeGenerations(generations)
+          NativeGuestMedia.revokeGenerations(generations)
+        }
       }
       if before.user != user || before.epoch != epoch {
         for generation in Array(rows.keys) { rows[generation]?.credits.clear() }
@@ -73,7 +81,8 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     guard endpoints.register(generation, user: config.user, epoch: config.epoch, intent: config.domains.contains("intent"),
       inc: config.domains.contains("inc"), notify: config.domains.contains("notify"), config: config.domains.contains("config"),
       trackPublished: trackPublished, link: config.domains.contains("link")) else { return false }
-    rows[generation] = Row(config: config); return true
+    let owner = OfflineAudioOwner(user: config.user, publisher: config.publisher, app: config.appId)
+    rows[generation] = Row(config: config, offlineSaveUsable: OfflineAudioSaveAuthority.shared.stableGrant(owner)); return true
   } }
   func ready(_ generation: String) { lock.withLock { endpoints.ready(generation) } }
   func focus(_ generation: String, _ value: Bool) { lock.withLock { if endpoints.focus(generation, value) { rows[generation]?.checkpoint = nil; sink?(state()) } } }
@@ -112,6 +121,44 @@ final class RoutingTransportRegistry: @unchecked Sendable {
   func backgroundMediaAllowed(_ generation: String) -> Bool { lock.withLock {
     guard let row = rows[generation], !row.suspended, row.config.mediaProfile == "owners-background-audio-v1" else { return false }
     return endpoints.retainsMediaEndpoint(generation) && CapabilityTransport.leases.sessionActive(generation)
+  } }
+  func setOfflineSaveControls(_ available: Bool) { lock.withLock {
+    OfflineAudioSaveAuthority.shared.setControls(available)
+    if !available {
+      for generation in Array(rows.keys) { rows[generation]?.offlineSaveUsable = false }
+    }
+  } }
+  func offlineSaveGrantChanging(_ owner: OfflineAudioOwner, applying: Bool) { lock.withLock {
+    OfflineAudioSaveAuthority.shared.grantChanging(owner, applying)
+    if applying {
+      for generation in Array(rows.keys) {
+        guard let config = rows[generation]?.config, config.user == owner.user,
+              config.publisher == owner.publisher, config.appId == owner.app else { continue }
+        // Ending the transaction does not renew a previous review or generation.
+        rows[generation]?.offlineSaveUsable = false
+      }
+    }
+  } }
+  private func offlineSaveScope(_ generation: String) -> OfflineAudioScope? {
+    guard let row = rows[generation], row.offlineSaveUsable, backgroundMediaAllowed(generation) else { return nil }
+    let config = row.config
+    return OfflineAudioScope(owner: OfflineAudioOwner(user: config.user, publisher: config.publisher, app: config.appId),
+      version: config.version, epoch: config.epoch)
+  }
+  func offlineSaveScope(_ generation: String, approval: String) -> OfflineAudioScope? { lock.withLock {
+    mediaRevision(generation) == approval ? offlineSaveScope(generation) : nil
+  } }
+  @discardableResult
+  func deliverOfflineSave(_ generation: String, scope: OfflineAudioScope, approval: String? = nil,
+                          _ deliver: () -> Void) -> Bool { lock.withLock {
+    guard offlineSaveScope(generation) == scope,
+          approval.map({ mediaRevision(generation) == $0 }) ?? true else { return false }
+    deliver()
+    return true
+  } }
+  func acquireOfflineSave(_ generation: String, approval: String, scope: OfflineAudioScope, id: String) -> Bool { lock.withLock {
+    guard offlineSaveScope(generation, approval: approval) == scope else { return false }
+    return OfflineAudioSaveAuthority.shared.accept(id, owner: scope.owner)
   } }
   func mayReview(_ generation: String, revision: UInt64) -> Bool { lock.withLock { endpoints.matchesRevision(revision) && endpoints.mayReview(generation) && CapabilityTransport.leases.sessionActive(generation) } }
   func reviewRevision(_ generation: String, revision: UInt64) -> Int64 { lock.withLock { endpoints.matchesRevision(revision) ? endpoints.reviewRevision(generation) : -1 } }

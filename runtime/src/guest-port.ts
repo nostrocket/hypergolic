@@ -3,7 +3,7 @@ import type {ShellBridge} from '@kehto/shell';
 import {quotaReply, validEnvelope, rejectEnvelope} from './guest-envelope';
 import {observePortLifetime} from './port-lifetime';
 
-export type GuestBindingTransport = {send(value: object): void; listen(callback: (value: unknown) => void): () => void};
+export type {GuestBindingTransport} from './guest-transport.ts';
 
 /** One guest-created channel per verified frame generation. */
 export function createGuestPort(frame: HTMLIFrameElement, source: Window, bridge: ShellBridge,

@@ -21,6 +21,8 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     var phase = "paused"
     var pauseReason = "user"
   }
+  var onAudio: ((Map<String, Any>) -> Unit)? = null
+  var inputFocused: () -> Boolean = { false }
   private var session: Session? = null
   private var panel: LinearLayout? = null
   private var label: TextView? = null
@@ -79,6 +81,27 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     filterTouchesWhenObscured = true
   }
   private fun show(row: Session) {
+    val approval = MediaApproval(host.context, row.url, "radio", "Foreground MP3 · 15 minutes / 32 MiB", false,
+      { approve(row) }, { if (session === row) row.playback.retire("user") })
+    panel = approval
+    host.addView(approval, LinearLayout.LayoutParams(-2, -2))
+    approvalFocusChanged()
+    layout()
+    onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "approval", "kind" to "audio"))
+  }
+
+  fun approvalFocusChanged(visible: Boolean = true) {
+    (panel as? MediaApproval)?.setFocusedOffer(visible && allowed() && inputFocused() && permit() != null)
+  }
+
+  private fun approve(row: Session) {
+    val approval = panel as? MediaApproval ?: return
+    if (session !== row || !allowed() || !inputFocused() || !approval.isShown || !approval.play.isEnabled || permit() == null) return
+    if (!row.playback.nativePlay()) { approval.hint.text = MediaPlaybackReservation.hint(); return }
+    if (session !== row) return
+    approval.setFocusedOffer(false)
+    host.removeView(approval)
+    onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
     val controls = LinearLayout(host.context).apply {
       orientation = LinearLayout.VERTICAL; isClickable = true
       setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -115,6 +138,7 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
   }
   fun layout() {
     val controls = panel ?: return
+    if (controls is MediaApproval) { controls.place(host); return }
     val details = metadata ?: return; val buttons = actions ?: return; val scroll = body ?: return
     val width = host.width - host.paddingLeft - host.paddingRight
     val height = host.height - host.paddingTop - host.paddingBottom
@@ -137,6 +161,8 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
     if (value.startsWith("ended:")) {
       val reason = value.removePrefix("ended:")
       session = null
+      (panel as? MediaApproval)?.setFocusedOffer(false)
+      onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
       panel?.let(host::removeView); panel = null; label = null; play = null; metadata = null; actions = null; body = null
       row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason)); return
     }
@@ -157,7 +183,7 @@ internal class NativeLiveRadio(private val host: LinearLayout, private val gener
   }
   fun focusChanged() {
     val row = session ?: return
-    panel?.visibility = if (allowed()) View.VISIBLE else View.INVISIBLE
+    if (panel is MediaApproval) approvalFocusChanged() else panel?.visibility = if (allowed()) View.VISIBLE else View.INVISIBLE
     if (!allowed()) { row.pauseReason = "focus-lost"; row.playback.pause() }
   }
   fun retire(reason: String = "policy") { session?.playback?.retire(reason) }

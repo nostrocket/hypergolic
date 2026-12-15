@@ -10,6 +10,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +38,21 @@ final class MediaFileProof {
       "HTTP/1.1 302 Found\r\nLocation: https://other.example.org/video.mp4\r\nLocation: /other\r\n",
   };
 
+  private static void proveApprovalFocus() {
+    require(MediaApprovalFocus.usesGuestPlaybackControl(true, true, false),
+        "reviewed background listening must let the guest focus Resume or Pause");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, true, false),
+        "standard or legacy audio must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(true, false, false),
+        "background approval withdrawal must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(true, true, true),
+        "combined Play and Save must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, true, true),
+        "save plans must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, false, false),
+        "video and foreground playback must retain WebView focus");
+  }
+
   private static void proveVideoFit() {
     int[][] pictures = {{1080, 1920}, {1920, 1080}, {1080, 1080}, {2160, 3840}, {3840, 2160}};
     int[][] bounds = {{1080, 1200}, {2340, 500}, {1, 1}, {13, 7}, {Integer.MAX_VALUE, Integer.MAX_VALUE}};
@@ -54,7 +71,157 @@ final class MediaFileProof {
     require(landscape.width == 1080 && landscape.height == 607, "landscape width fit");
   }
 
+  private static void proveGrowingMp3(Path path) throws Exception {
+    require(MediaHttpsFile.requestHint("detect", "https://cdn.example.org/item.MP3?id=1").equals("mp3"), "queue MP3 hint");
+    require(MediaHttpsFile.requestHint("detect", AUDIO).equals("m4a"), "queue M4A hint");
+    require(MediaHttpsFile.requestHint("mp3", AUDIO).equals("mp3"), "overrode declared type");
+    require(MediaHttpsFile.requestHint("detect", "https://cdn.example.org/item?x=.mp3").equals("detect"), "query extension");
+    require(GrowingAudioFile.preRoll(0) == 65536, "unexpected startup buffer");
+    require(GrowingAudioFile.preRoll(30000) == 1265536, "resume pre-roll");
+    require(GrowingAudioFile.preRoll(43200000) > MediaHttpsFile.MAX_BYTES, "long resume must wait for full staging");
+    require(!GrowingAudioFile.ready(65536, 512, 200000, 1), "tiny prefix");
+    require(GrowingAudioFile.ready(65536, 32768, 200000, 600), "fast startup");
+    require(!GrowingAudioFile.ready(65536, 32768, 200000, 3000), "slow startup");
+    long deep = GrowingAudioFile.preRoll(1860000);
+    require(GrowingAudioFile.ready(deep, 68000000, 174819527, 7000), "decoder not overlapped");
+    require(!GrowingAudioFile.ready(deep, 68000000, 174819527, 60000), "excessive resume lead");
+    require(!GrowingAudioFile.ready(deep, 68000000, 69000000, 7000), "staging required");
+    byte[] bytes = new byte[128];
+    bytes[0] = 'I'; bytes[1] = 'D'; bytes[2] = '3';
+    for (int i = 3; i < bytes.length; i++) bytes[i] = (byte)i;
+    Files.write(path, java.util.Arrays.copyOf(bytes, 64));
+    var revoked = new AtomicBoolean();
+    var worker = Executors.newSingleThreadExecutor();
+    try (var audio = new GrowingAudioFile(path.toFile(), bytes.length, revoked::get)) {
+      audio.publish(64, false);
+      var out = new byte[16];
+      require(audio.size() == 128 && audio.readAt(61, out, 4, 8) == 3 && out[6] == 63, "partial MP3 window");
+      try { audio.publish(128, false); throw new AssertionError("unwritten bytes"); }
+      catch (IOException expected) { /* no speculative file reads */ }
+      var waiting = worker.submit(() -> audio.readAt(127, out, 0, 1));
+      Files.write(path, java.util.Arrays.copyOfRange(bytes, 64, 128), java.nio.file.StandardOpenOption.APPEND);
+      audio.publish(128, false);
+      try { waiting.get(100, TimeUnit.MILLISECONDS); throw new AssertionError("unchecked EOF"); }
+      catch (java.util.concurrent.TimeoutException expected) { /* final byte still gated */ }
+      audio.publish(128, true);
+      require(waiting.get(2, TimeUnit.SECONDS) == 1 && out[0] == 127, "final MP3 byte lost");
+      require(audio.readAt(128, out, 0, 1) == -1, "MP3 EOF");
+      File installed = path.resolveSibling("saved.mp3").toFile();
+      require(path.toFile().renameTo(installed) && !Files.exists(path), "offline copy was not published by rename");
+      require(audio.readAt(120, out, 0, 4) == 4 && out[0] == 120, "running decoder lost its file after installation");
+      require(installed.renameTo(path.toFile()), "restore temporary proof file");
+      revoked.set(true);
+      try { audio.readAt(0, out, 0, 1); throw new AssertionError("revoked MP3"); }
+      catch (IOException expected) { /* cached bytes also require the lease */ }
+    } finally { worker.shutdownNow(); }
+    var closed = new GrowingAudioFile(path.toFile(), bytes.length, () -> false);
+    closed.publish(64, false);
+    var pending = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+      try { closed.readAt(65, new byte[1], 0, 1); return false; }
+      catch (IOException expected) { return true; }
+    });
+    closed.close();
+    require(pending.get(2, TimeUnit.SECONDS), "closed MP3 read survived");
+    System.arraycopy("ftyp".getBytes(StandardCharsets.US_ASCII), 0, bytes, 4, 4);
+    Files.write(path, bytes);
+    require(MediaHttpsFile.detectFileAudio(path.toFile()).equals("m4a"), "MP3 name bypassed movie detection");
+    try { new GrowingAudioFile(path.toFile(), bytes.length, () -> false).close(); throw new AssertionError("container as MP3"); }
+    catch (IOException expected) { /* M4A requires complete structural validation */ }
+    Files.delete(path);
+  }
+
+  private static void proveCheckpoint(File root) throws IOException {
+    String token = "a".repeat(32);
+    var entry = new ListeningCheckpoint(root, "u", "p", "app", "v", token);
+    entry.save(1, 1868078, 100);
+    var restart = new ListeningCheckpoint(root, "u", "p", "app", "v", token);
+    require(restart.read(101).equals(new ListeningCheckpoint.Point(1, 1868078)), "lost after restart");
+    for (var other : new ListeningCheckpoint[]{
+        new ListeningCheckpoint(root, "u2", "p", "app", "v", token),
+        new ListeningCheckpoint(root, "u", "p2", "app", "v", token),
+        new ListeningCheckpoint(root, "u", "p", "app2", "v", token),
+        new ListeningCheckpoint(root, "u", "p", "app", "v2", token),
+        new ListeningCheckpoint(root, "u", "p", "app", "v", "b".repeat(32))}) {
+      require(other.read(102) == null, "foreign playback position");
+      other.clear(102);
+    }
+    require(restart.read(103) != null, "foreign cleanup");
+    entry.save(1, 32, 104);
+    require(entry.read(105).millis() == 32, "rewind ignored");
+    require(entry.read(104 + ListeningCheckpoint.TTL_MS) == null, "expired checkpoint");
+    entry.save(0, 123, 200);
+    require(entry.read(100) == null, "clock rollback");
+    entry.save(2, 28, 400);
+    Files.write(new File(root, "listening-checkpoint-v1").toPath(), new byte[]{1});
+    require(entry.read(401) == null, "damaged checkpoint");
+  }
+
+  private static void proveOfflineSaveReceipt(Path directory) throws Exception {
+    String revision = "0".repeat(32);
+    List<String> keys = List.of("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    var owner = new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "version", revision);
+    byte[] plan = OfflineSaveReceipt.digest("wifi", "https://example.org/a.mp3?private-token=test", "mp3");
+    long time = 1_000;
+    owner.write(plan, OfflineSaveReceipt.State.INTERRUPTED, keys, time);
+    var receipt = owner.read(time);
+    require(receipt != null && MessageDigest.isEqual(plan, receipt.plan()), "exact approved list lost");
+    require(!MessageDigest.isEqual(plan, OfflineSaveReceipt.digest("save", "https://example.org/a.mp3?private-token=test", "mp3")),
+        "saved mode no longer affects the independent job");
+    require(!MessageDigest.isEqual(plan, OfflineSaveReceipt.digest("wifi", "https://example.org/a.mp3?private-token=test", "m4a")),
+        "saved source format no longer affects the independent job");
+    require(!new String(Files.readAllBytes(directory.resolve("offline-save-receipt-v1")),
+        java.nio.charset.StandardCharsets.ISO_8859_1).contains("private-token"), "save receipt retained URL material");
+    for (var other : List.of(
+        new OfflineSaveReceipt(directory.toFile(), "other", "publisher", "app", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "other", "app", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "other", "version", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "other", revision),
+        new OfflineSaveReceipt(directory.toFile(), "user", "publisher", "app", "version", "f".repeat(32)))) {
+      require(other.read(time) == null, "save receipt crossed a scope boundary");
+    }
+    require(owner.read(time - 1) == null && owner.read(time + OfflineSaveReceipt.TTL_MS) == null, "stale save receipt");
+    var prefix = OfflineSaveReceipt.reconcile(receipt, key -> !key.equals(keys.get(1)));
+    require(prefix.state() == OfflineSaveReceipt.State.INTERRUPTED && prefix.completed() == 1 && prefix.index() == 1 &&
+        prefix.savedMask() == 0b101, "preserve the later file when the middle one was removed");
+    var missingFirst = OfflineSaveReceipt.reconcile(receipt, key -> !key.equals(keys.get(0)));
+    require(missingFirst.completed() == 0 && missingFirst.index() == 0 && missingFirst.savedMask() == 0b110,
+        "preserve the two later files when the first one was removed");
+    var complete = OfflineSaveReceipt.reconcile(receipt, key -> true);
+    require(complete.state() == OfflineSaveReceipt.State.COMPLETED && complete.completed() == 3 &&
+        complete.savedMask() == 0b111, "validated files finished before final receipt");
+    owner.write(plan, OfflineSaveReceipt.State.COMPLETED, keys, time);
+    var removed = OfflineSaveReceipt.reconcile(owner.read(time), key -> false);
+    require(removed.state() == OfflineSaveReceipt.State.INTERRUPTED && removed.savedMask() == 0,
+        "removed copies counted as completed");
+    owner.write(plan, OfflineSaveReceipt.State.CANCELLED, keys, time);
+    require(OfflineSaveReceipt.reconcile(owner.read(time), key -> true).state() == OfflineSaveReceipt.State.CANCELLED,
+        "completed files erased explicit cancellation");
+    for (List<String> invalid : List.of(List.of("../outside"), List.of(keys.get(0), keys.get(0)))) {
+      try {
+        owner.write(plan, OfflineSaveReceipt.State.INTERRUPTED, invalid, time);
+        throw new AssertionError("invalid offline path accepted");
+      } catch (IOException expected) { /* The installed receipt stays intact. */ }
+    }
+    Path path = directory.resolve("offline-save-receipt-v1");
+    Files.write(path, new byte[]{0}, java.nio.file.StandardOpenOption.APPEND);
+    require(owner.read(time) == null, "trailing receipt data accepted");
+    Files.delete(path);
+  }
+
   public static void main(String[] args) throws Exception {
+    M4aStartupProof.run();
+    proveCheckpoint(new File(args[0]));
+    byte[] sample = new byte[16];
+    try {
+      MediaHttpsFile.detectAudio(sample);
+      throw new AssertionError("unknown audio admitted");
+    } catch (IOException expected) { /* unrecognized content */ }
+    sample[0] = 'I'; sample[1] = 'D'; sample[2] = '3';
+    require(MediaHttpsFile.detectAudio(sample).equals("mp3"), "MP3 detection");
+    sample[0] = (byte) 255; sample[1] = (byte) 241;
+    require(MediaHttpsFile.detectAudio(sample).equals("aac"), "ADTS detection");
+    System.arraycopy("ftyp".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, sample, 4, 4);
+    require(MediaHttpsFile.detectAudio(sample).equals("m4a"), "MP4 container must go through audio-only validation");
     require(MediaViewport.bottomMargin(808, 0, 130) == 130, "home row behind player");
     require(MediaViewport.bottomMargin(808, 320, 130) == 320, "keyboard covers player");
     require(MediaViewport.bottomMargin(808, 40, 130) == 130, "player covers keyboard");
@@ -65,11 +232,16 @@ final class MediaFileProof {
     require(MediaViewport.guestHeight(1308, 0, 295) == 1013, "large text");
     require(MediaViewport.guestHeight(1308, 410, 205) == 898, "keyboard stays above wrapped panel");
     require(MediaViewport.guestHeight(1308, 0, 0) == 1308, "full height after removal");
+    proveGrowingMp3(Path.of(args[0], "in-progress.mp3"));
+    proveOfflineSaveReceipt(Path.of(args[0]));
     proveIdleClock();
     proveVideoFit();
+    proveApprovalFocus();
+    proveMp3Selection();
     proveRanges();
     proveConditionalRanges();
     proveLeadingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
+    proveTrailingPadding(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveTrailingIndex(Files.readAllBytes(Path.of(args[0], "audio-ok-long-with-cover")));
     proveWindowLimits();
     proveReadAhead();
@@ -82,6 +254,22 @@ final class MediaFileProof {
       require(valid == file.getName().startsWith("ok-"), file.getName());
       if (file.getName().startsWith("audio-")) {
         require(FiniteMp4.acceptsAudio(file, () -> {}) == file.getName().startsWith("audio-ok-"), file.getName());
+      }
+      if (file.getName().equals("audio-ok-chapters")) {
+        byte[] input = Files.readAllBytes(file.toPath());
+        var first = new MediaHttpRange.Response(input.length, "\"v1\"", input, null, AUDIO);
+        var cache = new ProgressiveAudioWindows(first, () -> false, (r, c) -> { throw new IOException(); });
+        require(FiniteMp4.acceptsAudio(input.length, cache, () -> {}), "chapter references rejected");
+        byte[] decoder = new byte[input.length];
+        for (int j = 0; j < input.length; j++) require(cache.readAt(j, decoder, j, 1) == 1, "partial tag read");
+        Path staged = file.toPath().resolveSibling("staged.m4a");
+        Files.copy(file.toPath(), staged);
+        require(FiniteMp4.prepareAudioFile(staged.toFile(), () -> {}), "private M4A rejected");
+        require(java.util.Arrays.equals(decoder, Files.readAllBytes(staged)), "different offline representation");
+        require(!java.util.Arrays.equals(input, decoder), "chapter track reached decoder");
+        require(FiniteMp4.acceptsAudio(staged.toFile(), () -> {}), "staged file lost its sound track");
+        require(new String(decoder, java.nio.charset.StandardCharsets.ISO_8859_1).split("free", -1).length == 3, "missing chapter mask");
+        Files.delete(staged);
       }
       if (file.getName().equals("ok-mdat-before-moov")) require(windows[0] <= 3, "large mdat was not skipped");
     }
@@ -122,7 +310,65 @@ final class MediaFileProof {
     System.out.println("Android bounded 161 MiB copy passed on a 24 MiB Java heap, with malformed, expiry and cancellation cases.");
   }
 
+  private static void proveMp3Selection() throws IOException {
+    for (boolean resolved : new boolean[]{true, false}) {
+      var redirect = PublishedHttpsMediaReader.routed(resolved, (input, abort, destination) -> {
+        throw new PublishedHttpsResponseReader.ResourceRedirect("/next");
+      });
+      try {
+        redirect.read(null, null, AUDIO);
+        throw new AssertionError("redirect ignored");
+      } catch (IOException failure) {
+        require((failure instanceof PublishedHttpsResponseReader.ResourceRedirect) != resolved,
+            "switching read mode must not renew redirect allowance");
+      }
+    }
+    String ok = HEAD + "Content-Length: 128\r\n";
+    String tag = "ETag: \"episode-v1\"\r\n";
+    String dates = "Last-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nDate: Wed, 21 Oct 2015 07:30:00 GMT\r\n";
+    for (String probe : new String[]{ok, ok + tag + "Accept-Ranges: none\r\n",
+        ok + "ETag: W/\"episode-v1\"\r\n" + dates}) {
+      var input = response(probe, new PatternInput(128));
+      require(PublishedHttpsMediaReader.readMediaLength(input, 128, AUDIO) == 128, "single MP3 response");
+    }
+    for (String probe : new String[]{ok + tag, ok + dates, ok + "Accept-Ranges: bytes\r\n" + tag}) {
+      var body = new PatternInput(128);
+      try {
+        PublishedHttpsMediaReader.readMediaLength(response(probe, body), 128, AUDIO);
+        throw new AssertionError("missed seekable MP3");
+      } catch (PublishedHttpsMediaReader.SeekableCandidate candidate) {
+        require(AUDIO.equals(candidate.destination) && body.remaining == 128, "wrong MP3 destination or consumed bytes");
+      }
+    }
+    for (String invalid : new String[]{ok + tag + tag, ok + "Transfer-Encoding: chunked\r\n" + tag,
+        HEAD + "Content-Length: 129\r\n" + tag, ok + "Content-Range: bytes 0-127/128\r\n" + tag}) {
+      try {
+        PublishedHttpsMediaReader.readMediaLength(response(invalid, new PatternInput(128)), 128, AUDIO);
+        throw new AssertionError("invalid MP3 framing");
+      } catch (PublishedHttpsMediaReader.SeekableCandidate candidate) {
+        throw new AssertionError("bad framing selected ranges", candidate);
+      } catch (IOException expected) { /* framing must pass first */ }
+    }
+  }
+
   private static void proveRanges() throws IOException {
+    var index = java.nio.ByteBuffer.allocate(64).putInt(36).putInt(0x66747970);
+    index.putInt(36, 886410).putInt(40, 0x6d6f6f76);
+    require(PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "missed leading index");
+    index.putInt(36, 0x7fffffff);
+    require(!PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "oversized index hint");
+    index.putInt(0, -1);
+    require(!PublishedHttpsMediaReader.largeLeadingIndex(index.array()), "negative index hint");
+    var prefix = new MediaHttpRange.Response(5L << 20, "v1", new byte[1 << 20], null, AUDIO);
+    var warm = new ProgressiveAudioWindows(prefix, () -> false, (r, c) -> { throw new AssertionError("tail fetched again"); });
+    byte[] padding = new byte[1 << 20];
+    padding[32] = 65;
+    warm.installTail(new MediaHttpRange.Response(prefix.total(), prefix.tag(), padding, null, AUDIO));
+    warm.afterMediaData(900000, (4 << 20) + 32);
+    byte[] cached = new byte[1];
+    warm.read((4 << 20) + 32, cached, 1);
+    require(cached[0] == 65, "unavailable cached padding");
+    warm.close();
     var range = new MediaHttpRange(0);
     String head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 3\r\n";
     String matching = head + "ETag: \"episode-v1\"\r\nConnection: Upgrade, close\r\n";
@@ -206,6 +452,8 @@ final class MediaFileProof {
     }
     var quoted = PublishedHttpsMediaReader.readMediaRange(response(tiny + dates + "ETag: \"v1\"\r\n",
         new PatternInput(3)), probe, null, () -> false, AUDIO);
+    rejectConditional("HTTP/1.1 302 Found\r\nLocation: /changed\r\n", tail, quoted, AUDIO, 0);
+    rejectConditional(tiny + dates + "ETag: \"v1\"\r\n", probe, quoted, AUDIO + "?different", 3);
     require(quoted.modified() == null && !tail.header(quoted).contains("If-Range"), "Strong ETag must take precedence");
   }
 
@@ -242,6 +490,30 @@ final class MediaFileProof {
     int before = calls.get();
     for (int i : new int[]{3, 1, 2, 11}) windows.readAt((long)i * size, sample, 0, 1);
     require(before == 9 && calls.get() == before, "index probe displaced active audio");
+  }
+
+  private static void proveTrailingPadding(byte[] audio) throws IOException {
+    int size = MediaHttpRange.WINDOW, dataEnd = 13 * size, padding = 3 * size;
+    int total = dataEnd + padding + 60;
+    byte[] bytes = java.util.Arrays.copyOf(audio, total);
+    ByteBuffer boxes = ByteBuffer.wrap(bytes);
+    boxes.putInt(audio.length - 14, dataEnd - (audio.length - 14));
+    boxes.position(dataEnd);
+    boxes.putInt(padding).putInt(0x66726565);
+    var initial = new MediaHttpRange.Response(total, "\"v1\"", java.util.Arrays.copyOf(bytes, 4 * size), null, AUDIO);
+    for (boolean valid : new boolean[]{true, false}) {
+      boxes.position(dataEnd + padding);
+      boxes.putInt(60).putInt(valid ? 0x66726565 : 0x70737368); // free or forbidden pssh
+      var calls = new AtomicInteger();
+      var windows = new ProgressiveAudioWindows(initial, () -> false, (range, cancelled) -> {
+        calls.incrementAndGet();
+        require(range.start <= dataEnd && range.end == total - 1, "split padding requests");
+        return java.util.Arrays.copyOfRange(bytes, (int)range.start, total);
+      });
+      require(FiniteMp4.acceptsAudio(total, windows, () -> {}) == valid, "unchecked trailing box");
+      require(calls.get() == 1, "repeated padding read");
+      windows.close();
+    }
   }
 
   private static void proveTrailingIndex(byte[] audio) throws IOException {
@@ -306,7 +578,7 @@ final class MediaFileProof {
       require(range.end - range.start + 1 == size, "expected ordinary window");
       return body;
     });
-    windows.beforeMovieIndex(32, 12 * size);
+    windows.afterMediaData(32, 12 * size);
     windows.read(12 * size, sample, 1);
     require(requests[0] == 2, "failed tail did not retry as one small window");
     int remaining = (int)((MediaHttpRange.MAX_TRANSFER - MediaHttpRange.MAX_TAIL) / size) - 2;
@@ -318,7 +590,7 @@ final class MediaFileProof {
       require(range.start == 11 * size && range.end == 12 * size - 1, "oversized tail coalesced");
       return body;
     });
-    oversized.beforeMovieIndex(32, 11 * size);
+    oversized.afterMediaData(32, 11 * size);
     oversized.read(11 * size, sample, 1);
     oversized.close();
     try { oversized.read(0, sample, 1); throw new AssertionError("cached prefix after close"); }
@@ -329,7 +601,7 @@ final class MediaFileProof {
       require(++requests[0] == 1, "retried invalid tail");
       throw new IOException("representation changed");
     });
-    invalid.beforeMovieIndex(32, 12 * size);
+    invalid.afterMediaData(32, 12 * size);
     try { invalid.read(12 * size, sample, 1); throw new AssertionError("accepted invalid tail"); }
     catch (IOException expected) { require(invalid.isCancelled(), "invalid representation still readable"); }
   }
@@ -344,7 +616,20 @@ final class MediaFileProof {
   }
 
   private static void proveFailureProgress() {
+    require(MediaHttpRange.initial("m4a").end == 1048575, "M4A prefix fragmented");
+    for (String format : new String[]{"mp3", "aac", "detect"}) {
+      require(MediaHttpRange.initial(format).end == 262143, "oversized generic audio probe");
+    }
     var progress = new MediaPlaybackPosition();
+    var normal = MediaPlaybackPosition.Motion.NORMAL;
+    require(progress.motion(true, 61357, 0) == normal, "early stall");
+    require(progress.motion(true, 61357, 4999) == normal, "short jitter");
+    require(progress.motion(true, 61357, 5000) == MediaPlaybackPosition.Motion.WAITING, "false playing state");
+    require(progress.motion(true, 61357, 30000) == MediaPlaybackPosition.Motion.STALLED, "stuck clock");
+    require(progress.motion(false, 61357, 30001) == normal, "pause did not reset clock");
+    require(progress.motion(true, 61357, 100000) == normal, "resume inherited stall");
+    require(progress.motion(true, 46357, 135000) == normal, "remote rewind ignored");
+    require(progress.motion(true, 46358, 145000) == normal, "advancing clock stalled");
     int limit = 43_200_000;
     require(progress.seconds(null, -1, limit, 0, true) == null, "invented progress before preparation");
     require(progress.seconds(null, -1, limit, 93000, true) == 93.0, "lost resume before preparation");
@@ -407,7 +692,7 @@ final class MediaFileProof {
             if (call == 6) filled.countDown();
             return bytes;
           });
-      burst.beforeMovieIndex(32, 9 * size + 65536);
+      burst.afterMediaData(32, 9 * size + 65536);
       burst.read(9 * size + 65536, sample, 1);
       burst.playback(worker);
       burst.readAt(0, sample, 0, 1);

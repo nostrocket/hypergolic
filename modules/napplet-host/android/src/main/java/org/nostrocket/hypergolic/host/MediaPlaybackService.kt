@@ -28,7 +28,14 @@ internal class NativeSystemAudio private constructor(
   var service: MediaPlaybackService? = null
   var state = State("Hypergolic audio", "buffering", 0, 0, false)
     private set
-  data class State(val title: String, val status: String, val position: Long, val duration: Long, val seekable: Boolean)
+  data class State(val title: String, val status: String, val position: Long, val duration: Long, val seekable: Boolean, val speed: Float = 1f)
+
+  // The foreground service owns the session. MediaPlayer owns the CPU lock
+  // so Android drops it on pause, completion, errors and release.
+  fun configurePlayback(player: MediaPlayer) {
+    check(current === this && player === this.player)
+    player.setWakeMode(context, android.os.PowerManager.PARTIAL_WAKE_LOCK)
+  }
 
   fun update(state: State) {
     if (current !== this) return
@@ -92,6 +99,8 @@ class MediaPlaybackService : Service() {
         override fun onPlay() { if (owner === next) next.command("play", 0) }
         override fun onPause() { if (owner === next) next.command("pause", 0) }
         override fun onStop() { if (owner === next) next.command("stop", 0) }
+        override fun onRewind() { if (owner === next) next.command("rewind", 0) }
+        override fun onFastForward() { if (owner === next) next.command("forward", 0) }
         override fun onSeekTo(pos: Long) { if (owner === next) next.command("seek", pos) }
       })
       session = system
@@ -130,8 +139,8 @@ class MediaPlaybackService : Service() {
       else -> PlaybackState.STATE_BUFFERING
     }
     var actions = PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP
-    if (state.seekable) actions = actions or PlaybackState.ACTION_SEEK_TO
-    system.setPlaybackState(PlaybackState.Builder().setState(status, state.position, if (status == PlaybackState.STATE_PLAYING) 1f else 0f)
+    if (state.seekable) actions = actions or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD
+    system.setPlaybackState(PlaybackState.Builder().setState(status, state.position, if (status == PlaybackState.STATE_PLAYING) state.speed else 0f)
       .setActions(actions).build())
     val metadata = state.title to state.duration
     if (lastMetadata != metadata) {

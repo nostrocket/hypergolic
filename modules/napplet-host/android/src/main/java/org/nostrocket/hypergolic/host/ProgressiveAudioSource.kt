@@ -21,18 +21,55 @@ internal class ProgressiveAudioSource private constructor(
   override fun close() = windows.close()
 
   companion object {
-    fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation): ProgressiveAudioSource {
+    fun open(url: String, format: String, cancelled: PublishedHttpsTransport.Cancellation,
+             resolved: Boolean = false): ProgressiveAudioSource {
       val policy = PublishedHttpsRequestOwner.addressPolicy()
-      val initial = PublishedHttpsTransport.getMediaRange(url, policy, cancelled, MediaHttpRange(0), null)
-      if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), format)) throw IOException("Unsupported finite audio format")
-      val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->
-        PublishedHttpsTransport.getMediaRange(url, policy, active, range, initial).bytes()
+      val hint = MediaHttpsFile.requestHint(format, url)
+      // An origin that serves only a prefix can still overlap an index-tail read.
+      val abort = java.util.concurrent.atomic.AtomicBoolean()
+      var tail: java.util.concurrent.FutureTask<MediaHttpRange.Response>? = null
+      val start = try {
+        if (hint != "m4a") {
+          M4aStartupRanges.AudioStart(PublishedHttpsMediaReader.getMediaRange(
+            url, policy, cancelled, MediaHttpRange.initial(hint), null, resolved), null)
+        } else M4aStartupRanges.open(url, policy, cancelled, resolved) { prefix ->
+          val active = PublishedHttpsTransport.Cancellation { abort.get() || cancelled.isCancelled }
+          val range = MediaHttpRange(prefix.total() - 4L * MediaHttpRange.WINDOW, 4 * MediaHttpRange.WINDOW)
+          val task = java.util.concurrent.FutureTask {
+            PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, prefix, true)
+          }
+          Thread(task, "hypergolic-index").start()
+          tail = task
+        }
+      } catch (failure: Exception) {
+        abort.set(true)
+        runCatching { tail?.get() }
+        throw failure
       }
-      if (format == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
+      val initial = start.prefix()
+      val end = start.tail() ?: try { tail?.get() } catch (failure: java.util.concurrent.ExecutionException) {
+        throw IOException("M4A index transfer failed", failure.cause)
+      }
+      PublishedHttpsTransport.checkCancellation(cancelled)
+      val kind = if (format == "detect") MediaHttpsFile.detectAudio(initial.bytes()) else format
+      if (!MediaHttpsFile.validAudioPrefix(initial.bytes(), kind)) throw IOException("Unsupported finite audio format")
+      val windows = ProgressiveAudioWindows(initial, cancelled) { range, active ->
+        PublishedHttpsMediaReader.getMediaRange(url, policy, active, range, initial, true).bytes()
+      }
+      if (end != null) windows.installTail(end)
+      if (kind == "m4a" && !FiniteMp4.acceptsAudio(initial.total(), windows) { PublishedHttpsTransport.checkCancellation(windows) }) {
         windows.close()
         throw IOException("M4A requires self-contained audio")
       }
       return ProgressiveAudioSource(windows, initial.total())
     }
   }
+}
+
+/** The temporary file stays private, including while the transfer is incomplete. */
+internal class StreamingMp3(private val file: GrowingAudioFile) : MediaDataSource() {
+  override fun getSize() = file.size().toLong()
+  override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int) =
+    file.readAt(position, buffer, offset, size)
+  override fun close() = file.close()
 }

@@ -16,32 +16,65 @@ final class MediaHttpsFile {
   private static final int HEADROOM_BYTES = 128 * 1024 * 1024;
   private static final int BUFFER_BYTES = 64 * 1024;
   interface Check { void run() throws IOException; }
-  interface Progress { void update(int received, int total); }
+  interface Progress { void update(int received, int total) throws IOException; }
+  enum Request { FULL, PROBE_MP3, RESOLVED }
 
   private MediaHttpsFile() {}
 
   static File download(String url, PublishedHttpsTransport.AddressPolicy policy,
       PublishedHttpsTransport.Cancellation cancellation, PublishedHttpsTransport.Deadline deadline,
-      File destination, Progress progress) throws IOException {
-    return PublishedHttpsTransport.getMedia(url, policy, cancellation, deadline, IDLE_MS, (input, abort) -> {
-      readResponse(input, destination, abort::check, progress);
-      return destination;
-    });
+      File destination, Request request, Progress progress) throws IOException {
+    return PublishedHttpsMediaReader.getMedia(url, policy, cancellation, deadline, IDLE_MS,
+        PublishedHttpsMediaReader.routed(request == Request.RESOLVED, (input, abort, effectiveUrl) -> {
+          readResponse(input, destination, abort::check, progress, request == Request.PROBE_MP3 ? effectiveUrl : null);
+          return destination;
+        }));
   }
 
   static void readResponse(InputStream input, File destination, Check check, Progress progress) throws IOException {
-    int length = PublishedHttpsMediaReader.readMediaLength(input, MAX_BYTES);
+    readResponse(input, destination, check, progress, null);
+  }
+
+  private static void readResponse(InputStream input, File destination, Check check, Progress progress,
+      String mp3Destination) throws IOException {
+    int length = PublishedHttpsMediaReader.readMediaLength(input, MAX_BYTES, mp3Destination);
     copy(input, length, destination, check, progress);
+  }
+
+  // Queue entries can lack a MIME type. A path suffix only selects the
+  // request strategy. It never determines which bytes the decoder may see.
+  static String requestHint(String format, String url) throws IOException {
+    if (!format.equals("detect")) return format;
+    String path = PublishedHttpsTransport.parseUrl(url).getPath().toLowerCase(java.util.Locale.ROOT);
+    if (path.endsWith(".mp3")) return "mp3";
+    if (path.endsWith(".m4a")) return "m4a";
+    return format;
+  }
+
+  static String detectFileAudio(File file) throws IOException {
+    try (var input = new DataInputStream(new FileInputStream(file))) {
+      byte[] prefix = new byte[16];
+      input.readFully(prefix);
+      return detectAudio(prefix);
+    }
   }
 
   static boolean acceptsAudio(File file, String format, Check check) throws IOException {
     check.run();
-    if (format.equals("m4a")) return FiniteMp4.acceptsAudio(file, check);
+    if (format.equals("detect")) format = detectFileAudio(file);
+    if (format.equals("m4a")) return FiniteMp4.prepareAudioFile(file, check);
     try (var input = new DataInputStream(new FileInputStream(file))) {
       byte[] prefix = new byte[16];
       input.readFully(prefix);
       return validAudioPrefix(prefix, format);
     } catch (EOFException shortFile) { return false; }
+  }
+
+  static String detectAudio(byte[] bytes) throws IOException {
+    for (String kind : new String[]{"m4a", "aac", "mp3"}) {
+      if (validAudioPrefix(bytes, kind)) return kind;
+    }
+    throw new IOException("Unsupported audio");
   }
 
   static boolean validAudioPrefix(byte[] bytes, String format) {

@@ -36,6 +36,15 @@ import Foundation
       do { _ = try PublishedHTTPResponse.parse(duplicate, maximumBodyBytes: 10 * 1024 * 1024, resourceProfile: true); throw NSError(domain:"Ambiguous header accepted",code:5) }
       catch PublishedHTTPResponse.Failure.invalidResponse { checks += 1 }
     }
+    for extra in ["", "Connection: close\r\n", "Content-Length: 1\r\n", "Transfer-Encoding: chunked\r\n"] {
+      let feed = Data("HTTP/1.1 200 OK\r\nConnection: Transfer-Encoding\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\(extra)\r\n1\r\na\r\n0\r\n\r\n".utf8)
+      do {
+        let response = try PublishedHTTPResponse.parse(feed, maximumBodyBytes: 10 * 1024 * 1024, resourceProfile: true)
+        try check(extra.isEmpty && response.body == Data("a".utf8))
+      } catch PublishedHTTPResponse.Failure.invalidResponse { try check(!extra.isEmpty) }
+      do { _ = try PublishedHTTPResponse.parse(feed); throw NSError(domain: "Unexpected profile", code: 8) }
+      catch PublishedHTTPResponse.Failure.invalidResponse { checks += 1 }
+    }
     let tickets = NativeTransportTickets()
     let unused = tickets.issue()
     let used = tickets.issue()

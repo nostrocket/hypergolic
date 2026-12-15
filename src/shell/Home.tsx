@@ -1,5 +1,6 @@
 import { OwnerContext } from './IdentityOwnerContext';
 import { HomePlayer } from './AudioControls';
+import {OfflineSaveControls} from './OfflineSaveControls';
 import { useContext, useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -113,6 +114,7 @@ export function Home({workspace, disabled, onOpen, onUnpin, onUndo, onOverview, 
         </ShellPressable>
       </View>}
     </ScrollView>
+    {!editing && <OfflineSaveControls disabled={disabled} />}
     {!editing && <HomePlayer disabled={disabled} onOpen={onAudioOpen} />}
     {removed && <View style={styles.notice}>
       <Text style={styles.noticeText}>{removed.pin.title} unpinned</Text>

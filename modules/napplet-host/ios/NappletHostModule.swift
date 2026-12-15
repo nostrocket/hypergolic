@@ -51,6 +51,23 @@ public final class NappletHostModule: Module {
     AsyncFunction("controlAudio") { (generation: String, mediaId: String, action: String) async in
       await NativeFiniteVideo.controlAudio(generation: generation, mediaId: mediaId, action: action)
     }
+    Function("setOfflineSaveControlAvailable") { (available: Bool) in
+      RoutingTransport.shared.setOfflineSaveControls(available && Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev")
+      if !available { Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() } }
+    }
+    Function("setOfflineSaveGrantChanging") { (user: String, publisher: String, appId: String, applying: Bool) in
+      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
+        NativeOutboxPlan.hex(user, 64), NativeOutboxPlan.hex(publisher, 64), (1...1024).contains(appId.utf8.count) else { return }
+      RoutingTransport.shared.offlineSaveGrantChanging(
+        OfflineAudioOwner(user: user, publisher: publisher, app: appId), applying: applying)
+      if applying { Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() } }
+    }
+    AsyncFunction("offlineSaveStatus") { () async -> [String: Any]? in
+      await OfflineAudioSave.shared.status()?.fields
+    }
+    AsyncFunction("cancelOfflineSave") { (id: String) async in
+      await OfflineAudioSave.shared.cancel(id: id)
+    }
     AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
       await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
     }
@@ -82,6 +99,8 @@ public final class NappletHostModule: Module {
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
     }
     OnDestroy {
+      RoutingTransport.shared.setOfflineSaveControls(false)
+      Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() }
       neighbor.close(); neighbor.observe(nil)
       PublishedBodyStore.shared.clear()
       RoutingTransport.shared.observeLifecycle(nil)
