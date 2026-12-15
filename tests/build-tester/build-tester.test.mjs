@@ -8,7 +8,7 @@ import { buildTester, verifyReleasePermissions } from '../../scripts/build-teste
 
 const permissionDump = [
   'ACCESS_NETWORK_STATE', 'BLUETOOTH_ADVERTISE', 'BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN',
-  'CAMERA', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+  'CAMERA', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK',
   'INTERNET', 'NFC', 'USE_BIOMETRIC', 'USE_FINGERPRINT', 'WAKE_LOCK',
 ].map(name => `uses-permission: name='android.permission.${name}'`)
   .concat("uses-permission: name='org.example.tester.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'").join('\n');
@@ -119,9 +119,9 @@ test('A terminated packaging process releases its reservation for the next build
   assert(await buildTester(f));
 });
 
-test('Release requires the playback service and CPU wake permissions and rejects other foreground service types', () => {
+test('Release requires playback, download and CPU wake permissions and rejects other foreground service types', () => {
   verifyReleasePermissions(permissionDump, 'org.example.tester');
-  for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'WAKE_LOCK']) {
+  for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'WAKE_LOCK']) {
     const missing = permissionDump.replace(`uses-permission: name='android.permission.${permission}'`, '');
     assert.throws(() => verifyReleasePermissions(missing, 'org.example.tester'), /Review changed Android Release permissions/);
   }

@@ -89,7 +89,7 @@ final class OfflineAudioSave {
 
   func start(generation: String, approval: String, scope: OfflineAudioScope, revision: String, urls: [String], wifi: Bool,
              observe: @escaping (Update) -> Void) -> String? {
-    guard job == nil, Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
+    guard job == nil, ListeningHost.supported,
           (1...4).contains(urls.count), Set(urls).count == urls.count, let path = receiptPath() else { return nil }
     let keys = urls.compactMap { OfflineAudioFiles.key(scope.owner, $0) }
     guard keys.count == urls.count else { return nil }

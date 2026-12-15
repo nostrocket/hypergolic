@@ -23,7 +23,7 @@ class MediaDownloadService : Service() {
     private var current: Job? = null
 
     internal fun start(context: Context, job: Job): Boolean {
-      if (current != null || context.packageName != "org.nostrocket.hypergolic.dev") return false
+      if (current != null || !ListeningHost.supports(context.packageName)) return false
       current = job
       val intent = Intent(context, MediaDownloadService::class.java).putExtra("owner", job.id)
       if (runCatching { context.startForegroundService(intent) }.getOrNull() != null) return true

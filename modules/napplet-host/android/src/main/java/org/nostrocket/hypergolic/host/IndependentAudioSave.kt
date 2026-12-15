@@ -80,7 +80,7 @@ internal object IndependentAudioSave {
   fun start(context: Context, generation: String, scope: CapabilityConfiguration, revision: String, id: String,
     wifiOnly: Boolean, sources: List<Source>, deliver: (Status) -> Unit): Boolean {
     check(Looper.myLooper() == Looper.getMainLooper())
-    if (context.packageName != "org.nostrocket.hypergolic.dev" || sources.size !in 1..4) return false
+    if (!ListeningHost.supports(context.packageName) || sources.size !in 1..4) return false
     val job = RoutingTransport.withOfflineSaveReview(generation, scope) {
       synchronized(this) {
         if (!available(scope)) return@synchronized null
