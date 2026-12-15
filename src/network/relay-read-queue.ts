@@ -11,9 +11,12 @@ const waitingLimit = {open: 12, read: 24, background: 4};
 export function createRelayReadQueue() {
   const waiting = {open: new Set<Job>(), read: new Set<Job>(), background: new Set<Job>()};
   let active = 0, background = 0, foreground = true, draining = false, revision = 0;
-  function invalidate() {
+  const listeners = new Set<() => void>();
+  let settings = 0, pathChanges = 0;
+  function retire() {
     revision++;
     for (const key of priorities) for (const job of waiting[key]) job.cancel();
+    for (const changed of listeners) changed();
   }
 
   function drain() {
@@ -71,14 +74,22 @@ export function createRelayReadQueue() {
   }
   return Object.freeze({
     run,
-    invalidate,
+    invalidate() { settings++; retire(); },
+    networkChanged() { pathChanges++; },
+    status: () => ({available: foreground, revision, settings, pathChanges}),
+    observe(changed: () => void) {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
+    },
     capture() {
       const expected = revision;
       return () => foreground && expected === revision;
     },
     setForeground(value: boolean) {
+      const changed = value !== foreground;
       foreground = value;
-      if (!value) invalidate();
+      if (!value) retire();
+      else if (changed) for (const notify of listeners) notify();
     },
   });
 }

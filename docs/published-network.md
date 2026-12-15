@@ -16,6 +16,33 @@ Settings opens and saved revisions resolve through trusted Lookup relays. Review
 
 The bounded `REQ` captures exact publisher, kind35129 and `d`, with exact event ID on pinned reopening. Fanout is at most four native queries. Match the active subscription ID, collect initial EVENTs through EOSE, and end a connection on CLOSED, malformed/overflow data, timeout, cancellation or revocation. NOTICE grants no authority. The lookup authenticates each event against its requested coordinate before charging it to the shared candidate budget. The trusted loader verifies the selected manifest and artifact bytes. Relay framing follows [NIP-01](https://github.com/nostr-protocol/nips/blob/400d157c53264b8e58c7b3cdbd21ef546fb7a157/01.md). Lookup transport does not publish/sign. Exact bounded NIP-42 announcements are discarded without AUTH response; see [subscriptions](relay-subscriptions.md#optional-auth-announcements).
 
+### Interrupted interactive reads
+
+Home update review, saved pins that need the network, Settings and named links can
+keep an unapproved lookup pending when the active path disappears. A new attempt
+waits for 350 ms of stable foreground availability. One fresh attempt is allowed
+after a path interruption or explicit native transport failure. This replaces
+the ordinary peer retry for these requests. The installed and proposed manifests
+share ten seconds of active work, including queue time, and thirty seconds
+overall. A shorter caller lifetime wins. Cancellation, revoked access and changed
+destinations invalidate the request. A refused or unverifiable result cannot
+trigger automatic recovery. Download, review and installation have separate
+lifetimes. An explicit Retry always starts a new review.
+
+Recent anonymous lookup observations order the existing destinations within
+one source. An authenticated match gets priority even if it was slow. A transport
+failure lowers priority temporarily. Observations expire after a minute and
+are discarded on invalidation. All selected peers must still be attempted for a
+replaceable result. Neither the eligible set nor the winning revision is chosen
+by response speed. No new sockets persist between reads. The [native reuse
+trial](../tests/native/relay-reuse/README.md) is isolated from app traffic.
+
+The local failure details contain stage and timing counters only. Connection,
+first event and end-of-history times come from completed native reads, measured
+from the start of the lookup. Each field is the earliest observed across peers.
+Queue time sums individual waits and may exceed wall time when peers overlap.
+A timed-out or rejected read may have no usable frame measurements.
+
 ## Published admission and updates
 
 Hypergolic admits two signed shapes for named kind-35129 publications.

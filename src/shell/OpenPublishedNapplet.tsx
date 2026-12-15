@@ -17,6 +17,7 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [review, setReview] = useState<NappletConsentReview | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const decision = useRef<{review: NappletConsentReview; resolve(accepted: boolean): void} | null>(null);
   useEffect(() => () => { pending.current?.abort(); decision.current?.resolve(false); decision.current = null; }, []);
@@ -41,13 +42,16 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
     Keyboard.dismiss();
     const controller = new AbortController();
     pending.current = controller;
+    setWaiting(false);
     setBusy(true);
     setError('');
     void open(address, controller.signal, request => new Promise<boolean>(resolve => {
       if (controller.signal.aborted) { resolve(false); return; }
       decision.current = {review: request, resolve};
       setReview(request);
-    })).catch(error => {
+    }), undefined, value => {
+      if (pending.current === controller && !controller.signal.aborted) setWaiting(value);
+    }).catch(error => {
       if (!controller.signal.aborted && pending.current === controller) setError(publishedOpenFailureText(error));
     }).finally(() => {
       if (pending.current === controller) pending.current = null;
@@ -66,7 +70,7 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
         onChangeText={value => { setLink(value); setError(''); }} maxLength={8192} editable={!busy}
         placeholder="naddr1… or nevent1…" returnKeyType="go" submitBehavior="submit" onSubmitEditing={start} />
       {message !== '' && <Text testID="settings-napplet-error" accessibilityLiveRegion="polite" style={styles.error}>{message}</Text>}
-      {busy && <Text testID="settings-napplet-loading" accessibilityLiveRegion="polite" style={styles.detail}>Finding and verifying the signed napplet…</Text>}
+      {busy && <Text testID="settings-napplet-loading" accessibilityLiveRegion="polite" style={styles.detail}>{waiting ? 'Waiting for connection…' : 'Finding and verifying the signed napplet…'}</Text>}
       <SettingsPrimary label={busy ? 'Verifying…' : 'Verify and open'} testID="settings-open-napplet" disabled={busy || !valid} onPress={start} />
       {busy && <Pressable accessibilityRole="button" testID="settings-napplet-cancel" onPress={cancel} style={styles.secondary}><Text style={styles.secondaryText}>Cancel opening</Text></Pressable>}
     </SettingsComposer>

@@ -1,3 +1,5 @@
+import {createRelayHealth} from '../network/relay-health.ts';
+import {lookupAttempt} from './lookup-measurement.ts';
 import {scheduledPublicationPort, type RelayReadQueue} from '../network/relay-read-queue.ts';
 import { authenticateManifestEvent } from './verified-artifact.ts';
 import { MAX_RELAYS_PER_ROLE, normalizeRelayUrl } from '../network/relay-settings.ts';
@@ -9,8 +11,29 @@ import { parsePublishedRelayMessage } from './published-relay-wire.ts';
 export interface NativePublishedRelayPort {
   newInstanceId(): string;
   queryPublishedRelay(operationId: string, url: string, requestText: string, subscriptionId: string): Promise<string[]>;
+  queryPublishedRelayMeasured?(operationId: string, url: string, requestText: string, subscriptionId: string):
+    Promise<{frames:string[]; connectedMs:number; firstEventMs?:number; eoseMs:number}>;
   cancelPublishedRelay(operationId: string): void;
   revokeAllPublishedRelay(): void;
+}
+
+function measuredPort(port: NativePublishedRelayPort, attempt: NonNullable<ReturnType<typeof lookupAttempt>>): NativePublishedRelayPort {
+  return {
+    newInstanceId: () => port.newInstanceId(),
+    cancelPublishedRelay: id => port.cancelPublishedRelay(id),
+    revokeAllPublishedRelay: () => port.revokeAllPublishedRelay(),
+    async queryPublishedRelay(...args) {
+      const offset = Math.round(performance.now() - attempt.start);
+      const result = await port.queryPublishedRelayMeasured!(...args);
+      for (const key of ['connectedMs','firstEventMs','eoseMs'] as const) {
+        const value = result[key];
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+          attempt.metrics[key] = Math.min(attempt.metrics[key] ?? Infinity, offset + value);
+        }
+      }
+      return result.frames;
+    },
+  };
 }
 
 export class NativePublishedRelayError extends Error {
@@ -96,7 +119,7 @@ function queryPeer(port: NativePublishedRelayPort, outstanding: Map<string, () =
 }
 
 function queryReplaceableRelays(relays: readonly string[], queryRelay: (relay: string, shouldYield: () => boolean) => Promise<boolean>,
-  live: () => boolean, hasCandidates: () => boolean): Promise<boolean> {
+  live: () => boolean, hasCandidates: () => boolean, retryPeers: boolean): Promise<boolean> {
   let next = 0, inFlight = 0;
   const waitingForFirstAttempt = () => next < relays.length;
   const failed = new Set<string>();
@@ -115,7 +138,7 @@ function queryReplaceableRelays(relays: readonly string[], queryRelay: (relay: s
           if (complete) failed.delete(relay);
           else {
             failed.add(relay);
-            if (first) retries.push(relay);
+            if (first && retryPeers) retries.push(relay);
           }
           pump();
         }, reject);
@@ -145,6 +168,8 @@ export function createNativePublishedRelayLookup(
       typeof port.cancelPublishedRelay !== 'function' || typeof port.revokeAllPublishedRelay !== 'function' ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DEFAULT_RELAY_TIMEOUT_MS) return fail();
 
+  const health = createRelayHealth();
+  let epoch = admission?.queue.status().revision;
   return Object.freeze({
     query(coordinate: NappletLookupCoordinate, destinations: readonly string[], pinnedEventId: string | null,
       signal: AbortSignal, discovery?: true) {
@@ -166,16 +191,34 @@ export function createNativePublishedRelayLookup(
       } catch { return Promise.reject(new NativePublishedRelayError()); }
       if (signal.aborted) return Promise.reject(new NativePublishedRelayError());
 
+      const attempt = lookupAttempt(signal);
+      const revision = admission?.queue.status().revision;
+      if (revision !== epoch) { health.reset(); epoch = revision; }
+      if (admission) relays = health.order(relays);
+      // Let a completed candidate at the native deadline settle before the outer cancellation.
+      const budget = attempt ? Math.max(1, Math.min(timeoutMs, attempt.limit - 50)) : timeoutMs;
       return new Promise((resolve, reject) => {
         const outstanding = new Map<string, () => void>();
-        const replaceable = discovery === true || !!batch || (coordinate.kind === 35129 && pinnedEventId === null);
+        const replaceable = discovery === true || !!batch || (coordinate.kind !== 5129 && pinnedEventId === null);
         const rounds = Math.ceil(relays.length / MAX_NATIVE_RELAY_OPERATIONS);
-        const peerTimeout = Math.min(2_000, Math.floor(DEFAULT_RELAY_TIMEOUT_MS / (rounds + 1)), timeoutMs);
+        const peerTimeout = Math.min(2_000, Math.floor((attempt ? budget : DEFAULT_RELAY_TIMEOUT_MS) / (rounds + 1)), timeoutMs);
         const attempted = new Set<string>();
         const current = admission?.queue.capture();
+        const dispatchedAt = new Map<string,number>();
+        const enqueuedAt = new Map<string,number>();
+        function dispatched(relay: string) {
+          attempted.add(relay);
+          const now = performance.now();
+          dispatchedAt.set(relay,now);
+          if (attempt) {
+            attempt.metrics.peers++;
+            attempt.metrics.queueMs += Math.round(now - (enqueuedAt.get(relay) ?? now));
+          }
+        }
+        const measured = attempt && port.queryPublishedRelayMeasured ? measuredPort(port, attempt) : port;
         const transport = admission
-          ? scheduledPublicationPort(port, admission.queue, admission.priority, relay => attempted.add(relay))
-          : port;
+          ? scheduledPublicationPort(measured, admission.queue, admission.priority, dispatched)
+          : measured;
         const usedIds = new Set<string>();
         const events: unknown[] = [];
         const candidatePayloads = new Set<string>();
@@ -203,7 +246,7 @@ export function createNativePublishedRelayLookup(
           else reject(new NativePublishedRelayError());
         };
         const abort = (): void => finish(false);
-        timer = setTimeout(() => finish(replaceable && attempted.size === relays.length && (events.length > 0 || invalidCandidate !== undefined)), timeoutMs);
+        timer = setTimeout(() => finish(replaceable && attempted.size === relays.length && (events.length > 0 || invalidCandidate !== undefined)), budget);
         signal.addEventListener('abort', abort, { once: true });
         if (signal.aborted) { abort(); return; }
 
@@ -212,17 +255,32 @@ export function createNativePublishedRelayLookup(
           try { id = port.newInstanceId(); } catch { return false; }
           if (closed || typeof id !== 'string' || !UUID.test(id) || usedIds.has(id)) return false;
           usedIds.add(id);
-          if (!admission) attempted.add(relay);
+          enqueuedAt.set(relay, performance.now());
+          if (!admission) dispatched(relay);
+          const note = (result: 'useful'|'empty'|'failed') => {
+            const start = dispatchedAt.get(relay);
+            if (admission && current?.() && start !== undefined && !signal.aborted)
+              health.note(relay, performance.now() - start, result);
+          };
           let frames: string[];
           try { frames = await queryPeer(transport, outstanding, id, relay, request, peerTimeout, shouldYield); }
-          catch { return false; }
+          catch (error) {
+            if (!closed && !signal.aborted && typeof error === 'object' && error !== null &&
+                'code' in error && error.code === 'ERR_RELAY_TRANSPORT') {
+              note('failed');
+              if (attempt) attempt.transient = true;
+            } else if (attempt && !signal.aborted) attempt.terminal = true;
+            return false;
+          }
           if (closed) return false;
           let relayEvents: unknown[];
           try { relayEvents = candidateEvents(frames, request.subscriptionId); }
-          catch { return false; }
+          catch { if (attempt) attempt.terminal = true; return false; }
+          if (attempt) attempt.metrics.firstResultMs ??= Math.round(performance.now() - attempt.start);
+          let useful = false;
           for (const event of relayEvents) {
             const payload = encodedCandidate(event);
-            if (candidatePayloads.has(payload)) continue;
+            if (candidatePayloads.has(payload)) { useful = true; continue; }
             const matches = references.some(reference => {
               try {
                 const authenticated = authenticateManifestEvent(reference, event);
@@ -230,6 +288,7 @@ export function createNativePublishedRelayLookup(
               } catch { return false; }
             });
             if (!matches) {
+              if (attempt) attempt.terminal = true;
               invalidCandidate ??= event;
               continue;
             }
@@ -237,11 +296,13 @@ export function createNativePublishedRelayLookup(
             if (events.length >= MAX_MANIFESTS_PER_QUERY || totalBytes > MAX_PUBLISHED_QUERY_BYTES - eventByteLength) {
               finish(false); return false;
             }
+            useful = true;
             candidatePayloads.add(payload);
             totalBytes += eventByteLength;
             events.push(event);
-            if (pinnedEventId !== null || coordinate.kind === 5129) { finish(true); return true; }
+            if (pinnedEventId !== null || coordinate.kind === 5129) { note('useful'); finish(true); return true; }
           }
+          note(useful ? 'useful' : 'empty');
           return true;
         };
         const querySelected = async (): Promise<boolean> => {
@@ -249,14 +310,14 @@ export function createNativePublishedRelayLookup(
           let complete = true;
           const worker = async (): Promise<void> => {
             while (!closed && next < relays.length) {
-              if (!await queryRelay(relays[next++]!, () => true)) complete = false;
+              if (!await queryRelay(relays[next++]!, () => !attempt || next < relays.length)) complete = false;
             }
           };
           await Promise.all(Array.from({ length: Math.min(MAX_NATIVE_RELAY_OPERATIONS, relays.length) }, worker));
           return complete || events.length > 0 || invalidCandidate !== undefined;
         };
         const complete = replaceable
-          ? queryReplaceableRelays(relays, queryRelay, () => !closed, () => events.length > 0)
+          ? queryReplaceableRelays(relays, queryRelay, () => !closed, () => events.length > 0, !attempt && (coordinate.kind === 35129 || !!batch || !!discovery))
             .then(foundOrComplete => foundOrComplete || invalidCandidate !== undefined)
           : querySelected();
         void complete.then(finish, () => finish(false));

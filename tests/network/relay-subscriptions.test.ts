@@ -1,3 +1,4 @@
+import {FeedNotices} from '../../src/network/feed-notices.ts';
 import {observeRelayLifecycle,type RelayLifecycleSource} from '../../src/network/relay-stream-lifecycle.ts';
 import {loadTrace, sends} from '../reference-shell/trace.mts';
 import {expectedResult, signedFixture} from '../reference-shell/relay-event.mts';
@@ -9,16 +10,16 @@ import { parseRelaySubscribe, parseRelayClose, SUBSCRIPTION_LIMITS, type RelaySu
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 
 const secret=new Uint8Array(32);secret[31]=1;
-const signed=(content='known',kind=1,tags:string[][]=[])=>JSON.parse(JSON.stringify(finalizeEvent({kind,created_at:100,content,tags},secret)));
+const signed=(content='known',kind=1,tags:string[][]=[],created_at=100)=>JSON.parse(JSON.stringify(finalizeEvent({kind,created_at,content,tags},secret)));
 const request=(subId='caller')=>({type:'relay.subscribe',id:'request-'+subId,subId,filters:[{kinds:[1],limit:2}]});
 const close=(subId='caller')=>({type:'relay.close',id:'close-'+subId,subId});
 const registration=(generation='generation-1'):NativeRegistration=>({sessionId:generation,generation,epoch:0,user:'1'.repeat(64),publisher:'2'.repeat(64),appId:'feed-lab',version:'3'.repeat(64),instanceId:generation,fixture:'feed-lab',domains:['relay']});
-function harness(relays=['wss://one.example.org'], owner = registration(), domain: 'relay' | 'outbox' = 'relay',retryMs=[1,1,1,1,1],random=()=>0.5) {
+function harness(relays=['wss://one.example.org'], owner = registration(), domain: 'relay' | 'outbox' = 'relay',retryMs=[1,1,1,1,1],random=()=>0.5,notices?:FeedNotices) {
   let sequence=0,clock=0;
   const calls:{id:string;url:string;wire:string;sub:string;frame:(text:string)=>void;failed:()=>void;stopped:number}[]=[];
   const port:NativeRelayStreamPort={newInstanceId:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,
     open(id,url,wire,sub,frame,failed){const call={id,url,wire,sub,frame,failed,stopped:0};calls.push(call);return()=>{call.stopped++;};}};
-  const manager=createRelaySubscriptions(port,()=>relays,{domain,now:()=>clock,retryMs,random});
+  const manager=createRelaySubscriptions(port,()=>relays,{domain,now:()=>clock,retryMs,random,notices});
   let active=true;
   const messages:RelaySubscriptionMessage[]=[];
   const session=manager.session({registration:owner,assertActive(){if(!active)throw new Error('identity changed');}});
@@ -555,4 +556,191 @@ test('planned recovery keeps live-only and historical filters separate during a 
   h.event(1,signed('live'));
   assert.deepEqual(h.messages.map(m=>m.type==='relay.event'?m.result.event.content:m.type),['relay.eose','approved history','live']);
   h.manager.revokeAll();
+});
+
+function feed(relays?: string[], retryMs?: number[]) {
+  const notices = new FeedNotices();
+  const h = harness(relays, registration(), 'relay', retryMs, undefined, notices);
+  return {...h, notices: notices.getSnapshot};
+}
+
+test('bounded replay accepts late and tied events once, warns on missing overlap and keeps the feed live', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h = feed();
+  const filters = [{kinds:[1],since:90,until:120,limit:3}];
+  h.session.subscribe({...request(),filters},h.send);
+  const known = signed();
+  h.event(0,known); h.eose();
+  h.calls[0]!.failed(); t.mock.timers.tick(1);
+  assert.deepEqual(JSON.parse(h.calls[1]!.wire).slice(2),filters);
+  h.event(1,signed('tied')); h.event(1,known); h.event(1,signed('late',1,[],91));
+  h.event(1,signed('tied')); h.eose(1);
+  assert.deepEqual(h.notices(),[]);
+  h.calls[1]!.failed(); t.mock.timers.tick(1);
+  for (const content of ['a','b','c','over limit']) h.event(2,signed(content,1,[],110));
+  h.eose(2); h.event(2,signed('still live'));
+  assert.deepEqual(h.messages.map(m=>m.type==='relay.event'?m.result.event.content:m.type),
+    ['known','relay.eose','tied','late','a','b','c','still live']);
+  assert.equal(h.notices().length,1);
+  assert.deepEqual(Object.keys(h.notices()[0]!).sort(),['dismiss','epoch','sessionId']);
+  h.notices()[0]!.dismiss(); assert.deepEqual(h.notices(),[]);
+  h.calls[2]!.failed(); t.mock.timers.tick(1); h.eose(3);
+  assert.equal(h.notices().length,1,'a pruned or empty replay cannot prove overlap');
+  h.session.close(close()); assert.deepEqual(h.notices(),[]);
+});
+
+test('live-only recovery discloses the blind interval without requesting history or changing guest messages', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h = feed();
+  const filters = [{kinds:[1],limit:0}];
+  h.session.subscribe({...request(),filters},h.send);
+  h.eose(); h.calls[0]!.failed(); t.mock.timers.tick(1);
+  assert.deepEqual(JSON.parse(h.calls[1]!.wire).slice(2),filters);
+  h.eose(1); h.event(1);
+  assert.equal(h.notices().length,1);
+  assert.deepEqual(h.messages.map(m=>m.type),['relay.eose','relay.event']);
+  h.session.revoke(); assert.deepEqual(h.notices(),[]);
+});
+
+test('switching paths retains remaining backoff and the retry budget, even after an immediate EOSE', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h = feed(undefined,[1000,2000,4000,8000,16000]);
+  h.manager.setNetwork(true,1); h.session.subscribe(request(),h.send);
+  let now=0;
+  for (let index=0;index<5;index++) {
+    h.eose(index); h.calls[index]!.failed();
+    now+=400; h.tick(now); t.mock.timers.tick(400);
+    h.manager.setNetwork(true,index+2);
+    const remaining=750*2**index-400;
+    t.mock.timers.tick(remaining-1); assert.equal(h.calls.length,index+1);
+    now+=remaining; h.tick(now); t.mock.timers.tick(1);
+    assert.equal(h.calls.length,index+2);
+  }
+  h.eose(5); h.calls[5]!.failed();
+  assert.equal(h.notices().length,1);
+  const stale=h.notices()[0]!;
+  h.manager.setNetwork(false,7); stale.restart!(); h.manager.setNetwork(true,8);
+  t.mock.timers.tick(500);
+  assert.equal(h.calls.length,6);
+  stale.restart!(); assert.equal(h.calls.length,6);
+  const current=h.notices()[0]!;
+  current.restart!(); current.restart!(); t.mock.timers.tick(300);
+  assert.equal(h.calls.length,7); assert.deepEqual(h.notices(),[]);
+  h.eose(6); h.manager.revokeAll();
+});
+
+test('restart expires, dismisses, or rechecks the exact owner, routes and subscription', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const mode of ['expire','background','dismiss','owner','route','revoke','close']) {
+    const relays=['wss://one.example.org'];
+    const h=feed(relays);
+    h.session.subscribe(request(),h.send);
+    for(let i=0;i<=SUBSCRIPTION_LIMITS.retries;i++) {
+      h.eose(i); h.calls[i]!.failed(); t.mock.timers.tick(1);
+    }
+    const prompt=h.notices()[0]!;
+    assert.ok(prompt.restart);
+    if (mode==='expire') t.mock.timers.tick(30_000);
+    if (mode==='background') {
+      h.manager.setForeground(false); h.tick(60_000); t.mock.timers.tick(60_000);
+      assert.equal(h.messages.at(-1)?.type,'relay.eose');
+      h.manager.setForeground(true);
+    }
+    if (mode==='dismiss') prompt.dismiss();
+    if (mode==='owner') h.setActive(false);
+    if (mode==='route') relays[0]='wss://new.example.org';
+    if (mode==='revoke') h.session.revoke();
+    if (mode==='close') h.session.close(close());
+    prompt.restart(); t.mock.timers.tick(60_000);
+    assert.equal(h.calls.length,6,mode);
+    assert.deepEqual(h.notices(),[],mode);
+    assert.equal(h.messages.at(-1)?.type,['owner','revoke','close'].includes(mode)?'relay.eose':'relay.closed',mode);
+    h.manager.revokeAll();
+  }
+});
+
+test('a silent replacement socket times out independently while healthy peers keep delivering',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=feed(['wss://one.example.org','wss://two.example.org']);
+  h.session.subscribe(request(),h.send); h.eose(0); h.eose(1);
+  h.calls[0]!.failed();
+  for(let i=0;i<5;i++) {
+    t.mock.timers.tick(1); t.mock.timers.tick(15_000);
+    assert.equal(h.calls[i+2]!.stopped,1);
+    h.event(i+2,signed('stale'));
+  }
+  assert.equal(h.notices().length,1);
+  h.event(1);
+  assert.deepEqual(h.messages.map(m=>m.type),['relay.eose','relay.event']);
+  h.session.revoke(); t.mock.timers.tick(60_000);
+  assert.equal(h.calls.length,7);
+  assert.ok(h.calls.every(c=>c.stopped===1));
+});
+
+test('two sustained feeds release all sockets across 50 foreground and network transitions and overnight idle',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=feed();
+  h.manager.setNetwork(true,1);
+  h.session.subscribe(request('first'),h.send); h.session.subscribe(request('second'),h.send);
+  const open=()=>h.calls.filter(call=>!call.stopped).length;
+  const known=signed();
+  for(let cycle=0;cycle<50;cycle++) {
+    assert.equal(open(),2);
+    for(const index of [cycle*2,cycle*2+1]){h.event(index,known);h.eose(index);}
+    h.tick((cycle+1)*72_000); t.mock.timers.tick(72_000);
+    if(cycle%2===0)h.manager.setForeground(false);
+    else h.manager.setNetwork(false,cycle*2+2);
+    assert.equal(open(),0);
+    t.mock.timers.tick(60_000); assert.equal(open(),0);
+    if(cycle%2===0)h.manager.setForeground(true);
+    else h.manager.setNetwork(true,cycle*2+3);
+    assert.equal(open(),0);
+    t.mock.timers.tick(300);
+  }
+  assert.equal(open(),2);
+  assert.equal(h.messages.filter(m=>m.type==='relay.event').length,2);
+  assert.deepEqual(h.notices(),[]);
+  h.manager.setForeground(false); t.mock.timers.tick(8*60*60_000);
+  assert.equal(h.calls.length,102); assert.ok(h.calls.every(call=>call.stopped===1));
+  h.manager.revokeAll();
+});
+
+test('path changes cannot renew the initial history deadline or consume a second history allowance', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=feed();
+  h.manager.setNetwork(true,1);
+  h.session.subscribe({...request(),filters:[{kinds:[1],limit:1}]},h.send);
+  h.event(); h.tick(14_000); t.mock.timers.tick(14_000);
+  h.manager.setNetwork(false,2); t.mock.timers.tick(60_000);
+  h.tick(74_000); h.manager.setNetwork(true,3); t.mock.timers.tick(300);
+  h.event(1,signed('over limit')); t.mock.timers.tick(700);
+  assert.deepEqual(h.messages.map(m=>m.type),['relay.event','relay.closed']);
+  assert.equal(h.calls[1]!.stopped,1);
+  h.manager.revokeAll();
+});
+
+test('native pause before the first stored delivery leaves its only history slot available',()=>{
+  const h=feed();
+  let paused=true;
+  h.session.subscribe({...request(),filters:[{kinds:[1],limit:1}]},message=>paused?'paused':h.send(message));
+  h.event();
+  assert.equal(h.calls[0]!.stopped,1);
+  paused=false;
+  h.manager.setForeground(true);
+  h.event(1); h.eose(1);
+  assert.deepEqual(h.messages.map(message=>message.type),['relay.event','relay.eose']);
+  h.session.revoke();
+});
+
+test('recovery expiry while backing off cannot reopen a socket behind the Restart prompt', t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=feed(undefined,[16000,16000,16000,16000,16000]);
+  h.session.subscribe(request(),h.send);
+  h.eose(); h.manager.setForeground(false); h.manager.setForeground(true);
+  h.calls[1]!.failed(); t.mock.timers.tick(12_000);
+  h.calls[2]!.failed(); t.mock.timers.tick(3_000);
+  assert.ok(h.notices()[0]?.restart);
+  t.mock.timers.tick(10_000);
+  assert.equal(h.calls.length,3);
+  h.manager.revokeAll(); assert.deepEqual(h.notices(),[]);
 });

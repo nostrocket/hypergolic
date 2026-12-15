@@ -132,11 +132,27 @@ function usePublishedCheckpoint(binding: PublishedRuntimeBinding | null, ready: 
   return {checkpointCommand, isRestoring};
 }
 
+function OpeningState({waiting, onCancel}: {waiting: AbortController | null; onCancel(): void}) {
+  const {styles, colors} = useShellStyles(createStyles);
+  if (waiting) return <View style={styles.center}>
+    <Text accessibilityLiveRegion="polite" style={styles.heading}>Waiting for connection…</Text>
+    <Pressable accessibilityRole="button" style={styles.action} onPress={onCancel}>
+      <Text style={styles.actionText}>Cancel</Text>
+    </Pressable>
+  </View>;
+  return <View style={styles.center}>
+    <ActivityIndicator color={colors.accent} />
+    <Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text>
+    <Text style={styles.detail}>Checking the saved version and its access.</Text>
+  </View>;
+}
+
 function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
   const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
   const { styles, colors } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
   const [pinned] = useState(() => session);
+  const [waiting, setWaiting] = useState<AbortController | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [binding, setBinding] = useState<PublishedRuntimeBinding | null>(null);
   const audio = useContext(ShellAudioContext);
@@ -156,7 +172,9 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       if (!mounted || controller.signal.aborted) { resolve(false); return; }
       decision.current = resolve;
       setReview(request);
-    })).then(value => {
+    }), paused => {
+      if (mounted && !controller.signal.aborted) setWaiting(paused ? controller : null);
+    }).then(value => {
       if (!mounted || controller.signal.aborted) { value.revoke(); return; }
       opened = value;
       setBinding(value);
@@ -210,7 +228,11 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
         <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(null); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
         <FailedPinUpdate session={pinned} active={props.active} inputBlocked={props.inputBlocked} />
       </ScrollView> :
-        <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text><Text style={styles.detail}>Checking the saved version and its access.</Text></View>}
+        <OpeningState waiting={waiting} onCancel={() => {
+          waiting?.abort();
+          setWaiting(null);
+          setError('Opening cancelled.');
+        }} />}
     {isRestoring && !error && <View style={[StyleSheet.absoluteFill, styles.restoring]}>
       <ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Restoring draft…</Text>
     </View>}

@@ -1,15 +1,16 @@
-import {useContext, useEffect, useRef, useState} from 'react';
+import {type RefObject, useContext, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {ActivityIndicator, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {ShellModal as Modal} from './ShellModal';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import type {NappletConsentReview} from '../napplets/first-open-consent';
-import {PublishedDuplicateCardsError, type PublishedUpdateReview} from '../napplets/published-session';
+import type {PublishedUpdateReview, PublishedUpdateStage} from '../napplets/published-session';
+import type {LookupMetrics} from '../napplets/interactive-lookup';
 import {ShellPressable} from './ShellPressable';
 import {PublishedUpdateContext} from './PublishedUpdateContext';
 import {UpdateAccessReview, UpdateVersionReview} from './UpdateReview';
 import {reviewStyles} from './review-styles';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
-import {checkLabel, type DisplayUpdate} from './update-presentation';
+import {checkLabel, updateActivity, updateDetails, updateFailure, type DisplayUpdate, type UpdateFailure} from './update-presentation';
 import type {usePinUpdates} from './usePinUpdates';
 
 export type HomeUpdateModel = ReturnType<typeof usePinUpdates>;
@@ -66,16 +67,47 @@ function UpdateList({model, review}: {model: HomeUpdateModel; review(entry: Disp
   </>;
 }
 
-function UpdateFromHome({entry, close}: {entry: DisplayUpdate; close(): void}) {
+function UpdateProblem({problem, retry}: {problem: UpdateFailure; retry(): void}) {
+  const {styles} = useShellStyles(createStyles);
+  const [details, show] = useState(false);
+  return <View style={styles.panel}>
+    <Text accessibilityRole="alert" style={styles.text}>{problem.text}</Text>
+    {problem.retry && <ShellPressable testID="updates-retry" accessibilityRole="button"
+      accessibilityHint="Starts a new update review" style={styles.primary} onPress={retry}>
+      <Text style={styles.primaryText}>Retry</Text>
+    </ShellPressable>}
+    <ShellPressable testID="updates-details" accessibilityRole="button" accessibilityState={{expanded: details}}
+      onPress={() => show(value => !value)}>
+      <Text style={styles.action}>{details ? 'Hide details' : 'Show details'}</Text>
+    </ShellPressable>
+    {details && <Text selectable style={styles.mono}>{updateDetails(problem)}</Text>}
+  </View>;
+}
+
+function UpdateFromHome({entry, close, cancel}: {
+  entry: DisplayUpdate; close(): void; cancel: RefObject<(() => void) | null>;
+}) {
   const {styles, colors} = useShellStyles(createStyles);
   const check = useContext(PublishedUpdateContext);
-  const [attempt] = useState(() => ({check, entry}));
+  const [attempt, start] = useState(() => ({check, entry}));
   const [step, setStep] = useState<Step>();
-  const [failure, setFailure] = useState('');
+  const [stage, setStage] = useState<PublishedUpdateStage>('lookup');
+  const [failure, setFailure] = useState<UpdateFailure>();
+  const pending = useRef<AbortController | null>(null);
+  useImperativeHandle(cancel, () => () => pending.current?.abort(), []);
   const decision = useRef<{step: Step; resolve(answer: boolean): void} | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    pending.current = controller;
     const {signal} = controller;
+    let current: PublishedUpdateStage = 'lookup';
+    let metrics: LookupMetrics | undefined;
+    function progress(next: PublishedUpdateStage, report?: LookupMetrics) {
+      if (signal.aborted) return;
+      current = next;
+      if (report) metrics = report;
+      setStage(next);
+    }
     const ask = (next: Step) => new Promise<boolean>(resolve => {
       if (signal.aborted) return resolve(false);
       decision.current = {step:next, resolve};
@@ -84,23 +116,31 @@ function UpdateFromHome({entry, close}: {entry: DisplayUpdate; close(): void}) {
     async function run() {
       if (signal.aborted) return;
       try {
-        const installed = await attempt.check?.(attempt.entry.pin, signal,
-          request => ask({kind:'version',request}), request => ask({kind:'access',request}), false, 'home', attempt.entry.eventId);
-        if (!signal.aborted && !installed) setFailure('No newer release could be verified. Your current version is unchanged.');
+        if (!attempt.check) throw new Error('Update unavailable');
+        const installed = await attempt.check(attempt.entry.pin, signal,
+          request => ask({kind:'version',request}), request => ask({kind:'access',request}), false, 'home', attempt.entry.eventId, progress);
+        if (!signal.aborted && !installed) setFailure({where:'Release comparison', retry:false, metrics,
+          text:'No newer signed release was found. Keep your current version and check for updates later.'});
       } catch (error) {
         if (signal.aborted) return;
-        setFailure(error instanceof PublishedDuplicateCardsError ? 'Close the extra cards for this napplet, then try again.'
-          : 'Couldn’t complete this update. Your current version is unchanged. Check your connection and try again.');
+        setFailure(updateFailure(error, current, metrics));
       }
     }
     queueMicrotask(() => void run());
     return () => { controller.abort(); decision.current?.resolve(false); decision.current = null; };
   }, [attempt]);
+  function retry() {
+    if (!pending.current || pending.current.signal.aborted) return;
+    pending.current.abort();
+    setStage('lookup');
+    setFailure(undefined);
+    start({check, entry});
+  }
   function decide(answer: boolean) {
-    const pending = decision.current;
-    if (!pending || pending.step !== step) return;
+    const selected = decision.current;
+    if (!selected || selected.step !== step) return;
     decision.current = null;
-    pending.resolve(answer);
+    selected.resolve(answer);
     setStep(undefined);
     if (!answer) close();
   }
@@ -110,8 +150,12 @@ function UpdateFromHome({entry, close}: {entry: DisplayUpdate; close(): void}) {
     <ShellPressable testID="updates-done" accessibilityRole="button" onPress={close} style={styles.done}>
       <Text style={styles.action}>{failure ? 'Done' : 'Cancel'}</Text>
     </ShellPressable>
-    {failure ? <Text accessibilityRole="alert" style={styles.text}>{failure}</Text> :
-      <View style={styles.panel}><ActivityIndicator color={colors.accent} /><Text style={styles.text}>Verifying {entry.pin.title}…</Text></View>}
+    <Text accessibilityRole="header" style={styles.name}>{entry.pin.title}</Text>
+    {failure ? <UpdateProblem problem={failure} retry={retry} /> :
+      <View style={styles.panel}><ActivityIndicator color={colors.accent} />
+        <Text accessibilityLiveRegion="polite" style={styles.text}>{updateActivity[stage]}</Text>
+      </View>}
+    {!!entry.checkedAt && <Text style={styles.label}>{checkLabel(entry)}</Text>}
   </ScrollView>;
 }
 
@@ -119,7 +163,8 @@ export function HomeUpdates({model, page, navigate}: {
   model: HomeUpdateModel; page: Page; navigate(page?: Page): void;
 }) {
   const {styles} = useShellStyles(createStyles);
-  const close = () => navigate();
+  const cancel = useRef<(() => void) | null>(null);
+  const close = () => { cancel.current?.(); navigate(); };
   const list = page === 'list';
   return <Modal visible animationType="slide" onRequestClose={close} presentationStyle="fullScreen">
     <SafeAreaProvider><SafeAreaView style={styles.screen} onAccessibilityEscape={close}>
@@ -131,7 +176,7 @@ export function HomeUpdates({model, page, navigate}: {
       </View>
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <UpdateList model={model} review={navigate} />
-      </ScrollView></> : <UpdateFromHome key={page.pin.id} entry={page} close={close} />}
+      </ScrollView></> : <UpdateFromHome key={page.pin.id} entry={page} cancel={cancel} close={close} />}
     </SafeAreaView></SafeAreaProvider>
   </Modal>;
 }

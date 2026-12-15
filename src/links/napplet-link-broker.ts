@@ -154,8 +154,20 @@ async function waitForMount(ports: Ports, launch: Launch, target: NappletDescrip
   return 'mount-timeout';
 }
 
+function connectionNotice(ports: Ports, launch: Launch, signal: AbortSignal, cancel: () => void) {
+  const feedback = ports.reviews.linkFeedback;
+  let waiting: ReturnType<typeof feedback.getSnapshot> = null;
+  return (paused: boolean) => {
+    if (paused && !signal.aborted) {
+      feedback.show(launch.captured.origin, 'Waiting for connection…', {label:'Cancel', perform:cancel});
+      const notice = feedback.getSnapshot();
+      if (notice?.action && notice.origin === launch.captured.origin) waiting = notice;
+    } else waiting?.dismiss();
+  };
+}
+
 async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active: () => void,
-  signal: AbortSignal): Promise<LaunchOutcome> {
+  signal: AbortSignal, cancel: () => void): Promise<LaunchOutcome> {
   const { link } = launch.captured;
   const { runtime, workspace } = launch;
   const matches = () => workspace.getSnapshot().workspace.sessions.filter(session =>
@@ -174,7 +186,8 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
   requireRoom(matches());
   const networkReadGranted = launch.captured.origin.domains.includes('relay');
   launch.trace?.stage('Resolution');
-  const artifact = await runtime.resolveNappletLink(link.url, signal, active, networkReadGranted);
+  const artifact = await runtime.resolveNappletLink(link.url, signal, active, networkReadGranted,
+    connectionNotice(ports, launch, signal, cancel));
   try {
     active();
     assertVerifiedArtifact(artifact);
@@ -280,7 +293,10 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
       if (!requested) return 'failed';
     }
     ports.reviews.assertAvailable();
-    status = await openExact(ports, launch, attempt, active, signal);
+    status = await openExact(ports, launch, attempt, active, signal, () => {
+      attempt.declined = true;
+      abort();
+    });
     active();
     if (status === 'opened') ports.reviews.linkFeedback.show(origin, null);
     if (status === 'mount-timeout') message = publishedOpenFailureText(new PublishedOpenError('startup'));

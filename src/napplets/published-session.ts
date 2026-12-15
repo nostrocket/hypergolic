@@ -12,6 +12,7 @@ import { readPackagedPublication, type PackagedPublication } from './packaged-pu
 import { developmentSnapshotSource } from './development-snapshot.ts';
 import { createPublishedRevisionReads, ReviewedRevisionChanged } from './published-revision-reads.ts';
 import { resolvePublishedManifest, PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
+import { createInteractiveLookup, type LookupMetrics } from './interactive-lookup.ts';
 import { PublishedOpenError } from './published-open-failure.ts';
 import { openPublishedArtifactCache } from './published-artifact-cache.ts';
 import { descriptorForPublishedArtifact, publishedHostInput } from './published-host-input.ts';
@@ -45,6 +46,9 @@ export interface PreparedPublishedSession {
 export class PublishedDuplicateCardsError extends Error {
   constructor() { super('Close other cards for this napplet before updating.'); }
 }
+
+export type PublishedUpdateStage = 'lookup' | 'waiting' | 'review' | 'download' | 'staging' | 'install' | 'launch';
+export type PublishedUpdateProgress = (stage: PublishedUpdateStage, metrics?: LookupMetrics) => void;
 
 export type PublishedUpdateReview = Readonly<{
   publisher: string; appId: string; previousEventId: string; nextEventId: string;
@@ -98,8 +102,8 @@ export function pinnedLink(pin: NappletDescriptor): string {
     : naddrEncode(reference);
 }
 
-type PrepareRequest = Readonly<{ link?: string; packagedEventId?: string; pinned?: NappletDescriptor;
-  candidate?: VerifiedNappletArtifact; updateOf?: NappletDescriptor; exactOpen?: ExactOpenPreparation }>;
+type PrepareRequest = Readonly<{ waiting?: (value:boolean)=>void; link?: string; packagedEventId?: string; pinned?: NappletDescriptor;
+  candidate?: VerifiedNappletArtifact; updateOf?: NappletDescriptor; progress?: PublishedUpdateProgress; exactOpen?: ExactOpenPreparation }>;
 type ExactOpenPreparation = Readonly<{ existing?: NappletDescriptor; assertActive: () => void;
   reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean) => Promise<boolean | typeof LEGACY_READ_ONLY_PROFILE> }>;
 type ConsentReview = (request: NappletConsentReview) => Promise<boolean>;
@@ -126,7 +130,7 @@ async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
   if (request.packagedEventId !== undefined && !artifact) throw new PublishedLoadError();
   const local = !artifact && ports.source.readDevelopmentSnapshot
     ? await developmentSnapshotSource(link, ports.source.readDevelopmentSnapshot, active) : null;
-  if (!artifact) artifact = await ports.revisions.load(link, { source: local ?? ports.source,
+  if (!artifact) artifact = await ports.revisions.load(link, { source: local ?? ports.source, interactive: !local, waiting: request.waiting,
     lookupRelays: ports.lookupRelays(), signal, assertActive: active,
     ...(selected ? { pinnedEventId: selected.eventId! } : {}) }, authority);
   try {
@@ -227,6 +231,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     if (exact && !reviewed && !await chooseExact(false)) fail();
     if (legacyReadOnly) descriptor = Object.freeze({...descriptor, legacyReadOnly: true, legacyReadOnlyUser: authority.user});
     active();
+    request.progress?.('staging');
     release = ports.revisions.hold(authority, artifact);
     if (!cacheHit) {
       const cache = await cacheFor(ports, authority, owner);
@@ -253,7 +258,7 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
   } catch (error) {
     if (error instanceof ReviewBusyError) throw error;
     if (((request.link !== undefined || request.pinned) && (error instanceof PublishedLoadError || error instanceof PublishedOpenError)) ||
-        ((request.link !== undefined || request.pinned || request.exactOpen) && error instanceof PublishedTransferError)) {
+        ((request.link !== undefined || request.pinned || request.exactOpen || request.updateOf) && error instanceof PublishedTransferError)) {
       active();
       throw error;
     }
@@ -271,6 +276,8 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
 }
 
 type UpdateOptions = {
+  requirePin?: boolean;
+  progress?: PublishedUpdateProgress;
   nearbyOnly?: boolean;
   expectedEventId?: string;
   exact?: VerifiedNappletArtifact;
@@ -281,7 +288,9 @@ type UpdateOptions = {
 function updateRequest(selected: NappletDescriptor, previous: VerifiedNappletManifest, next: VerifiedNappletManifest,
   changed: boolean, neighborhood?: string): PublishedUpdateReview {
   if (!isNewerPublication(next,previous) || next.kind !== previous.kind || next.pubkey !== selected.publisher ||
-      verifiedPublicationIdentity(next).appId !== selected.appId || (!neighborhood && next.created_at === previous.created_at)) fail();
+      verifiedPublicationIdentity(next).appId !== selected.appId || (!neighborhood && next.created_at === previous.created_at)) {
+    throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
+  }
   return Object.freeze({publisher:selected.publisher, appId:selected.appId, previousEventId:previous.id, nextEventId:next.id,
     ...(neighborhood && {neighborhood}), ...(changed && {changedCandidate:true as const}),
     ...(next.format === 'legacy-path' && {legacyManifest:true as const}),
@@ -312,35 +321,48 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
   finally { await cache.close(); }
   active();
   if (!previous && options.nearbyOnly) return null;
-  if (!previous) previous = await resolvePublishedManifest(link, {source:ports.source, signal, assertActive:active,
+  // Both manifests share one recovery budget. No read after a decision may resume automatically.
+  const initialLookup = options.requirePin && !options.nearbyOnly && !options.exact
+    ? createInteractiveLookup(waiting => options.progress?.(waiting ? 'waiting' : 'lookup'),
+      metrics => options.progress?.('lookup', metrics))
+    : resolvePublishedManifest;
+  if (!previous) previous = await initialLookup(link, {source:ports.source, signal, assertActive:active,
     lookupRelays:ports.lookupRelays(), pinnedEventId:selected.eventId!});
   active();
-  if (previous.aggregateHash !== selected.version || previous.eventId !== selected.eventId) fail();
+  if (previous.aggregateHash !== selected.version || previous.eventId !== selected.eventId) throw new PublishedLoadError();
   const nearby = options.nearbyOnly ? await ports.neighborUpdates?.candidate(authority,selected,previous) : null;
   if (!nearby && options.nearbyOnly) return null;
   const lookup = () => ({source:ports.source, signal, assertActive:active, lookupRelays:ports.lookupRelays(),
     ...(options.networkReadGranted ? {networkRelays:ports.networkRelays?.() ?? []} : {})});
   let candidate = nearby?.artifact ?? (options.exact ? retainPublishedArtifact(options.exact) : undefined);
   let expected = options.expectedEventId;
+  const reviewed = new Set<string>();
   try {
     // A moving publication can prompt a fresh review, but cannot keep the user in an unbounded loop.
     for (let attempt = 0; attempt < 3; attempt++) {
       active();
-      const next = candidate?.manifest ?? await resolvePublishedManifest(link, lookup());
+      options.progress?.('lookup');
+      const resolve = attempt === 0 ? initialLookup : resolvePublishedManifest;
+      const next = candidate?.manifest ?? await resolve(link, lookup());
       active();
       if (next.id === previous.id) return null;
       const request = updateRequest(selected, previous, next, !!expected && expected !== next.id, nearby?.neighborhood);
+      if (reviewed.has(next.id)) throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
+      options.progress?.('review');
       if (await reviewUpdate(request) !== true) fail();
+      reviewed.add(next.id);
       active();
       nearby?.assertActive();
       expected = next.id;
+      options.progress?.('download');
       try { candidate ??= await ports.revisions.load(link, lookup(), authority, expected); }
       catch (error) {
         if (error instanceof ReviewedRevisionChanged) continue;
         throw error;
       }
       active();
-      const ready = await preparePublishedSession(ports, {candidate, updateOf:selected}, signal, async request => {
+      options.progress?.('review');
+      const ready = await preparePublishedSession(ports, {candidate, updateOf:selected, progress:options.progress}, signal, async request => {
         active();
         nearby?.assertActive();
         const accepted = await reviewConsent(request);
@@ -355,6 +377,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
           return {...ready, assertUpdateSource:nearby.assertActive};
         }
         // Recheck after the last user decision and transfer, before any durable grant or pin change.
+        options.progress?.('lookup');
         const latest = await resolvePublishedManifest(link, lookup());
         active();
         if (latest.id === expected) return ready;
@@ -363,7 +386,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
       releasePublishedArtifact(candidate);
       candidate = undefined;
     }
-    return fail();
+    throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
   } finally {
     if (candidate) releasePublishedArtifact(candidate);
   }
@@ -398,16 +421,16 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
         finally { if (artifact) releasePublishedArtifact(artifact); }
       } finally { await cache.close(); }
     },
-    openLink: async (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string) =>
-      (await preparePublishedSession(ports, { link, packagedEventId }, signal, review)) ?? fail(),
-    resolveExact: (link: string, signal: AbortSignal, assertActive: () => void, networkReadGranted = false) =>
-      revisions.load(link, { source: ports.source, lookupRelays: ports.lookupRelays(),
+    openLink: async (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) =>
+      (await preparePublishedSession(ports, { link, packagedEventId, waiting }, signal, review)) ?? fail(),
+    resolveExact: (link: string, signal: AbortSignal, assertActive: () => void, networkReadGranted = false, waiting?: (value: boolean) => void) =>
+      revisions.load(link, { source: ports.source, interactive: true, waiting, lookupRelays: ports.lookupRelays(),
         ...(networkReadGranted ? {networkRelays: ports.networkRelays?.() ?? []} : {}),
         signal, assertActive }, ports.identity.sessionAuthority()),
     prepareExact: (candidate: VerifiedNappletArtifact, exactOpen: ExactOpenPreparation, signal: AbortSignal) =>
       preparePublishedSession(ports, { candidate, exactOpen }, signal, async () => false),
-    reopenPinned: async (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview) =>
-      (await preparePublishedSession(ports, { pinned: descriptor }, signal, review)) ?? fail(),
+    reopenPinned: async (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview, waiting?: (value:boolean)=>void) =>
+      (await preparePublishedSession(ports, { pinned: descriptor, waiting }, signal, review)) ?? fail(),
     prepareUpdate: (selected: NappletDescriptor, signal: AbortSignal,
       reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview, nearbyOnly=false, options: UpdateOptions = {}) =>
       preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent, {...options, nearbyOnly}),

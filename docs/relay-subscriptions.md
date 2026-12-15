@@ -52,14 +52,18 @@ The coordinator retains 1,024 recent verified event IDs. Transport failures allo
 five retries. Each delay is randomized between half and all of its 1, 2, 4, 8 or
 16 second ceiling. The retry budget resets after 30 seconds of live service
 following EOSE. An immediate drop after EOSE still counts against the budget.
+Changing the network preserves pending backoff and retries already spent.
+Replanning Outbox retains those counters for peers still in the plan.
+A replacement connection that never sends EOSE times out independently
+even when other peers continue to deliver.
 Renderer acknowledgements use
 the shared native sequence and exact monotonic per-stream delivery number.
 Feed Lab retains 32 displayed rows and an editable draft. It renders text safely.
 
 Malformed, invalidly signed, mismatching or excessive input quarantines that
-connection for the current foreground and network interval. Other peers continue
-delivering verified events. If every peer is exhausted or quarantined, the
-logical stream closes. Both mobile stream classifiers pass a bounded, matching
+connection. A quarantined peer stays ineligible on resume. Other peers continue
+delivering verified events. If every peer is quarantined, the logical stream
+closes. Both mobile stream classifiers pass a bounded, matching
 [NIP-01 CLOSED](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/01.md#from-relay-to-client-sending-events-and-notices)
 to the coordinator. It excludes that peer for this subscription, even after a
 path change. When a refusal ends the subscription, the shell reports an
@@ -72,9 +76,19 @@ All streams have a 15-second initial deadline (Outbox may select a shorter one).
 At that deadline, pending peers stop. Aggregate EOSE requires an actual EOSE from
 at least one peer; it indicates completion of available stored history, not full
 relay coverage. Without any peer EOSE the stream closes with a timeout, even if
-some verified events arrived. Background cancels the deadline and foreground
-starts a fresh one. Terminal CLOSED is distinct from EOSE; an SDK or guest must
-handle termination separately to clear its own loading state.
+some verified events arrived. Offline waits suspend the active history
+deadline. A network change preserves its unused time. A foreground return
+after backgrounding allows a fresh initial deadline for a raw stream.
+Terminal CLOSED is distinct from EOSE. An SDK or guest must handle termination
+separately to clear its own loading state.
+
+After a live feed exhausts its retries, the shell stops all socket work and
+offers **Restart** for up to 30 seconds. Dismissal or expiry ends the stream
+with the normal terminal message. The shell checks expiry again after a
+background interval. Restart checks the current owner and destinations,
+refreshes Outbox routes and keeps refused peers excluded. It cannot reopen a
+closed subscription. Without a shell notice surface, exhaustion closes the
+stream immediately.
 
 ## Confirmed lifecycle
 
@@ -88,17 +102,27 @@ Android default-network callbacks and iOS path updates signal availability and
 path changes. Each observer ignores stale revisions and checks the initial path
 before resuming. While offline, the coordinator cancels sockets, pending retries
 and Outbox route planning. A new foreground path staggers raw reconnects and
-Outbox replanning by 50–299 ms. Foreground return while already online resumes
-immediately. A path signal alone cannot establish relay health. Only a verified
+Outbox replanning by 50–299 ms. Multiple raw subscriptions also stagger on
+foreground return. An existing longer retry delay takes precedence. A path signal alone cannot establish relay health. Only a verified
 event or an actual EOSE marks a scoped relay connected.
 
 Each reconnect gets a fresh connection ID. Raw reads intersect approved routes
 with current settings. Outbox refreshes routing metadata before restoring its
 plan on a path change or foreground return. The coordinator replays the original
 bounded filters and deduplicates overlap by verified event ID. It never advances
-a timestamp cursor past tied or delayed events. A post-EOSE outage starts a new
-bounded Outbox history allowance. Stored events outside the requested window
-can still be missed, and zero-limit filters remain live-only.
+a timestamp cursor past tied or delayed events. Each peer tracks a bounded
+history count per filter. A post-EOSE outage starts a new bounded Outbox
+history allowance shared across the plan. Pending history keeps its existing
+allowance through interruptions.
+
+The shell checks for the newest previously observed verified ID in each
+filter's replay, breaking timestamp ties by lowest ID. A missing overlap,
+a full window without an earlier ID, truncated history, a lost peer or an
+interrupted live-only filter can leave gaps. The focused napplet then shows
+a dismissible warning while eligible peers continue. The warning contains
+no routes, event content or filter details. It adds no guest protocol fields.
+Overlap is evidence of continuity only for the observed window. Relays can
+omit history, and the shell never widens a filter to search for missing posts.
 
 Explicit close, identity change, view removal/replacement, navigation, renderer
 loss and termination revoke the old generation/intent. Revoked or closed reads do
@@ -114,8 +138,14 @@ The pinned [NIP-42 revision a2494f4](https://github.com/nostr-protocol/nips/blob
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.
 
-Run `pnpm run test:subscriptions` and the [native subscription guide](../tests/native/feed-subscription/README.md). Cover actual WSS history/live delivery, duplicate/flood/invalid events, explicit close, foreground switch, background/return, missed lifecycle intervals, owner/view replacement and cold restart. Preserve independent signed-event observation; diagnostic frame faults and standalone registries cannot prove whole-app protected identity or published parity.
+Run `pnpm run test:subscriptions`, `pnpm run test:outbox` and the [native subscription guide](../tests/native/feed-subscription/README.md). Cover actual WSS history/live delivery, duplicate/flood/invalid events, explicit close, foreground switch, background/return, missed lifecycle intervals, owner/view replacement and cold restart. Preserve independent signed-event observation; diagnostic frame faults and standalone registries cannot prove whole-app protected identity or published parity.
 
+
+The coordinator tests use signed events and simulated time for tied and
+late arrivals, loss of overlap, silent retries, denial, restart and 50
+foreground or network transitions with two feeds. They check socket ownership
+and teardown. Actual radio wakeups, memory, battery, idle traffic and native
+background behavior require separate device measurements.
 
 ## Encrypted Relay messages
 

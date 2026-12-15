@@ -80,6 +80,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   const capacity: ('cards' | 'views')[] = [];
   let openOverview: (() => void) | undefined;
   let stageError: PublishedTransferError | null = null;
+  let offline = false;
   let paused: Promise<void> | null = null;
   let lookupError: PublishedLoadError | null = null;
   const discarded: string[] = [];
@@ -114,9 +115,12 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     },
     runtime: () => ({
       
-      async resolveNappletLink(link, _signal, active, networkReadGranted) {
+      async resolveNappletLink(link, _signal, active, networkReadGranted, waiting) {
         lookups.push({ address: link, networkReadGranted });
-        if (paused) await paused;
+        if (paused) {
+          if (offline) waiting?.(true);
+          try { await paused; } finally { if (offline) waiting?.(false); }
+        }
         if (lookupError) throw lookupError;
         active();
         return publications.get(link)?.artifact ?? artifact;
@@ -188,7 +192,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     overview: () => controller.change(showOverview(controller.getSnapshot().workspace)),
     unfocus: (notify = true) => { focusRevision++; if (notify) lifecycle.emit(); },
     background: () => { available = false; revision++; lifecycle.emit(); },
-    holdLookup: (promise: Promise<void>) => { paused = promise; },
+    holdLookup: (promise: Promise<void>, disconnected = false) => { paused = promise; offline = disconnected; },
     failLookup: (error: PublishedLoadError | null) => { lookupError = error; },
     failStage: () => { stageError = new PublishedTransferError(); },
   };
@@ -328,6 +332,23 @@ test('denial and focus loss during review leave the source intact', {timeout: 20
   assert.equal(revoked.responses.get('blur'), 'blocked-by-policy');
   assert.equal(revoked.reviews.getSnapshot(), null);
   assert.deepEqual(revoked.state().sessions, [source]);
+});
+
+test('a pending link can be cancelled from the connection notice before any review', async () => {
+  const env = setup();
+  const resume = Promise.withResolvers<void>();
+  env.holdLookup(resume.promise, true);
+  const pending = env.run('waiting');
+  await new Promise(resolve => setImmediate(resolve));
+  const notice = env.reviews.linkFeedback.getSnapshot();
+  assert.equal(notice?.action?.label, 'Cancel');
+  notice.action.perform();
+  resume.resolve();
+  await pending;
+  assert.equal(env.responses.get('waiting'), 'user-denied');
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(env.reviews.getSnapshot(), null);
+  assert.equal(env.staged(), 0);
 });
 
 test('background after a held lookup suppresses the late result', async () => {

@@ -1,3 +1,4 @@
+import {createInteractiveLookup} from './interactive-lookup.ts';
 import { downloadPublishedArtifact, PublishedLoadError, resolvePublishedManifest, type PublishedLoadOptions } from './loader.ts';
 import { verifiedPublicationIdentity } from './verified-publication-identity.ts';
 import { assertVerifiedArtifact, retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
@@ -77,14 +78,15 @@ export function createPublishedRevisionReads(readCache: ReadCache) {
       };
     },
     protectedEvents: () => new Set([...held.values()].map(entry => entry.eventId)),
-    async load(link: string, options: PublishedLoadOptions, authority: Authority, reviewedEventId?: string): Promise<VerifiedNappletArtifact> {
+    async load(link: string, options: PublishedLoadOptions & {interactive?: boolean; waiting?: (value: boolean) => void}, authority: Authority, reviewedEventId?: string): Promise<VerifiedNappletArtifact> {
       const active = () => {
         if (options.signal.aborted) throw new PublishedLoadError();
         authority.assertActive();
         options.assertActive();
       };
       active();
-      const manifest = await resolvePublishedManifest(link, options);
+      const read = options.interactive && reviewedEventId === undefined ? createInteractiveLookup(options.waiting) : resolvePublishedManifest;
+      const manifest = await read(link, {...options, assertActive:active});
       active();
       // A changed target needs a new review before contacting any of its file servers.
       if (reviewedEventId !== undefined && manifest.id !== reviewedEventId) throw new ReviewedRevisionChanged();

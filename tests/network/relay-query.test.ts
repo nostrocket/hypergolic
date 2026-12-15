@@ -223,12 +223,36 @@ test('detailed complete empty EOSE is distinct from partial or failed discovery'
 });
 
 
-test('one slow relay releases its share of the deadline while a healthy peer supplies verified events', async () => {
+// Keep the scheduler's monotonic budget and its timers on the same clock, even
+// when the test worker is preempted during event verification.
+function peerClock(t: import('node:test').TestContext) {
+  let now = 0;
+  t.mock.timers.enable({apis:['setTimeout']});
+  t.mock.method(performance, 'now', () => now);
+  return async (ms: number) => {
+    await new Promise(resolve => setImmediate(resolve));
+    now += ms;
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+}
+
+test('one slow relay releases its share of the deadline while a healthy peer supplies verified events', async t => {
+  const advance = peerClock(t);
   for (const detailed of [false,true]) {
     const h = harness(['wss://one.example.com','wss://slow.example.com'],async (url,sub) => url.includes('slow') ? new Promise(()=>{}) : [JSON.stringify(['EVENT',sub,signed()]),JSON.stringify(['EOSE',sub])]);
     const service=h.create(20), filters=parseQueryFilters([{}]);
-    if(detailed){const result=await service.queryDetailed(filters,signal(),()=>{});assert.equal(result.incomplete,true);assert.equal(result.events[0]?.event.id,signed().id);}
-    else assert.equal((await service.query(filters,signal(),()=>{}))[0]?.event.id,signed().id);
+    if(detailed){
+      const pending=service.queryDetailed(filters,signal(),()=>{});
+      await advance(10);
+      const result=await pending;
+      assert.equal(result.incomplete,true);
+      assert.equal(result.events[0]?.event.id,signed().id);
+    } else {
+      const pending=service.query(filters,signal(),()=>{});
+      await advance(10);
+      assert.equal((await pending)[0]?.event.id,signed().id);
+    }
     assert.deepEqual(h.cancelled,[h.calls[1]!.id]);
   }
 });
@@ -281,7 +305,8 @@ test('complete-relay reads bound concurrency and recover one transient connectio
   assert.equal(h.calls.length, relays.length * 2);
 });
 
-test('a silent first peer cannot prevent later peers being read and remains incomplete after its bounded retry', async () => {
+test('a silent first peer cannot prevent later peers being read and remains incomplete after its bounded retry', async t => {
+  const advance = peerClock(t);
   const h = harness(['wss://silent.example.com', 'wss://one.example.com', 'wss://two.example.com'], async (url, sub) => {
     if (url.includes('silent')) return new Promise(() => {});
     return [JSON.stringify(['EVENT', sub, signed(url)]), JSON.stringify(['EOSE', sub])];
@@ -289,6 +314,9 @@ test('a silent first peer cannot prevent later peers being read and remains inco
   const pending = h.create(120).queryDetailed(parseQueryFilters([{}]), signal(), () => {}, {completeRelays: true});
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.calls.length, 3);
+  await advance(40);
+  assert.equal(h.calls.length, 4);
+  await advance(40);
   const result = await pending;
   assert.equal(result.incomplete, true);
   assert.equal(result.events.length, 2);

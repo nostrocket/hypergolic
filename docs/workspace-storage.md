@@ -90,6 +90,19 @@ A failed or stale check retains the last successful result with its age. Retries
 start at five minutes and stop increasing at six hours. Cached IDs can display
 a badge but confer no authority.
 
+Opening a Home badge checks the signed release again. The installed and
+proposed manifest lookups share one retry before review, with up to ten
+seconds of active lookup time and thirty seconds elapsed. **Waiting for
+connection…** keeps **Cancel** available. A change to the account, pin,
+grant, Lookup relays or available update invalidates the pending request.
+After a decision, an interrupted download or install never resumes
+automatically. **Retry** starts a new check and requires a fresh review.
+
+On failure, **Show details** reveals the stage and available timing and
+connection counts for the pre-review lookup. These details stay on the
+device until the review closes or restarts. They omit identities, relay
+addresses, filters and event content.
+
 Home, Settings and Discover share the same update review. Its actions stay
 outside the scrolling text and clear of system bars. Publisher names are
 profile hints beside a shortened public key. Expand **Technical details** for

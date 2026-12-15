@@ -1,4 +1,5 @@
 import {nativeRelayReads} from './relay-read-queue';
+import type { FeedNotices } from './feed-notices';
 import {requireNativeModule} from 'expo';
 import {createRelaySubscriptions,type NativeRelayStreamPort} from './relay-subscriptions';
 
@@ -38,8 +39,9 @@ export function loadNativeRelayStreamPort():NativeRelayStreamPort {
 export function attachNativeRelayLifecycle(manager:RelayLifecycleTarget):()=>void {
   return observeRelayLifecycle(requireNativeModule<StreamModule>('HypergolicNappletHost'),manager);
 }
-export function loadNativeRelaySubscriptions(destinations:()=>readonly string[]) {
-  const manager=createRelaySubscriptions(loadNativeRelayStreamPort(),destinations);
+export function loadNativeRelaySubscriptions(destinations:()=>readonly string[], notices?: FeedNotices) {
+  const manager=createRelaySubscriptions(loadNativeRelayStreamPort(),destinations,{notices});
+  let lastPath = -1;
   const reads=relayAvailability(active => nativeRelayReads.setForeground(active));
   const detach=attachNativeRelayLifecycle({
     setForeground(active) {
@@ -47,6 +49,10 @@ export function loadNativeRelaySubscriptions(destinations:()=>readonly string[])
       manager.setForeground(active);
     },
     setNetwork(available,revision) {
+      if (revision > lastPath) {
+        if (lastPath >= 0) nativeRelayReads.networkChanged();
+        lastPath = revision;
+      }
       reads.setNetwork(available,revision);
       manager.setNetwork(available,revision);
     },

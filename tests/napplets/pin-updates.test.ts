@@ -3,6 +3,8 @@ import {test, type TestContext} from 'node:test';
 import {createHash} from 'node:crypto';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {naddrEncode} from 'nostr-tools/nip19';
+import {lookupAttempt, type LookupMetrics} from '../../src/napplets/lookup-measurement.ts';
+import {nativeRelayReads} from '../../src/network/relay-read-queue.ts';
 import {createPinUpdates} from '../../src/napplets/pin-updates.ts';
 import {PublishedDuplicateCardsError, type PublishedSessionDependencies} from '../../src/napplets/published-session.ts';
 import {rootAppKey, snapshotAppKey} from '../../src/napplets/published-identity.ts';
@@ -45,7 +47,7 @@ async function fixture(t: TestContext) {
     },
     getSnapshot: () => ({session:{epoch,workspace:controller}}),
   } as unknown as PublishedSessionDependencies['identity'];
-  const state = {latest:first, stage:true, stages:0, reads:0, destinations:[] as string[][]};
+  const state = {latest:first, lookup, stage:true, stages:0, reads:0, destinations:[] as string[][]};
   const native = Object.assign(new NativeLeases(),{
     registerPublishedSession: () => true,
     beginPublishedArtifact() { state.stages++; return state.stage ? 'transfer' : null; },
@@ -62,7 +64,7 @@ async function fixture(t: TestContext) {
       return [first,second,third].find(item => item.hash === hash)!.body;
     },
   };
-  const published = {sqlite,native,source,lookupRelays:()=>[lookup], networkRelays:()=>[network]};
+  const published = {sqlite,native,source,lookupRelays:()=>[state.lookup], networkRelays:()=>[network]};
   const owner = createRuntimeOwner(database,identity,native,undefined,published);
   const card = await owner.openPublishedLink(naddrEncode(address),signal,allow);
   owner.discardPublished(card.id);
@@ -359,4 +361,148 @@ test('Discover uses Network only with authority and cannot commit after account 
   changeUser();
   await assert.rejects(owner.commitPublishedUpdate(pin,next,noop));
   assert.equal(workspace().sessions.length,0);
+});
+
+test('Home recovers one interrupted read and stops at one explicit review', async t => {
+  const {owner,pin,ports,workspace,state} = await fixture(t);
+  const waiting = deferred();
+  let attempts = 0, reviews = 0;
+  let metrics: LookupMetrics | undefined;
+  ports.source.query = async (_coordinate,_relays,_pinned,signal) => {
+    attempts++;
+    if (attempts === 1) {
+      lookupAttempt(signal)!.transient = true;
+      throw new Error('Disconnected');
+    }
+    return [second.event];
+  };
+  t.mock.timers.enable({apis:['setTimeout']});
+  const result = owner.preparePublishedUpdate(pin,signal,async review => {
+    reviews++;
+    assert.equal(review.nextEventId,second.event.id);
+    return false;
+  },allow,false,'home',second.event.id,(stage,report) => {
+    if (stage === 'waiting') waiting.resolve();
+    if (report) metrics = report;
+  });
+  await waiting.promise;
+  assert.equal(attempts,1);
+  assert.equal(reviews,0);
+  t.mock.timers.tick(400);
+  await assert.rejects(result,{code:'PUBLISHED_SESSION_FAILED'});
+  assert.equal(attempts,2);
+  assert.equal(metrics?.retries,1);
+  assert.equal(reviews,1);
+  assert.equal(state.reads,1);
+  assert.equal(workspace().pins?.[0],pin);
+});
+
+for (const change of ['cancel','account','grant','relays','pin','candidate','expiry'] as const) {
+  test('Home cannot deliver a pending update after ' + change, async t => {
+    const {owner,pin,app,controller,workspace,state,changeUser} = await fixture(t);
+    const service = owner.pinUpdates!;
+    service.start();
+    t.after(service.stop);
+    await idle(service);
+    await service.setManualOnly(true);
+    service.foreground(true);
+    await service.checkNow();
+    assert.equal(service.getSnapshot().entries[0]?.eventId,second.event.id);
+    state.destinations.length = 0;
+    const pending = new AbortController();
+    const waiting = deferred();
+    let reviews = 0;
+    t.mock.timers.enable({apis:['setTimeout']});
+    nativeRelayReads.setForeground(false);
+    t.after(() => nativeRelayReads.setForeground(true));
+    const result = owner.preparePublishedUpdate(pin,pending.signal,async () => {
+      reviews++;
+      return true;
+    },allow,false,'home',second.event.id,stage => { if (stage === 'waiting') waiting.resolve(); });
+    await waiting.promise;
+    switch (change) {
+      case 'cancel': pending.abort(); break;
+      case 'account': changeUser(); break;
+      case 'grant': await app.revokeAccessGrant((await app.readAccessGrant())!.revision); break;
+      case 'relays': state.lookup = 'wss://replacement.example.org'; break;
+      case 'pin':
+        controller.change(unpinNapplet(workspace(),pin));
+        controller.change(pinNapplet(workspace(),pin));
+        await controller.flush();
+        break;
+      case 'candidate':
+        state.latest = third;
+        await service.checkNow();
+        assert.equal(service.getSnapshot().entries[0]?.eventId,third.event.id);
+        state.destinations.length = 0;
+        break;
+      case 'expiry': t.mock.timers.tick(30_001); break;
+    }
+    nativeRelayReads.setForeground(true);
+    t.mock.timers.tick(400);
+    if (change === 'expiry') await assert.rejects(result,{code:'PUBLISHED_LOOKUP_UNAVAILABLE'});
+    else await assert.rejects(result);
+    if (change === 'pin') {
+      await assert.rejects(owner.preparePublishedUpdate(pin,signal,allow,allow,false,'home',second.event.id),{code:'REVOKED'});
+    }
+    assert.equal(reviews,0);
+    assert.equal(state.destinations.length,0);
+    assert.equal(state.reads,1);
+    assert.equal(state.stages,1);
+    assert.equal(workspace().pins?.find(item => item.appId === pin.appId)?.eventId,first.event.id);
+  });
+}
+
+test('Home never retries a post-approval relay read, download, verification or failed native stage', async t => {
+  const {owner,pin,ports,workspace,state,app} = await fixture(t);
+  const source = {...ports.source};
+  const grant = await app.readAccessGrant();
+  for (const [fault,code] of [
+    ['lookup','PUBLISHED_LOOKUP_UNAVAILABLE'],
+    ['download','PUBLISHED_DOWNLOAD_UNAVAILABLE'],
+    ['hash','PUBLISHED_HASH_MISMATCH'],
+    ['stage','PUBLISHED_TRANSFER_FAILED'],
+    ['last lookup','PUBLISHED_LOOKUP_UNAVAILABLE'],
+  ] as const) {
+    let reviews = 0, reads = 0, lookups = 0;
+    const stages:string[] = [];
+    ports.source.query = async (_coordinate,_relays,_pinned,signal) => {
+      lookups++;
+      if (lookups === 2 && fault === 'lookup' || lookups === 3 && fault === 'last lookup') {
+        assert.equal(lookupAttempt(signal),undefined);
+        throw new Error('Interrupted after approval');
+      }
+      return [second.event];
+    };
+    ports.source.readHtml = async (...args) => {
+      reads++;
+      if (fault === 'download') throw new Error('Offline');
+      if (fault === 'hash') return first.body;
+      return source.readHtml(...args);
+    };
+    state.stage = fault !== 'stage';
+    await assert.rejects(owner.preparePublishedUpdate(pin,signal,async () => {
+      reviews++;
+      return true;
+    },allow,false,'home',second.event.id,stage => stages.push(stage)),{code});
+    assert.equal(reviews,1);
+    assert.equal(lookups,fault === 'last lookup' ? 3 : 2);
+    assert(reads <= 1);
+    assert.equal(stages.includes('waiting'),false);
+    assert.equal(stages.includes('staging'),fault === 'stage' || fault === 'last lookup');
+    assert.equal(workspace().pins?.[0],pin);
+    assert.deepEqual(await app.readAccessGrant(),grant);
+  }
+});
+
+test('an oscillating release cannot repeat a previous prompt or trigger an unapproved download',async t => {
+  const {owner,pin,ports,state} = await fixture(t);
+  let lookups = 0, reviews = 0;
+  ports.source.query = async () => [++lookups === 2 ? third.event : second.event];
+  await assert.rejects(owner.preparePublishedUpdate(pin,signal,async () => {
+    reviews++;
+    return true;
+  },allow,false,'home',second.event.id),{code:'PUBLISHED_REVISION_CONFLICT'});
+  assert.equal(reviews,1);
+  assert.equal(state.reads,1);
 });

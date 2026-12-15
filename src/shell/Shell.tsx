@@ -16,6 +16,7 @@ import { WorkspaceFullscreenContext, useWorkspaceFullscreen } from './WorkspaceF
 import { useWorkspaceDiscovery } from './useWorkspaceDiscovery';
 import { DiscoveryAccessReview } from './DiscoveryAccessReview';
 import { useFullscreenExit } from './useFullscreenExit';
+import { FeedNotice } from './FeedNotice';
 import { LinkOpenNotice } from './LinkOpenNotice';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
@@ -50,7 +51,7 @@ import { displayFontSize, useShellStyles, type ShellPalette, type ShellFonts } f
 import { RuntimeContext } from '../runtime/RuntimeContext';
 import { ReviewFocus } from './ReviewFocus';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
-import type { PublishedUpdateReview } from '../napplets/published-session';
+import type { PublishedUpdateProgress, PublishedUpdateReview } from '../napplets/published-session';
 
 import { type BundledVariant } from './fixtures';
 
@@ -62,12 +63,12 @@ export interface SettingsActions {
   backHandler: RefObject<(() => void) | null>;
   openBundledTest: () => void;
   openStateLab: (variant: Exclude<BundledVariant, 'ux-lab'>) => void;
-  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string) => Promise<void>;
+  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void) => Promise<void>;
   publishedSessions: readonly NappletDescriptor[];
   checkPublishedUpdate: (session: NappletDescriptor, signal: AbortSignal,
     reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
     reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean,
-    source?: 'home' | 'discover', expectedEventId?: string) => Promise<boolean>;
+    source?: 'home' | 'discover', expectedEventId?: string, onProgress?: PublishedUpdateProgress) => Promise<boolean>;
 }
 export interface ShellProps {
   views?: WorkspaceViews;
@@ -268,6 +269,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} onAudioOpen={focusSession} />
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
+        <FeedNotice workspace={workspace} hidden={stageBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
         <WorkspaceStage views={views} home={<Home updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}

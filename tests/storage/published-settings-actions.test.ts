@@ -56,10 +56,13 @@ test('Settings releases a stage if cancelled before workspace handoff', async t 
 
 test('a refused update releases only the new stage and keeps the previous pin', async t => {
   const {actions, controller, discarded, navigation, staged} = await fixture(t, true);
-  const updating = actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve);
+  const steps: string[] = [];
+  const updating = actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve,
+    false, 'home', next.eventId, step => steps.push(step));
   controller.freeze();
   staged.resolve();
   await assert.rejects(updating, /could not be added/);
+  assert.deepEqual(steps, ['install']);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [previous]);
   assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), previous);
   assert.deepEqual(discarded, [next.id]);
@@ -69,7 +72,10 @@ test('a refused update releases only the new stage and keeps the previous pin', 
 test('an accepted update transfers the stage and releases the previous runtime', async t => {
   const {actions, controller, discarded, navigation, staged} = await fixture(t, true);
   staged.resolve();
-  assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve), true);
+  const steps: string[] = [];
+  assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve,
+    false, 'home', next.eventId, step => steps.push(step)), true);
+  assert.deepEqual(steps, ['install', 'launch']);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [next]);
   assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), next);
   assert.deepEqual(discarded, [previous.id]);
