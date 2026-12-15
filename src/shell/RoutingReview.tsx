@@ -209,7 +209,7 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
   const origin = source.source === 'bundled'
     ? { label: `Requested by ${source.title} · built into Hypergolic` }
     : { label: `Requested by ${source.title}`, publisher: request.origin.publisher };
-  return <PublishedLaunchReview target={request.target} source={origin} changesAccess={request.changesAccess}
+  return <PublishedLaunchReview target={request.target} source={origin} origin={request.origin} changesAccess={request.changesAccess}
     onCancel={onCancel} onAccept={() => onAccept(legacyReadOnly)} ids={publishedReviewIds} readOnly={legacyReadOnly}
     {...(legacyReadOnly && { approveLabel: 'Open read-only' })}>
     {request.legacyReadOnlyAvailable && <View style={styles.group}>

@@ -10,7 +10,7 @@ import {identityProjection, type IdentityProjection} from './identity-projection
 import { publicKey } from '../storage/codec.ts';
 import { ShellStorageError } from '../storage/ports.ts';
 import type { IdentityCache } from './identity-cache.ts';
-import { IDENTITY_LIMITS, IdentityDataError, identityFailure, latestIdentityEvent, verifiedIdentityEvents, type IdentityRequest, type ProfileData } from './identity-contract.ts';
+import { IDENTITY_LIMITS, IdentityDataError, identityFailure, profileFromEvents, latestIdentityEvent, verifiedIdentityEvents, type IdentityRequest, type ProfileData } from './identity-contract.ts';
 
 export interface IdentityPermissionPort {
   authorize(registration: NativeRegistration, signal: AbortSignal, assertActive: () => void, onRevoke?: () => void, scope?: IdentityPermissionScope): Promise<() => void>;
@@ -21,9 +21,10 @@ export interface IdentityDataPort {
   readonly publicKey?: ((user:string,epoch:number)=>string) | undefined;
   read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply>;
 }
+type ProfilePreview = (profile: ProfileData) => void;
 /** App-only profile read; no synthetic guest registration or guest-selected owner. */
 export interface TrustedIdentityDataPort extends IdentityDataPort {
-  readProfile(user: string, signal: AbortSignal, assertActive: () => void): Promise<ProfileData | null>;
+  readProfile(user: string, signal: AbortSignal, assertActive: () => void, preview?: ProfilePreview): Promise<ProfileData | null>;
 }
 async function readCachedProjection(cache: IdentityCache, user: string, projection: IdentityProjection, live: () => void, signal: AbortSignal) {
   try {
@@ -40,8 +41,15 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
   }
 }
 
+function previewName(events: Parameters<typeof profileFromEvents>[0], preview: ProfilePreview) {
+  const profile = profileFromEvents(events);
+  if (profile?.displayName || profile?.name) preview(Object.freeze({
+    ...(profile.name && {name: profile.name}), ...(profile.displayName && {displayName: profile.displayName}),
+  }));
+}
+
 async function projectIdentityRead(cache: IdentityCache, queries: RelayQueryService, now: () => number,
-  user: string, projection: IdentityProjection, signal: AbortSignal, live: () => void) {
+  user: string, projection: IdentityProjection, signal: AbortSignal, live: () => void, preview?: ProfilePreview) {
   const timestamp = now();
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new IdentityDataError();
   const stored = await readCachedProjection(cache, user, projection, live, signal);
@@ -50,6 +58,10 @@ async function projectIdentityRead(cache: IdentityCache, queries: RelayQueryServ
   const age = stored ? timestamp - stored.fetchedAt : Infinity;
   let selected = cached;
   if (cached === null || age < 0 || age >= IDENTITY_LIMITS.freshMs) {
+    if (preview && cached && age >= IDENTITY_LIMITS.freshMs) {
+      previewName(cached, preview);
+      live();
+    }
     let fetched: readonly import('nostr-tools/pure').NostrEvent[] | undefined;
     let observed = true;
     try {
@@ -58,11 +70,15 @@ async function projectIdentityRead(cache: IdentityCache, queries: RelayQueryServ
     }
     catch (error) { live(); if (error instanceof IdentityDataError) throw error; if (!cached || error instanceof RelayQueryDataError || !(error instanceof RelayQueryError)) throw new IdentityDataError(); }
     live();
+    if (preview && !fetched) return null;
     if (fetched) {
       const events = verifiedIdentityEvents(fetched, projection.filters);
       projection.project(events);
       const latest = latestIdentityEvent([...(cached ?? []), ...events]);
       selected = projection.key === 'badges' ? events : latest ? Object.freeze([latest]) : Object.freeze([]);
+      // Only a relay that observed the selected profile can refresh its picture or age.
+      const confirmed = !latest || events.some(event => event.id === latest.id);
+      if (projection.key === 'profile' && !confirmed) return preview ? null : projection.project(selected);
       // An empty EOSE cannot revoke a previously observed signed replaceable event.
       if (observed && (events.length > 0 || !cached || cached.length === 0)) {
         await cache.write(user, projection.key, { fetchedAt: timestamp, events: selected }, live, signal);
@@ -85,7 +101,7 @@ type IdentityRead = Readonly<{
   scope?: IdentityPermissionScope;
   read(signal: AbortSignal, active: () => void): Promise<CapabilityReply>;
 }>;
-function identityRead(request: IdentityRequest, user: string, {cache, queries, now, zaps, blocks}: IdentitySources): IdentityRead {
+function identityRead(request: IdentityRequest, user: string, {cache, queries, now, zaps, blocks}: IdentitySources, preview?: ProfilePreview): IdentityRead {
   const reply = (field: string, value: unknown) => Object.freeze({type:`${request.type}.result`,id:request.id,[field]:value});
   if (request.type === 'identity.getZaps' && zaps) {
     return {key:'zaps', sensitive:true, scope:'zaps', async read(signal, active) {
@@ -105,7 +121,7 @@ function identityRead(request: IdentityRequest, user: string, {cache, queries, n
     ? {key:'badges',field:'badges',sensitive:false,filters:BADGE_BUNDLE_FILTERS,project:events=>acceptedBadges(events,user)}
     : identityProjection(request,user);
   return {key:projection.key, sensitive:projection.sensitive, async read(signal, active) {
-    const value = await projectIdentityRead(cache,queries,now,user,projection,signal,active);
+    const value = await projectIdentityRead(cache,queries,now,user,projection,signal,active,preview);
     active();
     return reply(projection.field, value);
   }};
@@ -119,13 +135,13 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
   const activeKeys = new Set<string>();
   const publicSources = {cache, queries, now, zaps:undefined, blocks:undefined};
   const sources = {...publicSources, zaps, blocks};
-  async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void): Promise<CapabilityReply> {
+  async function resolve(request: IdentityRequest, user: string, registration: NativeRegistration | null, signal: AbortSignal, assertActive: () => void, preview?: ProfilePreview): Promise<CapabilityReply> {
     const active = () => { if (signal.aborted) throw new IdentityDataError('identity request cancelled'); assertActive(); };
     active();
     if (request.type === 'identity.getPublicKey') return identityResult(request, registration && connectedKey ? connectedKey(user,registration.epoch) : '');
     if (registration && connectedKey && !connectedKey(user,registration.epoch)) return identityFailure(request,'identity signer disconnected');
     let read: IdentityRead;
-    try {read = identityRead(request, user, registration && !allowsReviewedData(registration, 'identity') ? publicSources : sources);}
+    try {read = identityRead(request, user, registration && !allowsReviewedData(registration, 'identity') ? publicSources : sources,preview);}
     catch (error) {return identityFailure(request,error instanceof IdentityDataError ? error.message : 'identity data unavailable');}
     const key = user + ':' + read.key;
     // Keep one of the bounded slots available to the shell during guest reviews.
@@ -167,8 +183,8 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
     read(request: IdentityRequest, registration: NativeRegistration, signal: AbortSignal, assertActive: () => void) {
       return resolve(request, publicKey(registration.user), registration, signal, assertActive);
     },
-    async readProfile(user: string, signal: AbortSignal, assertActive: () => void) {
-      const result = await resolve({type: 'identity.getProfile', id: 'shell-profile'}, publicKey(user), null, signal, assertActive);
+    async readProfile(user: string, signal: AbortSignal, assertActive: () => void, preview?: ProfilePreview) {
+      const result = await resolve({type: 'identity.getProfile', id: 'shell-profile'}, publicKey(user), null, signal, assertActive, preview);
       if (result.error) throw new IdentityDataError();
       return result.profile as ProfileData | null;
     },

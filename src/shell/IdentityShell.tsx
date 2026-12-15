@@ -35,7 +35,7 @@ export function IdentityShell({ owner }: { owner: TrustedIdentityOwner }) {
   if (state.phase === 'recovery') return <RecoveryScreen heading="Your identity needs attention"
     detail="The identity change could not be confirmed. Restart Hypergolic to reopen your saved identity and workspace." />;
   return <OwnerContext value={owner}><RuntimeContext value={owner.runtime ?? null}>
-    <WorkspaceEntry key={state.session.epoch} identity={{ npub: formatNpub(state.session.vault.selectedPubkey), keyLabel, displayName: person?.displayName, avatar: person?.avatar, avatarKey: person?.avatar?.cacheKey }}
+    <WorkspaceEntry key={state.session.epoch} identity={{ npub: formatNpub(state.session.vault.selectedPubkey), keyLabel, displayName: person?.displayName, savedName: person?.savedName, avatar: person?.avatar, avatarKey: person?.avatar?.cacheKey }}
       controller={state.session.workspace} approvals={owner.approvals} uploads={owner.uploads} cvm={owner.cvm} reviewSlot={owner.reviewSlot} epoch={state.session.epoch} blocked={state.phase === 'switching' || state.phase === 'deleting'} settingsComponent={IdentitySettings}
       footer={owner.notify && <Notifications service={owner.notify} blocked={state.phase !== 'ready'} />} />
     {owner.config && <Configuration service={owner.config} blocked={state.phase !== 'ready'} />}

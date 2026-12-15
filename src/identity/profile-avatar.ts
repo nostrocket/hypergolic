@@ -4,7 +4,7 @@ import {publicKey} from '../storage/codec.ts';
 import type {TrustedIdentityDataPort} from './identity-service.ts';
 import type {ProfileAvatarImage, ProfileAvatarReader} from './profile-avatar-image.ts';
 
-export type ProfileAvatarSnapshot = Readonly<{user: string; epoch: number; displayName?: string; avatar?: ProfileAvatarImage}>;
+export type ProfileAvatarSnapshot = Readonly<{user: string; epoch: number; displayName?: string; savedName?: boolean; avatar?: ProfileAvatarImage}>;
 export interface ProfileAvatarStore {
   getSnapshot(): ProfileAvatarSnapshot | null;
   subscribe(listener: () => void): () => void;
@@ -34,12 +34,16 @@ export function createProfileAvatarStore(profiles: Pick<TrustedIdentityDataPort,
     };
     try {
       live();
-      const profile = await profiles.readProfile(captured.user, controller.signal, live);
+      const profile = await profiles.readProfile(captured.user, controller.signal, live, saved => {
+        live();
+        const displayName = boundedPublishedTitle(saved.displayName ?? '') || boundedPublishedTitle(saved.name ?? '');
+        if (displayName) publish(Object.freeze({user: captured.user, epoch: captured.epoch, displayName, savedName: true}));
+      });
       live();
       if (!profile) return;
       const displayName = boundedPublishedTitle(profile.displayName ?? '') || boundedPublishedTitle(profile.name ?? '');
       const person = {user: captured.user, epoch: captured.epoch, ...(displayName && {displayName})};
-      if (displayName) publish(Object.freeze(person));
+      if (displayName || snapshot?.savedName) publish(Object.freeze(person));
       if (!profile.picture) return;
       const avatar = await readImage(profile.picture, controller.signal, live);
       live();
