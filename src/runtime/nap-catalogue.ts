@@ -24,7 +24,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Active",
     "description": "Inter-napplet communication",
     "source": "https://github.com/napplet/naps/pull/5",
-    "revision": "8e1ec3bb1e0f467ed8556130bc8904877472c774"
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82"
   },
   {
     "domain": "theme",
@@ -32,7 +32,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Active",
     "description": "Shell-provided theming",
     "source": "https://github.com/napplet/naps/pull/8",
-    "revision": "acac69d90811d1891db5faa33d64716be97d0a76"
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82"
   },
   {
     "domain": "relay",
@@ -56,7 +56,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Draft",
     "description": "Scoped key-value storage",
     "source": "https://github.com/napplet/naps/pull/3",
-    "revision": "f71e84ebca7474db260346cbfc2d88f41b4e421e"
+    "revision": "4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca"
   },
   {
     "domain": "keys",
@@ -80,7 +80,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Draft",
     "description": "Shell-rendered notifications",
     "source": "https://github.com/napplet/naps/pull/11",
-    "revision": "e14f5c9d6a6dd2a69ccf79668c4a3c1e955e1ac9"
+    "revision": "67877ef6c31ec8acee3125c1d8b4c781010e37dc"
   },
   {
     "domain": "resource",
@@ -104,7 +104,7 @@ export const NAP_CATALOGUE = Object.freeze([
     "status": "Draft",
     "description": "Shell-mediated file and blob upload (NIP-96, Blossom)",
     "source": "https://github.com/napplet/naps/pull/33",
-    "revision": "a7cc17463cbf5d9cb87884b31071bc4fc826034c"
+    "revision": "f5cc981e527e2cc1572793a7a6e5082e5271ac49"
   },
   {
     "domain": "value",

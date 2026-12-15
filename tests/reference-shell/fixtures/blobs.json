@@ -59,6 +59,10 @@
     "in": "9ead720cdcac45a951f812c8ee30cb9ff96a88c7",
     "out": "502ee78e417c760dd86752ed5ae86c85c56c2e81"
   },
+  "relay-query-signed": {
+    "in": "b222e15e27dd3fc3b20eacb2265b066506ec63a3",
+    "out": "434a8a8292206c29f081a3e900c230517945a4ab"
+  },
   "relay-subscribe": {
     "in": "5e007b117b0daf1ef6cdb706fb04b003820f9541",
     "out": "87689f0ab7faf4c244882f53ee6c205f88eabd86"

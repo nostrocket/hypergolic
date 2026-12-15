@@ -78,6 +78,7 @@ test('published workspace descriptors reject changed pins, identity fields and u
 });
 
 for (const version of [
+  'c3a7144af9459c516f07ef1732913d7edc3d059fc6a2e489f3e3bb33c2350337',
   'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
   'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
 ]) test(`NAP Support at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {

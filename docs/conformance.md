@@ -2,7 +2,7 @@
 
 Run `pnpm run conformance` from the repository root to compare Hypergolic with its pinned NIP-5D draft and NAP requirements. Each row links to its specification and any accepted issue. Chromium and WebKit exercise the built host with the bundled UX Lab guest. Component cases call the production handlers with local fixtures. The runtime browser report supplies separate Chromium and WebKit results for Media ownership, retirement, long-form seek and Neighbor operations. Physical playback and Bluetooth have separate acceptance checks.
 
-The published-bootstrap regression compares the first script of a verified napplet with a plain browser frame in Chromium and WebKit. It checks the guest’s global properties, the domains offered under `window.napplet`, and the pinned Outbox methods with and without an Outbox grant. A shell API injected under another global name fails the PR check. [Pinned NIP-5D namespace rule](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#security-considerations) · [Published bootstrap cases](../runtime/tests/published-bootstrap.spec.ts)
+The published-bootstrap regression compares the first script of a verified napplet with a plain browser frame in Chromium and WebKit. It checks the guest’s global properties, the domains offered under `window.napplet`, and the pinned Notify, Upload and Outbox methods with and without grants. Separate cases observe Theme delivery on the port and verify that closing one listener leaves another active. The only extra names allowed alongside `napplet` are the six locked, undefined WebRTC aliases. [Pinned NIP-5D namespace rule](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#security-considerations) · [Published bootstrap cases](../runtime/tests/published-bootstrap.spec.ts)
 
 ## Run locally
 
@@ -36,7 +36,7 @@ The signing check exercises rejection of ciphertext sent through generic Relay a
 
 Review the linked text, adjust affected cases, and update the pin in the same PR. For new rules, choose a stable ID, identify the exact requirement, and register an observation in the runner. A setup error must throw. A known-gap exception belongs to the individual behavior it covers. Prefer an existing named component test when it directly observes the requirement. [Watched documents](../tools/conformance/specs.json) · [Drift workflow](../.github/workflows/protocol-drift.yml)
 
-The independent Lean reference shell supplies pinned inputs and expected results. CI runs selected steps from 25 of its 43 traces, including settings, storage, messaging and relay operations. The coverage table identifies the exact draft matches, step boundaries and reasons for each deferred trace. [Reference shell coverage](reference-shell-traces.md)
+The independent Lean reference shell supplies pinned inputs and expected results. CI runs selected steps from 26 of its 44 traces, including settings, storage, messaging and relay operations. The coverage table identifies the exact draft matches, step boundaries and reasons for each deferred trace. [Reference shell coverage](reference-shell-traces.md)
 
 ## Gamepad
 
@@ -54,13 +54,13 @@ node --input-type=module -e 'import {observeControllerTester} from "./tools/conf
 
 ## Neighbor
 
-The reference is the [pinned NAP-Neighbor draft](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md).
+The reference is the [pinned NAP-Neighbor draft](https://github.com/napplet/naps/blob/e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b/naps/NAP-NEIGHBOR.md).
 Run the [Neighbor proof and native replays](../tools/conformance/neighbor/README.md) alongside
 the runtime and guest tests. Physical acceptance covers comparison on both phones, delivery in both
 directions with Wi-Fi and cellular off, loss of reachability and reconnect. Record the receiving
 guest's visible bell or message text for each direction.
 
-The Outbox and Upload regressions hold a controlled peer acknowledgement across withdrawal and regrant. A live route can complete once. A revoked route returns the owning domain’s failure with `revoked`. When bytes may have reached the peer, the trusted receipt keeps the remote outcome unknown. The Android and iOS jobs exercise their native publication owners and Upload result handling. The shared tests also exercise the two-peer Upload transfer and delayed chunk progress. [CI steps](../.github/workflows/check.yml) · [Upload transfer cases](../tests/network/upload-neighbor-receipt.test.ts) · [Pinned revocation rule](https://github.com/napplet/naps/blob/7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3/naps/NAP-NEIGHBOR.md#shell-behavior)
+The Outbox and Upload regressions hold a controlled peer acknowledgement across withdrawal and regrant. A live route can complete once. A revoked route returns the owning domain’s failure with `revoked`. When bytes may have reached the peer, the trusted receipt keeps the remote outcome unknown. The Android and iOS jobs exercise their native publication owners and Upload result handling. The shared tests also exercise the two-peer Upload transfer and delayed chunk progress. [CI steps](../.github/workflows/check.yml) · [Upload transfer cases](../tests/network/upload-neighbor-receipt.test.ts) · [Pinned revocation rule](https://github.com/napplet/naps/blob/e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b/naps/NAP-NEIGHBOR.md#shell-behavior)
 
 ## Count
 

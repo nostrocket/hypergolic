@@ -301,7 +301,7 @@ file=$(find "$out" -name '*.napplet.json')
 ```
 
 The command prints a standard `nevent` and writes one file (at most 1 MiB).
-It signs a [kind 5129 snapshot](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#manifest)
+It signs a [kind 5129 snapshot](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#manifest)
 with a disposable local key, preserving the HTML bytes and capability requests.
 It drops the named coordinate and server hints. Nothing is published.
 Each run has a fresh identity and separate storage. Reuse the same file and link

@@ -15,7 +15,7 @@ async function input(path) {
   return readFile(path);
 }
 
-// https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#manifest
+// https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md#manifest
 // A local 5129 has no named coordinate or remote blob hints.
 function snapshotTags(source, bytes) {
   if (source?.kind !== 35129 || 'sig' in source || 'id' in source ||
