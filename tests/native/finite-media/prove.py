@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
                 or "MediaHttpsFile.TOTAL_MS" in attempt):
             raise AssertionError("Independent saves must use the remaining reviewed job lifetime.")
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+            android / name for name in ["ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
         ], Path(__file__).with_name("MediaFileProof.java"), Path(__file__).with_name("M4aStartupProof.java")], check=True)

@@ -157,7 +157,7 @@ internal class MediaApproval(context: Context, hostName: String, kind: String, p
     play.contentDescription = action
   }
 
-  fun setFocusedOffer(focused: Boolean) {
+  fun setFocusedOffer(focused: Boolean, requestWebViewFocus: Boolean = true) {
     if (focused == (visibility == VISIBLE)) return
     visibility = if (focused) VISIBLE else INVISIBLE
     play.removeCallbacks(arm)
@@ -167,6 +167,7 @@ internal class MediaApproval(context: Context, hostName: String, kind: String, p
       play.postDelayed(arm, 700)
     } else {
       releaseFocus()
+      if (!requestWebViewFocus) return
       (parent as? android.view.ViewGroup)?.getChildAt(0)?.let { target ->
         target.post {
           if (target.isShown && target.importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
@@ -599,6 +600,10 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     }
   }
 
+  private fun requestWebViewFocus(row: Session): Boolean = !MediaApprovalFocus.usesGuestPlaybackControl(
+    row.plan.isNotEmpty() && !row.transfer, row.format != null && backgroundPermit(), row.saveOffline,
+  )
+
   private fun show(row: Session) {
     locateDownload(row)
     val summary = row.plan.mapIndexed { index, item -> (index+1).toString()+". "+item.host+"\n"+item.details.title.replace(Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"), " ").take(60) }.joinToString("\n")
@@ -619,7 +624,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       else -> "Foreground audio · Up to 256 MiB"
     }
     val approval = MediaApproval(host.context, row.hostName, row.kind, policy, row.offlineTarget != null && !row.saved && !row.transfer && row.plan.size <= 1,
-      { trustedPlay(row) }, { if (session === row) retire("user") })
+      { trustedPlay(row) }, {
+        if (session === row) retire("user", requestWebViewFocus = requestWebViewFocus(row))
+      })
     if (row.transfer) approval.transferLabel(if (row.mode == "remove") "Remove" else "Save")
     panel = approval
     host.addView(approval, LinearLayout.LayoutParams(-2, -2))
@@ -741,7 +748,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         if (row.plan.isNotEmpty()) row.checkpoint = checkpoint(row.revision)
         row.systemAudio = NativeSystemAudio.start(host.context, row.id) { action, position -> systemCommand(row, action, position) }
         if (row.systemAudio == null) { failed(row); return }
-        removeCard()
+        // The guest can move to its playback control when it receives the outcome.
+        removeCard(requestWebViewFocus = approval == null || requestWebViewFocus(row))
       }
       startAudio(row, receipt); return
     }
@@ -1309,7 +1317,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (runCatching { abandonAudioFocus(row) }.isFailure) row.releaseUncertain = true
     if (row.releaseUncertain) MediaPlaybackReservation.uncertain(row)
   }
-  fun retire(reason: String? = null) {
+  fun retire(reason: String? = null, requestWebViewFocus: Boolean = true) {
     val row = session ?: return
     if (row.started && row.prepared && reason == "user") row.player?.let { remember(row, it.currentPosition, true) }
     if (reason == "policy") row.checkpoint?.let { record -> disk.execute { record.clear(System.currentTimeMillis()) } }
@@ -1325,12 +1333,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     row.download?.let { MediaDownloadService.finish(host.context, it) }; row.download = null
     row.systemAudio?.close(); row.systemAudio = null
     releaseReservation(row); if (!row.saved) row.file?.delete()
-    removeCard()
+    removeCard(requestWebViewFocus)
     onAudio?.invoke(mapOf("mediaId" to row.id, "status" to "retired"))
     if (reason != null) row.push(JSONObject().put("type", "media.session.ended").put("sessionId", row.id).put("reason", reason))
   }
-  private fun removeCard() {
-    (panel as? MediaApproval)?.setFocusedOffer(false)
+  private fun removeCard(requestWebViewFocus: Boolean = true) {
+    (panel as? MediaApproval)?.setFocusedOffer(false, requestWebViewFocus)
     panel?.let(host::removeView)
     panel = null; label = null; mediaTitle = null; playButton = null; stopButton = null
     host.requestLayout()

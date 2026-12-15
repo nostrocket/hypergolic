@@ -38,6 +38,21 @@ final class MediaFileProof {
       "HTTP/1.1 302 Found\r\nLocation: https://other.example.org/video.mp4\r\nLocation: /other\r\n",
   };
 
+  private static void proveApprovalFocus() {
+    require(MediaApprovalFocus.usesGuestPlaybackControl(true, true, false),
+        "reviewed background listening must let the guest focus Resume or Pause");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, true, false),
+        "standard or legacy audio must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(true, false, false),
+        "background approval withdrawal must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(true, true, true),
+        "combined Play and Save must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, true, true),
+        "save plans must retain WebView focus");
+    require(!MediaApprovalFocus.usesGuestPlaybackControl(false, false, false),
+        "video and foreground playback must retain WebView focus");
+  }
+
   private static void proveVideoFit() {
     int[][] pictures = {{1080, 1920}, {1920, 1080}, {1080, 1080}, {2160, 3840}, {3840, 2160}};
     int[][] bounds = {{1080, 1200}, {2340, 500}, {1, 1}, {13, 7}, {Integer.MAX_VALUE, Integer.MAX_VALUE}};
@@ -221,6 +236,7 @@ final class MediaFileProof {
     proveOfflineSaveReceipt(Path.of(args[0]));
     proveIdleClock();
     proveVideoFit();
+    proveApprovalFocus();
     proveMp3Selection();
     proveRanges();
     proveConditionalRanges();
