@@ -74,7 +74,7 @@ and the SecureStore source/policy checks with this update.
 The following substitutions cross consumers' declared major ranges and need
 their specific compatibility checks:
 
-- Six exact Babel consumers select SemVer 7.8.5 instead of 6.3.1. The empty
+- Six exact Babel consumers select SemVer 7.8.6 instead of 6.3.1. The empty
   runtime range `<0.0.0` has an intentional intersection difference. Keep the
   actual-consumer and Expo/Metro/Worklets checks; do not generalize the override
   to every SemVer 6 caller.
