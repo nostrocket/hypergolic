@@ -43,7 +43,9 @@ export function queryCatalog(filters: NostrFilter[], expiresAt = performance.now
   // A nonresponsive host may never settle its SDK promise, even after a
   // manual retry chooses a different time window.
   if (pending.size >= 2) return Promise.reject(new Error('Previous directory reads still pending'));
-  const request = readCatalog(filters, expiresAt).finally(() => pending.delete(key));
+  const request = readCatalog(filters, expiresAt).finally(() => {
+    if (pending.get(key) === request) pending.delete(key);
+  });
   pending.set(key, request);
   return request;
 }
@@ -64,7 +66,8 @@ async function readCatalog(filters: NostrFilter[], expiresAt: number): Promise<u
   if (performance.now() >= expiresAt) throw new Error('Page deadline reached');
   return query(filters);
 }
-export const canRead = () => Boolean(surface.napplet?.relay);
+export const relayGrant = () => surface.napplet?.relay;
+export const clearPendingCatalog = () => pending.clear();
 export const canReadResource = () => Boolean(surface.napplet?.resource);
 export const canOpen = () => typeof surface.napplet?.link?.open === 'function';
 

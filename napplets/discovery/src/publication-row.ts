@@ -45,7 +45,9 @@ export function publicationRow(entry: CatalogEntry, media: ViewMedia, profiles: 
   const date = publicationTimestamp(app.signed.event.created_at);
   const age = node('time', 'row-age', publicationAge(app.signed.event.created_at));
   if (date) {age.dateTime = date.iso; age.setAttribute('aria-label', 'Updated ' + date.label);}
-  metadata.append(publisher, age);
+  const saved = node('time', 'row-saved', 'Saved');
+  saved.hidden = true;
+  metadata.append(publisher, age, saved);
   summary.append(metadata);
   if (app.description) summary.append(node('span', 'row-description', app.description));
   else summary.append(node('span', 'row-description', 'No description provided'));

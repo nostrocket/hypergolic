@@ -41,7 +41,8 @@ export class CommunityFeed {
     window.addEventListener('scroll', this.resume, {passive: true});
   }
 
-  async update(publications: readonly Publication[]): Promise<void> {
+  async update(publications: readonly Publication[], refresh = false): Promise<void> {
+    if (refresh) this.restartReader();
     this.publications = publications;
     const request = ++this.request;
     const result = await this.reader.read(publications);
@@ -61,11 +62,16 @@ export class CommunityFeed {
     this.render();
   }
 
-  reset(): void {
+  private restartReader(): void {
     this.controller.abort();
     this.controller = new AbortController();
     this.reader = this.makeReader();
     this.request++;
+  }
+
+  reset(history: RevisionHistory): void {
+    this.history = history;
+    this.restartReader();
     this.items = []; this.index = 0; this.dirty = false; this.rendered = false;
     this.element.hidden = true;
     this.content.replaceChildren();

@@ -96,6 +96,8 @@ type DetailOptions = {
   media: ViewMedia;
   revision: ReturnType<RevisionHistory['status']>;
   stale: boolean;
+  mayRecommend(): boolean;
+  savedLabel?: string;
   profile?: Profile;
 };
 
@@ -139,13 +141,14 @@ export function renderPublicationDetail(detail: HTMLElement, entry: CatalogEntry
   const lead = node('p', 'description detail-intro', app.description || 'The publisher did not provide a description.');
   const byline = node('div', 'publication-byline');
   byline.append(publisherDisclosure(app));
+  if (options.savedLabel) byline.append(node('p', 'muted', options.savedLabel));
   const timestamp = publicationTimestamp(app.signed.event.created_at);
   if (timestamp) {
     const updated = node('time', 'publication-date', `Updated ${timestamp.label}`);
     updated.dateTime = timestamp.iso;
     byline.append(updated);
   }
-  const recommendation = recommendControl(app);
+  const recommendation = recommendControl(app, options.mayRecommend);
 
   const overview = node('div', 'detail-overview');
   const launchCover = find<HTMLTemplateElement>('launch-cover-template').content.cloneNode(true);

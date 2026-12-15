@@ -28,7 +28,9 @@ const [template, css, notices, regular, semibold, morning, night, bundle] = awai
 
 if (notices.includes('-->')) throw new Error('Third-party notices contain an HTML comment terminator.');
 const face = (weight, font) => `@font-face { font-family: Barlow; font-weight: ${weight}; font-display: swap; src: url(data:font/woff2;base64,${font.toString('base64')}) format("woff2"); }`;
-const artifact = template.replace('/* CSS */', () => [face(400, regular), face(600, semibold), css].join('\n'))
+const icon = await readFile(new URL('artwork/discover.webp', base));
+const artifact = template.replace('ICON_DATA', 'data:image/webp;base64,' + icon.toString('base64'))
+  .replace('/* CSS */', () => [face(400, regular), face(600, semibold), css].join('\n'))
   .replace('LAUNCH_MORNING', () => 'data:image/jpeg;base64,' + morning.toString('base64'))
   .replace('LAUNCH_NIGHT', () => 'data:image/jpeg;base64,' + night.toString('base64'))
   .replace('<!-- THIRD_PARTY_NOTICES -->', () => `<!--

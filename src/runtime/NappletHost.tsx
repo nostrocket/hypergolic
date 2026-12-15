@@ -1,3 +1,4 @@
+import {discoveryRelayScope, usesDiscoveryRelayScope} from '../network/discovery-scope';
 import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure';
 import {randomUUID} from 'expo-crypto';
 import {ShellAudioContext} from '../shell/ShellAudioContext';
@@ -45,7 +46,19 @@ const NativeHost = (Platform.OS === 'android' || Platform.OS === 'ios') ? requir
 
 /** A component lifetime owns one immutable native generation, despite workspace snapshot updates. */
 export function NappletHost(props: Props) {
-  return props.session.source === 'published' ? <PublishedNappletHost {...props} /> : <BundledNappletHost {...props} />;
+  if (props.session.source === 'published') return <PublishedNappletHost {...props} />;
+  if (usesDiscoveryRelayScope(props.session)) return <DiscoverNappletHost {...props} />;
+  return <BundledNappletHost {...props} />;
+}
+
+function DiscoverNappletHost(props: Props) {
+  const revision = useSyncExternalStore(discoveryRelayScope.subscribe, discoveryRelayScope.getSnapshot);
+  const [mountedRevision, setMountedRevision] = useState(revision);
+  const active = props.active === true;
+  if (active && mountedRevision !== revision) setMountedRevision(revision);
+  // Retire the old renderer immediately. Reopen on return from settings.
+  if (!active && mountedRevision !== revision) return null;
+  return <BundledNappletHost key={revision} {...props} />;
 }
 
 function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
@@ -60,7 +73,7 @@ function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Pr
   });
   const unavailable = binding instanceof UnavailableBundledVersion;
   const liveBinding = unavailable ? null : binding;
-  useEffect(() => () => liveBinding?.revoke(), [liveBinding]);
+  useLayoutEffect(() => () => liveBinding?.revoke(), [liveBinding]);
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id) return;

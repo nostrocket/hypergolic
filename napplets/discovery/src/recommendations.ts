@@ -10,7 +10,7 @@ export function supportsRecommendations(support: ListSupport[]): boolean {
     (item.supportedItemTypes === undefined || item.supportedItemTypes.includes('address')));
 }
 
-export function recommendControl(publication: Publication): HTMLElement | null {
+export function recommendControl(publication: Publication, mayRecommend: () => boolean): HTMLElement | null {
   const api = (window as Window & {napplet?: {lists?: typeof lists}}).napplet?.lists;
   if (typeof api?.supported !== 'function' || typeof api.add !== 'function') return null;
   const control = node('div', 'recommend-control');
@@ -23,7 +23,7 @@ export function recommendControl(publication: Publication): HTMLElement | null {
   control.hidden = true;
   void lists.supported().then(support => {control.hidden = !supportsRecommendations(support);}).catch(() => {});
   action.addEventListener('click', async () => {
-    if (action.disabled || control.hidden) return;
+    if (action.disabled || control.hidden || !mayRecommend()) return;
     action.disabled = true;
     status.textContent = 'Requesting a public recommendation…';
     try {

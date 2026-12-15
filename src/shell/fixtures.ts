@@ -37,6 +37,7 @@ const previousDiscoveryVersions = [
   'f07c32a2bf46d5c84b403356f4183bfe0e310148d1585cc9a7fc1b9639a6cfd6',
   '22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2',
   'acabf035e0e8609208511343376865f8cb1c19fc4fa5a29dfd280b1e83fe8c0d',
+  '0c78c333bc9f5f1b5537958688a7a0e692dc784efd5d07799be94bf1a2b9f522',
 ] as const;
 
 function compatiblePackagedVersion(variant: BundledVariant, version: string): boolean {

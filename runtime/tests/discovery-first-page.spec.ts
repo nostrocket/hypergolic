@@ -100,7 +100,9 @@ test('signed first row is usable while the selected silent peer still holds the 
     expect(run.attempts).toContain(peers[1]);
     expect(run.reads()).toBe(1);
     run.release();
-    await expect(run.guest.locator('#coverage')).toContainText('1 page checked');
+    await expect(run.guest.locator('#coverage')).toContainText('1 verified publication · Reachable relays · Checked just now');
+    expect(run.reads()).toBe(1);
+    expect(run.limits).toEqual([8]);
     await expect.poll(run.stopped).toBe(2);
     expect(run.attempts).toEqual(peers);
   } finally {run.close();}
