@@ -39,6 +39,9 @@ SOURCE_PATHS = (
     'src/shell/IdentitySettings.tsx',
     'src/shell/OpenPublishedNapplet.tsx',
     'src/shell/UpdatePublishedNapplet.tsx',
+    'src/shell/UpdateReview.tsx',
+    'src/shell/update-presentation.ts',
+    'src/napplets/update-release.ts',
     'modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/NappletHostView.kt',
 )
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
@@ -250,7 +253,9 @@ class ChangedAccessDriver(base.Driver):
         self.tap(check)
         _, nodes = self.wait(lambda observed: any(re.fullmatch(r'published-update-review-' + UUID.pattern,
                                     resource_id_suffix(n)) for n in observed), 'verified update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session = update_session_id(nodes)
         self.result['sessionId'] = session
         self.check('update-review-exact', {'publisher': FIXTURE['publisher'], 'app': FIXTURE['app'],
@@ -263,6 +268,9 @@ class ChangedAccessDriver(base.Driver):
                              'published-update-accept-' + session, 'accept update action'))
         _, nodes = self.wait(lambda observed: any(resource_id_suffix(n) == 'published-update-access-' + session
                                 for n in observed), 'separate changed-access review')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node) == 'The update requests: relay, theme', 'changed access claims')
         verify_access_review(nodes, session)
         self.check('changed-access-review-exact', {'publisher': FIXTURE['publisher'], 'app': FIXTURE['app'],
                    'access': ['relay', 'theme'], 'separateConsentRequired': True})
@@ -293,7 +301,9 @@ class ChangedAccessDriver(base.Driver):
                              'repeat update check after access decline'))
         _, nodes = self.wait(lambda observed: any(re.fullmatch(r'published-update-review-' + UUID.pattern,
                                     resource_id_suffix(n)) for n in observed), 'repeat verified update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         if update_session_id(nodes) != session:
             raise CheckFailed('Session identity changed after declining changed access')
         accept_update = self.scroll_until(lambda n: resource_id_suffix(n) == 'published-update-accept-' + session,
@@ -302,6 +312,9 @@ class ChangedAccessDriver(base.Driver):
                              'published-update-accept-' + session, 'accept update after access decline'))
         _, nodes = self.wait(lambda observed: any(resource_id_suffix(n) == 'published-update-access-' + session
                                 for n in observed), 'repeat separate changed-access review')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node) == 'The update requests: relay, theme', 'changed access claims')
         verify_access_review(nodes, session)
         self.check('changed-access-review-repeated-after-decline',
                    {'requestedAccess': ['relay', 'theme'], 'sessionId': session})

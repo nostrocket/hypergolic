@@ -39,6 +39,9 @@ SOURCE_PATHS = (
     'src/shell/IdentitySettings.tsx',
     'src/shell/OpenPublishedNapplet.tsx',
     'src/shell/UpdatePublishedNapplet.tsx',
+    'src/shell/UpdateReview.tsx',
+    'src/shell/update-presentation.ts',
+    'src/napplets/update-release.ts',
     'modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/NappletHostView.kt',
 )
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
@@ -259,7 +262,9 @@ class PublishedUpdateDriver(base.Driver):
         _, nodes = self.wait(lambda observed: any(
             re.fullmatch(r'published-update-review-' + UUID.pattern, resource_id_suffix(n)) for n in observed),
             'verified old/new update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session_id = verify_update_review(nodes)
         self.result['sessionId'] = session_id
         self.check('update-review-exact', {'publisher': FIXTURE['publisher'], 'app': FIXTURE['app'],
@@ -291,7 +296,9 @@ class PublishedUpdateDriver(base.Driver):
         _, nodes = self.wait(lambda observed: any(
             re.fullmatch(r'published-update-review-' + UUID.pattern, resource_id_suffix(n)) for n in observed),
             'second verified update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session_id2 = verify_update_review(nodes)
         if session_id2 != session_id:
             raise CheckFailed('Session identity changed after declining the update')

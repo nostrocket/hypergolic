@@ -18,6 +18,7 @@ import { descriptorForPublishedArtifact, publishedHostInput } from './published-
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
+import {releaseDetails, type ReleaseDetails} from './update-release.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
 import {isNewerPublication,matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
@@ -48,6 +49,7 @@ export class PublishedDuplicateCardsError extends Error {
 export type PublishedUpdateReview = Readonly<{
   publisher: string; appId: string; previousEventId: string; nextEventId: string;
   legacyManifest?: true; neighborhood?: string;
+  currentRelease?: ReleaseDetails; proposedRelease?: ReleaseDetails;
   previousDomains?: readonly string[]; previousOptionalDomains?: readonly string[]; changedCandidate?: true;
   previousVersion: string; nextVersion: string; domains: readonly string[]; optionalDomains: readonly string[];
 }>;
@@ -284,6 +286,7 @@ function updateRequest(selected: NappletDescriptor, previous: VerifiedNappletMan
     ...(neighborhood && {neighborhood}), ...(changed && {changedCandidate:true as const}),
     ...(next.format === 'legacy-path' && {legacyManifest:true as const}),
     previousVersion:selected.version, nextVersion:next.aggregateHash,
+    currentRelease:releaseDetails(previous), proposedRelease:releaseDetails(next),
     previousDomains:Object.freeze([...previous.requiredDomains].sort()),
     previousOptionalDomains:Object.freeze([...previous.optionalDomains].sort()),
     domains:Object.freeze([...next.requiredDomains].sort()),

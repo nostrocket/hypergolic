@@ -90,6 +90,18 @@ A failed or stale check retains the last successful result with its age. Retries
 start at five minutes and stop increasing at six hours. Cached IDs can display
 a badge but confer no authority.
 
+Home, Settings and Discover share the same update review. Its actions stay
+outside the scrolling text and clear of system bars. Publisher names are
+profile hints beside a shortened public key. Expand **Technical details** for
+the full key, publication identifier and exact signed event IDs. The summary
+shows permission changes even when the full permission list is collapsed.
+
+Version labels come from a single version tag or an explicit Version line
+or sentence in the signed description. When absent or repeated across
+releases, the review uses a short event reference. Only explicit publisher
+release notes or a labelled changelog supply **What’s new**. These display
+hints never determine which event is newer or authorize a replacement.
+
 Update review binds the original card and pin, verifies the candidate HTML,
 checks changed access and rechecks the signed release before committing. A
 different release needs another review. A closed pin can supply the old

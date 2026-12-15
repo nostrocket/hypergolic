@@ -1,11 +1,12 @@
 import {useContext, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Modal, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {ActivityIndicator, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {ShellModal as Modal} from './ShellModal';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import type {NappletConsentReview} from '../napplets/first-open-consent';
 import {PublishedDuplicateCardsError, type PublishedUpdateReview} from '../napplets/published-session';
 import {ShellPressable} from './ShellPressable';
 import {PublishedUpdateContext} from './PublishedUpdateContext';
-import {UpdateAccessReview, UpdateVersionReview} from './UpdatePublishedNapplet';
+import {UpdateAccessReview, UpdateVersionReview} from './UpdateReview';
 import {reviewStyles} from './review-styles';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 import {checkLabel, type DisplayUpdate} from './update-presentation';
@@ -103,10 +104,15 @@ function UpdateFromHome({entry, close}: {entry: DisplayUpdate; close(): void}) {
     setStep(undefined);
     if (!answer) close();
   }
-  if (failure) return <Text accessibilityRole="alert" style={styles.text}>{failure}</Text>;
-  if (step?.kind === 'version') return <UpdateVersionReview title={entry.pin.title} sessionId={entry.pin.id} request={step.request} decide={decide} />;
-  if (step?.kind === 'access') return <UpdateAccessReview sessionId={entry.pin.id} request={step.request} decide={decide} />;
-  return <View style={styles.panel}><ActivityIndicator color={colors.accent} /><Text style={styles.text}>Verifying {entry.pin.title}…</Text></View>;
+  if (step?.kind === 'version') return <UpdateVersionReview embedded title={entry.pin.title} sessionId={entry.pin.id} request={step.request} decide={decide} />;
+  if (step?.kind === 'access') return <UpdateAccessReview embedded sessionId={entry.pin.id} request={step.request} decide={decide} />;
+  return <ScrollView contentContainerStyle={styles.body}>
+    <ShellPressable testID="updates-done" accessibilityRole="button" onPress={close} style={styles.done}>
+      <Text style={styles.action}>{failure ? 'Done' : 'Cancel'}</Text>
+    </ShellPressable>
+    {failure ? <Text accessibilityRole="alert" style={styles.text}>{failure}</Text> :
+      <View style={styles.panel}><ActivityIndicator color={colors.accent} /><Text style={styles.text}>Verifying {entry.pin.title}…</Text></View>}
+  </ScrollView>;
 }
 
 export function HomeUpdates({model, page, navigate}: {
@@ -117,15 +123,15 @@ export function HomeUpdates({model, page, navigate}: {
   const list = page === 'list';
   return <Modal visible animationType="slide" onRequestClose={close} presentationStyle="fullScreen">
     <SafeAreaProvider><SafeAreaView style={styles.screen} onAccessibilityEscape={close}>
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.heading}>{list ? 'Updates' : 'Review update'}</Text>
+      {list ? <><View style={styles.header}>
+        <Text accessibilityRole="header" style={styles.heading}>Updates</Text>
         <ShellPressable testID="updates-done" accessibilityRole="button" onPress={close} style={styles.done}>
-          <Text style={styles.action}>{list ? 'Done' : 'Cancel'}</Text>
+          <Text style={styles.action}>Done</Text>
         </ShellPressable>
       </View>
-      <ScrollView key={list ? 'list' : page.pin.id} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {list ? <UpdateList model={model} review={navigate} /> : <UpdateFromHome entry={page} close={close} />}
-      </ScrollView>
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <UpdateList model={model} review={navigate} />
+      </ScrollView></> : <UpdateFromHome key={page.pin.id} entry={page} close={close} />}
     </SafeAreaView></SafeAreaProvider>
   </Modal>;
 }

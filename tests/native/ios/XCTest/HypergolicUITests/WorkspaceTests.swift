@@ -63,6 +63,18 @@ final class WorkspaceTests: XCTestCase {
     ], "workspace-report")
   }
 
+  private func requireUpdateAction(_ button: XCUIElement) throws {
+    try until("Update action stays visible outside scrolling content") {
+      button.isHittable && button.isEnabled && self.app.frame.contains(button.frame)
+    }
+  }
+
+  private func revealUpdateDetails() throws {
+    let details = app.buttons.matching(identifier: "update-technical").firstMatch
+    try stateNativeReveal(details)
+    try nativeTap(details, name: "review-exact-update-claims")
+  }
+
   func testUIStyle() throws {
     guard ProcessInfo.processInfo.environment["HG_TARGET_BUNDLE_ID"] == "org.nostrocket.hypergolic.uistyle" else { throw Failure.invalid("Requires isolated UI style fixture") }
     func tap(_ identifier: String) throws {
@@ -607,6 +619,7 @@ final class WorkspaceTests: XCTestCase {
     try identityPress(check.identifier)
     let reviewId = "published-update-review-" + session
     try until("Live v2 candidate review") { self.app.descendants(matching: .any).matching(identifier: reviewId).firstMatch.exists }
+    try revealUpdateDetails()
     let publisherClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.publisher)).firstMatch
     let identifierClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.identifier)).firstMatch
     let oldClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.v1)).firstMatch
@@ -620,7 +633,7 @@ final class WorkspaceTests: XCTestCase {
       ["publisher": fixture.publisher, "identifier": fixture.identifier, "oldEvent": fixture.v1, "newEvent": fixture.v2])
     capture("live-update-v2-review-decline")
     let cancel = app.buttons.matching(identifier: "published-update-cancel-" + session).firstMatch
-    try stateNativeReveal(cancel)
+    try requireUpdateAction(cancel)
     try nativeTap(cancel, name: "decline-live-v2")
     try identityPress("settings-room-back")
     try identityPress("settings-done")
@@ -635,12 +648,13 @@ final class WorkspaceTests: XCTestCase {
     let secondCheck = app.buttons.matching(identifier: "published-update-check-" + session).firstMatch
     try stateNativeReveal(secondCheck)
     try identityPress(secondCheck.identifier)
+    try revealUpdateDetails()
     try until("Second exact live v2 review") {
       self.app.descendants(matching: .any).matching(identifier: reviewId).firstMatch.exists
         && oldClaim.exists && newClaim.exists && publisherClaim.exists && identifierClaim.exists && accessClaim.exists
     }
     let accept = app.buttons.matching(identifier: "published-update-accept-" + session).firstMatch
-    try stateNativeReveal(accept)
+    try requireUpdateAction(accept)
     try nativeTap(accept, name: "accept-live-v2")
     try until("Accepted live v2 native guest") {
       self.publishedMarker("update-v2") && !self.publishedMarker("update-v1")
@@ -728,6 +742,7 @@ final class WorkspaceTests: XCTestCase {
     let updateReviewId = "published-update-review-" + sessionId
     try until("Update candidate review") { self.app.descendants(matching: .any).matching(identifier: updateReviewId).firstMatch.exists }
     let updateReview = app.descendants(matching: .any).matching(identifier: updateReviewId).firstMatch
+    try revealUpdateDetails()
     let reviewWasVisible = updateReview.exists
     let oldClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", oldEvent)).firstMatch
     let newClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", newEvent)).firstMatch
@@ -741,7 +756,7 @@ final class WorkspaceTests: XCTestCase {
       && publisherClaim.label == publisher && appClaim.label == appId && accessClaim.label == "Requested access: theme"
     capture("published-update-review-cancel")
     let cancel = app.buttons.matching(identifier: "published-update-cancel-" + sessionId).firstMatch
-    try stateNativeReveal(cancel)
+    try requireUpdateAction(cancel)
     try nativeTap(cancel, name: "published-update-cancel")
     try until("Cancelled update keeps v1 pinned and connected") {
       !self.app.descendants(matching: .any).matching(identifier: updateReviewId).firstMatch.exists
@@ -764,6 +779,7 @@ final class WorkspaceTests: XCTestCase {
     try stateNativeReveal(secondCheck)
     try identityPress(secondCheck.identifier)
     try until("Second update candidate review") { self.app.descendants(matching: .any).matching(identifier: updateReviewId).firstMatch.exists }
+    try revealUpdateDetails()
     let secondOldClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", oldEvent)).firstMatch
     let secondNewClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", newEvent)).firstMatch
     try until("Second review names exact publisher, napplet, access and events") {
@@ -773,7 +789,7 @@ final class WorkspaceTests: XCTestCase {
       && publisherClaim.label == publisher && appClaim.label == appId && accessClaim.label == "Requested access: theme"
     capture("published-update-review-accept")
     let accept = app.buttons.matching(identifier: "published-update-accept-" + sessionId).firstMatch
-    try stateNativeReveal(accept)
+    try requireUpdateAction(accept)
     try nativeTap(accept, name: "published-update-accept")
     try until("Accepted update returns to focused shell") { self.app.buttons.matching(identifier: "shell-settings").firstMatch.isHittable }
     try openPublishedUpdates()
@@ -923,6 +939,7 @@ final class WorkspaceTests: XCTestCase {
     try identityPress(check.identifier)
     let candidateId = "published-update-review-" + sessionId
     try until("Changed-access signed update review") { self.app.descendants(matching: .any).matching(identifier: candidateId).firstMatch.exists }
+    try revealUpdateDetails()
     let candidate = app.descendants(matching: .any).matching(identifier: candidateId).firstMatch
     let oldClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", v1Event)).firstMatch
     let newClaim = app.staticTexts.matching(NSPredicate(format: "label == %@", v2Event)).firstMatch
@@ -938,7 +955,7 @@ final class WorkspaceTests: XCTestCase {
       "previousEvent": v1Event, "candidateEvent": v2Event, "domains": v2Domains])
     capture("changed-access-update-review")
     let acceptCandidate = try one(app.buttons.matching(identifier: "published-update-accept-" + sessionId), "accept signed update", visible: false)
-    try stateNativeReveal(acceptCandidate)
+    try requireUpdateAction(acceptCandidate)
     try nativeTap(acceptCandidate, name: "accept-changed-access-candidate")
 
     let accessReviewId = "published-update-access-" + sessionId
@@ -947,12 +964,13 @@ final class WorkspaceTests: XCTestCase {
         && self.app.buttons.matching(identifier: "published-update-access-cancel-" + sessionId).firstMatch.exists
     }
     let accessReview = app.descendants(matching: .any).matching(identifier: accessReviewId).firstMatch
+    try revealUpdateDetails()
     let accessLabels = Set(app.staticTexts.allElementsBoundByIndex.filter { $0.exists }.map(\.label))
     let exactAccessReview = accessReview.exists && accessLabels.contains(publisher) && accessLabels.contains(appId)
       && accessLabels.contains("The update requests: " + v2Domains)
     capture("changed-access-review-decline")
     let cancelAccess = try one(app.buttons.matching(identifier: "published-update-access-cancel-" + sessionId), "decline changed access", visible: false)
-    try stateNativeReveal(cancelAccess)
+    try requireUpdateAction(cancelAccess)
     try nativeTap(cancelAccess, name: "decline-changed-access")
     try until("Declined access leaves v1 pinned and update check available") {
       !self.app.descendants(matching: .any).matching(identifier: accessReviewId).firstMatch.exists
@@ -977,17 +995,18 @@ final class WorkspaceTests: XCTestCase {
     try identityPress(secondCheck.identifier)
     try until("Repeated changed-access update review") { self.app.descendants(matching: .any).matching(identifier: candidateId).firstMatch.exists }
     let secondAccept = try one(app.buttons.matching(identifier: "published-update-accept-" + sessionId), "accept repeated signed update", visible: false)
-    try stateNativeReveal(secondAccept)
+    try requireUpdateAction(secondAccept)
     try nativeTap(secondAccept, name: "accept-repeated-changed-access-candidate")
     try until("Repeated changed-access consent review") {
       self.app.descendants(matching: .any).matching(identifier: accessReviewId).firstMatch.exists
         && self.app.buttons.matching(identifier: "published-update-access-accept-" + sessionId).firstMatch.exists
     }
+    try revealUpdateDetails()
     let repeatedAccessLabels = Set(app.staticTexts.allElementsBoundByIndex.filter { $0.exists }.map(\.label))
     let exactRepeatedAccess = repeatedAccessLabels.contains(publisher) && repeatedAccessLabels.contains(appId)
       && repeatedAccessLabels.contains("The update requests: " + v2Domains)
     let acceptAccess = try one(app.buttons.matching(identifier: "published-update-access-accept-" + sessionId), "allow changed access", visible: false)
-    try stateNativeReveal(acceptAccess)
+    try requireUpdateAction(acceptAccess)
     try nativeTap(acceptAccess, name: "accept-changed-access")
     try until("Accepted changed-access update returns to focused shell") {
       self.app.buttons.matching(identifier: "shell-settings").firstMatch.isHittable

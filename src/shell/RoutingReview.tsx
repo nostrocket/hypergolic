@@ -1,4 +1,4 @@
-import {UpdateVersionReview} from './UpdatePublishedNapplet';
+import {UpdateVersionReview} from './UpdateReview';
 import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
