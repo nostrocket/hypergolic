@@ -46,6 +46,12 @@ public final class PublishedRelayResponseClassifierProof {
     rejectsResponse(classifier, "[\"AUTH\",\"" + repeat('x', PublishedRelayWebSocketFrames.MAX_BYTES) + "\"]");
     rejectsResponse(classifier, "[\"CLOSED\",\"sub-1\",\"policy\"]");
     rejectsResponse(classifier, "[\"CLOSED\",\"wrong\",\"policy\"]");
+    equal(PublishedRelayWssQuery.TextKind.CLOSED, classifier.classifyStream("[\"CLOSED\",\"sub-1\",\"auth-required: restricted\"]"));
+    for (String invalid : new String[] { "[\"CLOSED\",\"wrong\",\"policy\"]", "[\"CLOSED\",\"sub-1\",false]",
+        "[\"CLOSED\",\"sub-1\",\"" + repeat('é', 129) + "\"]", "[\"CLOSED\",\"sub-1\",\"policy\",0]" }) {
+      try { classifier.classifyStream(invalid); throw new AssertionError("invalid stream refusal"); }
+      catch (IOException expected) { checks++; }
+    }
     rejectsResponse(classifier, "[\"UNKNOWN\",\"sub-1\"]");
     rejectsResponse(classifier, "[\"EVENT\",\"sub-1\",{\"id\":01}]");
     rejectsResponse(classifier, "[\"EVENT\",\"sub-1\",{\"id\":\"x\",}]");

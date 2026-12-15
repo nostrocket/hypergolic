@@ -354,7 +354,7 @@ public final class PublishedRelayWssQuery {
     return false;
   }
   private static IOException invalidUrl() { return new IOException("Only credential-free public WSS DNS relay URLs are supported"); }
-  public enum TextKind { EVENT, OTHER, EOSE }
+  public enum TextKind { EVENT, OTHER, EOSE, CLOSED }
   /** Classification is made only after the caller structurally validates JSON and subscription id. */
   public interface TextStopPolicy {
     TextKind classify(String completeText) throws IOException;

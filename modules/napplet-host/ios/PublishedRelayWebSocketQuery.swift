@@ -20,7 +20,7 @@ enum PublishedRelayWebSocketQuery {
     var events: Int { self == .outbox ? 200 : PublishedRelayWebSocketQuery.maxEvents }
     var frames: Int { self == .count ? 4 : self == .outbox ? 256 : PublishedRelayWebSocketQuery.maxTextMessages }
   }
-  enum TextKind: Equatable { case event, other, eose, invalid }
+  enum TextKind: Equatable { case event, other, eose, closed, invalid }
 
   /// Holds bounded complete text envelopes, including OTHER and EOSE, like Android's
   /// `List<String>` result. Structural interpretation remains the trusted caller's job.
@@ -122,7 +122,7 @@ enum PublishedRelayWebSocketQuery {
     let request = try Request(url)
     guard Data(subscription.utf8).count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription,
-      classifyText: { PublishedRelayEnvelope.classify($0, subscriptionId: subscriptionId) }, completion: completion)
+      classifyText: { PublishedRelayEnvelope.classify($0, subscriptionId: subscriptionId, stream: true) }, completion: completion)
     operation.streamDelivery = delivery
     operation.start()
     return operation
@@ -382,6 +382,14 @@ enum PublishedRelayWebSocketQuery {
         guard rateFrames <= 64, streamTexts.count + texts.count <= 64 else { finish(.failure(Failure.limit)); return }
         let bytes = texts.reduce(0) { $0 + $1.0.utf8.count }
         guard streamBytes + bytes <= 256 * 1024 else { finish(.failure(Failure.limit)); return }
+        // Preserve the refusal when the WebSocket closes in the same read.
+        if let refusal = texts.firstIndex(where: { $0.1 == .closed }) {
+          let accepted = texts[...refusal].map(\.0)
+          streamTexts.append(contentsOf: accepted)
+          streamBytes += accepted.reduce(0) { $0 + $1.utf8.count }
+          pumpStream()
+          return
+        }
         for event in events {
           switch event {
           case .ping(let payload):

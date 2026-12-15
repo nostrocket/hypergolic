@@ -48,16 +48,25 @@ Serialized event size includes escaped content and tags and is bounded to 64 KiB
 The shared raw WSS frame ceiling is 66,560 bytes. Native frame delivery stays at one
 unacknowledged frame per connection and renderer delivery to four messages/256
 KiB per token. Native rolling wire bounds are 64 frames and 2 MiB per second.
-The coordinator retains 1,024 recent event IDs and at most five consecutive failed
-reconnect attempts with delays 1/2/4/8/16 seconds. Renderer acknowledgements use
+The coordinator retains 1,024 recent verified event IDs. Transport failures allow
+five retries. Each delay is randomized between half and all of its 1, 2, 4, 8 or
+16 second ceiling. The retry budget resets after 30 seconds of live service
+following EOSE. An immediate drop after EOSE still counts against the budget.
+Renderer acknowledgements use
 the shared native sequence and exact monotonic per-stream delivery number.
 Feed Lab retains 32 displayed rows and an editable draft. It renders text safely.
 
 Malformed, invalidly signed, mismatching or excessive input quarantines that
-connection for the current foreground interval. Other peers continue delivering
-verified events. If every peer is exhausted or quarantined, the logical stream
-closes. Transport failures retain the bounded retry policy; quarantine does not
-retry until a fresh foreground connection interval.
+connection for the current foreground and network interval. Other peers continue
+delivering verified events. If every peer is exhausted or quarantined, the
+logical stream closes. Both mobile stream classifiers pass a bounded, matching
+[NIP-01 CLOSED](https://github.com/nostr-protocol/nips/blob/0046368a747c5c25ae2bec28bae0e537744c8f10/01.md#from-relay-to-client-sending-events-and-notices)
+to the coordinator. It excludes that peer for this subscription, even after a
+path change. When a refusal ends the subscription, the shell reports an
+authentication requirement, rate limit, invalid request or general refusal
+without forwarding the remote explanation.
+One-shot queries retain their own handling. Lower-level failures that never
+reach the coordinator as a valid refusal can still consume transport retries.
 
 All streams have a 15-second initial deadline (Outbox may select a shorter one).
 At that deadline, pending peers stop. Aggregate EOSE requires an actual EOSE from
@@ -72,10 +81,24 @@ handle termination separately to clear its own loading state.
 Loaded feeds stay live across napplet focus changes. Native background/inactivity
 revokes socket delivery and cancels connections before React Native callbacks;
 loaded verified read views and logical intent remain while the process survives.
-Foreground creates fresh connection IDs, refreshes the original bounded recent
-filter and deduplicates recent IDs. It does not promise gap-free history while
-suspended. Native lifecycle revisions also handle a whole missed background/return
+Native lifecycle revisions also handle a whole missed background and return
 interval. Background alone does not send terminal `relay.closed`.
+
+Android default-network callbacks and iOS path updates signal availability and
+path changes. Each observer ignores stale revisions and checks the initial path
+before resuming. While offline, the coordinator cancels sockets, pending retries
+and Outbox route planning. A new foreground path staggers raw reconnects and
+Outbox replanning by 50–299 ms. Foreground return while already online resumes
+immediately. A path signal alone cannot establish relay health. Only a verified
+event or an actual EOSE marks a scoped relay connected.
+
+Each reconnect gets a fresh connection ID. Raw reads intersect approved routes
+with current settings. Outbox refreshes routing metadata before restoring its
+plan on a path change or foreground return. The coordinator replays the original
+bounded filters and deduplicates overlap by verified event ID. It never advances
+a timestamp cursor past tied or delayed events. A post-EOSE outage starts a new
+bounded Outbox history allowance. Stored events outside the requested window
+can still be missed, and zero-limit filters remain live-only.
 
 Explicit close, identity change, view removal/replacement, navigation, renderer
 loss and termination revoke the old generation/intent. Revoked or closed reads do

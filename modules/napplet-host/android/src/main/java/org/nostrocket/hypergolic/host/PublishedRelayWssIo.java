@@ -51,16 +51,25 @@ final class PublishedRelayWssIo {
       List<PublishedRelayWebSocketFrames.Event> batch = frames.feed(chunk);
       if (batch.size() > 64 - frameCount) throw new IOException("Relay stream frame rate exceeded");
       frameCount += batch.size();
-      // Validate the full decoded read before any application delivery.
+      // A relay may send CLOSED and a WebSocket close in one read. Keep the
+      // matched refusal distinct from a transport failure after validating the batch.
+      boolean closing = false;
+      boolean refused = false;
       for (PublishedRelayWebSocketFrames.Event event : batch) {
-        if ("error".equals(event.type) || "close".equals(event.type)) throw new IOException("Invalid or closed relay stream");
-        if ("text".equals(event.type)) classifier.classify(event.text);
+        if ("error".equals(event.type)) throw new IOException("Invalid relay stream");
+        if ("close".equals(event.type)) closing = true;
+        if ("text".equals(event.type) && classifier.classifyStream(event.text) == TextKind.CLOSED) {
+          refused = true;
+        }
       }
+      if (closing && !refused) throw new IOException("Closed relay stream");
       for (PublishedRelayWebSocketFrames.Event event : batch) {
         abort.check();
         if ("text".equals(event.type)) {
-          if (!deadline.persistent && classifier.classify(event.text) == TextKind.EOSE) deadline.persistent();
+          TextKind kind = classifier.classifyStream(event.text);
+          if (!deadline.persistent && kind == TextKind.EOSE) deadline.persistent();
           control.text(event.text);
+          if (kind == TextKind.CLOSED) return;
         } else if (awaitingPong && "pong".equals(event.type) && event.bytes.length == 0) {
           awaitingPong = false; deadline.persistent();
         } else if ("ping".equals(event.type)) { output.write(PublishedRelayWebSocketClientFrames.pong(event.bytes)); output.flush(); }

@@ -151,3 +151,48 @@ test('a refreshed subscription resumes while its sibling is still resolving', as
     assert.equal(h.calls.length, 4);
   } finally { release(); h.manager.revokeAll(); }
 });
+
+test('network changes cancel pending routing, revalidate routes and skip previously refused peers',async t=>{
+  const h=harness(['wss://one.nostr.net','wss://two.nostr.net']);
+  const settle=async()=>{for(let turn=0;turn<6;turn++)await Promise.resolve();};
+  t.mock.timers.enable({apis:['setTimeout']});
+  try {
+    h.manager.setNetwork(true,1);
+    h.session.subscribe(input(),h.send,'token');
+    await settle();
+    const peer=h.calls[0]!;
+    peer.frame(JSON.stringify(['CLOSED',peer.sub,'restricted: denied']));
+    h.eose(1);
+    h.manager.setNetwork(false,2);
+    assert.ok(h.calls.every(c=>c.stopped===1));
+    h.manager.setNetwork(true,3);
+    h.manager.setNetwork(false,4);
+    t.mock.timers.tick(1000);await settle();assert.equal(h.plans.length,1);
+    h.manager.setNetwork(true,5);
+    t.mock.timers.tick(300);await settle();
+    assert.deepEqual(h.plans.map(p=>p.refresh),[false,true]);
+    assert.deepEqual(h.calls.map(c=>c.url),['wss://one.nostr.net','wss://two.nostr.net','wss://two.nostr.net']);
+    h.manager.setNetwork(true,6);
+    h.session.close(close());
+    t.mock.timers.tick(300);await settle();
+    assert.equal(h.calls.length,3);assert.equal(h.plans.length,2);
+  } finally {h.manager.revokeAll();}
+});
+
+test('a lost path aborts the outstanding Outbox plan and ignores late routes while offline',async()=>{
+  const h=harness();
+  let complete!:()=>void,signal!:AbortSignal;
+  h.reads.plan=async(_input,_user,operation)=>{
+    signal=operation;
+    await new Promise<void>(resolve=>{complete=resolve;});
+    return {relays:['wss://one.nostr.net'],source:'cache',missingAuthors:[],incomplete:false};
+  };
+  try {
+    h.session.subscribe(input(),h.send,'token');await flush();
+    h.manager.setNetwork(false,1);assert.equal(signal.aborted,true);
+    complete();await flush();
+    assert.equal(h.calls.length,0);assert.deepEqual(h.messages,[]);
+    h.manager.setNetwork(true,2);
+    h.session.revoke();
+  } finally {h.manager.revokeAll();}
+});

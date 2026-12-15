@@ -56,7 +56,11 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
     parser.end();
   }
 
-  @Override public PublishedRelayWssQuery.TextKind classify(String text) throws IOException {
+  @Override public TextKind classify(String text) throws IOException { return classify(text, false); }
+
+  TextKind classifyStream(String text) throws IOException { return classify(text, true); }
+
+  private TextKind classify(String text, boolean stream) throws IOException {
     if (text == null || text.length() > MAX_TEXT_BYTES || text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) throw invalid();
     Parser parser = new Parser(text);
     parser.expect('[');
@@ -105,9 +109,10 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
       case "CLOSED":
         requireSubscription(parser.string());
         parser.expect(',');
-        parser.string();
+        String reason = parser.string();
         parser.expect(']');
         parser.end();
+        if (stream && reason.getBytes(StandardCharsets.UTF_8).length <= MAX_NOTICE_BYTES) return TextKind.CLOSED;
         throw new IOException("Relay closed the active subscription");
       default:
         throw invalid();

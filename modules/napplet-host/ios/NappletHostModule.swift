@@ -5,6 +5,7 @@ import UIKit
 import ExpoModulesCore
 
 public final class NappletHostModule: Module {
+  private let relayNetwork = RelayNetworkMonitor()
   private let publishedHTTPS = PublishedHTTPSBridgeOwner()
   private let publishedRelay = PublishedRelayBridgeOwner()
   private let relayStreams = RelayStreamBridgeOwner.shared
@@ -24,12 +25,13 @@ public final class NappletHostModule: Module {
     let publishedHTTPS = self.publishedHTTPS
     let publishedRelay = self.publishedRelay
     let neighbor = NeighborLinks.shared
+    let relayNetwork = self.relayNetwork
     let relayStreams = self.relayStreams
     // Matches Expo 57's EventEmitter adapter: this captured identity is used only by emit,
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
     nonisolated(unsafe) weak let streamEmitter = self
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
@@ -88,6 +90,7 @@ public final class NappletHostModule: Module {
       await MainActor.run { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true]) }
     }
     OnCreate {
+      relayNetwork.start { snapshot in streamEmitter?.emit(event: "onRelayNetwork", payload: ["snapshot": snapshot]) }
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
       OutboxPublicationOwner.shared.configureNearby(send: { route, id, frame, ack in
         neighbor.enqueue(route, event: id, frame: frame, acknowledged: ack)
@@ -99,6 +102,7 @@ public final class NappletHostModule: Module {
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
     }
     OnDestroy {
+      relayNetwork.stop()
       RoutingTransport.shared.setOfflineSaveControls(false)
       Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() }
       neighbor.close(); neighbor.observe(nil)
@@ -117,6 +121,7 @@ public final class NappletHostModule: Module {
       }
       PublishedBodyStore.shared.synchronize(user, epoch: UInt64(epoch), available: available)
     }
+    Function("relayNetwork") { relayNetwork.snapshot() }
     Function("relayLifecycle") { RelaySubscriptionTransport.shared.lifecycle() }
     Function("startRelayStream") { (id: String, token: String, url: String, request: String, subId: String) -> Bool in
       relayStreams.start(id, token: token, url: url, request: request, subId: subId) { event in streamEmitter?.emit(event: "onRelayStream", payload: event.payload) }

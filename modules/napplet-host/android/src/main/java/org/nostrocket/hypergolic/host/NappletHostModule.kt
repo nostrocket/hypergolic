@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
+  private val relayNetwork = RelayNetworkMonitor()
   private val neighbor = NeighborLinks
   private var workspaceFullscreen = false
   private val publishedBodyIO = Dispatchers.IO.limitedParallelism(2)
@@ -97,7 +98,7 @@ class NappletHostModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     registerNeighborFunctions()
     AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
       DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
@@ -108,6 +109,9 @@ class NappletHostModule : Module() {
       clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Napplet diagnostics", text))
     }.runOnQueue(Queues.MAIN)
     OnCreate {
+      appContext.runtime.reactContext?.let { context ->
+        relayNetwork.start(context) { snapshot -> sendEvent("onRelayNetwork", mapOf("snapshot" to snapshot)) }
+      }
       neighbor.observe { name, data -> sendEvent(name,data) }
       NeighborRoutes.currentPeer = neighbor::connectedPeer
       OutboxPublicationOwner.enqueueNearby = neighbor::enqueue
@@ -222,6 +226,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      relayNetwork.stop()
       RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
@@ -424,6 +429,7 @@ class NappletHostModule : Module() {
       check(LinkTransport.synchronizeOwner(user, epoch.toLong(), available)) { "Stale link owner" }
       PublishedBodyStore.synchronize(user, epoch.toLong(), available)
     }
+    Function("relayNetwork") { relayNetwork.snapshot() }
     Function("relayLifecycle") { RelaySubscriptionTransport.lifecycle() }
     Function("startRelayStream") { id: String, token: String, url: String, request: String, subId: String ->
       RelayStreamWssOwner.start(id, token, url, request, subId) { event -> sendEvent("onRelayStream", event) }
