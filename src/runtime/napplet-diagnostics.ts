@@ -72,6 +72,33 @@ function recordLink(entry: DiagnosticEntry, now: () => number) {
   };
 }
 
+type StartupPhase = 'Verification and staging' | 'Review' | 'Host startup';
+function recordPinnedStartup(entry: DiagnosticEntry, now: () => number) {
+  let phase: StartupPhase = 'Verification and staging';
+  let last = now(), finished = false;
+  const times: Record<StartupPhase, number> = {'Verification and staging':0, Review:0, 'Host startup':0};
+  function record() {
+    const current = now();
+    times[phase] += Math.max(0, current - last);
+    last = current;
+  }
+  return {
+    stage(next: StartupPhase) {
+      if (finished) return;
+      record();
+      phase = next;
+      entry.detail = phase + ' pending';
+    },
+    finish(result:'ready'|'failed'|'closed') {
+      if (finished) return;
+      finished = true;
+      record();
+      entry.title = result === 'ready' ? 'Saved napplet host ready' : result === 'failed' ? 'Saved napplet open failed' : 'Saved napplet open cancelled';
+      entry.detail = Object.entries(times).map(([name,elapsed]) => name + ' ' + elapsed + ' ms').join(' · ');
+    },
+  };
+}
+
 export function createNappletDiagnostics(now = Date.now) {
   const start = now();
   let sequence = 0;
@@ -109,6 +136,7 @@ export function createNappletDiagnostics(now = Date.now) {
     ready: () => add('Host ready', 'The native host reported the document ready.'),
     // No address, title, peer or identity is passed to the timing recorder.
     link: () => recordLink(add('Opening napplet', 'Checking availability.'), now),
+    pinnedStartup: () => recordPinnedStartup(add('Opening saved napplet', 'Verification and staging pending'), now),
     resource() {
       const entry = add('Resource request pending', 'Waiting for the resource broker.');
       return (ok: boolean, ...reasons: unknown[]) => {

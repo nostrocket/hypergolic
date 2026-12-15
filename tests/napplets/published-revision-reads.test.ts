@@ -1,3 +1,4 @@
+import {verifyArtifact,verifyManifest} from '../../src/napplets/verified-artifact.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { naddrEncode } from 'nostr-tools/nip19';
@@ -56,4 +57,20 @@ test('abandoning every consumer cancels the shared transport; another open start
   assert.equal(cancelled, true);
   assert.equal((await load(new AbortController().signal)).manifest.eventId, EMBEDDED_TEST_EVENT.id);
   assert.equal(downloads, 2);
+});
+
+test('verified cache provenance belongs to the reader, account and epoch', async()=>{
+  const manifest=await verifyManifest({...EMBEDDED_TEST_COORDINATE,relayHints:[]},EMBEDDED_TEST_EVENT);
+  const stored=await verifyArtifact(manifest,getEmbeddedTestHtmlBytes());
+  const reader=createPublishedRevisionReads(async()=>stored);
+  const otherReader=createPublishedRevisionReads(async()=>null);
+  const source={query:async()=>[EMBEDDED_TEST_EVENT],readHtml:async()=>getEmbeddedTestHtmlBytes()};
+  const active={source,signal:new AbortController().signal,assertActive(){},lookupRelays:['wss://relay.example.org']};
+  assert.equal(reader.wasCached(owner,stored),false);
+  const loaded=await reader.load(link,active,owner);
+  assert.equal(reader.wasCached(owner,loaded),true);
+  assert.equal(reader.wasCached({...owner,epoch:owner.epoch+1},loaded),false);
+  assert.equal(reader.wasCached({...owner,user:'2'.repeat(64)},loaded),false);
+  assert.equal(otherReader.wasCached(owner,loaded),false);
+  assert.equal(otherReader.wasCached(owner,await otherReader.load(link,active,owner)),false);
 });

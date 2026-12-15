@@ -107,7 +107,7 @@ async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
     try { artifact = await cache.get(selected.appId, selected.eventId!, { signal }); }
     finally { await cache.close(); }
   }
-  const cacheHit = Boolean(selected && artifact);
+  const pinCacheHit = Boolean(selected && artifact);
   const eventId = request.packagedEventId ?? selected?.eventId;
   if (!artifact && eventId && ports.packaged?.length) {
     artifact = await readPackagedPublication(ports.packaged, link, eventId, active);
@@ -119,7 +119,11 @@ async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
   if (!artifact) artifact = await ports.revisions.load(link, { source: local ?? ports.source,
     lookupRelays: ports.lookupRelays(), signal, assertActive: active,
     ...(selected ? { pinnedEventId: selected.eventId! } : {}) }, authority);
-  try { active(); return {artifact, cacheHit}; }
+  try {
+    active();
+    const cacheHit = pinCacheHit || ports.revisions.wasCached(authority, request.candidate ?? artifact);
+    return {artifact, cacheHit};
+  }
   catch (error) { releasePublishedArtifact(artifact); throw error; }
 }
 

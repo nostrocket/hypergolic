@@ -33,6 +33,7 @@ import {capabilityReceiver, type ApprovalPorts} from './capability-receiver.ts';
 
 export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; generation: string; token: string; lane?: 'approval' | 'outbox-subscription' | 'subscription' | 'upload' | 'routing' | 'presentation' | 'configuration' | 'napplet-link' | 'cvm' | 'legacy-subscription' | 'legacy' | 'legacy-image' }
 export interface RuntimeBinding { readonly configuration: string; receive(event: NativeCapabilityEvent): void; revoke(): void }
+type PinnedStartup = ReturnType<NappletDiagnostics['pinnedStartup']>;
 type PublishedCapabilities = Readonly<{requiredDomains: readonly string[]; optionalDomains: readonly string[]}>;
 export interface PublishedRuntimeBinding { describeAccess?(trace: NappletDiagnostics): void; hostFailed?(code: string): void; readonly publishedArtifact: string; readonly requestedDomains: PublishedCapabilities; readonly checkpoint: SessionCheckpoint | null;
   ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void; revoke(): void }
@@ -97,7 +98,7 @@ export function createRuntimeOwner(database: ShellDatabase,
     if (state.error !== null || !current || !samePublishedPin(current, session)) throw new ShellStorageError('REVOKED');
     return current;
   };
-  const bindingFor = (selected: NappletDescriptor, ready: PreparedPublishedSession): PublishedRuntimeBinding => {
+  const bindingFor = (selected: NappletDescriptor, ready: PreparedPublishedSession, startup?: PinnedStartup): PublishedRuntimeBinding => {
     let revoked = false;
     let mounted: string | null = null;
     // Keep only binding metadata and callbacks after staging, not the HTML buffer.
@@ -129,7 +130,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       resume, () => { if (suspended.get(selected.id) === previous) suspended.delete(selected.id); }, previous?.editing) : null;
     const binding: PublishedRuntimeBinding = Object.freeze({
       describeAccess,
-      hostFailed(code: string) { assertActive(); diagnostics()?.hostError(code); },
+      hostFailed(code: string) { assertActive(); startup?.finish('failed'); diagnostics()?.hostError(code); },
       checkpoint,
       publishedArtifact: hostInput,
       requestedDomains: Object.freeze({ requiredDomains: ready.artifact.manifest.requiredDomains,
@@ -138,6 +139,7 @@ export function createRuntimeOwner(database: ShellDatabase,
         assertActive();
         if (mounted !== generation) diagnostics()?.ready();
         mounted = identifier(generation);
+        startup?.finish('ready');
         checkpoint?.ready(mounted);
       },
       readyGeneration() {
@@ -163,6 +165,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       revoke(): void {
         if (revoked) return;
         revoked = true;
+        startup?.finish('closed');
         if (running.get(selected.id) === binding) running.delete(selected.id);
         try { receiver.revoke(); }
         finally { try { revokePrepared(); } finally { closeCapabilityReviews(selected.id); } }
@@ -264,13 +267,20 @@ export function createRuntimeOwner(database: ShellDatabase,
     async openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) {
       if (!coordinator || session.source !== 'published') throw new ShellStorageError('INVALID_INPUT');
       if (running.has(session.id)) throw new ShellStorageError('CONFLICT');
+      let startup: PinnedStartup | undefined;
       let ready = prepared.get(session.id);
       if (ready) prepared.delete(session.id);
       else {
         const authority = identity.sessionAuthority();
-        try { ready = await coordinator.reopenPinned(session, signal, review); }
-        catch (error) {
-          if (!signal.aborted) diagnosticSessions.trace(session, authority)?.openFailed();
+        startup = diagnosticSessions.trace(session, authority)?.pinnedStartup();
+        try {
+          ready = await coordinator.reopenPinned(session, signal, async request => {
+            startup?.stage('Review');
+            try {return await review(request);}
+            finally {startup?.stage('Verification and staging');}
+          });
+        } catch (error) {
+          startup?.finish(signal.aborted ? 'closed' : 'failed');
           throw error;
         }
       }
@@ -285,7 +295,7 @@ export function createRuntimeOwner(database: ShellDatabase,
         }
         ready.assertActive();
         const current = exactSession(session);
-        const binding = bindingFor(session, ready);
+        const binding = bindingFor(session, ready, startup);
         if (current.title !== ready.descriptor.title) {
           const store = identity.getSnapshot().session.workspace;
           const workspace = store.getSnapshot().workspace;
@@ -294,8 +304,13 @@ export function createRuntimeOwner(database: ShellDatabase,
         }
         ready.releaseBody();
         running.set(session.id, binding);
+        startup?.stage('Host startup');
         return binding;
-      } catch (error) { ready.revoke(); throw error; }
+      } catch (error) {
+        startup?.finish(signal.aborted ? 'closed' : 'failed');
+        ready.revoke();
+        throw error;
+      }
     },
     async prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) {
       if (!coordinator) throw new ShellStorageError('REVOKED');

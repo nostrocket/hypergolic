@@ -56,3 +56,18 @@ review, preparation and startup as each stage is reached. Resolution includes
 retrieval and verification. Review time is separate from startup. The entry
 contains no address, publication identifier, relay, account or raw exception.
 A website handoff and an exact Home reopen follow separate paths.
+
+### Reopening a saved publication
+
+Opening a named address still resolves it against the selected relays. Once its
+exact signed body has been verified from the selected account’s disk cache, the
+same verified body goes straight to consent and staging. The shell skips writing
+the identical blob again. This only applies to a body verified in the current
+account and epoch. Opening a saved pin uses its exact event directly from disk
+when available, including offline. Disk reads still check the signed manifest,
+body hash and HTML format. A miss or corrupt entry can use the signed mirrors.
+
+With session diagnostics enabled, opening a saved pin records verification and
+staging time, time in consent when required, and time to the native host readiness
+callback. The callback records host startup. It does not measure the first
+paint, completion of guest content loading or readiness of a guest action.

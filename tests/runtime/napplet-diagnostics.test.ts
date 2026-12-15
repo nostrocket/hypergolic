@@ -73,3 +73,16 @@ test('recording is opt-in and stays within one exact publication and account gen
   registry.clear();
   assert.equal(registry.trace(session, account), undefined);
 });
+
+test('saved launch timing measures host readiness separately from consent and final staging', () => {
+  let now=0;
+  const trace=createNappletDiagnostics(()=>now), attempt=trace.pinnedStartup();
+  now=18; attempt.stage('Review');
+  now=1018; attempt.stage('Verification and staging');
+  now=1045; attempt.stage('Host startup');
+  now=1061; attempt.finish('ready');
+  now=2050; attempt.finish('closed');
+  const [row]=trace.snapshot().slice(1);
+  assert.equal(row?.title,'Saved napplet host ready');
+  assert.equal(row?.detail,'Verification and staging 45 ms · Review 1000 ms · Host startup 16 ms');
+});
