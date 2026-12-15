@@ -494,6 +494,7 @@ class NappletHostModule : Module() {
       Prop("publishedArtifact") { view: NappletHostView, raw: String -> view.startPublishedArtifact(raw) }
       Prop("sessionId") { view: NappletHostView, id: String -> view.startSession(id) }
       Prop("closeCheck") { view: NappletHostView, raw: String -> view.setCloseCheck(raw) }
+      Prop("covered") { view: NappletHostView, covered: Boolean -> view.setCovered(covered) }
       Prop("active") { view: NappletHostView, active: Boolean -> view.setActive(active) }
       Prop("gameControls") { view: NappletHostView, enabled: Boolean -> view.setGameControls(enabled) }
       Prop("inputBlocked") { view: NappletHostView, blocked: Boolean -> view.setInputBlocked(blocked) }

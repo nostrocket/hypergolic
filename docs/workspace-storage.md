@@ -222,6 +222,23 @@ A focused napplet uses the landscape viewport. Swipe inward from either side to 
 
 - Manual reordering of Home shortcuts.
 
+### Recovering a stopped renderer
+
+A renderer can exit even while the shell remains open. Android can report a
+crash or termination. iOS reports a terminated web content process. Each affected
+card discards its dead view and retires the old binding. Only a native exit for
+a previously ready generation qualifies for automatic recovery. The shell waits
+for the foreground and an unobstructed, selected card, then opens the same
+revision through normal admission. It never replays an interrupted approval,
+signature or publication. In-memory changes that the napplet did not save can
+be lost.
+
+An exit before readiness or within a minute of replacement readiness leaves
+**Try again** available. Other host failures keep their existing error handling.
+On Android, a loaded view fully covered by Home or another card stops drawing.
+The overview and card transitions can show the live views again. Opt-in local
+diagnostics record renderer exits separately from relay failures.
+
 ### Reclaiming background views
 
 Hypergolic keeps up to eight native WebViews loaded. Opening a ninth can release

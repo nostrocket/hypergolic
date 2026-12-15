@@ -1,3 +1,4 @@
+import {confirmedExit, rendererRecovery, type HostFailure} from './renderer-recovery';
 import {discoveryRelayScope, usesDiscoveryRelayScope} from '../network/discovery-scope';
 import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure';
 import {randomUUID} from 'expo-crypto';
@@ -19,7 +20,7 @@ import { RuntimeContext } from './RuntimeContext';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
 import { useShellStyles, type ShellPalette, type ShellFonts } from '../shell/theme';
 
-export type HostEvent = { type: 'ready'; sessionId: string; generation?: string } | { type: 'error'; sessionId: string; code: string } | CloseCheckEvent;
+export type HostEvent = { type: 'ready'; sessionId: string; generation?: string } | HostFailure | CloseCheckEvent;
 interface Props extends ViewProps {
   session: NappletDescriptor;
   closeCheck?: string;
@@ -27,6 +28,7 @@ interface Props extends ViewProps {
   active?: boolean;
   inputBlocked?: boolean;
   gameControls?: boolean;
+  covered?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<HostEvent>) => void;
 }
 type NativeEvent = HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
@@ -40,12 +42,59 @@ interface NativeProps extends ViewProps {
   active?: boolean;
   inputBlocked?: boolean;
   gameControls?: boolean;
+  covered?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<NativeEvent>) => void;
 }
 const NativeHost = (Platform.OS === 'android' || Platform.OS === 'ios') ? requireNativeView<NativeProps>('HypergolicNappletHost') : null;
 
-/** A component lifetime owns one immutable native generation, despite workspace snapshot updates. */
-export function NappletHost(props: Props) {
+/** Remove the failed host before opening a new generation through normal admission.
+ * A dead hidden card must not restart itself, other cards, or any prior requests. */
+export function NappletHost({onHostEvent, covered, ...props}: Props) {
+  const [recovery] = useState(() => rendererRecovery(props.session.id));
+  const [attempt, setAttempt] = useState(0);
+  const [pending, setPending] = useState<'reopen' | 'manual' | null>(null);
+  const visible = !!props.active && !props.inputBlocked && !props.closeCheck && !covered;
+  const receive = useCallback((event: NativeSyntheticEvent<HostEvent>) => {
+    const action = recovery.receive(attempt, event.nativeEvent);
+    if (action === 'ignore') return;
+    if (action !== 'forward') setPending(action);
+    onHostEvent(event);
+  }, [attempt, onHostEvent, recovery]);
+  const resume = useCallback(() => {
+    const next = recovery.resume(attempt, visible, AppState.currentState === 'active');
+    if (next !== undefined) { setAttempt(next); setPending(null); }
+  }, [attempt, recovery, visible]);
+  useLayoutEffect(() => {
+    if (pending !== 'reopen' || !visible) return;
+    // Let native teardown and the old binding's cleanup finish before remount.
+    const subscription = AppState.addEventListener('change', resume);
+    const scheduled = setTimeout(resume, 0);
+    return () => { clearTimeout(scheduled); subscription.remove(); };
+  }, [pending, visible, resume]);
+
+  if (pending) return <StoppedHost {...props} retry={pending === 'manual' ? resume : undefined} />;
+  const drawing = Platform.OS === 'android' ? {covered} : {};
+  return <HostGeneration key={attempt} {...props} {...drawing} onHostEvent={receive} />;
+}
+
+function StoppedHost({session, style, retry, active, inputBlocked}: Omit<Props, 'onHostEvent'> & {retry?: () => void}) {
+  const {styles, colors} = useShellStyles(createStyles);
+  return <View style={[style, styles.center]}>
+    {retry ? <>
+      <Text accessibilityRole="header" style={styles.heading}>{session.title} stopped</Text>
+      <Text style={styles.detail}>Unsaved changes may have been lost.</Text>
+      <Pressable accessibilityRole="button" testID={`renderer-retry-${session.id}`} onPress={retry} style={styles.action}>
+        <Text style={styles.actionText}>Try again</Text>
+      </Pressable>
+      {session.source === 'published' && <FailedPinUpdate session={session} active={active} inputBlocked={inputBlocked} />}
+    </> : <>
+      <ActivityIndicator color={colors.accent} />
+      <Text accessibilityLiveRegion="polite" style={styles.heading}>Reopening {session.title}…</Text>
+    </>}
+  </View>;
+}
+
+function HostGeneration(props: Props) {
   if (props.session.source === 'published') return <PublishedNappletHost {...props} />;
   if (usesDiscoveryRelayScope(props.session)) return <DiscoverNappletHost {...props} />;
   return <BundledNappletHost {...props} />;
@@ -214,7 +263,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       return;
     }
     if (message.type === 'error') {
-      try { binding.hostFailed?.(message.code); } catch { /* This document may already have closed. */ }
+      try { binding.hostFailed?.(message.code, confirmedExit(message) ? message.rendererExit : undefined); } catch { /* This document may already have closed. */ }
       clearZoomTarget(); binding.revoke(); setError(publishedOpenFailureText(new PublishedOpenError('startup')));
     }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);

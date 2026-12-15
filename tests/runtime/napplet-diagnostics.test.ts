@@ -86,3 +86,14 @@ test('saved launch timing measures host readiness separately from consent and fi
   assert.equal(row?.title,'Saved napplet host ready');
   assert.equal(row?.detail,'Verification and staging 45 ms · Review 1000 ms · Host startup 16 ms');
 });
+
+test('only attributed native exits identify a renderer crash in local diagnostics', () => {
+  const trace = createNappletDiagnostics();
+  trace.hostError('renderer-crashed');
+  trace.hostError('renderer-stopped', 'crashed');
+  trace.hostError('renderer-stopped', 'terminated');
+  const entries = trace.snapshot().slice(1);
+  assert.deepEqual(entries.map(entry => entry.title), ['Host failed', 'Renderer stopped', 'Renderer stopped']);
+  assert.match(entries[1]!.detail, /crash/);
+  assert.match(entries[2]!.detail, /process ended/);
+});

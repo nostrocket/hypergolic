@@ -1,7 +1,17 @@
 import unittest
-from driver import CheckFailed, exactly_one, node_bounds, parse_nodes, is_increment, counter_value, outer_webview
+from driver import replacement_page, CheckFailed, exactly_one, node_bounds, parse_nodes, is_increment, counter_value, outer_webview
 
 class DriverObservationTests(unittest.TestCase):
+    def test_replacement_requires_one_new_target_and_generation_for_the_same_fixture(self):
+        url = 'https://appassets.androidplatform.net/assets/runtime/index.html?fixture=test&sessionId='
+        first = dict(type='page', id='one', url=url+'first')
+        fresh = dict(type='page', id='two', url=url+'second')
+        self.assertTrue(replacement_page(first, [fresh]))
+        for rows in [[], [first, fresh], [dict(first, id='two')], [dict(fresh, id='one')],
+                     [dict(fresh, url=url)], [dict(fresh, url=url+'second&sessionId=third')],
+                     [dict(fresh, url=url.replace('test', 'other')+'second')]]:
+            self.assertFalse(replacement_page(first, rows))
+
     def test_old_scaffold_cannot_match_host_or_increment(self):
         nodes=parse_nodes('<hierarchy><node text="Hypergolic" bounds="[0,0][100,30]"/><node text="Development build" bounds="[0,30][100,50]"/></hierarchy>')
         self.assertFalse(any(n.get('text')=='Runtime connected' for n in nodes))

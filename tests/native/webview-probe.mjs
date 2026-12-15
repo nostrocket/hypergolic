@@ -70,7 +70,7 @@ try {
     } finally { clearTimeout(timer); }
     output.rendererLoss = {method:'Page.crash',observed,command,pageClosed:page.isClosed()};
     output.checks.push({name:'targeted-renderer-loss-observed',result:output.rendererLoss});
-    output.unproven=['This diagnostic proves only crash/close observation. The Python driver independently requires native renderer-stopped, removed WebView, surviving app process and absent executable target.'];
+    output.unproven=['This diagnostic proves only crash/close observation. The Python driver independently verifies replacement, fresh generation, guest readiness and app survival.'];
     output.status='passed';
   } else {
     assert.equal(output.mode,'boundary','Unsupported probe mode');

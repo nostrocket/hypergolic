@@ -173,7 +173,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
         if (request.isForMainFrame) fail("host-load-failed")
       }
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        fail("renderer-stopped"); destroySession(); return true
+        if (view === webView) fail("renderer-stopped", if (detail.didCrash()) "crashed" else "terminated")
+        return true
       }
     }
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -330,6 +331,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
                 reply.postMessage(JSONObject().put("type", "identity.snapshot").put("sessionId", generation)
                   .put("pubkey", pubkey).toString())
               }
+              updateDrawing()
               emit("ready")
             }
             "error" -> if (data.length() == 3 && data.optString("code").matches(Regex("[a-z-]{1,80}"))) fail(data.getString("code"))
@@ -547,6 +549,19 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (snapshot == lastControllerSnapshot) return
     lastControllerSnapshot = snapshot
     webView.evaluateJavascript("window.__hypergolicGamepadState?.($snapshot)", null)
+  }
+
+  private var covered = false
+
+  // Alpha and off-screen transforms alone leave Chromium drawing invisible cards.
+  // Keep initial boot and the live overview visible. Never pause process-wide timers.
+  fun setCovered(value: Boolean) {
+    covered = value
+    updateDrawing()
+  }
+
+  private fun updateDrawing() {
+    if (!disposed && ready) webView.visibility = if (covered) View.INVISIBLE else View.VISIBLE
   }
 
   fun setActive(active: Boolean) {
@@ -933,16 +948,17 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     webView.postDelayed({ if (live && !ready) fail("readiness-timeout") }, 15000)
   }
 
-  private fun emit(type: String, code: String? = null) {
+  private fun emit(type: String, code: String? = null, rendererExit: String? = null) {
     val payload = mutableMapOf<String, Any>("type" to type, "sessionId" to (sessionId ?: ""))
-    if (type == "ready") payload["generation"] = generation
+    if (type == "ready" || rendererExit != null) payload["generation"] = generation
+    if (rendererExit != null) payload["rendererExit"] = rendererExit
     if (code != null) payload["code"] = code
     onHostEvent(payload)
   }
   private fun maySelectFile(): Boolean = live && loaded && ready && !disposed && active &&
     configuration?.allowsUpload == true && UploadTransport.leases.isRegistered(generation)
 
-  private fun fail(code: String) {
+  private fun fail(code: String, rendererExit: String? = null) {
     ShellUserIdentity.remove(generation)
     if (disposed) return
     live = false
@@ -953,7 +969,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     LinkTransport.revoke(generation)
     ApprovalTransport.revoke(generation)
     CapabilityTransport.leases.revoke(generation)
-    emit("error", code)
+    emit("error", code, rendererExit)
     destroySession()
   }
   fun destroySession() {

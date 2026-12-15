@@ -121,7 +121,11 @@ export function createNappletDiagnostics(now = Date.now) {
         'Granted: ' + domainSummary(granted), 'Unavailable: ' + domainSummary(unavailable),
       ].join('\n'));
     },
-    hostError(code?: string) {
+    hostError(code?: string, exit?: 'crashed' | 'terminated') {
+      if (exit) {
+        add('Renderer stopped', exit === 'crashed' ? 'Android reported a renderer crash.' : 'The web content process ended.');
+        return;
+      }
       const detail = code && hostFailureCodes.has(code) ? code : 'The native host stopped this document.';
       add('Host failed', detail);
     },
