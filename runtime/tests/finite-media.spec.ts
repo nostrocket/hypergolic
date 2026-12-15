@@ -162,8 +162,11 @@ test('a verified frame without Media cannot use a raw request to reach native', 
   expect(await guest.evaluate(() => {
     const api = (window as any).napplet;
     window.parent.postMessage({type:'media.session.create',id:'ungranted',owner:'shell',source:{url:'https://public.example.org/clip.mp4'}},'*');
+    window.parent.postMessage({type:'media.experimental.saveStatus',id:'ungranted',revision:'a'.repeat(32)},'*');
     return [typeof api.media,api.shell.supports('media')];
   })).toEqual(['undefined',false]);
+  // Wait for an ordinary round trip after the denied messages.
+  expect(await guest.evaluate(() => (window as any).napplet.storage.getItem('key'))).toBe('ordinary path remains live');
   expect(await page.evaluate(() => (window as any).__mediaProof.requests)).toEqual([]);
 });
 
@@ -523,7 +526,23 @@ test('extensionless finite audio reaches native detection without autoplay or an
   ]);
 });
 
-for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
+const manifest = JSON.parse(readFileSync(new URL('../assets-manifest.json', import.meta.url), 'utf8'));
+if (manifest.variant === 'production') {
+  for (const modern of [true,false]) test('production exposes listening without development fixtures or feed lookups, modern=' + modern, async ({page}) => {
+    expect(Object.keys(manifest.fixtures).sort()).toEqual(['nap-support','napplet-discovery']);
+    const guest = await open(page, true, false, false, modern);
+    const result = await guest.evaluate(async modern => {
+      const api = (window as any).napplet.media;
+      // Only the legacy transport accepts window messages after bootstrap.
+      if (!modern) window.parent.postMessage({type:'media.experimental.feedBase', id:'raw', url:'https://audio.example.org/feed.xml'}, '*');
+      const session = await api.createSession({owner:'shell',source:{url:'https://audio.example.org/show.mp3'}});
+      return [api.experimentalListening.planVersion, typeof api.experimentalListening.feedBase, session.owner];
+    }, modern);
+    expect(result).toEqual([1, 'undefined', 'shell']);
+    expect(await page.evaluate(() => (window as any).__mediaProof.acceptedWire)).toEqual(['media.session.create']);
+  });
+}
+if (manifest.variant === 'development') for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
   const guest = await open(page, true, false, false, modern);
   await guest.evaluate(() => {
     const api = (window as any).napplet.media.experimentalListening;
@@ -559,7 +578,7 @@ for (const modern of [true,false]) test('recovery requires the requested plan an
   expect(await guest.evaluate(() => (window as any).recovery)).toEqual({revision:'a'.repeat(32),index:1,position:109.694});
 });
 
-for (const modern of [true, false]) test('development listening controls are scoped and opt-in, modern=' + modern, async ({page}) => {
+for (const modern of [true, false]) test('listening controls are scoped and opt-in, modern=' + modern, async ({page}) => {
   const guest = await open(page, true, false, false, modern);
   await guest.evaluate(async () => {
     const api = (window as any).napplet.media;
@@ -590,7 +609,7 @@ for (const modern of [true, false]) test('development listening controls are sco
   await expect.poll(() => guest.evaluate(() => (window as any).changes)).toEqual([snapshot]);
 });
 
-test('only a bounded, explicit listening request reaches the development shell', async ({page}) => {
+test('only a bounded, explicit listening request reaches the shell', async ({page}) => {
   const guest = await open(page, true, false, false, true);
   const items = ['a','b'].map(key => ({url:'https://example.org/'+key+'.mp3',title:key,artist:'Show',position:12,rate:1.25}));
   const plan = {mode:'play',revision:'0123456789abcdef0123456789abcdef',items};

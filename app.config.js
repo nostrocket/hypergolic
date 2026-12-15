@@ -14,7 +14,7 @@ module.exports = ({ config }) => {
         ...(config.android.permissions ?? []),
         'android.permission.BLUETOOTH_ADVERTISE',
         'android.permission.BLUETOOTH_CONNECT',
-        ...(development ? ['android.permission.FOREGROUND_SERVICE_DATA_SYNC'] : []),
+        'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
       ],
       package: development ? config.android.package : release.applicationId,
     },

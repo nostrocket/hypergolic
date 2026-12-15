@@ -1,4 +1,5 @@
 declare const __MEDIA_PREVIEW__: boolean;
+declare const __FEED_BASE_PREVIEW__: boolean;
 const listeningActions = ['observe', 'rate-1', 'rate-1.25', 'rate-1.5', 'rate-2',
   'cancel-next', 'sleep-off', 'sleep-15', 'sleep-30', 'sleep-60', 'sleep-end'] as const;
 type PreviewCommand = Readonly<{type: 'media.experimental.listening'; sessionId: string; action: typeof listeningActions[number]}>;
@@ -87,7 +88,7 @@ function metadata(value: unknown): MediaMetadata | null {
     ...(artwork && {artwork: {...(url !== undefined && {url}), ...(hash !== undefined && {hash})}}),
   };
 }
-// This separate, opt-in development field is never inferred from NAP queue metadata.
+// This separate, opt-in extension field is never inferred from NAP queue metadata.
 function reviewedPlan(input: unknown, first: string): ListeningPlan | null {
   const plan = record(input);
   if (!plan || !Array.isArray(plan.items) || plan.items.length < 1 || plan.items.length > 4 ||
@@ -168,7 +169,7 @@ export function projectMediaRequest(value: unknown): MediaRequest | null {
   const row = record(value);
   if (!row) return null;
   if (row.type === 'media.session.create') return create(row);
-  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.feedBase') {
+  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && row.type === 'media.experimental.feedBase') {
     const id = mediaRequestId(row.id);
     return id && Object.keys(row).length === 3 && typeof row.url === 'string' && row.url.length <= 1024 &&
       /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(row.url)
@@ -209,7 +210,7 @@ export function mediaEvent(value: unknown): MediaEvent | null {
     const id = mediaRequestId(row.id);
     return id && Object.keys(row).length === 2 ? {type:row.type, id} : null;
   }
-  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.feedDirectory') {
+  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && row.type === 'media.experimental.feedDirectory') {
     const id = mediaRequestId(row.id);
     const value = row.directory;
     return id && Object.keys(row).length === 3 && typeof value === 'string' && value.length <= 1024 &&

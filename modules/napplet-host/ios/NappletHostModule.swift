@@ -52,11 +52,11 @@ public final class NappletHostModule: Module {
       await NativeFiniteVideo.controlAudio(generation: generation, mediaId: mediaId, action: action)
     }
     Function("setOfflineSaveControlAvailable") { (available: Bool) in
-      RoutingTransport.shared.setOfflineSaveControls(available && Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev")
+      RoutingTransport.shared.setOfflineSaveControls(available && ListeningHost.supported)
       if !available { Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() } }
     }
     Function("setOfflineSaveGrantChanging") { (user: String, publisher: String, appId: String, applying: Bool) in
-      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev",
+      guard ListeningHost.supported,
         NativeOutboxPlan.hex(user, 64), NativeOutboxPlan.hex(publisher, 64), (1...1024).contains(appId.utf8.count) else { return }
       RoutingTransport.shared.offlineSaveGrantChanging(
         OfflineAudioOwner(user: user, publisher: publisher, app: appId), applying: applying)

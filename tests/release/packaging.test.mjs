@@ -14,7 +14,7 @@ const commit = 'b'.repeat(40);
 const config = {applicationId: 'space.hypergolic', version: '0.1.0', versionCode: 1};
 const badging = "package: name='space.hypergolic' versionCode='1' versionName='0.1.0'\nnative-code: 'arm64-v8a'\n";
 const permissions = ['ACCESS_NETWORK_STATE','BLUETOOTH_ADVERTISE','BLUETOOTH_CONNECT','BLUETOOTH_SCAN','CAMERA',
-  'FOREGROUND_SERVICE','FOREGROUND_SERVICE_MEDIA_PLAYBACK','INTERNET','NFC','USE_BIOMETRIC','USE_FINGERPRINT','WAKE_LOCK']
+  'FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','FOREGROUND_SERVICE_MEDIA_PLAYBACK','INTERNET','NFC','USE_BIOMETRIC','USE_FINGERPRINT','WAKE_LOCK']
   .map(name => `uses-permission: name='android.permission.${name}'`).concat("uses-permission: name='space.hypergolic.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'").join('\n');
 
 test('production has its own identity; development stays compatible; unknown variants fail', () => {
@@ -28,6 +28,7 @@ test('production has its own identity; development stays compatible; unknown var
     process.env.HYPERGOLIC_VARIANT='production';
     const production=configure({config:base});
     assert.equal(production.android.package,'space.hypergolic');
+    assert.ok(production.android.permissions.includes('android.permission.FOREGROUND_SERVICE_DATA_SYNC'));
     assert.equal(production.extra.hypergolic.variant,'production');
     assert.equal(production.version,base.version);
     assert.equal(production.ios.bundleIdentifier,'space.hypergolic');

@@ -189,7 +189,7 @@ final class NativeFiniteVideo {
   }
 
   private func configure(_ row: Session, _ plan: [String: Any]) -> Bool {
-    guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", row.format != nil, backgroundPermit(),
+    guard ListeningHost.supported, row.format != nil, backgroundPermit(),
           let mode = plan["mode"] as? String, ["play","save","wifi","remove"].contains(mode),
           let revision = plan["revision"] as? String, ListeningCheckpoint.validRevision(revision),
           let items = plan["items"] as? [[String: Any]], (1...4).contains(items.count),
@@ -309,14 +309,14 @@ final class NativeFiniteVideo {
   }
 
   private func checkpoint(revision: String) -> ListeningCheckpoint? {
-    guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", backgroundPermit(), let scope = config(),
+    guard ListeningHost.supported, backgroundPermit(), let scope = config(),
           let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
     return ListeningCheckpoint(directory: directory.appendingPathComponent("listening-recovery-v1", isDirectory: true),
       user: scope.user, publisher: scope.publisher, app: scope.appId, version: scope.version, revision: revision)
   }
 
   private func previewLookup(_ request: [String: Any]) -> (id: String, revision: String, approval: String)? {
-    guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), let approval = permit(),
+    guard ListeningHost.supported, allowed(), let approval = permit(),
           Set(request.keys) == ["type", "id", "revision"], let id = request["id"] as? String,
           (1...128).contains(id.utf8.count), id.utf8.allSatisfy({ (33...126).contains($0) }),
           let revision = request["revision"] as? String, ListeningCheckpoint.validRevision(revision) else { return nil }
@@ -419,7 +419,7 @@ final class NativeFiniteVideo {
     let fields = Set(request.keys)
     if request["type"] as? String == "media.session.destroy", fields == ["type", "sessionId"] { retire("destroyed"); return }
     if request["type"] as? String == "media.experimental.listening" {
-      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
+      guard ListeningHost.supported, allowed(), permit() != nil,
             backgroundPermit(), row.format != nil, fields == ["type", "sessionId", "action"],
             let action = request["action"] as? String else { return }
       switch action {

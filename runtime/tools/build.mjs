@@ -27,7 +27,8 @@ assert.deepEqual(manifest.tags.filter(t => t[0] === 'requires'), []);
 assert(/^<!doctype html>\s*<html lang="en">\s*<head>/i.test(html), 'Only reviewed generated fixture HTML is admitted');
 assert.equal((html.match(/<head>/gi) ?? []).length, 1);
 assert(!/Content-Security-Policy|<base\b|<iframe\b|<script[^>]+src=/i.test(html));
-const variant = process.argv.includes('--development') ? 'development' : process.env.HYPERGOLIC_VARIANT ?? 'production';
+const variant = process.argv.includes('--development') ? 'development'
+  : process.argv.includes('--production') ? 'production' : process.env.HYPERGOLIC_VARIANT ?? 'production';
 assert(['development', 'production'].includes(variant), 'Invalid runtime variant');
 const catalog = variant === 'development' ? BUNDLED_FIXTURES : {
   'napplet-discovery': BUNDLED_FIXTURES['napplet-discovery'],
@@ -67,7 +68,10 @@ const bundle = await build({
   root: root.pathname,
   define: {
     __BUNDLED_FIXTURES__: JSON.stringify(fixtures),
-    __MEDIA_PREVIEW__: JSON.stringify(variant === 'development'),
+    // Both packaged runtimes expose the optional listening extension. The
+    // Resource redirect lookup remains isolated to development builds.
+    __MEDIA_PREVIEW__: 'true',
+    __FEED_BASE_PREVIEW__: JSON.stringify(variant === 'development'),
   },
   build: {
     outDir: 'dist', emptyOutDir: true, target: 'es2022', sourcemap: false,

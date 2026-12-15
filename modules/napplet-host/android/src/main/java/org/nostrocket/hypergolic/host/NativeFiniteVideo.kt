@@ -258,7 +258,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private data class Entry(val url: String, val host: String, val details: NativeMediaMetadata, val offset: Int, val rate: Float)
 
   private fun plan(row: Session, raw: JSONObject): Boolean {
-    if (host.context.packageName != "org.nostrocket.hypergolic.dev" || row.format == null || !backgroundPermit()) return false
+    if (!ListeningHost.supports(host.context.packageName) || row.format == null || !backgroundPermit()) return false
     row.mode = raw.optString("mode")
     row.revision = raw.optString("revision")
     if (raw.has("independent")) {
@@ -410,7 +410,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   init { removeAbandonedDownload(host.context.cacheDir) }
 
   private fun checkpoint(revision: String): ListeningCheckpoint? {
-    if (host.context.packageName != "org.nostrocket.hypergolic.dev" || !backgroundPermit() ||
+    if (!ListeningHost.supports(host.context.packageName) || !backgroundPermit() ||
         !revision.matches(Regex("[a-f0-9]{32}"))) return null
     val scope = config() ?: return null
     return ListeningCheckpoint(host.context.noBackupFilesDir, scope.user, scope.publisher, scope.appId, scope.version, revision)
@@ -457,7 +457,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     val revision = request.opt("revision") as? String ?: return
     val grant = permit() ?: return
     val scope = config() ?: return
-    if (saveStatusPending || host.context.packageName != "org.nostrocket.hypergolic.dev" ||
+    if (saveStatusPending || !ListeningHost.supports(host.context.packageName) ||
         !allowed() || !RoutingTransport.offlineSaveReviewAvailable(generation, scope) ||
         request.length() != 3 || !requestId.matches(id) || !revision.matches(Regex("[a-f0-9]{32}"))) return
     fun reply(status: IndependentAudioSave.Status?) {
@@ -522,7 +522,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       retire("destroyed"); return
     }
     if (request.opt("type") == "media.experimental.listening") {
-      if (host.context.packageName != "org.nostrocket.hypergolic.dev" || !allowed() || permit() == null ||
+      if (!ListeningHost.supports(host.context.packageName) || !allowed() || permit() == null ||
           row.format == null || !backgroundPermit() || fields != setOf("type", "sessionId", "action")) return
       val action = request.opt("action") as? String ?: return
       when (action) {

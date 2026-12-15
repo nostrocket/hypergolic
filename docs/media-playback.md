@@ -88,9 +88,9 @@ For finite background audio, select **Save offline** before Play to retain a cop
 
 The speaker opens speed choices of 1×, 1.25×, 1.5× or 2× and a sleep timer for 15, 30 or 60 minutes or the end of the episode. Availability depends on decoder support. The timer belongs to the current session. Expiry pauses playback or suppresses natural completion at the episode boundary. Seekable audio supports system backward and forward jumps of 15 seconds.
 
-### Development preview
+### Optional listening extension
 
-The development build exposes `napplet.media.experimentalListening` for finite audio with the background profile. Production omits this interface. A guest can call `watch(sessionId, listener)` and close the subscription when done. Each snapshot reports readiness, fast playback support, selected rate, sleep mode, saved status and download percentage (−1 when idle). After readiness, `setRate(sessionId, rate)` accepts the rates above. `setSleep(sessionId, mode)` accepts `off`, `15`, `30`, `60` or `end`. Observe the returned state. A timer set from the shell takes priority.
+Starting with v0.6.2, production and development builds expose `napplet.media.experimentalListening` to napplets with Media access for finite audio with the background profile. This optional Hypergolic extension is outside the pinned NAP-MEDIA draft. Check for the extension before using it. When absent, use ordinary media sessions and omit the extra controls. A guest can call `watch(sessionId, listener)` and close the subscription when done. Each snapshot reports readiness, fast playback support, selected rate, sleep mode, saved status and download percentage (−1 when idle). After readiness, `setRate(sessionId, rate)` accepts the rates above. `setSleep(sessionId, mode)` accepts `off`, `15`, `30`, `60` or `end`. Observe the returned state. A timer set from the shell takes priority.
 
 When `planVersion` is 1, a guest can attach an `experimentalPlan` to a shell-owned session request. The revision is 32 lowercase hexadecimal characters. Supply one to four unique HTTPS items with URL, title, artist, resume position in seconds and rate. The first URL must match the session source. Entries have the same per-file limit of 256 MiB. The shell displays the source hosts and requires a native action before starting. Ordinary NAP queue metadata remains advisory.
 
@@ -101,13 +101,13 @@ When `planVersion` is 1, a guest can attach an `experimentalPlan` to a shell-own
 - Cancel an independent save from Home or from its owning napplet. On Android the system notification also offers cancellation. Account changes, updates and changes to the app's access revoke the job. Process termination or interruption requires fresh approval to retry. Verified files remain available for a retry to skip. The shell keeps one private, backup-excluded receipt for up to 24 hours. Its scope covers account, publisher, app version and review revision. The receipt can reconcile previously saved items without reopening an audio connection.
 - Snapshots for these requests include the revision, zero-based item index and Wi-Fi waiting flag. Use the revision and current queue to reconcile progress after suspension. The guest receives no file path or network authority.
 
-The preview also supports scoped lookups.
+The extension also supports scoped lookups.
 
 - Android and iOS store one private, backup-excluded listening checkpoint for up to 24 hours. It contains a hash of scope and random plan revision, time, index and position. It replaces the prior checkpoint during playback and on pause, including after a rewind. Natural completion and policy retirement clear a matching entry. A guest can call `recover(revision)` after reopening to restore position for that account, publisher, app and version. Playback still needs approval.
 - A guest can call `saveStatus(revision)` to read the current or recovered independent save receipt. It reports `working`, `interrupted`, `completed` or `cancelled`, the contiguous completed item count and the zero-based current or final index. A terminal receipt may also include `savedMask`, a four-bit integer in which bit zero represents the first reviewed item. Each set bit identifies a saved copy of that exact source, even if an earlier copy was removed. Older replies without this field still supply the contiguous count. `cancelSave(revision)` retires a matching pending offer or active independent save in the same scope. These calls never start a transfer or return a path or source URL.
-- With Resource access, `feedBase(url)` can return the public HTTPS directory of a feed just read by the same guest. The single-use lookup expires in ten seconds and excludes query strings, fragments and credential-like paths. The shell leaves resource bytes and subscription identity unchanged. The placement of this helper in the development preview is provisional.
+- In development builds only, with Resource access, `feedBase(url)` can return the public HTTPS directory of a feed just read by the same guest. The single-use lookup expires in ten seconds and excludes query strings, fragments and credential-like paths. The shell leaves resource bytes and subscription identity unchanged. The placement of this helper in the development preview is provisional.
 
-This local experiment leaves the pinned MEDIA contract unchanged. Test updates and account migration separately before release.
+The pinned MEDIA contract is unchanged. Android declares `FOREGROUND_SERVICE_DATA_SYNC` so a user-approved independent download can continue with a visible notification. A napplet cannot start a transfer just by requesting a plan.
 
 ## Locked playback and system controls
 
