@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
-import {publishedSettingsActions} from '../../src/shell/published-settings-actions.ts';
+import {publishedOpenFailureText, publishedSettingsActions} from '../../src/shell/published-settings-actions.ts';
 import {pinNapplet} from '../../src/shell/pins.ts';
 import {emptyWorkspace, openNapplet, type NappletDescriptor} from '../../src/shell/workspace.ts';
 import {openWorkspaceController} from '../../src/storage/workspace-controller.ts';
@@ -36,7 +36,7 @@ test('Settings releases a stage when the workspace freezes during preparation', 
   const opening = actions.openPublished('link', new AbortController().signal, approve);
   controller.freeze();
   staged.resolve();
-  await assert.rejects(opening, /could not be added/);
+  await assert.rejects(opening, error => /could not be added/.test(publishedOpenFailureText(error)));
   assert.deepEqual(controller.getSnapshot().workspace.sessions, []);
   assert.deepEqual(discarded, [next.id]);
   assert.deepEqual(navigation, []);

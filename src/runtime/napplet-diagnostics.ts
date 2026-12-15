@@ -48,6 +48,30 @@ export interface DiagnosticEntry {
   networkSettings?: boolean;
 }
 
+function recordLink(entry: DiagnosticEntry, now: () => number) {
+  let last = now();
+  let phase = 'Admission';
+  const times: string[] = [];
+  function record() {
+    const end = now();
+    times.push(phase + ' ' + Math.max(0, end - last) + ' ms');
+    last = end;
+  }
+  return {
+    stage(next: 'Resolution' | 'Review' | 'Preparation' | 'Startup') {
+      record();
+      phase = next;
+      entry.detail = [...times, phase + ' pending'].join(' · ');
+    },
+    finish(outcome: 'opened' | 'failed' | 'rejected' | 'mount-timeout') {
+      record();
+      entry.title = outcome === 'opened' ? 'Napplet opened' :
+        outcome === 'rejected' ? 'Opening declined' : 'Napplet did not open';
+      entry.detail = times.join(' · ');
+    },
+  };
+}
+
 export function createNappletDiagnostics(now = Date.now) {
   const start = now();
   let sequence = 0;
@@ -83,6 +107,8 @@ export function createNappletDiagnostics(now = Date.now) {
       add(unavailable ? 'Unsupported or invalid operation' : 'Capability request failed', detail);
     },
     ready: () => add('Host ready', 'The native host reported the document ready.'),
+    // No address, title, peer or identity is passed to the timing recorder.
+    link: () => recordLink(add('Opening napplet', 'Checking availability.'), now),
     resource() {
       const entry = add('Resource request pending', 'Waiting for the resource broker.');
       return (ok: boolean, ...reasons: unknown[]) => {

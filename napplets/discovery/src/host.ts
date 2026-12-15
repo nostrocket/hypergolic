@@ -75,7 +75,7 @@ export async function openPublication(publication: Publication): Promise<string>
     if (result?.status === 'denied') {
       if ('error' in result && result.error === 'unsupported-scheme') return 'This shell does not handle napplet links. The publication address is in Details.';
       if ('error' in result && result.error === 'user-denied') return 'Opening cancelled.';
-      return 'Your shell declined this link.';
+      return 'The napplet couldn’t be opened. Follow any notice from your shell, or find the address in Details.';
     }
   } catch {
     // An unavailable or interrupted link handler cannot confirm a handoff.

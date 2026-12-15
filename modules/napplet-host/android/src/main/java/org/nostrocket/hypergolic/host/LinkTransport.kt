@@ -28,9 +28,10 @@ internal object LinkTransport {
   private fun cancel(tokens: List<String>, revoked: Boolean) {
     for (token in tokens) pending.remove(token)?.let { p -> p.dialog?.dismiss(); p.reply(if (revoked || !leases.canDeliver(p.generation)) null else result(p.id, "denied", "blocked-by-policy")) }
   }
-  private fun finish(token: String, status: String, error: String? = null) {
+  private fun finish(token: String, status: String, error: String? = null): Boolean {
     val active = leases.finish(token)
     pending.remove(token)?.let { p -> p.dialog?.dismiss(); p.reply(if (active) result(p.id, status, error) else if (leases.canDeliver(p.generation)) result(p.id, "denied", "blocked-by-policy") else null) }
+    return active
   }
   fun receive(generation: String, config: CapabilityConfiguration, raw: String, activity: Activity?, reply: (String?) -> Unit) {
     check(Looper.myLooper() == Looper.getMainLooper())
@@ -72,6 +73,16 @@ internal object LinkTransport {
     try {
       activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url)).addCategory(Intent.CATEGORY_BROWSABLE))
       finish(token, "opened")
-    } catch (_: Exception) { finish(token, "denied", "blocked-by-policy") }
+    } catch (_: Exception) {
+      if (finish(token, "denied", "blocked-by-policy") && leases.canPresent(p.generation) &&
+          !activity.isFinishing && !activity.isDestroyed) {
+        runCatching {
+          AlertDialog.Builder(activity).setTitle("Couldn’t open the website")
+            .setMessage("Check that your device has a browser, then try the link again.")
+            .setPositiveButton("OK", null)
+            .show()
+        }
+      }
+    }
   }
 }

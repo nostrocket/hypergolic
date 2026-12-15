@@ -1,3 +1,4 @@
+import {createNappletDiagnostics} from '../../src/runtime/napplet-diagnostics.ts';
 import { WorkspaceViews } from '../../src/shell/workspace-views.ts';
 import { setup as setupStorage, registration as storageRegistration } from '../storage/harness.ts';
 import assert from 'node:assert/strict';
@@ -129,12 +130,13 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
       discardPublished: id => { discarded.push(id); },
     }),
   });
+  const diagnostics=createNappletDiagnostics();
   const run = (token: string, options: { message?: unknown; origin?: typeof registration; source?: typeof source } = {}) => {
     held.set(token, JSON.stringify({
       registration: options.origin ?? caller,
       request: JSON.stringify({ type: 'routing.call', id: token, message: options.message ?? request, revision: 2, focusRevision: 7 }),
     }));
-    return broker.dispatch(token, { registration: caller, assertActive() {} }, options.source ?? source);
+    return broker.dispatch(token, { diagnostics, registration: caller, assertActive() {} }, options.source ?? source);
   };
   const review = async () => {
     await until(() => reviews.getSnapshot() !== null);
@@ -142,7 +144,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   };
   const decide = (id: string, allow: boolean) => reviews.decide(id, { allow });
   return {
-    run, review, decide, reviews, responses, discarded, controller, transition,
+    diagnostics, run, review, decide, reviews, responses, discarded, controller, transition,
     state: () => controller.getSnapshot().workspace, staged: () => staged, lookups,
     capacity, chooseOverview: () => openOverview?.(), fillViews: () => { hasRoom = false; }, refuseAdmission: () => { admit = false; },
     async addPublication(identifier: string) {
@@ -198,6 +200,9 @@ test('the actual bundled source opens a verified exact cold target after review 
   env.focusTarget();
   await pending;
   assert.equal(env.responses.get('open'), 'opened');
+  const timing=env.diagnostics.snapshot().find(row=>row.title==='Napplet opened');
+  assert.match(timing!.detail,/Admission .*Resolution .*Review .*Preparation .*Startup /);
+  assert.ok(![address,publisher,appId].some(privateData=>JSON.stringify(timing).includes(privateData)));
   assert.deepEqual(env.state().sessions, [source, target]);
   assert.deepEqual(env.discarded, []);
 });
@@ -223,7 +228,37 @@ test('exact mounted pins are reviewed and reused, different saved revisions keep
   await other.run('conflict');
   assert.equal(other.responses.get('conflict'), 'blocked-by-policy');
   assert.equal(other.reviews.getSnapshot(), null);
-  assert.match(other.reviews.linkFeedback.getSnapshot()?.message ?? '', /different revision/);
+  const notice = other.reviews.linkFeedback.getSnapshot();
+  assert.match(notice?.message ?? '', /different revision/);
+  assert.equal(notice?.action?.label, 'All napplets');
+  notice!.action!.perform();
+  assert.equal(other.state().overview, true);
+  assert.equal(other.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(other.staged(), 0);
+});
+
+test('a conflict with a closed Home pin offers Home and keeps the saved revision', async () => {
+  const saved = {...target, eventId: '9'.repeat(64)};
+  const env = setup({...openNapplet(emptyWorkspace(), source), pins: [saved]});
+  await env.run('home-conflict');
+  const action = env.reviews.linkFeedback.getSnapshot()?.action;
+  assert.equal(action?.label, 'Home');
+  action?.perform();
+  assert.equal(env.state().home, true);
+  assert.deepEqual(env.state().pins, [saved]);
+  assert.equal(env.responses.get('home-conflict'), 'blocked-by-policy');
+  assert.equal(env.staged(), 0);
+});
+
+test('a stale pin conflict notice cannot change focus', async () => {
+  const env = setup(openNapplet(openNapplet(emptyWorkspace(), {...target, eventId: '9'.repeat(64)}), source));
+  await env.run('conflict');
+  const notice = env.reviews.linkFeedback.getSnapshot();
+  assert.ok(notice?.action);
+  env.unfocus();
+  notice.action.perform();
+  assert.equal(env.state().overview, false);
+  assert.equal(env.staged(), 0);
 });
 
 test('signed lookup outcomes stop before review and never substitute a target', async () => {

@@ -28,6 +28,10 @@ public final class LinkLeaseRegistry {
   }
   private void prune(ArrayDeque<Long> values, long now) {while (!values.isEmpty() && now-values.peekFirst() >= 60_000) values.removeFirst();}
   public synchronized boolean canDeliver(String generation) {return owns(sessions.get(generation));}
+  public synchronized boolean canPresent(String generation) {
+    Session s=sessions.get(generation);
+    return foreground && owns(s) && s.focused;
+  }
   public synchronized String admit(String generation) {
     long now=clock.getAsLong(); Session s=sessions.get(generation);
     if (!foreground || !owns(s) || !s.focused) return null;

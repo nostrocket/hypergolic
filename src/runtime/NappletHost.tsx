@@ -1,3 +1,4 @@
+import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure';
 import {randomUUID} from 'expo-crypto';
 import {ShellAudioContext} from '../shell/ShellAudioContext';
 import type {ShellAudioEvent} from '../shell/shell-audio';
@@ -12,7 +13,7 @@ import { requireNativeView } from 'expo';
 import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import { ShellPressable as Pressable } from '../shell/ShellPressable';
 import type { NappletDescriptor } from '../shell/workspace';
-import type { NativeCapabilityEvent, PublishedRuntimeBinding } from './runtime-owner';
+import type { NativeCapabilityEvent, PublishedRuntimeBinding, RuntimeOwner } from './runtime-owner';
 import { RuntimeContext } from './RuntimeContext';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
 import { useShellStyles, type ShellPalette, type ShellFonts } from '../shell/theme';
@@ -104,6 +105,20 @@ function watchCheckpoint(binding: PublishedRuntimeBinding, background: boolean,
   return () => { clearTimeout(timeout); subscription.remove(); };
 }
 
+function usePublishedCheckpoint(binding: PublishedRuntimeBinding | null, ready: PublishedRuntimeBinding | null,
+  runtime: RuntimeOwner | null, pinned: NappletDescriptor, {active, closeCheck}: Pick<Props, 'active' | 'closeCheck'>,
+  error: string | null, setError: (message: string) => void) {
+  const checkpoint = binding?.checkpoint;
+  const checkpointCommand = useSyncExternalStore(checkpoint?.subscribe ?? noCheckpointSubscription, checkpoint?.getSnapshot ?? noCheckpoint);
+  const isRestoring = checkpoint?.restoring() === true;
+  useLayoutEffect(() => {
+    if (!binding || binding !== ready || !checkpoint || error) return;
+    return watchCheckpoint(binding, !active && !closeCheck,
+      () => runtime?.canSuspend(pinned) === true, () => setError(publishedOpenFailureText(new PublishedOpenError('restore'))));
+  }, [ready, binding, checkpoint, active, closeCheck, isRestoring, runtime, pinned, error, setError]);
+  return {checkpointCommand, isRestoring};
+}
+
 function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
   const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
   const { styles, colors } = useShellStyles(createStyles);
@@ -114,18 +129,11 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   const audio = useContext(ShellAudioContext);
   const [ready, setReady] = useState<PublishedRuntimeBinding | null>(null);
   const [review, setReview] = useState<NappletConsentReview | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (binding && !error) return () => audio?.clear(binding);
   }, [audio, binding, error]);
-  const checkpoint = binding?.checkpoint;
-  const checkpointCommand = useSyncExternalStore(checkpoint?.subscribe ?? noCheckpointSubscription, checkpoint?.getSnapshot ?? noCheckpoint);
-  const isRestoring = checkpoint?.restoring() === true;
-  useLayoutEffect(() => {
-    if (!binding || binding !== ready || !checkpoint || error) return;
-    return watchCheckpoint(binding, !props.active && !props.closeCheck,
-      () => runtime?.canSuspend(pinned) === true, () => setError(true));
-  }, [ready, binding, checkpoint, props.active, props.closeCheck, isRestoring, runtime, pinned, error]);
+  const {checkpointCommand, isRestoring} = usePublishedCheckpoint(binding, ready, runtime, pinned, props, error, setError);
   const decision = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -139,7 +147,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       if (!mounted || controller.signal.aborted) { value.revoke(); return; }
       opened = value;
       setBinding(value);
-    }).catch(() => { if (mounted) setError(true); });
+    }).catch(error => { if (mounted && !controller.signal.aborted) setError(publishedOpenFailureText(error, 'saved-pin')); });
     return () => {
       mounted = false;
       controller.abort();
@@ -170,13 +178,13 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     if (message.type === 'close-check' && (message.id.startsWith('resume-') || message.id.startsWith('restore-'))) {
       const restoring = binding.checkpoint?.restoring() === true;
       if (!binding.checkpoint?.receive(message) || !restoring) return;
-      if (binding.checkpoint.restoring()) {binding.revoke(); setError(true); return;}
+      if (binding.checkpoint.restoring()) {binding.revoke(); setError(publishedOpenFailureText(new PublishedOpenError('restore'))); return;}
       onHostEvent({...event, nativeEvent: {type: 'ready', sessionId: session.id, generation: message.generation}});
       return;
     }
     if (message.type === 'error') {
       try { binding.hostFailed?.(message.code); } catch { /* This document may already have closed. */ }
-      clearZoomTarget(); binding.revoke(); setError(true);
+      clearZoomTarget(); binding.revoke(); setError(publishedOpenFailureText(new PublishedOpenError('startup')));
     }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);
   }, [audio, binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
@@ -185,8 +193,8 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}
       importantForAccessibility={isRestoring ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={isRestoring}
       style={styles.fill} active={props.active} publishedArtifact={binding.publishedArtifact} onHostEvent={receive} /> :
-      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text style={styles.detail}>Try opening the saved version again.</Text>
-        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(false); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
+      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text testID="published-open-failure" accessibilityLiveRegion="polite" style={styles.detail}>{error ?? publishedOpenFailureText(new PublishedOpenError('unavailable'))}</Text>
+        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(null); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
         <FailedPinUpdate session={pinned} active={props.active} inputBlocked={props.inputBlocked} />
       </ScrollView> :
         <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text><Text style={styles.detail}>Checking the saved version and its access.</Text></View>}

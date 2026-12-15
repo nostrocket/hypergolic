@@ -25,9 +25,11 @@ enum LinkTransport {
   private static func cancel(_ tokens: [String], revoked: Bool) {
     for token in tokens {if let p = pending.removeValue(forKey: token) {p.dialog?.dismiss(animated: false); p.reply(revoked || !leases.canDeliver(p.generation) ? nil : result(p.id, "denied", "blocked-by-policy"))}}
   }
-  private static func finish(_ token: String, _ status: String, _ error: String? = nil) {
+  @discardableResult
+  private static func finish(_ token: String, _ status: String, _ error: String? = nil) -> Bool {
     let active = leases.finish(token)
     if let p = pending.removeValue(forKey: token) {p.dialog?.dismiss(animated: false); p.reply(active ? result(p.id, status, error) : leases.canDeliver(p.generation) ? result(p.id, "denied", "blocked-by-policy") : nil)}
+    return active
   }
   static func receive(_ generation: String, config: CapabilityConfiguration, raw: String, view: UIView,
       reply: @escaping @MainActor @Sendable (String?) -> Void) {
@@ -68,18 +70,42 @@ enum LinkTransport {
     let dialog = UIAlertController(title: "Open external link?", message: "\(requester)\n\nDestination: \(target.host ?? "")\n\(url!)\n\nYour device may open a browser or an associated app.", preferredStyle: .alert)
     dialog.view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel) {_ in finish(token, "denied", "user-denied")})
-    dialog.addAction(UIAlertAction(title: "Open once", style: .default) {_ in dispatch(token)})
+    dialog.addAction(UIAlertAction(title: "Open once", style: .default) {[weak view] _ in dispatch(token, view: view)})
     pending[token]?.dialog = dialog; presenter.present(dialog, animated: true)
     DispatchQueue.main.asyncAfter(deadline: .now() + 25) {cancel(leases.expire(), revoked: false)}
   }
-  private static func dispatch(_ token: String) {
+  private static func dispatch(_ token: String, view: UIView?) {
     guard let p = pending[token] else {return}
     guard leases.claim(token) else {finish(token, "denied", "blocked-by-policy"); return}
+    let generation = p.generation
     // A claim just before review expiry still gets time for its OS receipt.
     // The runtime waits 27 seconds from admission.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {finish(token, "denied", "handoff-result-unknown")}
-    UIApplication.shared.open(p.url, options: [:]) {accepted in
-      Task {@MainActor in finish(token, accepted ? "opened" : "denied", accepted ? nil : "blocked-by-policy")}
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {[weak view] in
+      if finish(token, "denied", "handoff-result-unknown") {
+        explainHandoffFailure(generation, view: view, uncertain: true)
+      }
     }
+    UIApplication.shared.open(p.url, options: [:]) {[weak view] accepted in
+      Task {@MainActor in
+        if finish(token, accepted ? "opened" : "denied", accepted ? nil : "blocked-by-policy"), !accepted {
+          explainHandoffFailure(generation, view: view, uncertain: false)
+        }
+      }
+    }
+  }
+  private static func explainHandoffFailure(_ generation: String, view: UIView?, uncertain: Bool) {
+    guard let presenter = view?.window?.rootViewController else {return}
+    func present() {
+      guard leases.canPresent(generation), presenter.viewIfLoaded?.window != nil,
+        presenter.presentedViewController == nil, !presenter.isBeingDismissed else {return}
+      let dialog = UIAlertController(title: uncertain ? "Website opening is unconfirmed" : "Couldn’t open the website",
+        message: uncertain ? "Check your browser before opening the link again." : "Check that your device has a browser, then try the link again.",
+        preferredStyle: .alert)
+      dialog.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
+      presenter.present(dialog, animated: true)
+    }
+    if let transition = presenter.transitionCoordinator, presenter.presentedViewController?.isBeingDismissed == true {
+      transition.animate(alongsideTransition: nil) {_ in present()}
+    } else {present()}
   }
 }

@@ -238,7 +238,7 @@ test('sends the canonical publication link once while pending, and restores focu
   expect(await page.evaluate(() => (window as any).fixture.opens.at(-1))).toEqual('nostr:' + gridAddress);
 });
 
-test('keeps the search spinner through a redraw and clears it when the shell declines the link', async ({ page }) => {
+test('keeps the search spinner through a redraw and clears it when the shell cannot open the link', async ({ page }) => {
   await boot(page, { pending: true, pendingProfiles: true });
   const search = page.getByRole('searchbox');
   await search.fill('Grid');
@@ -251,7 +251,7 @@ test('keeps the search spinner through a redraw and clears it when the shell dec
   await expect(opening.locator('.open-spinner')).toBeVisible();
   await expect(opening).toBeFocused();
   await page.evaluate(() => (window as any).fixture.resolve({status: 'denied'}));
-  await expect(page.locator('.row').filter({has: open}).getByText(/declined this link/)).toBeVisible();
+  await expect(page.locator('.row').filter({has: open}).getByText(/napplet couldn’t be opened/)).toBeVisible();
   await expect(open).toBeEnabled();
   await expect(search).toHaveValue('Grid');
   await expect(open).toBeFocused();
@@ -262,8 +262,8 @@ test('handles unsupported links, policy denial and legacy bare denial without pr
   await page.getByRole('button', {name: 'Details for Grid Game'}).click();
   for (const [error, text] of [
     ['unsupported-scheme', 'does not handle napplet links'],
-    ['blocked-by-policy', 'declined this link'],
-    [undefined, 'declined this link'],
+    ['blocked-by-policy', 'napplet couldn’t be opened'],
+    [undefined, 'napplet couldn’t be opened'],
   ] as const) {
     await page.evaluate(error => {(window as any).fixture.error = error;}, error);
     await page.getByRole('button', {name: 'Open Napplet'}).click();

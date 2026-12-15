@@ -124,6 +124,7 @@ test('explicit Settings open retains bounded loader reasons before consent or st
   });
   const source = { query: async () => [event], readHtml: async () => html };
   const review = async () => assert.fail('an unverified napplet must not request consent');
+  const pin = descriptorForPublishedArtifact(await verifyArtifact(await verifyManifest({kind: 5129, eventId: event.id, pubkey: event.pubkey}, event), html), SESSION);
   const outcomes = [
     { query: async () => { throw lookupError; }, code: 'PUBLISHED_LOOKUP_UNAVAILABLE', text: /could not complete its relay lookup/ },
     { query: async () => [], code: 'PUBLISHED_NOT_FOUND', text: /No matching signed publication/ },
@@ -135,6 +136,13 @@ test('explicit Settings open retains bounded loader reasons before consent or st
       assert.equal((error as { code?: string }).code, code);
       const message = publishedOpenFailureText(error);
       assert.match(message, text);
+      assert.doesNotMatch(message, /private|wss:/);
+      return true;
+    });
+    await assert.rejects(coordinator({ ...source, ...override }).reopenPinned(pin, new AbortController().signal, review), error => {
+      assert.equal((error as { code?: string }).code, code);
+      const message = publishedOpenFailureText(error, 'saved-pin');
+      assert.match(message, code === 'PUBLISHED_NOT_FOUND' ? /The saved version was unavailable/ : text);
       assert.doesNotMatch(message, /private|wss:/);
       return true;
     });
@@ -198,7 +206,7 @@ test('restored exact pins retain prior game access and require approval before s
     assert.equal(request.eventId, handler.id);
     assert.deepEqual(request.domains, ['intent']);
     return false;
-  }));
+  }), error => publishedOpenFailureText(error, 'saved-pin').startsWith('Opening cancelled.'));
   assert.deepEqual(calls, before);
   assert.equal((await oldHandler.store.readAccessGrant())?.supportReview, oldHandler.review);
   const accepted = await service.reopenPinned(restored.sessions[1]!, signal, async () => true);
@@ -354,7 +362,7 @@ test('unsupported requested capabilities warn without granting unsupported domai
   const deniedDomains: (readonly string[])[] = [];
   await assert.rejects(service.openLink(link, new AbortController().signal, async review => {
     deniedDomains.push(review.unsupportedDomains); return false;
-  }), { code: 'PUBLISHED_SESSION_FAILED' });
+  }), error => publishedOpenFailureText(error).startsWith('Opening cancelled.'));
   assert.deepEqual(deniedDomains, [['webrtc']]);
   assert.equal(calls.length, 0);
   const opened = await service.openLink(link, new AbortController().signal, async review => {
@@ -369,7 +377,7 @@ test('unsupported requested capabilities warn without granting unsupported domai
     assert.equal(review.metadata.legacyManifest, true);
     assert.equal(review.eventId, event.id);
     return false;
-  }), {code:'PUBLISHED_SESSION_FAILED'});
+  }), error => publishedOpenFailureText(error).startsWith('Opening cancelled.'));
   assert.deepEqual(calls, staged);
   const reopened = await service.reopenPinned(opened.descriptor, new AbortController().signal, async () => {
     assert.fail('unchanged support warning is remembered across reopen');

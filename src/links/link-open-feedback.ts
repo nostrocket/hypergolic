@@ -3,10 +3,13 @@ import type { NappletCoordinate } from '../napplets/resolve-link.ts';
 import { compactPublisher } from '../security/public-identity.ts';
 import type { NativeRegistration } from '../runtime/capability-protocol.ts';
 
+export type LinkNoticeAction = Readonly<{label: string; perform(): void}>;
+
 type LinkNotice = Readonly<{
   origin: NativeRegistration;
   message: string;
   review?: () => void;
+  action?: LinkNoticeAction;
   dismiss: () => void;
 }>;
 
@@ -40,11 +43,18 @@ export class LinkOpenFeedback {
   close(generation?: string) {
     if (generation === undefined || this.notice?.origin.generation === generation) this.notice?.dismiss();
   }
-  show(origin: NativeRegistration, message: string | null) {
+  show(origin: NativeRegistration, message: string | null, action?: LinkNoticeAction) {
     if (this.notice?.review) return;
     if (message === null) { this.close(origin.generation); return; }
-    if (this.notice?.origin.generation === origin.generation && this.notice.message === message) return;
-    const notice: LinkNotice = {origin, message, dismiss: () => { if (this.notice === notice) this.publish(null); }};
+    if (!action && this.notice?.origin.generation === origin.generation && this.notice.message === message) return;
+    const notice: LinkNotice = {
+      origin, message, dismiss: () => { if (this.notice === notice) this.publish(null); },
+      ...(action ? {action: {label: action.label, perform: () => {
+        if (this.notice !== notice) return;
+        this.publish(null);
+        action.perform();
+      }}} : {}),
+    };
     this.publish(notice);
   }
   /** Only the action on this exact notice releases its waiting request. It authorizes lookup, never opening. */

@@ -11,6 +11,7 @@ import { readPackagedPublication, type PackagedPublication } from './packaged-pu
 import { developmentSnapshotSource } from './development-snapshot.ts';
 import { createPublishedRevisionReads } from './published-revision-reads.ts';
 import { PublishedLoadError, type PublishedArtifactSource } from './loader.ts';
+import { PublishedOpenError } from './published-open-failure.ts';
 import { openPublishedArtifactCache } from './published-artifact-cache.ts';
 import { descriptorForPublishedArtifact, publishedHostInput } from './published-host-input.ts';
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
@@ -189,11 +190,22 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     const grant = ports.database.bindApp(owner);
     let admission;
     let reviewed = false;
+    let declined = false;
     try {
       admission = await requestFirstOpenConsent(artifact, owner, grant.port, controller.signal, active, exact ? async () => {
         reviewed = true;
         return chooseExact(true);
-      } : review, reopensPin ? 'saved-pin' : opensLink ? 'direct-open' : 'review');
+      } : async request => {
+        const approved = await review(request);
+        declined = approved === false;
+        return approved;
+      }, reopensPin ? 'saved-pin' : opensLink ? 'direct-open' : 'review');
+    } catch (error) {
+      if (declined && (reopensPin || opensLink)) {
+        active();
+        throw new PublishedOpenError('review-cancelled');
+      }
+      throw error;
     } finally { grant.revoke(); }
     active();
     if (exact && !reviewed && !await chooseExact(false)) fail();
@@ -224,8 +236,8 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     });
   } catch (error) {
     if (error instanceof ReviewBusyError) throw error;
-    if ((request.link !== undefined && error instanceof PublishedLoadError) ||
-        (request.exactOpen && error instanceof PublishedTransferError)) {
+    if (((request.link !== undefined || request.pinned) && (error instanceof PublishedLoadError || error instanceof PublishedOpenError)) ||
+        ((request.link !== undefined || request.pinned || request.exactOpen) && error instanceof PublishedTransferError)) {
       active();
       throw error;
     }

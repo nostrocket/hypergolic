@@ -120,6 +120,7 @@ for (const version of [
   'ec8f1cb8dddca04865f59105f86e6b9741e4e2d6c1f3cab586bcaf48645fae0a',
   '54f25dd032cb8916b526f0a55888fdfd0fc9e685d622a112cd760424dc32c6ce',
   '22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2',
+  'acabf035e0e8609208511343376865f8cb1c19fc4fa5a29dfd280b1e83fe8c0d',
 ]) test(`the bundled Discover card at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
   const {database} = await setup(t);
   const instance = '58274370-ec8f-4058-a4cc-b63e7e75ca4b';
