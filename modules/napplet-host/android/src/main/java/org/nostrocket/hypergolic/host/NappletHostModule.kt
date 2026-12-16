@@ -155,7 +155,11 @@ class NappletHostModule : Module() {
         android.os.Debug.getPss().takeIf { it > 0 }?.times(1024L)
       }
       val (views, covered) = withContext(Dispatchers.Main.immediate) { NappletHostView.readyViewCounts() }
-      mapOf<String, Any?>("appBytes" to appBytes, "rendererBytes" to null, "views" to views, "covered" to covered)
+      // Cumulative across shell threads. Only differences within this process are meaningful.
+      val cpuMs = android.os.Process.getElapsedCpuTime().takeIf { it >= 0 }
+      val elapsedMs = android.os.SystemClock.elapsedRealtime()
+      mapOf<String, Any?>("appBytes" to appBytes, "rendererBytes" to null, "views" to views, "covered" to covered,
+        "cpuMs" to cpuMs, "elapsedMs" to elapsedMs)
     }
     AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
       NappletHostView.getMediaSessionCount(sessionId, generation)

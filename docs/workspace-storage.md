@@ -241,9 +241,13 @@ diagnostics record renderer exits separately from relay failures.
 
 ### Shell diagnostics
 
-Open **Settings → Shell diagnostics** for a local snapshot. Opening the screen,
-returning to it from the background or tapping **Refresh** reads existing
-counters. It makes no relay probes and starts no background monitor.
+Open **Settings → Shell diagnostics** for a local view of the shell. While
+this screen is open in the foreground it samples every five seconds and keeps
+up to five minutes of shell memory and CPU readings in memory. **Refresh**
+also reads the counters on demand. Closing the screen clears its graph data.
+Backgrounding pauses sampling. The first reading after a gap has no CPU rate.
+One busy core equals 100%, so a multithreaded process can exceed 100%.
+The charts make no relay probes and cannot measure a separate renderer.
 
 - Android reports the shell’s proportional set size (PSS). iOS reports the
   shell’s physical footprint. Neither includes a separate web content process.

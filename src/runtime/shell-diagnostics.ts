@@ -4,6 +4,8 @@ import {rendererHistory} from './renderer-history';
 
 interface Memory {
   appBytes: number | null;
+  cpuMs: number | null;
+  elapsedMs: number | null;
   rendererBytes: number | null;
   views: number | null;
   covered: number | null;

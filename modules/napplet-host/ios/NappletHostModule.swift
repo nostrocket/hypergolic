@@ -18,6 +18,12 @@ private func shellFootprintBytes() -> Double? {
   return Double(info.phys_footprint)
 }
 
+private func shellClockMilliseconds(_ clock: clockid_t) -> Double? {
+  var reading = timespec()
+  guard clock_gettime(clock, &reading) == 0 else { return nil }
+  return Double(reading.tv_sec) * 1_000 + Double(reading.tv_nsec) / 1_000_000
+}
+
 public final class NappletHostModule: Module {
   private let relayNetwork = RelayNetworkMonitor()
   private let publishedHTTPS = PublishedHTTPSBridgeOwner()
@@ -88,6 +94,9 @@ public final class NappletHostModule: Module {
       let (views, covered) = await RestrictedNappletHost.readyViewCounts()
       var result: [String: Any] = ["views": views, "covered": covered, "appBytes": NSNull(), "rendererBytes": NSNull()]
       if let bytes = shellFootprintBytes() { result["appBytes"] = bytes }
+      // Cumulative across shell threads. Only differences within this process are meaningful.
+      result["cpuMs"] = shellClockMilliseconds(CLOCK_PROCESS_CPUTIME_ID).map { NSNumber(value: $0) } ?? NSNull()
+      result["elapsedMs"] = shellClockMilliseconds(CLOCK_MONOTONIC).map { NSNumber(value: $0) } ?? NSNull()
       return result
     }
     AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { createTrendHistory, SAMPLE_INTERVAL_MS, type TrendPoint } from '../runtime/diagnostic-trends';
+import { DiagnosticTrends } from './DiagnosticTrends';
 import { readShellDiagnostics } from '../runtime/shell-diagnostics';
 import { memoryReading, rendererEvents, responseReading } from './diagnostic-display';
 import { roomTitles } from './settings-directory';
@@ -9,31 +11,45 @@ import { useShellStyles, type ShellFonts, type ShellPalette } from './theme';
 type Snapshot = Awaited<ReturnType<typeof readShellDiagnostics>>;
 
 function useDiagnosticsSnapshot() {
-  const [sample, setSample] = useState<Snapshot | null>(null);
+  const [history] = useState(createTrendHistory);
+  const [sample, setSample] = useState<(Snapshot & {points: readonly TrendPoint[]}) | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const request = useRef(0);
+  const pending = useRef(false);
   const refresh = useCallback(async () => {
-    if (AppState.currentState !== 'active') return;
+    if (AppState.currentState !== 'active' || pending.current) return;
     const id = ++request.current;
+    pending.current = true;
     try {
       const data = await readShellDiagnostics();
-      if (request.current !== id) return;
-      setSample(data);
+      if (id !== request.current) return;
+      setSample({...data, points: history.add(data)});
       setStatus('ready');
     } catch {
-      if (request.current === id) setStatus('failed');
+      if (id === request.current) { history.pause(); setStatus('failed'); }
+    } finally {
+      if (id === request.current) pending.current = false;
     }
-  }, []);
+  }, [history]);
 
   useEffect(() => {
-    const invalidate = () => { request.current++; };
-    const listener = AppState.addEventListener('change', state => {
-      if (state === 'active') void refresh();
-      else invalidate();
-    });
-    const initial = setTimeout(refresh, 0);
-    return () => { clearTimeout(initial); invalidate(); listener.remove(); };
-  }, [refresh]);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+      clearInterval(timer);
+      history.pause();
+      request.current++;
+      pending.current = false;
+    };
+    const start = () => {
+      stop();
+      if (AppState.currentState !== 'active') return;
+      void refresh();
+      timer = setInterval(refresh, SAMPLE_INTERVAL_MS);
+    };
+    const initial = setTimeout(start, 0);
+    const listener = AppState.addEventListener('change', () => { clearTimeout(initial); start(); });
+    return () => { clearTimeout(initial); stop(); listener.remove(); };
+  }, [history, refresh]);
 
   return {sample, status, reload: () => { setStatus('loading'); void refresh(); }};
 }
@@ -52,12 +68,13 @@ export function ShellDiagnostics({onBack}: {onBack(): void}) {
   </>;
 }
 
-function SnapshotDetails({sample}: {sample: Snapshot}) {
+function SnapshotDetails({sample}: {sample: Snapshot & {points: readonly TrendPoint[]}}) {
   const {styles} = useShellStyles(createStyles);
   return <>
-    <Text testID="shell-diagnostics-updated" accessibilityLiveRegion="polite" style={styles.detail}>
-      Local snapshot · {new Date(sample.sampledAt).toLocaleString()}
+    <Text testID="shell-diagnostics-updated" style={styles.detail}>
+      Updated · {new Date(sample.sampledAt).toLocaleString()}
     </Text>
+    <DiagnosticTrends points={sample.points} />
     <Group title="Memory and views" detail="The shell reading excludes separate rendering processes.">
       <Reading label={Platform.OS === 'android' ? 'Shell memory (PSS)' : 'Shell footprint'} value={memoryReading(sample.appBytes)} />
       <Reading label="Renderer memory" value={memoryReading(sample.rendererBytes)} />
