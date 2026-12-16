@@ -31,6 +31,7 @@ export class RoutingReviewService {
   private counter = 0;
   private listeners = new Set<() => void>();
   private snapshot: RoutingReviewItem | null = null;
+  private refreshTimer?: ReturnType<typeof setInterval>;
   private readonly slot?: ReviewSlot;
   constructor(slot?: ReviewSlot) { this.slot = slot; }
   assertAvailable(mayReview: () => boolean = () => true): void {
@@ -38,7 +39,20 @@ export class RoutingReviewService {
     this.slot.refresh();
     if (this.slot.getSnapshot()) throw new ReviewBusyError();
   }
-  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    this.updateRefreshTimer();
+    return () => { this.listeners.delete(listener); this.updateRefreshTimer(); };
+  };
+  private updateRefreshTimer() {
+    // A request waiting for focus can be pending with no visible sheet.
+    if (this.pending.length && this.listeners.size) {
+      this.refreshTimer ??= setInterval(() => this.refresh(), 250);
+    } else if (this.refreshTimer !== undefined) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
+  }
   getSnapshot = (): RoutingReviewItem | null => this.snapshot;
   private publish() {
     let item = this.pending.find(entry => { try { entry.active(); return entry.mayReview(); } catch { return false; } });
@@ -46,6 +60,7 @@ export class RoutingReviewService {
     if (item && this.slot && !this.slot.reserveRouting({id: item.id, origin: item.request.origin})) {
       this.end(item, new ReviewBusyError()); item = undefined;
     }
+    this.updateRefreshTimer();
     if (item?.id === this.snapshot?.id) return;
     this.snapshot = item ? Object.freeze({ id: item.id, request: item.request }) : null;
     this.notifyListeners();

@@ -22,3 +22,50 @@ test('an observer exception cannot interrupt revocation or retain a grant',async
 test('closing either endpoint dismisses its pending channel review',async()=>{
  const service=new RoutingReviewService(),peer={...origin,generation:'peer-generation',appId:'peer'};const result=service.ask({kind:'channel',origin,peer},()=>{},()=>true);service.close(peer.generation);assert.deepEqual(await result,{allow:false});assert.equal(service.getSnapshot(),null);
 });
+
+test('review polling follows pending work, even while the sheet is hidden, and stops after revocation', async t => {
+  t.mock.timers.enable({apis:['setInterval']});
+  const service = new RoutingReviewService();
+  const refresh = t.mock.method(service, 'refresh');
+  const stop = service.subscribe(() => {});
+  t.mock.timers.tick(5000);
+  assert.equal(refresh.mock.callCount(), 0);
+  let focused = false, live = true;
+  const result = service.ask(topic, () => {if (!live) throw Error('revoked');}, () => focused);
+  assert.equal(service.getSnapshot(), null);
+  const another = service.subscribe(() => {});
+  const calls = refresh.mock.callCount();
+  focused = true;
+  t.mock.timers.tick(250);
+  assert.equal(refresh.mock.callCount(), calls + 1);
+  const id = service.getSnapshot()!.id;
+  stop();
+  live = false;
+  t.mock.timers.tick(250);
+  assert.equal(service.getSnapshot(), null);
+  assert.deepEqual(await result, {allow:false});
+  t.mock.timers.tick(5000);
+  assert.equal(refresh.mock.callCount(), calls + 2);
+  service.decide(id, {allow:true});
+  another();
+});
+
+test('review polling stops at last unsubscribe and cancels a hidden queue on account change', async t => {
+  t.mock.timers.enable({apis:['setInterval']});
+  const service = new RoutingReviewService();
+  const refresh = t.mock.method(service, 'refresh');
+  const hidden = service.ask(topic, () => {}, () => false);
+  const before = refresh.mock.callCount();
+  const stop = service.subscribe(() => {});
+  t.mock.timers.tick(250);
+  stop();
+  t.mock.timers.tick(5000);
+  assert.equal(refresh.mock.callCount(), before + 1);
+  const resumed = service.subscribe(() => {});
+  t.mock.timers.tick(250);
+  service.cancelAll();
+  assert.deepEqual(await hidden, {allow:false});
+  t.mock.timers.tick(5000);
+  assert.equal(refresh.mock.callCount(), before + 2);
+  resumed();
+});

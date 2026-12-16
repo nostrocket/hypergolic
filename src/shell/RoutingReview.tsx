@@ -24,9 +24,8 @@ export function RoutingReview({service, reviewSlot, blocked = false}: {service: 
   const current = useSyncExternalStore(reviewSlot?.subscribe ?? subscribe, reviewSlot?.getSnapshot ?? empty);
   useEffect(() => {
     if (!service) return;
-    const timer = setInterval(() => service.refresh(), 250);
     const state = AppState.addEventListener('change', next => { if (next !== 'active') service.cancelAll(); else service.refresh(); });
-    return () => {clearInterval(timer); state.remove();};
+    return () => state.remove();
   }, [service]);
   useEffect(() => { if (blocked) service?.cancelAll(); }, [blocked, service]);
   return service && item && !blocked && (!reviewSlot || current?.lane === 'routing' && current.item.id === item.id) ? <RoutingReviewSheet key={item.id} service={service} item={item} /> : null;

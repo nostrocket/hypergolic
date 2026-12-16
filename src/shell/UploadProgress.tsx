@@ -35,14 +35,12 @@ const RecoveryRow = memo(function RecoveryRow({row, checking, attempted, onCheck
           </View>;
 });
 const recoveryKey = (row: UploadRecoveryRecord): string => row.uploadId;
-function Recovery({service, blocked}: {service: UploadRecoveryService; blocked: boolean}) {
+function Recovery({service, blocked, hasSource}: {service: UploadRecoveryService; blocked: boolean; hasSource: boolean}) {
   const { styles } = useShellStyles(createStyles);
   const insets = useSafeAreaInsets();
   const snapshot = useSyncExternalStore(service.subscribe, service.getSnapshot);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    service.refresh(); const timer = setInterval(() => service.refresh(), 1000); return () => clearInterval(timer);
-  }, [service]);
+  useEffect(() => service.observeRecords(hasSource), [service, hasSource]);
   const records = snapshot.records.filter(row => ['unknown','present','absent'].includes(row.state));
   const unknown = records.filter(row => row.state === 'unknown').length;
   const checking = useMemo(() => new Set(snapshot.checking), [snapshot.checking]);
@@ -88,7 +86,8 @@ export function UploadProgress({service, snapshot, workspace, blocked, reviewing
     {outcome && !blocked && !reviewing && <Pressable testID="upload-outcome" accessibilityRole="button" accessibilityLabel={outcomeText(outcome)} accessibilityHint="Dismiss upload result" onPress={() => service?.dismissOutcome(outcome.id)}>
       <Text accessibilityLiveRegion="polite" style={styles.notice}>{outcomeText(outcome)}</Text>
     </Pressable>}
-    {service?.recovery && <Recovery service={service.recovery} blocked={blocked || reviewing} />}
+    {service?.recovery && <Recovery service={service.recovery} blocked={blocked || reviewing}
+      hasSource={workspace?.sessions.length !== 0 || snapshot.pending > 0 || snapshot.active.length > 0} />}
   </View>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({
