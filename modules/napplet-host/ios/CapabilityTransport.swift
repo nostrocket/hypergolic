@@ -92,7 +92,7 @@ struct CapabilityConfiguration {
     case "system-lab": expected = ["storage", "system"]
     case "nap-support": expected = ["link", "theme"]
     case "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1": expected = ["intent", "inc", "notify", "config", "theme"]
-    case "feed-lab-v1": expected = ["identity", "outbox", "relay", "theme"]
+    case "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
     case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
     case "published":
       expected = Set(domains)

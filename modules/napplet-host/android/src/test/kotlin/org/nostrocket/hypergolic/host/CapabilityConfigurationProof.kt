@@ -122,12 +122,15 @@ object CapabilityConfigurationProof {
       checkProof(restored.fixture == fixture)
       denied(raw(fixture, domains + "relay"))
     }
-    val archivedFeed = CapabilityConfiguration(raw("feed-lab-v1", listOf("identity", "outbox", "relay", "theme")), "feed-archive-generation")
-    checkProof(archivedFeed.fixture == "feed-lab-v1" && archivedFeed.grantedDomains.size == 4)
-    denied(raw("feed-lab-v1", listOf("identity", "relay", "theme")))
-    denied(raw("feed-lab-v1", listOf("identity", "outbox", "relay", "theme", "storage")))
-    denied(raw("feed-lab-v1", listOf("identity", "outbox", "relay", "theme", "relay")))
-    denied(raw("feed-lab-v2", listOf("identity", "outbox", "relay", "theme")))
+    for (fixture in listOf("feed-lab-v1", "feed-lab-v2")) {
+      val domains = listOf("identity", "outbox", "relay", "theme")
+      val archivedFeed = CapabilityConfiguration(raw(fixture, domains), "feed-archive-generation")
+      checkProof(archivedFeed.fixture == fixture && archivedFeed.grantedDomains == domains)
+      denied(raw(fixture, domains - "outbox"))
+      denied(raw(fixture, domains + "storage"))
+      denied(raw(fixture, domains + "relay"))
+    }
+    denied(raw("feed-lab-v3", listOf("identity", "outbox", "relay", "theme")))
     val archive3 = CapabilityConfiguration(raw("approval-lab-v3", listOf("identity", "relay", "theme")), "archive3-generation")
     checkProof(archive3.fixture == "approval-lab-v3" && archive3.allowsRelay)
     checkProof(archive3.grantedDomains == listOf("identity", "relay", "theme"))

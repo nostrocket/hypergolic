@@ -8,7 +8,11 @@ function element<T extends HTMLElement>(id: string): T {
 const lab = element('lab'), status = element('status'), events = element<HTMLOListElement>('events');
 const filters = element<HTMLTextAreaElement>('filters'), query = element<HTMLButtonElement>('query'), empty = element<HTMLButtonElement>('empty');
 const start = element<HTMLButtonElement>('subscribe'), close = element<HTMLButtonElement>('close'), streamStatus = element('stream-status');
-let subscription: ReturnType<typeof relay.subscribe> | null = null;
+// Optional local binding for a correlated relay.closed reply. SDK 0.27.2 forwards the handle unchanged.
+type FeedSubscription = ReturnType<typeof relay.subscribe> & {
+  onClosed?(handler: (reason?: string) => void): void;
+};
+let subscription: FeedSubscription | null = null;
 let streamCount = 0, eose = false;
 const recentIds = new Set<string>();
 const outboxButton = element<HTMLButtonElement>('outbox-query'), outboxStatus = element('outbox-status'), outboxResult = element('outbox-result');
@@ -61,14 +65,21 @@ function stopLive(): void {
   const current = subscription; subscription = null; current?.close();
   streamStatus.textContent = 'Live feed closed.'; lab.dataset.stream = 'closed'; controls();
 }
+function closedByShell(current: FeedSubscription, reason: unknown): void {
+  if (disposed || current !== subscription) return;
+  subscription = null;
+  lab.dataset.stream = 'closed';
+  streamStatus.textContent = `Live feed closed: ${typeof reason === 'string' ? reason : 'unavailable'}`;
+  controls();
+}
 start.addEventListener('click', () => {
   if (disposed || busy || !ready || subscription) return;
   try {
     const input: unknown = JSON.parse(filters.value);
     if (!Array.isArray(input) || input.length < 1 || input.length > 4 || !input.every(value => value && typeof value === 'object' && !Array.isArray(value))) throw new Error('Enter a list of note filters.');
     events.replaceChildren(); recentIds.clear(); streamCount = 0; eose = false; liveStatus(); lab.dataset.stream = 'open';
-    subscription = relay.subscribe(input as NostrFilter[], ({ event }) => {
-      if (disposed || !subscription || recentIds.has(event.id)) return;
+    const current: FeedSubscription = relay.subscribe(input as NostrFilter[], ({ event }) => {
+      if (disposed || current !== subscription || recentIds.has(event.id)) return;
       if (typeof event.content !== 'string' || typeof event.id !== 'string') { stopLive(); return; }
       const row = document.createElement('li'), content = document.createElement('p'), id = document.createElement('code');
       row.dataset.eventId = event.id; content.textContent = event.content; id.textContent = event.id; row.append(content, id); events.prepend(row);
@@ -76,16 +87,17 @@ start.addEventListener('click', () => {
       if (events.children.length > 32) { const last = events.lastElementChild as HTMLElement; recentIds.delete(last.dataset.eventId!); last.remove(); }
       if (streamCount >= Number.MAX_SAFE_INTEGER) { stopLive(); return; }
       liveStatus();
-    }, () => { if (!disposed && subscription) { eose = true; liveStatus(); } });
+    }, () => { if (!disposed && current === subscription) { eose = true; liveStatus(); } });
+    subscription = current;
+    current.onClosed?.(reason => closedByShell(current, reason));
     controls();
   } catch (error) { stopLive(); streamStatus.textContent = `Live feed failed: ${error instanceof Error ? error.message : 'unavailable'}`; }
 });
 close.addEventListener('click', stopLive);
-// The SDK handle has no terminal callback. The captured parent is the sole shell sender.
+// Older window-only bindings lack the callback. Never mix their messages with a private stream.
 window.addEventListener('message', event => {
-  if (event.source !== parent || !subscription || event.data?.type !== 'relay.closed') return;
-  subscription = null; lab.dataset.stream = 'closed';
-  streamStatus.textContent = `Live feed closed: ${typeof event.data.reason === 'string' ? event.data.reason : 'unavailable'}`; controls();
+  if (!event.isTrusted || event.source !== parent || !subscription || subscription.onClosed || event.data?.type !== 'relay.closed') return;
+  closedByShell(subscription, event.data.reason);
 });
 query.addEventListener('click', () => { void read(); });
 empty.addEventListener('click', () => { filters.value = '[{"kinds":[1],"limit":0}]'; void read(); });

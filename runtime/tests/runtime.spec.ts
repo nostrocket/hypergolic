@@ -105,11 +105,14 @@ for (const [fixture, expectedSha, expectedAggregate] of [
   expect(manifest).not.toHaveProperty('sig');
 });
 
-test('saved Feed Lab artifact keeps its exact bytes and authority', async () => {
-  const bytes = readFileSync('fixtures/feed-lab-v1.html');
-  const manifest = JSON.parse(readFileSync('fixtures/feed-lab-v1-manifest.json', 'utf8'));
-  expect(createHash('sha256').update(bytes).digest('hex')).toBe('2cb048da03eb3f9d9759a04961960ca2bc469386e8edddc58df4f54cdc8b92d0');
-  expect(manifest.aggregateHash).toBe('eec5f146e50415c9c07db0298682a75d4e4c94e7e3ef7e18a3f37a87e1825642');
+for (const [fixture, sha256, aggregate] of [
+  ['feed-lab-v1', '2cb048da03eb3f9d9759a04961960ca2bc469386e8edddc58df4f54cdc8b92d0', 'eec5f146e50415c9c07db0298682a75d4e4c94e7e3ef7e18a3f37a87e1825642'],
+  ['feed-lab-v2', 'f32d7e76ca80e5e210a81ffe8e03c799dcb35d6acc66765af728a87ca1a4da60', '60ac82311fc04a93b3218d9bfaf23256c4a1f6902c59147a5542c9d2e27f0606'],
+]) test(`saved Feed Lab artifact ${fixture} keeps its exact bytes and authority`, async () => {
+  const bytes = readFileSync(`fixtures/${fixture}.html`);
+  const manifest = JSON.parse(readFileSync(`fixtures/${fixture}-manifest.json`, 'utf8'));
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(sha256);
+  expect(manifest.aggregateHash).toBe(aggregate);
   expect(manifest.tags.filter((tag: string[]) => tag[0] === 'requires')).toEqual([
     ['requires', 'identity'], ['requires', 'outbox'], ['requires', 'relay'],
   ]);

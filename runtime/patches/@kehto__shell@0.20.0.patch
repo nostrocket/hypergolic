@@ -272,7 +272,52 @@ index 523bcf1..addbe8b 100644
      }
      const shell2 = {
        ready: () => ready,
-@@ -1535,10 +1620,29 @@ function nappletNamespacePrelude(domains) {
+@@ -1471,13 +1556,20 @@
+     return {
+       subscribe(filters, onEvent, onEose, options) {
+         const subId = id();
++        let ended = false, onClosed;
+         const off = listen((event) => {
+           if (!isParentMessage(event)) return;
+           const msg = event.data;
+           if (typeof msg !== "object" || msg === null || msg.subId !== subId) return;
+           if (msg.type === "relay.event") onEvent(msg.result);
+           else if (msg.type === "relay.eose") onEose();
+-          else if (msg.type === "relay.closed") off();
++          else if (msg.type === "relay.closed") {
++            ended = true;
++            off();
++            const notify = onClosed;
++            onClosed = void 0;
++            notify?.(typeof msg.reason === "string" ? msg.reason : void 0);
++          }
+         });
+         fire({
+           type: "relay.subscribe",
+@@ -1486,10 +1578,18 @@
+           filters: Array.isArray(filters) ? filters : [filters],
+           ...options?.relay ? { relay: options.relay } : {}
+         });
+-        return subscriptionHandle(() => {
+-          fire({ type: "relay.close", id: id(), subId });
+-          off();
+-        });
++        return {
++          close() {
++            if (ended) return;
++            ended = true;
++            onClosed = void 0;
++            off();
++            fire({ type: "relay.close", id: id(), subId });
++          },
++          onClosed(handler) {
++            if (!ended && typeof handler === "function") onClosed = handler;
++          }
++        };
+       },
+       publish(template) {
+         return request(
+@@ -1535,10 +1635,29 @@ function nappletNamespacePrelude(domains) {
        }
        return topic;
      }
@@ -303,7 +348,7 @@ index 523bcf1..addbe8b 100644
        for (const handler of state.closedHandlers) handler(closed);
      }
      function makeChannelHandle(state) {
-@@ -1547,7 +1651,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1547,7 +1666,7 @@ function nappletNamespacePrelude(domains) {
          peer: state.peer,
          emit(payload) {
            if (state.closed) return;
@@ -312,7 +357,7 @@ index 523bcf1..addbe8b 100644
          },
          on(handler) {
            if (typeof handler !== "function") throw new TypeError("INC channel event handler must be a function");
-@@ -1600,7 +1704,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1600,7 +1719,7 @@ function nappletNamespacePrelude(domains) {
          if (pending.length >= maxRetainedEvents) {
            unopenedEvents.delete(channelId);
            unopenedClosed.set(channelId, { channelId, reason: "buffer overflow" });
@@ -321,7 +366,7 @@ index 523bcf1..addbe8b 100644
            return;
          }
          pending.push(event);
-@@ -1640,11 +1744,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1640,11 +1759,7 @@ function nappletNamespacePrelude(domains) {
      return {
        emit(topic, payload) {
          const transposed = normalizeConventionUri(topic, arguments.length > 1);
@@ -334,7 +379,7 @@ index 523bcf1..addbe8b 100644
        },
        on(topic, callback) {
          const stableTopic = stableSubscriptionTopic(topic);
-@@ -1674,11 +1774,11 @@ function nappletNamespacePrelude(domains) {
+@@ -1674,11 +1789,11 @@ function nappletNamespacePrelude(domains) {
            topicStates.set(stableTopic, state);
            fire({ type: "inc.subscribe", id: subscriptionId, topic: stableTopic });
          }
@@ -349,7 +394,7 @@ index 523bcf1..addbe8b 100644
            if (current.handlers.size !== 0) return;
            current.offEvent();
            current.offResult();
-@@ -1717,7 +1817,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1717,7 +1832,7 @@ function nappletNamespacePrelude(domains) {
            );
          },
          broadcast(payload) {
@@ -358,7 +403,7 @@ index 523bcf1..addbe8b 100644
          }
        }
      };
-@@ -1813,6 +1913,19 @@ function nappletNamespacePrelude(domains) {
+@@ -1813,6 +1928,19 @@ function nappletNamespacePrelude(domains) {
      "submit"
    ]);
    let keysSmartForwardingInstalled = false;
@@ -378,7 +423,7 @@ index 523bcf1..addbe8b 100644
    function normalizeKeyName(key) {
      if (typeof key !== "string") return "";
      return key.length === 1 ? key.toUpperCase() : key;
-@@ -1821,6 +1934,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1821,6 +1949,7 @@ function nappletNamespacePrelude(domains) {
      return `${value.ctrl}|${value.alt}|${value.shift}|${value.meta}|${normalizeKeyName(value.key)}`;
    }
    function bindingComboKey(binding) {
@@ -386,7 +431,7 @@ index 523bcf1..addbe8b 100644
      if (typeof binding !== "string" || binding.trim() === "") return null;
      const parts = binding.split("+");
      const key = parts.pop()?.trim();
-@@ -1904,24 +2018,53 @@ function nappletNamespacePrelude(domains) {
+@@ -1904,24 +2033,53 @@ function nappletNamespacePrelude(domains) {
      if (keysSmartForwardingInstalled) return;
      keysSmartForwardingInstalled = true;
      listen((event) => {
@@ -446,7 +491,7 @@ index 523bcf1..addbe8b 100644
          keyEvent.preventDefault?.();
          notifyKeyAction(actionId);
          return;
-@@ -1958,7 +2101,7 @@ function nappletNamespacePrelude(domains) {
+@@ -1958,7 +2116,7 @@ function nappletNamespacePrelude(domains) {
          }
          callbacks.add(callback);
          const off = listen((event) => {
@@ -455,7 +500,7 @@ index 523bcf1..addbe8b 100644
            const msg = event.data;
            if (typeof msg === "object" && msg !== null && msg.type === "keys.action" && msg.actionId === actionId) callback();
          });
-@@ -2033,6 +2176,8 @@ function nappletNamespacePrelude(domains) {
+@@ -2033,6 +2191,8 @@ function nappletNamespacePrelude(domains) {
    }
    function makeConfig() {
      let schema = null;
@@ -464,7 +509,7 @@ index 523bcf1..addbe8b 100644
      return {
        registerSchema: (nextSchema, version2) => request(
          { type: "config.registerSchema", schema: nextSchema, ...version2 === void 0 ? {} : { version: version2 } },
-@@ -2044,15 +2189,27 @@ function nappletNamespacePrelude(domains) {
+@@ -2044,15 +2204,27 @@ function nappletNamespacePrelude(domains) {
        ),
        get: () => request({ type: "config.get" }, "config.values", (msg) => msg.values ?? {}),
        subscribe(callback) {
@@ -495,7 +540,7 @@ index 523bcf1..addbe8b 100644
          });
        },
        openSettings: (options) => fire({ type: "config.openSettings", ...options && typeof options === "object" ? options : {} }),
-@@ -2062,7 +2219,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2062,7 +2234,7 @@ function nappletNamespacePrelude(domains) {
            const msg = event.data;
            if (typeof msg === "object" && msg !== null && msg.type === "config.schemaError") callback(msg);
          });
@@ -504,7 +549,7 @@ index 523bcf1..addbe8b 100644
        },
        get schema() {
          return schema;
-@@ -2071,18 +2228,80 @@ function nappletNamespacePrelude(domains) {
+@@ -2071,18 +2243,80 @@ function nappletNamespacePrelude(domains) {
    }
    function makeResource() {
      const objectUrls = /* @__PURE__ */ new Set();
@@ -587,7 +632,7 @@ index 523bcf1..addbe8b 100644
              if (objectUrl) {
                URL.revokeObjectURL(objectUrl);
                objectUrls.delete(objectUrl);
-@@ -2090,14 +2309,17 @@ function nappletNamespacePrelude(domains) {
+@@ -2090,14 +2324,17 @@ function nappletNamespacePrelude(domains) {
              }
            }
          };
@@ -606,7 +651,7 @@ index 523bcf1..addbe8b 100644
          for (const url of objectUrls) URL.revokeObjectURL(url);
          objectUrls.clear();
        }
-@@ -2221,6 +2443,19 @@ function nappletNamespacePrelude(domains) {
+@@ -2221,6 +2458,19 @@ function nappletNamespacePrelude(domains) {
    }
    function makeIntent() {
      const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
@@ -626,7 +671,7 @@ index 523bcf1..addbe8b 100644
      const normalizeRequest = (value) => {
        if (!value || typeof value !== "object" || Array.isArray(value)) {
          throw new TypeError("Intent request must be an object");
-@@ -2229,7 +2464,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2229,7 +2479,7 @@ function nappletNamespacePrelude(domains) {
        if (hasOwn(supplied, "sender")) {
          throw new TypeError("Intent callers cannot supply sender");
        }
@@ -635,7 +680,7 @@ index 523bcf1..addbe8b 100644
        if (Object.keys(supplied).some((field) => !allowed2.includes(field))) {
          throw new TypeError("Intent request contains unsupported fields");
        }
-@@ -2262,28 +2497,110 @@ function nappletNamespacePrelude(domains) {
+@@ -2262,28 +2512,110 @@ function nappletNamespacePrelude(domains) {
          ...typeof supplied.convention === "string" ? { convention: supplied.convention } : {},
          ...hasOwn(supplied, "payload") ? { payload: supplied.payload } : {},
          ...typeof supplied.handler === "string" ? { handler: supplied.handler } : {},
@@ -762,7 +807,7 @@ index 523bcf1..addbe8b 100644
        available: (archetype) => request(
          { type: "intent.available", archetype },
          "intent.available.result",
-@@ -2367,25 +2684,28 @@ function nappletNamespacePrelude(domains) {
+@@ -2367,25 +2699,28 @@ function nappletNamespacePrelude(domains) {
        open: (url, options) => request(
          { type: "link.open", url, ...options ? { options } : {} },
          "link.open.result",
@@ -797,7 +842,7 @@ index 523bcf1..addbe8b 100644
        add: (list, items, options) => req("lists.add", { list, items, ...options ? { options } : {} }),
        remove: (list, items, options) => req("lists.remove", { list, items, ...options ? { options } : {} })
      };
-@@ -2396,7 +2716,12 @@ function nappletNamespacePrelude(domains) {
+@@ -2396,7 +2731,12 @@ function nappletNamespacePrelude(domains) {
        encodeNip19: (input) => req("common.encodeNip19", { input }),
        decodeNip19: (value) => req("common.decodeNip19", { value }),
        getProfile: (targetValue) => req("common.getProfile", { target: targetValue }),
@@ -811,7 +856,7 @@ index 523bcf1..addbe8b 100644
        follow: (...pubkeys) => req("common.follow", { pubkeys }),
        unfollow: (...pubkeys) => req("common.unfollow", { pubkeys }),
        react: (targetEventId, reaction, customEmojiHref) => req("common.react", {
-@@ -2479,7 +2804,7 @@ function nappletNamespacePrelude(domains) {
+@@ -2479,7 +2819,7 @@ function nappletNamespacePrelude(domains) {
      return intent;
    }
    function isProtectedDomain(domain) {
@@ -820,7 +865,7 @@ index 523bcf1..addbe8b 100644
    }
    function makeDomain(domain, existing) {
      if (domain === "shell") return shell;
-@@ -2487,14 +2812,13 @@ function nappletNamespacePrelude(domains) {
+@@ -2487,14 +2827,13 @@ function nappletNamespacePrelude(domains) {
      if (domain === "identity") return makeProtectedIdentity();
      if (domain === "theme") return makeProtectedTheme();
      if (domain === "intent") return makeProtectedIntent();
@@ -836,7 +881,7 @@ index 523bcf1..addbe8b 100644
        case "media":
          return makeMedia();
        case "notify":
-@@ -2576,6 +2900,10 @@ function nappletNamespacePrelude(domains) {
+@@ -2576,6 +2915,10 @@ function nappletNamespacePrelude(domains) {
      }
      return guardNappletNamespace(next);
    }
@@ -847,7 +892,7 @@ index 523bcf1..addbe8b 100644
    let root = buildNappletNamespace(target.napplet);
    Object.defineProperty(target, "napplet", {
      get() {
-@@ -2632,7 +2960,7 @@ function createKeysProxy(deps) {
+@@ -2632,7 +2975,7 @@ function createKeysProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -856,7 +901,7 @@ index 523bcf1..addbe8b 100644
      }
    };
  }
-@@ -2645,7 +2973,7 @@ function createMediaProxy(deps) {
+@@ -2645,7 +2988,7 @@ function createMediaProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);
@@ -865,7 +910,7 @@ index 523bcf1..addbe8b 100644
      }
    };
  }
-@@ -2658,7 +2986,7 @@ function createNotifyProxy(deps) {
+@@ -2658,7 +3001,7 @@ function createNotifyProxy(deps) {
      },
      emit(windowId, envelope) {
        const win = deps.originRegistry.getIframeWindow(windowId);

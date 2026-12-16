@@ -11,7 +11,16 @@ The genuine SDK sends `relay.subscribe` with original `id`, caller `subId`,
 filters and optional relay. Replies are canonical `relay.event` with
 `result: {event}`, `relay.eose`, and terminal `relay.closed`; `relay.close`
 preserves its original caller ID. There is no public subscribe/close result ACK.
-EOSE completes stored history while later matching events continue. Idle Android streams send a WebSocket ping after 45 seconds and allow 15 seconds for its pong. iOS enables TCP keepalive after 45 idle seconds and allows three probes five seconds apart. A detected disconnect enters the existing bounded retry policy. A zero-limit
+EOSE completes stored history while later matching events continue.
+
+The injected Kehto binding exposes `handle.onClosed(handler)` as a local extension
+to the subscription handle. Register immediately after subscribing. The last
+handler receives the optional reason once, after the matching `relay.closed`
+detaches the listener. Calling `close()` locally cancels that handler. No callback
+or extra field crosses the wire, and private replies stay on their original port.
+Feed Lab uses this callback to restore Start after a terminal error.
+
+Idle Android streams send a WebSocket ping after 45 seconds and allow 15 seconds for its pong. iOS enables TCP keepalive after 45 idle seconds and allows three probes five seconds apart. A detected disconnect enters the existing bounded retry policy. A zero-limit
 filter starts matching live events only after its relay connection sends EOSE.
 The coordinator supplies that phase privately to the runtime because other relays
 may still be sending stored history. The runtime omits the phase from the guest

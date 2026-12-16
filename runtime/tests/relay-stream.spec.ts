@@ -34,6 +34,50 @@ async function open(page:Page, initialLimit = 2) {
   const envelope=await page.evaluate(()=>(window as any).streamTest.requests.find((e:any)=>e.type==='relay-stream'));
   return {frame,envelope,subId:JSON.parse(envelope.message).subId};
 }
+test('Feed Lab consumes only its private terminal reply and can restart after a fault', async ({page}) => {
+  const {frame, envelope: other} = await open(page);
+  const start = frame.getByRole('button', {name: 'Start live feed'});
+  const close = frame.getByRole('button', {name: 'Close live feed'});
+  const status = frame.locator('#stream-status');
+  const starts = () => page.evaluate(() => (window as any).streamTest.requests.filter(
+    (request: {type:string}) => request.type === 'relay-stream'));
+  await start.click();
+  await expect.poll(starts).toHaveLength(2);
+  const [, active] = await starts();
+  const subId = JSON.parse(active.message).subId;
+  const reason = 'invalid or excessive relay stream';
+  await page.evaluate(subId => {
+    const frame = document.querySelector<HTMLIFrameElement>('#napplet')!;
+    frame.contentWindow!.postMessage({type:'relay.closed', subId, reason:'wrong channel'}, '*');
+  }, subId);
+  await finishScoped(page, other);
+  await expect.poll(() => closedReplies(page)).toBe(1);
+  await frame.evaluate(() => (window as any).napplet.theme.get());
+  await expect(start).toBeDisabled();
+  await expect(status).toContainText('loading history');
+
+  await page.evaluate(({active, subId, reason}) => {
+    (window as any).streamTest.push(active, {type:'relay.closed', subId, reason});
+  }, {active, subId, reason});
+  await expect(status).toHaveText('Live feed closed: ' + reason);
+  await expect(close).toBeDisabled();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect.poll(starts).toHaveLength(3);
+  const next = (await starts())[2];
+  expect(JSON.parse(next.message).subId).not.toBe(subId);
+  await finishScoped(page, active);
+  await page.evaluate(next => (window as any).streamTest.push(next, {
+    type:'relay.eose', subId:JSON.parse(next.message).subId,
+  }), next);
+  await expect(status).toContainText('history loaded');
+  await expect(start).toBeDisabled();
+  await finishScoped(page, next);
+  await expect(status).toHaveText('Live feed closed: unavailable');
+  await expect(start).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).portTrace.requests)).toEqual([]);
+});
+
 test('canonical stream survives EOSE and ordinary lease duration, shares native sequence and honors original close',async({page})=> {
   const h=await open(page);
   await page.evaluate(({envelope,subId,event})=>(window as any).streamTest.push(envelope,{type:'relay.event',subId,result:{event}}),{envelope:h.envelope,subId:h.subId,event});
