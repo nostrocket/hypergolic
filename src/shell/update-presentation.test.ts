@@ -61,3 +61,11 @@ test('Home explains each failure without echoing relay messages or offering to r
   assert.match(details,/First connection · 32 ms.*First event · 49 ms.*End of stored events · 61 ms/s);
   assert.match(details,/Review.*250 ms.*Queue · 30 ms.*First result · 65 ms.*Retries · 1.*Network changes · 1/s);
 });
+
+test('Settings explains a rollback or a missing release without treating either as a declined review', () => {
+  const rollback = updateFailure(new PublishedLoadError('PUBLISHED_REVISION_CONFLICT'), 'lookup');
+  assert.equal(rollback.text, 'The signed releases conflict or changed during review. Check for updates again later.');
+  const missing = updateFailure(new PublishedLoadError('PUBLISHED_NOT_FOUND'), 'lookup');
+  assert.match(missing.text, /Check your relay settings/);
+  assert.doesNotMatch(missing.text, /cancel|postpone|remove|unpin/i);
+});

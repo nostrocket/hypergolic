@@ -556,7 +556,7 @@ test('verified update is inert until explicit review and cannot roll back to an 
     async () => { assert.fail('same event is not an update'); }, async () => true), null);
   latest = oldEvent;
   await assert.rejects(service.prepareUpdate(updated.descriptor, new AbortController().signal,
-    async () => { assert.fail('rollback cannot be reviewed'); }, async () => true));
+    async () => { assert.fail('rollback cannot be reviewed'); }, async () => true), {code: 'PUBLISHED_REVISION_CONFLICT'});
   updated.revoke();
   epoch++;
 });

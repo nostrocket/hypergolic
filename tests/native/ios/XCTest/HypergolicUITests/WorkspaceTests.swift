@@ -759,6 +759,7 @@ final class WorkspaceTests: XCTestCase {
     try requireUpdateAction(cancel)
     try nativeTap(cancel, name: "published-update-cancel")
     try until("Cancelled update keeps v1 pinned and connected") {
+      self.app.staticTexts["Update postponed. Your current version is still selected."].exists &&
       !self.app.descendants(matching: .any).matching(identifier: updateReviewId).firstMatch.exists
         && self.app.staticTexts.matching(NSPredicate(format: "label == %@", "Pinned event " + oldEvent)).firstMatch.exists
         && self.app.buttons.matching(identifier: "published-update-check-" + sessionId).firstMatch.exists
@@ -838,7 +839,7 @@ final class WorkspaceTests: XCTestCase {
       throw Failure.invalid("Restored published session control did not include a UUID")
     }
     try nativeTap(olderCheck, name: "check-older-revision")
-    let olderStatus = app.staticTexts["Update cancelled or unavailable. Your current version is still selected."]
+    let olderStatus = app.staticTexts["The signed releases conflict or changed during review. Check for updates again later."]
     try until("Older signed revision rejected without review") { olderStatus.exists }
     let olderWasRejected = !app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "published-update-review-")).firstMatch.exists
       && app.staticTexts.matching(NSPredicate(format: "label == %@", "Pinned event " + newEvent)).firstMatch.exists

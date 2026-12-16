@@ -1,15 +1,14 @@
 import { UpdateAccessReview, UpdateVersionReview } from './UpdateReview';
 import { reviewStyles } from './review-styles';
 import {observeUpdateAvailability} from '../neighbor/update-runtime';
-import { publishedOpenFailureText } from './published-settings-actions';
-import { PublishedLoadError } from '../napplets/loader';
+import { updateActivity, updateFailure } from './update-presentation';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
 import type { NappletDescriptor } from './workspace';
 import { publishedCapabilityCompatibility, type NappletConsentReview } from '../napplets/first-open-consent';
-import type { PublishedUpdateReview } from '../napplets/published-session';
+import type { PublishedUpdateReview, PublishedUpdateStage } from '../napplets/published-session';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { RuntimeContext } from '../runtime/RuntimeContext';
 import { snapshotEventId } from '../napplets/published-identity';
@@ -74,30 +73,37 @@ export function UpdatePublishedNapplet({ session, check, compact = false }: {
     selected.resolve(accepted);
     setReview(null);
   };
-  const requestDecision = (next: Review, controller: AbortController) => new Promise<boolean>(resolve => {
-    if (controller.signal.aborted) { resolve(false); return; }
-    decision.current = {review: next, resolve};
-    setReview(next);
-  });
   const start = () => {
     if (busy || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setStatus('');
+    let stage: PublishedUpdateStage = 'lookup';
+    let postponed = false;
+    const progress = (next: PublishedUpdateStage) => {
+      if (controller.signal.aborted) return;
+      stage = next;
+      setStatus(updateActivity[next]);
+    };
+    const requestDecision = (next: Review) => new Promise<boolean>(resolve => {
+      if (controller.signal.aborted) { resolve(false); return; }
+      decision.current = {review: next, resolve(accepted) {
+        postponed = !accepted;
+        resolve(accepted);
+      }};
+      setReview(next);
+    });
+    progress(stage);
     void check(session, controller.signal,
-      request => requestDecision({ kind: 'update', request }, controller),
-      request => requestDecision({ kind: 'access', request }, controller),!!nearby)
-      .then(updated => { if (!controller.signal.aborted && !updated) setStatus('There is no newer verified version available.'); })
+      request => requestDecision({ kind: 'update', request }),
+      request => requestDecision({ kind: 'access', request }),
+      !!nearby, undefined, undefined, progress)
+      .then(updated => {
+        if (!controller.signal.aborted) setStatus(updated ? '' : 'There is no newer verified version available.');
+      })
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_NOT_FOUND') {
-          setStatus('The saved revision is unavailable. To choose a replacement, close this card, remove its Home pin and reopen the publication.');
-        } else if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_NO_DOWNLOAD_SERVER') {
-          setStatus(publishedOpenFailureText(error));
-        } else {
-          setStatus('Update cancelled or unavailable. Your current version is still selected.');
-        }
+        setStatus(postponed ? 'Update postponed. Your current version is still selected.' : updateFailure(error, stage).text);
       })
       .finally(() => {
         if (pending.current === controller) pending.current = null;

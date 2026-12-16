@@ -282,6 +282,9 @@ class PublishedUpdateDriver(base.Driver):
         self.wait(lambda observed: any(
             resource_id_suffix(n) == 'published-update-check-' + session_id for n in observed),
             'update review cancelled with session retained')
+        self.wait(lambda observed: any(
+            label(n) == 'Update postponed. Your current version is still selected.' for n in observed),
+            'explicit postponement confirmed without an update error')
         self.check('cancel-keeps-old-session', 'Update was declined and the original published session remains')
         self.capture('05-cancelled-v1')
         self.tap_id('settings-room-back', 'return from Napplet access')
@@ -341,7 +344,7 @@ class PublishedUpdateDriver(base.Driver):
         restarted_session_id = resource_id_suffix(check).removeprefix('published-update-check-')
         self.tap(check)
         _, nodes = self.wait(lambda observed: any(
-            label(n) == 'Update cancelled or unavailable. Your current version is still selected.'
+            label(n) == 'The signed releases conflict or changed during review. Check for updates again later.'
             for n in observed), 'older fixture revision rejected without review')
         if any(resource_id_suffix(n).startswith('published-update-review-') for n in nodes) or not any(
                 label(n) == 'Pinned event ' + FIXTURE['newEvent'] for n in nodes):
