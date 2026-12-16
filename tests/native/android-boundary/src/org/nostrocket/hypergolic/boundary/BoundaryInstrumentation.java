@@ -392,6 +392,10 @@ public final class BoundaryInstrumentation extends Instrumentation {
     String replacement=tokens(next).get(0);take(next,replacement);finish(replacement,"replacement only");
     check("replacement only".equals(next.response(1).getString("response")),"Replacement receives only current reply");
     check(next.main("return {count:Object.keys(window.boundaryReplies).length};").getInt("count")==1,"No stale callback crosses native generation");
+    until("replacement page finished loading", () -> {
+      try { return Boolean.TRUE.equals(field(next.host, "loaded")); }
+      catch (Exception error) { return false; }
+    });
     kotlin.Pair<Integer,Integer> counts = ui(() -> {
       kotlin.Pair<Integer,Integer> showing = NappletHostView.Companion.readyViewCounts();
       next.host.setCovered(true);
@@ -399,7 +403,18 @@ public final class BoundaryInstrumentation extends Instrumentation {
       check(showing.getFirst().equals(hidden.getFirst()) && hidden.getSecond() == showing.getSecond() + 1,
         "Covering one ready host changes only the covered count");
       check(next.view.getVisibility() == View.INVISIBLE, "Covered WebView stops drawing");
+      check(Boolean.TRUE.equals(field(next.host, "webViewPaused")), "Covered host pauses its own WebView");
+      NappletHostView.Companion.setMediaForeground(false);
+      try {
+        next.host.setCovered(false);
+        check(Boolean.TRUE.equals(field(next.host, "webViewPaused")), "Uncover cannot resume in background");
+        next.host.setCovered(true);
+      } finally {
+        NappletHostView.Companion.setMediaForeground(true);
+      }
+      check(Boolean.TRUE.equals(field(next.host, "webViewPaused")), "Foreground return respects Home cover");
       next.host.setCovered(false);
+      check(Boolean.FALSE.equals(field(next.host, "webViewPaused")), "Unfocused live preview resumes");
       check(next.view.getVisibility() == View.VISIBLE && showing.equals(NappletHostView.Companion.readyViewCounts()),
         "Revealing a ready WebView restores drawing and counts");
       return showing;

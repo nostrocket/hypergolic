@@ -561,7 +561,21 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
   }
 
   private fun updateDrawing() {
-    if (!disposed && ready) webView.visibility = if (covered) View.INVISIBLE else View.VISIBLE
+    if (disposed || !ready) return
+    webView.visibility = if (covered) View.INVISIBLE else View.VISIBLE
+    updateWebViewLifecycle()
+  }
+
+  private var webViewPaused = false
+
+  private fun updateWebViewLifecycle() {
+    // INVISIBLE alone leaves Chromium polling for controllers. Pause only this
+    // WebView, keeping boot, live overview cards and native media sessions intact.
+    val pause = !mediaForeground || (ready && loaded && covered && !active &&
+      !finiteVideo.hasSession() && !liveRadio.hasSession() && !guestMedia.hasSession())
+    if (webViewPaused == pause) return
+    webViewPaused = pause
+    if (pause) webView.onPause() else webView.onResume()
   }
 
   fun setActive(active: Boolean) {
@@ -592,13 +606,11 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     guestMedia.focusChanged(playingAllowed)
     applyGuestMediaOutput()
     if (loaded) webView.evaluateJavascript("window.__hypergolicMediaActive?.($playingAllowed)", null)
-    // Loaded foreground views also render the live overview. Focus gates media and
-    // privileged actions separately; pausing an unfocused renderer blanks its card.
+    updateWebViewLifecycle()
     if (mediaForeground) {
-      webView.onResume()
       val deliveries = deferredMedia.values.toList(); deferredMedia.clear()
       deliveries.forEach { it() }
-    } else webView.onPause()
+    }
   }
 
   private fun setGuestMediaOutput(allowed: Boolean) {
