@@ -73,8 +73,7 @@ export function NappletHost({onHostEvent, covered, ...props}: Props) {
   }, [pending, visible, resume]);
 
   if (pending) return <StoppedHost {...props} retry={pending === 'manual' ? resume : undefined} />;
-  const drawing = Platform.OS === 'android' ? {covered} : {};
-  return <HostGeneration key={attempt} {...props} {...drawing} onHostEvent={receive} />;
+  return <HostGeneration key={attempt} {...props} covered={covered} onHostEvent={receive} />;
 }
 
 function StoppedHost({session, style, retry, active, inputBlocked}: Omit<Props, 'onHostEvent'> & {retry?: () => void}) {

@@ -2,6 +2,7 @@ import {LocalKeyNameField} from './LocalKeyNameField';
 import {NearbyDeveloperTools} from './NearbyDeveloperTools';
 import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
+import { ShellDiagnostics } from './ShellDiagnostics';
 import { AboutSettings } from './AboutSettings';
 import {DisplaySettings} from './DisplaySettings';
 import { backgroundIdentitySettings } from './identity-settings-lifecycle';
@@ -255,6 +256,7 @@ function SettingsRooms(props: SettingsRoomProps) {
   const {room, settings, onBack} = props;
   const {relaySettings, resourceSettings, uploadSettings} = useIdentityOwner();
   if (room === 'open-napplet') return <OpenPublishedNapplet open={settings.openPublished} onBack={onBack} />;
+  if (room === 'diagnostics') return <ShellDiagnostics onBack={onBack} />;
   if (room === 'relays') return <RelaySettings service={relaySettings} onBack={onBack} />;
   if (room === 'downloads') return <ResourceSettings service={resourceSettings} onBack={onBack} />;
   if (room === 'uploads') return <UploadSettings service={uploadSettings ?? null} onBack={onBack} />;

@@ -392,7 +392,22 @@ public final class BoundaryInstrumentation extends Instrumentation {
     String replacement=tokens(next).get(0);take(next,replacement);finish(replacement,"replacement only");
     check("replacement only".equals(next.response(1).getString("response")),"Replacement receives only current reply");
     check(next.main("return {count:Object.keys(window.boundaryReplies).length};").getInt("count")==1,"No stale callback crosses native generation");
-    next.close();passed(step,before);
+    kotlin.Pair<Integer,Integer> counts = ui(() -> {
+      kotlin.Pair<Integer,Integer> showing = NappletHostView.Companion.readyViewCounts();
+      next.host.setCovered(true);
+      kotlin.Pair<Integer,Integer> hidden = NappletHostView.Companion.readyViewCounts();
+      check(showing.getFirst().equals(hidden.getFirst()) && hidden.getSecond() == showing.getSecond() + 1,
+        "Covering one ready host changes only the covered count");
+      check(next.view.getVisibility() == View.INVISIBLE, "Covered WebView stops drawing");
+      next.host.setCovered(false);
+      check(next.view.getVisibility() == View.VISIBLE && showing.equals(NappletHostView.Companion.readyViewCounts()),
+        "Revealing a ready WebView restores drawing and counts");
+      return showing;
+    });
+    next.close();
+    check(ui(() -> NappletHostView.Companion.readyViewCounts().getFirst()) == counts.getFirst() - 1,
+      "Disposed host no longer contributes to ready count");
+    passed(step,before);
   }
   private void utf8() throws Exception {
     step="actual-native-utf8-wire-and-snapshot-bounds";int before=assertions;Probe p=new Probe();

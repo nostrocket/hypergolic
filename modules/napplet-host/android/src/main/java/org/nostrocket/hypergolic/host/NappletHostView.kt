@@ -1014,6 +1014,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       val views = synchronized(publishedViews) { publishedViews.toList() }
       views.forEach { if (!foreground) it.closeCheckId = null; it.updateMediaPlayback() }
     }
+    fun readyViewCounts(): Pair<Int, Int> = synchronized(publishedViews) {
+      val readyViews = publishedViews.filter { it.live && it.ready && !it.disposed }
+      readyViews.size to readyViews.count { it.covered }
+    }
     fun getMediaSessionCount(sessionId: String, generation: String): Int? {
       if (!CapabilityTransport.leases.sessionActive(generation)) return null
       val host = synchronized(publishedViews) {

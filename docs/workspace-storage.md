@@ -239,6 +239,27 @@ On Android, a loaded view fully covered by Home or another card stops drawing.
 The overview and card transitions can show the live views again. Opt-in local
 diagnostics record renderer exits separately from relay failures.
 
+### Shell diagnostics
+
+Open **Settings → Shell diagnostics** for a local snapshot. Opening the screen,
+returning to it from the background or tapping **Refresh** reads existing
+counters. It makes no relay probes and starts no background monitor.
+
+- Android reports the shell’s proportional set size (PSS). iOS reports the
+  shell’s physical footprint. Neither includes a separate web content process.
+  A missing reading appears as unavailable. View counts include only ready
+  napplets. Home or another card can cover a ready view.
+- Relay activity describes current Relay and Outbox streams. It counts each
+  responding connection per subscription, including separate links to the same
+  relay. A valid event or end of stored events counts as a reply. The latency
+  is the latest time from opening to that first reply. Paused subscriptions
+  still count. Closing a subscription retires its counters. One-off reads,
+  publishing and signer traffic are outside this view.
+- The last 12 renderer events are held in memory for the current shell
+  process. Each affected card records its own exit and recovery, so a shared
+  process failure can produce more than one entry. No napplet names, account
+  identifiers, relay addresses or message contents are stored here.
+
 ### Reclaiming background views
 
 Hypergolic keeps up to eight native WebViews loaded. Opening a ninth can release

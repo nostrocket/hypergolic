@@ -27,6 +27,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private static let views = NSMapTable<NSString, RestrictedNappletHost>.strongToWeakObjects()
   private let generation = UUID().uuidString.lowercased()
 
+  // Shell layout hint for diagnostics only. It does not change WebKit visibility.
+  var covered = false
+  static func readyViewCounts() -> (Int, Int) {
+    let hosts = views.objectEnumerator()?.allObjects.compactMap { $0 as? RestrictedNappletHost } ?? []
+    let readyViews = hosts.filter { $0.live && $0.ready && !$0.disposed && $0.webView != nil }
+    return (readyViews.count, readyViews.filter { $0.covered }.count)
+  }
+
   static func getMediaSessionCount(_ sessionId: String, generation: String) -> Int? {
     guard CapabilityTransport.leases.sessionActive(generation), let view = views.object(forKey: generation as NSString),
           view.configuration?.sessionId == sessionId, view.live, view.ready, !view.disposed else { return nil }

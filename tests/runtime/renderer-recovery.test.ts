@@ -1,3 +1,4 @@
+import {createRendererHistory} from '../../src/runtime/renderer-history.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rendererRecovery} from '../../src/runtime/renderer-recovery.ts';
@@ -59,4 +60,27 @@ test('two cards sharing a renderer recover independently only when selected', ()
   assert.equal(a.resume(0, true, true), 1);
   assert.equal(b.resume(0, false, true), undefined);
   assert.equal(b.resume(0, true, true), 1);
+});
+
+test('history shows native exits and successful reopens, but never stale callbacks or card data', () => {
+  const history = createRendererHistory();
+  const card = rendererRecovery('card', () => 0, history.record);
+  card.receive(0, ready);
+  card.receive(0, exit);
+  card.receive(0, exit);
+  card.resume(0, true, true);
+  card.receive(0, ready);
+  const before = history.snapshot();
+  assert.deepEqual(before.map(e => e.event), ['crashed']);
+  card.receive(1, ready);
+  card.receive(1, ready);
+  card.receive(1, {...exit, rendererExit: 'terminated'});
+  card.resume(1, true, true);
+  card.receive(2, ready);
+  assert.deepEqual(history.snapshot().map(e => e.event), ['retried', 'manual', 'terminated', 'recovered', 'crashed']);
+  for (let i = 0; i < 20; i++) history.record('terminated');
+  assert.equal(before.length, 1);
+  assert.equal(history.snapshot().length, 12);
+  assert.equal(new Set(history.snapshot().map(e => e.id)).size, 12);
+  assert.ok(history.snapshot().every(e => Object.keys(e).sort().join() === 'at,event,id'));
 });

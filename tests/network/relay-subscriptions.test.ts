@@ -1,3 +1,4 @@
+import {readRelayDiagnostics} from '../../src/network/relay-diagnostics.ts';
 import {FeedNotices} from '../../src/network/feed-notices.ts';
 import {observeRelayLifecycle,type RelayLifecycleSource} from '../../src/network/relay-stream-lifecycle.ts';
 import {loadTrace, sends} from '../reference-shell/trace.mts';
@@ -28,6 +29,46 @@ function harness(relays=['wss://one.example.org'], owner = registration(), domai
   const eose=(index=0)=>calls[index]!.frame(JSON.stringify(['EOSE',calls[index]!.sub]));
   return {manager,session,messages,calls,send,event,eose,setActive:(value:boolean)=>{active=value;},tick:(value:number)=>{clock=value;}};
 }
+
+test('shell totals distinguish logical streams from responding sockets and retire with their owner', () => {
+  const empty = {connections: 0, subscriptions: 0, reconnects: 0, responseMs: null};
+  const relays = ['wss://one.example.org', 'wss://two.example.org'];
+  const raw = harness(relays);
+  const planned = harness(relays, {...registration(), domains: ['outbox']}, 'outbox');
+  assert.deepEqual(readRelayDiagnostics(), empty);
+  raw.session.subscribe(request(), raw.send);
+  assert.throws(() => raw.session.subscribe(request(), raw.send));
+  planned.session.subscribePlanned(request(), planned.send, 'token', [relays[0]!], 1);
+  assert.deepEqual(readRelayDiagnostics(), {...empty, subscriptions: 2});
+  raw.tick(1050); raw.event();
+  raw.tick(1120); raw.eose();
+  assert.deepEqual(readRelayDiagnostics(), {connections: 1, subscriptions: 2, reconnects: 0, responseMs: 1050});
+  raw.tick(1190); raw.eose(1);
+  planned.tick(1260); planned.eose();
+  assert.deepEqual(readRelayDiagnostics(), {connections: 3, subscriptions: 2, reconnects: 0, responseMs: 1260});
+  planned.session.close(close());
+  assert.deepEqual(readRelayDiagnostics(), {connections: 2, subscriptions: 1, reconnects: 0, responseMs: 1190});
+  raw.manager.setForeground(false);
+  raw.manager.setForeground(false);
+  raw.event(0, signed('late while hidden'));
+  assert.deepEqual(readRelayDiagnostics(), {connections: 0, subscriptions: 1, reconnects: 0, responseMs: 1190});
+  raw.tick(6000); raw.manager.setForeground(true);
+  raw.eose(0); raw.eose(1);
+  assert.equal(readRelayDiagnostics().connections, 0);
+  raw.tick(6027); raw.eose(2); raw.eose(2);
+  assert.deepEqual(readRelayDiagnostics(), {connections: 1, subscriptions: 1, reconnects: 1, responseMs: 27});
+  raw.manager.revokeAll();
+  raw.eose(3);
+  assert.deepEqual(readRelayDiagnostics(), empty);
+});
+
+test('failed attempts and malformed frames do not establish diagnostic connections', () => {
+  const h = harness();
+  h.session.subscribe(request(), h.send);
+  h.calls[0]!.frame('invalid frame');
+  assert.deepEqual(readRelayDiagnostics(), {connections: 0, subscriptions: 0, reconnects: 0, responseMs: null});
+});
+
 test('selected subscription and close parse exact canonical fields with immutable core filters',()=> {
   const value=parseRelaySubscribe({...request(),relay:'wss://one.example.org'});
   assert.equal(value.subId,'caller');assert.ok(Object.isFrozen(value.filters[0]!.kinds));

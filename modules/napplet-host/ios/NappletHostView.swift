@@ -34,6 +34,7 @@ final class NappletHostView: ExpoView {
   func armUploadFaultProof(_ action: String) { host.armUploadFaultProof(action) }
   func setCloseCheck(_ raw: String) { host.setCloseCheck(raw) }
   func setZoomReset(_ raw: String) { host.setZoomReset(raw) }
+  func setCovered(_ covered: Bool) { host.covered = covered }
   func setActive(_ active: Bool) { host.setActive(active) }
   func setGameControls(_ enabled: Bool) { host.setGameControls(enabled) }
   func setInputBlocked(_ blocked: Bool) { host.setInputBlocked(blocked) }

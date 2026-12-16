@@ -4,6 +4,20 @@ import Darwin
 import UIKit
 import ExpoModulesCore
 
+// Snapshot only the shell's footprint. WebKit manages its own content processes.
+private func shellFootprintBytes() -> Double? {
+  var info = task_vm_info_data_t()
+  let capacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+  var count = mach_msg_type_number_t(capacity)
+  let status = withUnsafeMutablePointer(to: &info) { pointer in
+    pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+      task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+    }
+  }
+  guard status == KERN_SUCCESS, info.phys_footprint > 0 else { return nil }
+  return Double(info.phys_footprint)
+}
+
 public final class NappletHostModule: Module {
   private let relayNetwork = RelayNetworkMonitor()
   private let publishedHTTPS = PublishedHTTPSBridgeOwner()
@@ -69,6 +83,12 @@ public final class NappletHostModule: Module {
     }
     AsyncFunction("cancelOfflineSave") { (id: String) async in
       await OfflineAudioSave.shared.cancel(id: id)
+    }
+    AsyncFunction("shellMemorySnapshot") { () async -> [String: Any] in
+      let (views, covered) = await RestrictedNappletHost.readyViewCounts()
+      var result: [String: Any] = ["views": views, "covered": covered, "appBytes": NSNull(), "rendererBytes": NSNull()]
+      if let bytes = shellFootprintBytes() { result["appBytes"] = bytes }
+      return result
     }
     AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
       await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
@@ -378,6 +398,7 @@ public final class NappletHostModule: Module {
       Prop("uploadFaultProof") { (view: NappletHostView, action: String) in view.armUploadFaultProof(action) }
       Prop("closeCheck") { (view: NappletHostView, raw: String) in view.setCloseCheck(raw) }
       Prop("gameControls") { (view: NappletHostView, enabled: Bool) in view.setGameControls(enabled) }
+      Prop("covered") { (view: NappletHostView, covered: Bool) in view.setCovered(covered) }
       Prop("inputBlocked") { (view: NappletHostView, blocked: Bool) in view.setInputBlocked(blocked) }
       Prop("active") { (view: NappletHostView, active: Bool) in
         view.setActive(active)

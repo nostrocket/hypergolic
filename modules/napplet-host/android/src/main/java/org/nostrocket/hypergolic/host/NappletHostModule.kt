@@ -149,6 +149,14 @@ class NappletHostModule : Module() {
     AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
       NativeFiniteVideo.controlAudio(generation, mediaId, action)
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("shellMemorySnapshot") Coroutine { ->
+      // Only our own process. Chromium's isolated renderer is not included in this PSS.
+      val appBytes = withContext(Dispatchers.IO) {
+        android.os.Debug.getPss().takeIf { it > 0 }?.times(1024L)
+      }
+      val (views, covered) = withContext(Dispatchers.Main.immediate) { NappletHostView.readyViewCounts() }
+      mapOf<String, Any?>("appBytes" to appBytes, "rendererBytes" to null, "views" to views, "covered" to covered)
+    }
     AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
       NappletHostView.getMediaSessionCount(sessionId, generation)
     }.runOnQueue(Queues.MAIN)

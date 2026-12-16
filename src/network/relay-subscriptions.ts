@@ -1,3 +1,4 @@
+import {LinkTiming, StreamCounters} from './relay-diagnostics.ts';
 import { createConnector, initialDeadline, stopConnection, type Connection, type Emit, type LegacyAuthority,
   type NativeRelayStreamPort, type SessionProcess, type Subscription } from './relay-stream-connection.ts';
 export type { NativeRelayStreamPort } from './relay-stream-connection.ts';
@@ -133,6 +134,7 @@ function createSession(owner:RelaySubscriptionOwner,registration:NativeRegistrat
   function finish(subscription:Subscription,reason?:string) {
     if(subscription.ended)return;
     subscription.ended=true;subscription.epoch++;if(subscription.initialTimer!==null)clearTimeout(subscription.initialTimer);subscription.initialTimer=null;subscriptions.delete(subscription.request.subId);process.total--;
+    subscription.counters.finish();
     clearNotice(subscription);
     subscription.connections.forEach(stopConnection);
     if(reason!==undefined&&process.foreground)try{active();subscription.emit(Object.freeze({type:'relay.closed',subId:subscription.request.subId,reason}));}catch{/* Revoked owners receive no lifecycle push. */}
@@ -171,9 +173,9 @@ type CommandScope={restore:(subscription:Subscription,stagger:boolean)=>void;gap
   active:()=>void;connect:(subscription:Subscription,connection:Connection)=>void;deadline:(subscription:Subscription)=>void;
   finish:(subscription:Subscription,reason?:string)=>void;revoke:()=>void};
 
-function connection(relay:string,request:RelaySubscribeRequest):Connection {
+function connection(relay:string,request:RelaySubscribeRequest,counters:StreamCounters):Connection {
   return {history:streamHistory(request.filters),retryAt:null,blocked:false,handshake:null,
-    id:'',sub:'',relay,stop:null,retry:null,received:false,liveSince:0,revision:0,attempts:0,
+    id:'',sub:'',relay,stop:null,retry:null,timing:new LinkTiming(counters),liveSince:0,revision:0,attempts:0,
     state:'opening',windowStart:0,frames:0};
 }
 function plannedRelays(input:readonly string[]):readonly string[] {
@@ -221,9 +223,11 @@ function sessionCommands(scope:CommandScope) {
   const {process,subscriptions,callerIds,active,connect,deadline,finish,revoke}=scope;
   function subscribe(input:unknown,send:Emit,authorityToken?:string,plan?:StreamPlan,direct=false) {
     const {request,selected}=admitSubscription(scope,input,authorityToken,plan,direct);
-    const subscription:Subscription={request,emit:send,connections:selected.map(relay=>connection(relay,request)),wasLive:false,refreshPlan:plan?.refresh,ids:new Set(),refused:new Set(),ended:false,eose:false,epoch:0,authorityToken,planned:!!plan,legacy:!!scope.legacy,backfillLimit:plan?.limit??32,backfill:0,initialTimeoutMs:plan?.timeoutMs??15000,initialTimer:null};
+    const counters=new StreamCounters();
+    const subscription:Subscription={request,emit:send,counters,connections:selected.map(relay=>connection(relay,request,counters)),wasLive:false,refreshPlan:plan?.refresh,ids:new Set(),refused:new Set(),ended:false,eose:false,epoch:0,authorityToken,planned:!!plan,legacy:!!scope.legacy,backfillLimit:plan?.limit??32,backfill:0,initialTimeoutMs:plan?.timeoutMs??15000,initialTimer:null};
     if(callerIds.claim(request.subId))throw new RelaySubscriptionError('relay subscription limit or reused ID');
     subscriptions.set(request.subId,subscription);process.total++;
+    counters.admit();
     if(process.foreground){subscription.connections.forEach(connection=>connect(subscription,connection));deadline(subscription);}
   }
   return Object.freeze({
@@ -234,7 +238,7 @@ function sessionCommands(scope:CommandScope) {
       for (const sub of subscriptions.values()) {
         if (!sub.request.relay || sub.legacy || sub.planned) continue;
         for (const link of sub.connections) {
-          const connected = process.foreground && link.received;
+          const connected = process.foreground && link.timing.received;
           const previous = rows.get(link.relay);
           if (previous?.connected) continue;
           rows.set(link.relay,{url:link.relay,read:true,write:false,connected,
@@ -260,7 +264,7 @@ function sessionCommands(scope:CommandScope) {
       subscription.connections=[];
       for(const relay of selected){
         if(subscription.refused.has(relay))continue;
-        subscription.connections.push(previous.get(relay)??connection(relay,subscription.request));
+        subscription.connections.push(previous.get(relay)??connection(relay,subscription.request,subscription.counters));
         previous.delete(relay);
       }
       if(subscription.wasLive&&previous.size)scope.gap(subscription);

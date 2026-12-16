@@ -1,3 +1,4 @@
+import type { LinkTiming, StreamCounters } from './relay-diagnostics.ts';
 import type { FeedNotices } from './feed-notices.ts';
 import type { streamHistory } from './stream-history.ts';
 import { directRecipient } from '../relay/direct-contract.ts';
@@ -19,8 +20,9 @@ export interface NativeRelayStreamPort {
 export type Emit=(message:RelaySubscriptionMessage)=>boolean|'paused';
 export type Connection={id:string;sub:string;relay:string;stop:(()=>void)|null;retry:ReturnType<typeof setTimeout>|null;
   history:ReturnType<typeof streamHistory>;retryAt:number|null;blocked:boolean;
-  handshake:ReturnType<typeof setTimeout>|null;received:boolean;liveSince:number;revision:number;attempts:number;state:'opening'|'eose'|'failed';windowStart:number;frames:number};
+  handshake:ReturnType<typeof setTimeout>|null;timing:LinkTiming;liveSince:number;revision:number;attempts:number;state:'opening'|'eose'|'failed';windowStart:number;frames:number};
 export type Subscription={
+  counters:StreamCounters;
   notice?:()=>void;initialStarted?:number;remaining?:number;restartUntil?:number;refreshPlan?:()=>void;wasLive:boolean;
   request:RelaySubscribeRequest;emit:Emit;connections:Connection[];ids:Set<string>;refused:Set<string>;ended:boolean;eose:boolean;epoch:number;authorityToken:string|undefined;planned:boolean;legacy:boolean;backfillLimit:number;backfill:number;initialTimeoutMs:number;initialTimer:ReturnType<typeof setTimeout>|null};
 
@@ -44,7 +46,7 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
     if (subscription.request.direct) {
       try { directRecipient(event); } catch { return; }
     } else if (encryptedEvent(event.kind, event.content)) return;
-    connection.received=true;
+    connection.timing.answer(clock);
     const duplicate=subscription.ids.has(event.id);
     const commit=connection.history.prepare(event,live,duplicate);
     if(!commit)return;
@@ -62,7 +64,7 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
   }else if(message.type==='eose'&&connection.state!=='eose'){
     if(connection.handshake!==null)clearTimeout(connection.handshake);
     connection.handshake=null;
-    connection.received=true;connection.state='eose';connection.liveSince=clock;
+    connection.timing.answer(clock);connection.state='eose';connection.liveSince=clock;
     subscription.wasLive=true;
     if(connection.history.complete())callbacks.gap(subscription);
     callbacks.eose(subscription);
@@ -77,7 +79,7 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
 export type LegacyAuthority=Readonly<{relays:readonly string[];isTokenActive(token:string):boolean}>;
 export function stopConnection(connection:Connection) {
   if(connection.handshake!==null){clearTimeout(connection.handshake);connection.handshake=null;}
-  connection.received = false;
+  connection.timing.stop();
   connection.revision++;
   if(connection.retry!==null){clearTimeout(connection.retry);connection.retry=null;}
   const stop=connection.stop;connection.stop=null;
@@ -125,6 +127,7 @@ export function createConnector(process:SessionProcess,callbacks:ConnectorCallba
       if(!trusted){quarantine(subscription,connection,'relay no longer selected');return;}
     }
     stopConnection(connection);connection.retryAt=null;connection.state='opening';connection.frames=0;connection.windowStart=now();
+    connection.timing.open(connection.windowStart);
     const revision=connection.revision,epoch=subscription.epoch;
     const live=()=>!subscription.ended&&process.foreground&&subscription.epoch===epoch&&connection.revision===revision;
     function refuse(reason:string) {
