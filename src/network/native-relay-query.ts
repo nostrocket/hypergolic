@@ -6,7 +6,8 @@ import type { NativePublishedRelayPort } from '../napplets/native-published-rela
 import { parsePublishedRelayMessage } from '../napplets/published-relay-wire.ts';
 import { normalizeRelayUrl, MAX_RELAYS_PER_ROLE } from './relay-settings.ts';
 import { utf8Bytes } from '../storage/codec.ts';
-import { OUTBOX_QUERY_COUNTS, parseQueryFilters, QUERY_LIMITS, RelayQueryBusyError, RelayQueryDataError, RelayQueryError, relayQueryWire, selectQueryEvents, captureQueryEvent, verifyQueryEvent, type QueryFilter } from './relay-query-contract.ts';
+import { FOLLOW_EVENT_BYTES } from '../common/follow-bounds.ts';
+import { followQueryOwner, OUTBOX_QUERY_COUNTS, parseQueryFilters, QUERY_LIMITS, RelayQueryBusyError, RelayQueryDataError, RelayQueryError, relayQueryWire, selectQueryEvents, captureQueryEvent, verifyQueryEvent, type QueryFilter } from './relay-query-contract.ts';
 
 export interface RelayQueryService {
   readonly count?: ReturnType<typeof import('../count/count-service.ts').createCountService>;
@@ -14,8 +15,8 @@ export interface RelayQueryService {
   query(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, publicOnly?: boolean): Promise<readonly Readonly<{ event: NostrEvent }>[]>;
   queryDetailed?(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
-export type RelayQueryResult = Readonly<{ events: readonly Readonly<{ event: NostrEvent }>[]; incomplete: boolean; relayHints?: Readonly<Record<string, readonly string[]>>; failedRelays?: readonly string[]; reachableRelays?: readonly string[] }>;
-type DetailedQueryOptions = Readonly<{enrichment?:true; publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true; onlyRelays?: readonly string[]}>;
+export type RelayQueryResult = Readonly<{ events: readonly Readonly<{ event: NostrEvent }>[]; incomplete: boolean; followConflict?: true; relayHints?: Readonly<Record<string, readonly string[]>>; failedRelays?: readonly string[]; reachableRelays?: readonly string[] }>;
+type DetailedQueryOptions = Readonly<{followOwner?: string; enrichment?:true; publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true; onlyRelays?: readonly string[]}>;
 export interface DetailedRelayQueryService extends RelayQueryService {
   queryDetailed(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
@@ -78,18 +79,18 @@ async function readPeers(relays: readonly string[], readRelay: PeerRead, retry: 
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 type QueryCounts = Readonly<{events: number; frames: number}>;
-async function parseFrames(input: unknown, subscription: string, filters: readonly QueryFilter[], counts: QueryCounts, checkDeadline?: () => void, verify?: (events: readonly NostrEvent[]) => Promise<void>): Promise<NostrEvent[]> {
+async function parseFrames(input: unknown, subscription: string, filters: readonly QueryFilter[], counts: QueryCounts, followOwner?: string, checkDeadline?: () => void, verify?: (events: readonly NostrEvent[]) => Promise<void>): Promise<NostrEvent[]> {
   if (!Array.isArray(input) || input.length < 1 || input.length > counts.frames) throw new RelayQueryError();
   let eose = false, bytes = 0;
   const events: NostrEvent[] = [];
   for (const frame of input) {
     checkDeadline?.();
     if (typeof frame !== 'string' || eose || (bytes += utf8Bytes(frame)) > 2 * 1024 * 1024) throw new RelayQueryError();
-    const message = parsePublishedRelayMessage(frame, subscription);
+    const message = parsePublishedRelayMessage(frame, subscription, !!followOwner);
     if (message.type === 'eose') eose = true;
     else if (message.type === 'event') {
       if (events.length >= counts.events) throw new RelayQueryError();
-      events.push((verify ? captureQueryEvent : verifyQueryEvent)(message.event, filters));
+      events.push((verify ? captureQueryEvent : verifyQueryEvent)(message.event, filters, 'stored', followOwner));
     } else if (message.type !== 'notice' && message.type !== 'auth') throw new RelayQueryError();
   }
   checkDeadline?.();
@@ -98,7 +99,7 @@ async function parseFrames(input: unknown, subscription: string, filters: readon
   checkDeadline?.();
   return events;
 }
-type Aggregation={maximumEvents:number;bytes:number;limited:boolean;sizes:Map<string,number>;partial:boolean;ranked:boolean};
+type Aggregation={maximumBytes:number;maximumEvents:number;bytes:number;limited:boolean;sizes:Map<string,number>;partial:boolean;ranked:boolean};
 function forgetEvent(events: Map<string, NostrEvent>, hints: Map<string, Set<string>>, id: string, state: Aggregation) {
   events.delete(id); hints.delete(id); state.bytes -= state.sizes.get(id)!; state.sizes.delete(id);
 }
@@ -113,24 +114,27 @@ function selectBatch(events: Map<string, NostrEvent>, hints: Map<string, Set<str
 function retainEvent(events:Map<string,NostrEvent>,hints:Map<string,Set<string>>,event:NostrEvent,relay:string,state:Aggregation) {
   if(events.has(event.id)){hints.get(event.id)!.add(relay);return;}
   const size=utf8Bytes(JSON.stringify(event));
-  if(events.size>=state.maximumEvents||state.bytes+size>QUERY_LIMITS.resultBytes) {
+  if(events.size>=state.maximumEvents||state.bytes+size>state.maximumBytes) {
     if(!state.partial) throw new RelayQueryDataError();
     if(state.ranked) {state.limited=true;return;} // Keep only the leading ranked prefix.
   }
   events.set(event.id,event);hints.set(event.id,new Set([relay]));state.sizes.set(event.id,size);state.bytes+=size;
-  while(events.size>state.maximumEvents||state.bytes>QUERY_LIMITS.resultBytes) {
+  while(events.size>state.maximumEvents||state.bytes>state.maximumBytes) {
     state.limited=true;
     const last=[...events.values()].sort((a,b)=>a.created_at-b.created_at||(a.id<b.id?1:a.id>b.id?-1:0))[0]!;
     forgetEvent(events, hints, last.id, state);
   }
 }
-function queryCollection(filters: readonly QueryFilter[], relays: readonly string[], aggregation: Aggregation, completeRelays: boolean) {
+function queryCollection(filters: readonly QueryFilter[], relays: readonly string[], aggregation: Aggregation, completeRelays: boolean, ownFollows: boolean) {
   const events = new Map<string, NostrEvent>(), hints = new Map<string, Set<string>>(), completed = new Set<string>();
   const transportFailures = new Set<string>();
   let invalid = false;
+  // NIP-01 gives a deterministic read winner, but two different latest
+  // versions with the same time are not a safe basis for a new replacement.
+  let newestTime = -1, newestId = '', followConflict = false;
   const result = (incomplete: boolean): RelayQueryResult => Object.freeze({events: aggregation.ranked
     ? Object.freeze(Array.from(events.values(),event => Object.freeze({event})))
-    : selectQueryEvents([...events.values()],filters),incomplete,
+    : selectQueryEvents([...events.values()],filters),incomplete,...(followConflict ? {followConflict:true as const} : {}),
     ...(hints.size ? {relayHints:Object.freeze(Object.fromEntries([...hints].map(([id,sources]) => [id,Object.freeze(relays.filter(relay => sources.has(relay)))]))) } : {}),
     ...(completeRelays && incomplete && completed.size < relays.length
       ? {failedRelays:Object.freeze(relays.filter(relay => !completed.has(relay)))} : {}),
@@ -141,6 +145,11 @@ function queryCollection(filters: readonly QueryFilter[], relays: readonly strin
     completed: () => completed.size,
     failed(relay: string, malformed: boolean) {if (malformed) invalid = true; else transportFailures.add(relay);},
     accept(relay: string, batch: NostrEvent[]) {
+      if (ownFollows) for (const event of batch) {
+        if (event.created_at > newestTime) {
+          newestTime = event.created_at; newestId = event.id; followConflict = false;
+        } else if (event.created_at === newestTime && event.id !== newestId) followConflict = true;
+      }
       // Select before charging aggregate budgets: older rows outside the requested
       // newest results do not make that selected output partial.
       if (!aggregation.ranked) batch = selectBatch(events, hints, batch, filters, aggregation);
@@ -206,7 +215,7 @@ function queryLifetime(signal: AbortSignal, active: () => void, budget: number, 
 }
 type PeerDispatch = {
   port: NativeQueryPort; relay: string; index: number; lifetime: ReturnType<typeof queryLifetime>;
-  active(): void; used: Set<string>; wireFilters: readonly QueryFilter[]; budget: number; peers: number;
+  follows: boolean; active(): void; used: Set<string>; wireFilters: readonly QueryFilter[]; budget: number; peers: number;
   completeRelays: boolean; outbox: boolean; background: boolean; queue: RelayReadQueue | undefined;
   admitPeer: AdmitPeer | undefined; configuredRelays(): readonly string[];
 };
@@ -226,7 +235,7 @@ async function dispatchPeer(context: PeerDispatch) {
     const operation = port.newInstanceId();
     if (!uuid.test(operation) || used.has(operation)) throw new RelayQueryError();
     used.add(operation);
-    const subscription = 'query_' + operation.replaceAll('-', '');
+    const subscription = (context.follows ? 'follow_' : 'query_') + operation.replaceAll('-', '');
     const wire = relayQueryWire(subscription, context.wireFilters);
     lifetime.track(operation);
     try {
@@ -254,7 +263,10 @@ export function createNativeRelayQuery(port: NativeQueryPort,
     return relays;
   }
   function prepare(input:readonly QueryFilter[],detailed?:DetailedQueryOptions) {
-    const wireFilters = parseQueryFilters(input, counts.events, detailed?.maximumFilters, detailed?.allowSearch, counts.events);
+    const parsed = parseQueryFilters(input, counts.events, detailed?.maximumFilters, detailed?.allowSearch, counts.events);
+    const followOwner = followQueryOwner(parsed, detailed?.followOwner);
+    // Kind 3 is replaceable. Verify all observed rows, retain the newest across peers.
+    const wireFilters = followOwner && parsed[0]?.limit !== 0 ? [{...parsed[0], limit: 1}] : parsed;
     const {search, ...structuredFilter} = wireFilters[0]!;
     const ranked = search !== undefined;
     const filters = ranked ? [structuredFilter] : wireFilters;
@@ -265,11 +277,11 @@ export function createNativeRelayQuery(port: NativeQueryPort,
     const relays = approved ? configured.filter(url => approved.has(url)) : configured;
     if (!relays.length) throw new RelayQueryError('no approved relay available');
     if (ranked && relays.length !== 1) throw new RelayQueryError();
-    return {wireFilters,filters,ranked,budget,relays};
+    return {wireFilters,filters,ranked,budget,relays,followOwner};
   }
   async function runQuery(input: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, partialAtDeadline: boolean,
     detailed?: DetailedQueryOptions): Promise<RelayQueryResult> {
-      const {wireFilters,filters,ranked,budget,relays}=prepare(input,detailed);
+      const {wireFilters,filters,ranked,budget,relays,followOwner}=prepare(input,detailed);
       const current = options.queue?.capture();
       if (concurrent >= QUERY_LIMITS.concurrent) throw new RelayQueryBusyError();
       const active = () => {
@@ -280,10 +292,10 @@ export function createNativeRelayQuery(port: NativeQueryPort,
       concurrent++;
       const used = new Set<string>();
       let invalidData = false;
-      const aggregation:Aggregation={maximumEvents:counts.events,bytes:0,limited:false,sizes:new Map(),ranked,
+      const aggregation:Aggregation={maximumBytes:followOwner ? FOLLOW_EVENT_BYTES : QUERY_LIMITS.resultBytes,maximumEvents:counts.events,bytes:0,limited:false,sizes:new Map(),ranked,
         partial:partialAtDeadline && (detailed?.allowPartialOnLimit ?? options.allowPartialOnLimit) === true};
       const completeRelays = detailed?.completeRelays === true;
-      const collection = queryCollection(filters, relays, aggregation, completeRelays), {result} = collection;
+      const collection = queryCollection(filters, relays, aggregation, completeRelays, !!followOwner), {result} = collection;
       const lifetime = queryLifetime(signal, active, budget, !!options.queue || options.outbox === true || completeRelays,
         operation => port.cancelPublishedRelay(operation), () => partialAtDeadline && (collection.completed() > 0 || completeRelays) ? result(true) : undefined);
       const {checkDeadline} = lifetime;
@@ -295,14 +307,14 @@ export function createNativeRelayQuery(port: NativeQueryPort,
             let batch: NostrEvent[];
             try {
               const {frames,subscription} = await dispatchPeer({
-                port, relay, index, lifetime, active, used, wireFilters, budget, peers: relays.length,
+                port, relay, index, lifetime, active, used, wireFilters, budget, follows:!!followOwner, peers: relays.length,
                 completeRelays, outbox:options.outbox===true, background:detailed?.enrichment===true,
                 queue:options.queue, admitPeer:options.admitPeer, configuredRelays,
               });
               active();
               if (lifetime.aborted()) throw new RelayQueryError();
               try {
-                batch = await parseFrames(frames, subscription, filters, counts, checkDeadline, options.verifyBatch
+                batch = await parseFrames(frames, subscription, filters, counts, followOwner, checkDeadline, options.verifyBatch
                   ? events => options.verifyBatch!(events,lifetime.signal,active,lifetime.remaining()) : undefined);
                 active();
                 if (lifetime.aborted()) throw new RelayQueryError();

@@ -5,6 +5,15 @@ capability lease → app-owned native WSS → validated reply. The normal applic
 uses the current trusted Network settings. Feed Lab is an unsigned, reviewed
 embedded fixture; it requests `relay` and has optional theme access.
 
+## Selected-account follow lists
+
+Identity, Common and Outbox can request a larger stored event for one exact
+kind 3 filter with only the selected account as author and an optional limit.
+The shell chooses this profile and requests the latest version from each relay.
+It verifies all returned rows and retains a single newest event across peers.
+A same-time conflict blocks a Common replacement. Streams, Raw Relay and mixed
+queries keep their standard budgets. See [Common bounds](common-social.md#operations-and-bounds).
+
 ## Scheduling public reads
 
 Both native owners limit one-shot reads to four concurrent operations. The shell

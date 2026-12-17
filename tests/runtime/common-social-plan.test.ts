@@ -48,8 +48,8 @@ test('old grant and missing actual dependencies deny; user mutations serialize; 
   await assert.rejects(h.planner.plan({type:'common.follow',id:'f2',pubkeys:[npub]},registration,signal(),active),/relay-timeout/);h.planner.release(p);
   await assert.rejects(h.planner.plan({type:'common.follow',id:'f3',pubkeys:[npub]},registration,signal(),()=>{throw Error('revoked');}),/revoked/);
 });
-test('complete larger list refuses unchanged8192 byte EVENT bound without truncating/preparing publication',async()=>{
-  const h=harness(sign(3,[['t','x'.repeat(8100)]]));
+test('complete oversized list refuses the bounded Common replacement without truncating/preparing publication',async()=>{
+  const h=harness(sign(3,[['t','x'.repeat(960 * 1024)]]));
   await assert.rejects(h.planner.plan({type:'common.follow',id:'big',pubkeys:[npub]},registration,signal(),active),/follow-list-too-large/);assert.equal(h.counts().publishCount,0);
 });
 test('parser preserves social fields and rejects empty/oversize lists and supplied event templates',()=>{

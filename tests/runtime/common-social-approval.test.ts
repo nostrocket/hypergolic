@@ -9,7 +9,7 @@ import {createCommonSocialPlanner} from '../../src/common/social-plan.ts';
 import {captureEventSnapshot} from '../../src/security/event-snapshot.ts';
 const key=new Uint8Array(32).fill(3),user=getPublicKey(key),other='4'.repeat(64),relay='wss://relay.damus.io/';
 const registration={sessionId:'published-session',generation:'generation',epoch:1,user,publisher:'2'.repeat(64),appId:'common-test',version:'3'.repeat(64),instanceId:'instance',fixture:'published',domains:['common','identity','outbox'],commonProfile:'social-v1' as const};
-function harness(noop=false,unknown=false,preparationFailure=false){
+function harness(noop=false,unknown=false,preparationFailure=false,duringSigning=()=>{}){
   const request={type:'common.follow',id:'original-id',pubkeys:[npubEncode(other)]};
   let basis=noop?JSON.parse(JSON.stringify(finalizeEvent({kind:3,created_at:1,tags:[['p',other]],content:'keep'},key))):null;
   let claimed=false,live=true,approved=false;const calls:string[]=[],responses:unknown[]=[];
@@ -25,7 +25,7 @@ function harness(noop=false,unknown=false,preparationFailure=false){
   const planner=createCommonSocialPlanner({async signer(){return true;},async query(){if(preparationFailure)throw Error('read failed');return {events:basis?[{event:basis}]:[],incomplete:false};},
     async publication(event,id){const captured=captureEventSnapshot(event,user,[relay]);return {requestId:id,event:captured,destinations:[{relay,sources:[{kind:'network-fallback'}]}],requiredInboxes:[],ownSource:'network-fallback',ancillary:null};}},()=>2000);
   const service=new ApprovalService(createNativeApprovalPort(module),{assertActive(_origin,domain){assert.equal(domain,'common');}},
-    {async sign(snapshot){calls.push('sign');return JSON.parse(JSON.stringify(finalizeEvent({...snapshot.event,tags:snapshot.event.tags.map(row=>[...row])},key)));},async publishEvent(){assert.fail('Common cannot fall into unbound generic Relay publication');}},undefined,planner);
+    {async sign(snapshot){calls.push('sign');duringSigning();return JSON.parse(JSON.stringify(finalizeEvent({...snapshot.event,tags:snapshot.event.tags.map(row=>[...row])},key)));},async publishEvent(){assert.fail('Common cannot fall into unbound generic Relay publication');}},undefined,planner);
   service.foreground();service.focus(registration.sessionId);
   return {service,calls,responses,change(){basis=JSON.parse(JSON.stringify(finalizeEvent({kind:3,created_at:2,tags:[['p','5'.repeat(64)]],content:''},key)));}};
 }
@@ -60,4 +60,15 @@ test('a lost native publication result remains unknown and retains close risk, n
 test('preparation failure plus throwing native reporter still cancels/finishes captured token and releases UI ownership',async()=>{
   const h=harness(false,false,true);await prepared(h);assert.equal(h.service.getSnapshot().pending,0);assert.equal(h.service.getSnapshot().current,null);
   assert.deepEqual(h.calls,['fail:relay-timeout','cancel','finish']);assert(!h.calls.includes('approve'));assert(!h.calls.includes('sign'));assert(!h.calls.includes('publish'));
+});
+
+test('a new signed list arriving during signing prevents any publication',async()=>{
+  let change=()=>{};
+  const h=harness(false,false,false,()=>change());
+  change=h.change;
+  await prepared(h);
+  const item=h.service.getSnapshot().current!;
+  await assert.rejects(h.service.approve(item.id,item.id),/follow-list-changed/);
+  assert(h.calls.includes('sign'));assert(!h.calls.includes('publish'));
+  assert(h.calls.includes('fail:follow-list-changed'));assert.equal(h.service.getSnapshot().pending,0);
 });

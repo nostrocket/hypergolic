@@ -1,3 +1,4 @@
+import {FOLLOW_EVENT_BYTES, FOLLOW_TAGS} from '../common/follow-bounds.ts';
 import {encryptedEventKind} from '../security/encrypted-event.ts';
 import { getEventHash, verifyEvent, type NostrEvent } from 'nostr-tools/pure';
 import { text, utf8Bytes } from '../storage/codec.ts';
@@ -96,6 +97,15 @@ export function parseRelayQuery(value: unknown, direct = false): RelayQueryReque
   }
   return Object.freeze({ type: 'relay.query', id: text(data.id, 128), filters: parsed });
 }
+// Only a trusted caller can select the account. Guest filters alone cannot opt in.
+export function followQueryOwner(filters: readonly QueryFilter[], user?: string): string | undefined {
+  const filter = filters[0];
+  if (!user || !hex64.test(user) || filters.length !== 1 || !filter ||
+      Object.keys(filter).some(key => !['authors', 'kinds', 'limit'].includes(key))) return;
+  const {authors, kinds} = filter;
+  if (Array.isArray(authors) && authors.length === 1 && authors[0] === user &&
+      Array.isArray(kinds) && kinds.length === 1 && kinds[0] === 3) return user;
+}
 type QueryPhase = 'stored' | 'live';
 export function queryMatches(event: NostrEvent, filter: QueryFilter, phase: QueryPhase = 'stored'): boolean {
   if (phase === 'stored' && filter.limit === 0) return false;
@@ -130,7 +140,7 @@ function consumeJsonText(value: string, remaining: number, allowUnpaired = false
 const capturedQueryEvents = new WeakSet<object>();
 export function isCapturedQueryEvent(value: NostrEvent): boolean { return capturedQueryEvents.has(value); }
 /** Fresh exact fields, byte bounds, matching filter and canonical hash before async verification. */
-export function captureQueryEvent(input: unknown, filters: readonly QueryFilter[], phase: QueryPhase = 'stored'): NostrEvent {
+export function captureQueryEvent(input: unknown, filters: readonly QueryFilter[], phase: QueryPhase = 'stored', followOwner?: string): NostrEvent {
   const value = record(input);
   if (typeof value.id !== 'string' || !hex64.test(value.id) || typeof value.pubkey !== 'string' || !hex64.test(value.pubkey) ||
       typeof value.sig !== 'string' || !/^[0-9a-f]{128}$/.test(value.sig) ||
@@ -138,11 +148,13 @@ export function captureQueryEvent(input: unknown, filters: readonly QueryFilter[
   const event: NostrEvent = { id: value.id, pubkey: value.pubkey, kind: value.kind,
     created_at: value.created_at, content: value.content, tags: [], sig: value.sig };
   // The fixed header is ASCII. Its empty content and tags include their outer delimiters.
-  const available = QUERY_LIMITS.eventBytes - JSON.stringify({ ...event, content: '' }).length;
+  const own = phase === 'stored' && value.kind === 3 && value.pubkey === followQueryOwner(filters, followOwner);
+  const available = (own ? FOLLOW_EVENT_BYTES : QUERY_LIMITS.eventBytes) - JSON.stringify({ ...event, content: '' }).length;
   let remaining = consumeJsonText(event.content, available, true);
   // Even an empty tag needs two brackets and a separator (except the first).
   // Bound incoming rows by the unchanged serialized-byte budget, not a write policy.
-  const tags = dense(value.tags, Math.floor((remaining + 1) / 3));
+  const tagBudget = Math.floor((remaining + 1) / 3);
+  const tags = dense(value.tags, own ? Math.min(tagBudget, FOLLOW_TAGS) : tagBudget);
   remaining -= Math.max(0, tags.length - 1);
   for (const item of tags) {
     const tag = dense(item, 64);
@@ -166,8 +178,8 @@ export function captureQueryEvent(input: unknown, filters: readonly QueryFilter[
   return clean;
 }
 /** Synchronous paths retain fresh JS Schnorr verification; captured rows have no cache symbols. */
-export function verifyQueryEvent(input: unknown, filters: readonly QueryFilter[], phase: QueryPhase = 'stored'): NostrEvent {
-  const event = captureQueryEvent(input, filters, phase);
+export function verifyQueryEvent(input: unknown, filters: readonly QueryFilter[], phase: QueryPhase = 'stored', followOwner?: string): NostrEvent {
+  const event = captureQueryEvent(input, filters, phase, followOwner);
   // verifyEvent writes a cache symbol, so verify a fresh mutable exact-field copy.
   try { if (!verifyEvent({...event})) return fail(); } catch { return fail(); }
   return event;
