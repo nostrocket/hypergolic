@@ -168,3 +168,29 @@ test('empty saved state copies with zero counts and keeps an explicit empty work
   const result = await control.acceptUpdate(update()); assert.equal(result.rowCount, 0); assert.equal(result.byteCount, 0); assert.equal(result.workspaceRevision, 0);
   assert.deepEqual((await database.bindWorkspace(registration()).port.load())?.snapshot, { schema: 1, sessions: [], lastActiveId: null });
 });
+
+test('reviewed upgrades copy populated follow history, reply drafts and listening progress only to the same account', async t => {
+  const {sqlite, database} = await setup(t);
+  const records = [
+    ['people', 'history', JSON.stringify({version:1, encoded:'a'.repeat(471_189)})],
+    ['activity', 'draft', JSON.stringify({reply:'💫'.repeat(4_096), status:'unconfirmed', id:hex(7)})],
+    ['podcast', 'progress', JSON.stringify({episode:hex(5), position:1240, rate:1.25})],
+  ] as const;
+  for (const [appId,key,value] of records) {
+    const owner = registration({appId});
+    const control = database.bindApp(owner).port;
+    await control.selectInitialVersion(old);
+    await database.bindStorage(owner).port.set(key, value);
+    const receipt = await control.acceptUpdate(update());
+    assert.equal(receipt.rowCount, 1);
+    assert.equal(receipt.byteCount, Buffer.byteLength(key + value));
+  }
+  await database.close();
+  const restored = await openShellDatabase(sqlite, 'android');
+  for (const [appId,key,value] of records) {
+    const owner = registration({appId,version:next});
+    assert.equal(await restored.bindStorage(owner).port.get(key), value);
+    assert.equal(await restored.bindStorage({...owner,user:hex(6)}).port.get(key), null);
+  }
+  await restored.close();
+});
