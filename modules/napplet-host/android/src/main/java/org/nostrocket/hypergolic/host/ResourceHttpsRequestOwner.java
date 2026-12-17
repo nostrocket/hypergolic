@@ -2,6 +2,7 @@ package org.nostrocket.hypergolic.host;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,22 +35,42 @@ public final class ResourceHttpsRequestOwner {
   private final Fetcher fetcher;
   private boolean foreground;
   private record Base(String generation, String url, String directory, long saved) {}
-  private Base lastFeed;
+  // Scoped to the renderer. Concurrent shows must not consume each other's receipt.
+  static final class FeedDirectories {
+    private final ArrayDeque<Base> values = new ArrayDeque<>();
+    void store(String generation, String url, String directory, long now) {
+      values.removeIf(item -> item.generation.equals(generation) && item.url.equals(url));
+      if (directory == null) return;
+      if (values.size() == 4) values.removeFirst();
+      values.addLast(new Base(generation, url, directory, now));
+    }
+    String take(String generation, String url, long now) {
+      values.removeIf(item -> now - item.saved >= 10_000_000_000L);
+      for (var entries = values.iterator(); entries.hasNext();) {
+        Base item = entries.next();
+        if (item.generation.equals(generation) && item.url.equals(url)) {
+          entries.remove();
+          return item.directory;
+        }
+      }
+      return null;
+    }
+    void revoke(String generation) { values.removeIf(item -> item.generation.equals(generation)); }
+    void clear() { values.clear(); }
+  }
+  private final FeedDirectories feeds = new FeedDirectories();
 
-  // The preview exposes only a conservative public directory, never the
+  // The listening extension exposes only a conservative public directory, never the
   // redirected filename, credentials, query, fragment or redirect chain.
   static String publicDirectory(String url) {
     if (url == null || url.length() > 1024 || !url.matches("https://[A-Za-z0-9.-]+(?::443)?/[A-Za-z0-9._/-]*") ||
-        url.matches("(?i).*(token|secret|private|member|patreon|premium|signed|auth|passkey|access.key|[a-f0-9]{24}|[a-z0-9_-]{35}).*")) return null;
+        url.matches("(?i).*(token|secret|private|member|patreon|premium|signed|auth|passkey|access.key|[a-f0-9]{24}|[a-z0-9_-]{35}|/[.]{1,2}(/|$)).*")) return null;
     return url.substring(0, url.lastIndexOf('/') + 1);
   }
 
   String takeFeedBase(String generation, String url) {
     synchronized (lock) {
-      Base receipt = lastFeed;
-      if (!foreground || receipt == null || !receipt.generation.equals(generation) || !receipt.url.equals(url)) return null;
-      lastFeed = null;
-      return System.nanoTime() - receipt.saved < 10_000_000_000L ? receipt.directory : null;
+      return foreground ? feeds.take(generation, url, System.nanoTime()) : null;
     }
   }
   ResourceHttpsRequestOwner(Fetcher fetcher) { this.fetcher = fetcher; }
@@ -60,7 +81,7 @@ public final class ResourceHttpsRequestOwner {
   public int fetch(String id, String token, String generation, String url, Active lease, Active job) throws IOException {
     return fetch(id, token, generation, url, new ReadAuthority(lease, job), false);
   }
-  int fetch(String id, String token, String generation, String url, ReadAuthority authority, boolean preview) throws IOException {
+  int fetch(String id, String token, String generation, String url, ReadAuthority authority, boolean allowFeedBase) throws IOException {
     Active lease = authority.lease(), job = authority.job();
     if (!validId(id) || token == null || generation == null || lease == null || job == null) throw new Failure("invalid-request");
     final Operation operation = new Operation(token, generation, lease);
@@ -69,11 +90,12 @@ public final class ResourceHttpsRequestOwner {
       if (!foreground || !lease.isActive()) throw new Failure("blocked-by-policy");
       if (operations.size() >= 4) throw new Failure("quota-exceeded");
       if (!NativeTransportTickets.consume(id)) throw new Failure("invalid-request");
+      if (allowFeedBase) feeds.store(generation, url, null, 0);
       operations.put(id, operation);
     }
     try {
       PublishedHttpsTransport.Cancellation guard = () -> operation.cancelled || !lease.isActive() || !job.isActive();
-      boolean capture = preview && publicDirectory(url) != null;
+      boolean capture = allowFeedBase && publicDirectory(url) != null;
       byte[] body = capture ? PublishedHttpsTransport.getResource(url, PublishedHttpsRequestOwner.addressPolicy(), guard,
           target -> operation.feedBase = publicDirectory(target)) : fetcher.fetch(url, guard);
       if (capture && body != null && body.length <= 2 * 1024 * 1024 &&
@@ -107,7 +129,7 @@ public final class ResourceHttpsRequestOwner {
       byte[] chunk = Arrays.copyOfRange(operation.bytes, offset, end);
       operation.cursor = end;
       if (end == operation.bytes.length) {
-        if (operation.feedURL != null) lastFeed = new Base(operation.generation, operation.feedURL, operation.feedBase, System.nanoTime());
+        if (operation.feedURL != null) feeds.store(operation.generation, operation.feedURL, operation.feedBase, System.nanoTime());
         operations.remove(id); operation.bytes = null;
       }
       return chunk;
@@ -123,7 +145,7 @@ public final class ResourceHttpsRequestOwner {
   }
   public void revokeGeneration(String generation) {
     synchronized (lock) {
-      if (lastFeed != null && lastFeed.generation.equals(generation)) lastFeed = null;
+      feeds.revoke(generation);
       operations.entrySet().removeIf(entry -> {
         Operation value = entry.getValue();
         if (!value.generation.equals(generation)) return false;
@@ -134,7 +156,7 @@ public final class ResourceHttpsRequestOwner {
   public void revokeAll() { synchronized (lock) { revokeAllLocked(); } }
   private void revokeAllLocked() {
     for (Operation operation : operations.values()) { operation.cancelled = true; operation.bytes = null; }
-    lastFeed = null;
+    feeds.clear();
     operations.clear();
   }
   private void pruneLocked() {

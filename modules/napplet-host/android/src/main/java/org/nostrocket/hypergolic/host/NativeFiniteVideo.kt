@@ -496,7 +496,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     if (request.opt("type") == "media.experimental.feedBase") {
       val id = request.opt("id") as? String ?: return
       val url = request.opt("url") as? String ?: return
-      if (host.context.packageName == "org.nostrocket.hypergolic.dev" && request.length() == 3 &&
+      if (ListeningHost.supports(host.context.packageName) && request.length() == 3 &&
           requestId.matches(id) && allowed() && permit() != null && config()?.grantedDomains?.contains("resource") == true) {
         val base = ResourceHttpsRequestOwner.INSTANCE.takeFeedBase(generation, url)
         push(JSONObject().put("type", "media.experimental.feedDirectory").put("id", id).put("directory", base ?: ""))

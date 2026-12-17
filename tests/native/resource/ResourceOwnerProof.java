@@ -41,7 +41,32 @@ public final class ResourceOwnerProof {
     leases.take(denied); leases.setForeground(false);
     check(!leases.extendNeighborResource(denied, "reviewed"));
   }
+  private static void feedDirectories() {
+    var feeds = new ResourceHttpsRequestOwner.FeedDirectories();
+    String url = "https://cdn.example/show/rss", other = "https://cdn.example/show/atom";
+    String base = "https://cdn.example/show/";
+    check(ResourceHttpsRequestOwner.publicDirectory("https://cdn.example/show/../feed") == null);
+    feeds.store("a", url, base, 0);
+    feeds.store("a", other, base, 0);
+    feeds.store("b", url, base, 0);
+    check(feeds.take("c", url, 0) == null);
+    check(base.equals(feeds.take("a", url, 1)));
+    check(feeds.take("a", url, 1) == null);
+    feeds.revoke("b");
+    check(feeds.take("b", url, 2) == null);
+    check(base.equals(feeds.take("a", other, 9_999_999_999L)));
+    feeds.store("a", url, base, 0);
+    check(feeds.take("a", url, 10_000_000_000L) == null);
+    for (int n = 0; n < 5; n++) feeds.store("a", url + n, base, 1);
+    check(feeds.take("a", url + 0, 2) == null);
+    feeds.store("a", url + 1, null, 2);
+    check(feeds.take("a", url + 1, 2) == null);
+    feeds.clear();
+    check(feeds.take("a", url + 4, 2) == null);
+  }
+
   public static void main(String[] args) throws Exception {
+    feedDirectories();
     neighborResourceLease();
     AtomicLong time = new AtomicLong(100);
     CapabilityLeaseRegistry leases = new CapabilityLeaseRegistry(time::get);

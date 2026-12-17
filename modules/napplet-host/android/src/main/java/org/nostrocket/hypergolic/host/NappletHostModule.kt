@@ -306,7 +306,7 @@ class NappletHostModule : Module() {
           val authority = ResourceHttpsRequestOwner.ReadAuthority(
             { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true })
           val length = ResourceHttpsRequestOwner.INSTANCE.fetch(operationId, token, generation, url,
-            authority, appContext.reactContext?.packageName == "org.nostrocket.hypergolic.dev")
+            authority, ListeningHost.supports(appContext.reactContext?.packageName))
           result.put("ok", true).put("length", length)
         } catch (error: ResourceHttpsRequestOwner.Failure) { result.put("ok", false).put("error", error.code) }
         catch (_: Exception) { result.put("ok", false).put("error", "network-error") }

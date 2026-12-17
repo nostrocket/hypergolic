@@ -401,7 +401,7 @@ final class NativeFiniteVideo {
       saveStatus(request, cancel: type == "media.experimental.cancelSave", push: push); return
     }
     if request["type"] as? String == "media.experimental.feedBase" {
-      guard Bundle.main.bundleIdentifier == "org.nostrocket.hypergolic.dev", allowed(), permit() != nil,
+      guard ListeningHost.supported, allowed(), permit() != nil,
         config()?.domains.contains("resource") == true, request.count == 3, let id = request["id"] as? String,
         id.utf8.count <= 128, let url = request["url"] as? String else { return }
       let directory = ResourceHTTPSBridgeOwner.shared.takeFeedBase(generation, url: url)
