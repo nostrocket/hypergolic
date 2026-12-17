@@ -58,7 +58,9 @@ without expanding named collections.
 Use `lists.supported()` to check the selected account. With Lists, Relay and
 Identity access and a compatible signer, `lists.add` and `lists.remove` accept
 up to 16 public keys. Use kind 10000 for mutes. Specify the exact identifier
-for a follow set (30000) or starter pack (39089). Set `itemType` to `pubkey`
+for a follow set (30000) or starter pack (39089). A new set or pack can
+include a public title of up to 256 UTF-8 bytes with `create: true`.
+A supplied title never overwrites an existing address. Set `itemType` to `pubkey`
 and `visibility` to `public`. An omitted visibility on removal could also
 target encrypted members, so the shell refuses it.
 

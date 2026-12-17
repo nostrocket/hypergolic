@@ -168,6 +168,22 @@ function PublicProfileContent({content}: {content: string}) {
   </View>;
 }
 
+function ListChangeReview({list}: {list: NonNullable<ApprovalItem['bookmarks']>}) {
+  const {styles} = useShellStyles(createStyles);
+  if (!list.members) return <View>
+    <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
+    <Text style={styles.label}>Event references</Text>
+    <Text selectable style={styles.mono}>{list.items.join('\n')}</Text>
+  </View>;
+  return <View>
+    <Text style={styles.value}>Your selected relays receive the updated list. Membership is public.</Text>
+    {list.title && <Text selectable style={styles.value}>New public title · {signingReviewText(list.title)}</Text>}
+    {list.members.identifier && <Text selectable style={styles.mono}>{signingReviewText(list.members.identifier)}</Text>}
+    <Text style={styles.label}>Changed public keys</Text>
+    <Text selectable style={styles.mono}>{list.items.join('\n')}</Text>
+  </View>;
+}
+
 function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
   item: ApprovalItem; busy: boolean; confirmedNewList: boolean; onToggleNewList(): void;
 }) {
@@ -183,17 +199,7 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
       <Text selectable style={styles.mono}>{item.direct.recipient}</Text>
       <Text style={styles.value}>{item.direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
     </View>}
-    {item.bookmarks?.members && <View>
-      <Text style={styles.value}>Your selected relays receive the updated list. Membership is public.</Text>
-      {item.bookmarks.members.identifier && <Text selectable style={styles.mono}>{signingReviewText(item.bookmarks.members.identifier)}</Text>}
-      <Text style={styles.label}>Changed public keys</Text>
-      <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>
-    </View>}
-    {item.bookmarks && !item.bookmarks.members && <View>
-      <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
-      <Text style={styles.label}>Event references</Text>
-      <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>
-    </View>}
+    {item.bookmarks && <ListChangeReview list={item.bookmarks}/>}
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}

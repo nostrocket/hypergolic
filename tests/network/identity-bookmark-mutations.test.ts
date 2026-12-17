@@ -167,3 +167,23 @@ test('refuse incomplete reads, ambiguous addresses and opaque unrecognized conte
   h.relayState.latest=h.sign({kind:30000,content:'unknown',created_at:clock-1,tags:[['d','team']]});
   await assert.rejects(h.prepare({...add,members}),/private-items-unsupported/);
 });
+
+test('new public packs review a bounded title and refuse to overwrite a concurrent creation',async () => {
+  const raw={type:'lists.add',list:{kind:39089,identifier:'team'},items:[{itemType:'pubkey',value:target}]};
+  const options={create:true,title:' Team '};
+  const request=parseBookmarkMutation({...raw,options});
+  assert.ok(!('error' in request));
+  const h=setup(), plan=await h.prepare(request);
+  assert.ok(plan.status==='prepared');
+  assert.deepEqual(plan.event.tags,[['d','team'],['title','Team'],['p',target]]);
+  const guard=h.mutations.bind(user,'generation','request',captureEventSnapshot(plan.event,user,[relay]))!;
+  assert.equal(guard.title,'Team');
+  h.relayState.latest=h.sign({...plan.event,created_at:clock-1});
+  await assert.rejects(guard.revalidate(signal(),active), /list-conflict/);
+  guard.release();
+  await assert.rejects(h.prepare(request), /list-conflict/);
+  for (const title of ['', 'Bad\nTitle', 'é'.repeat(129)]) {
+    assert.deepEqual(parseBookmarkMutation({...raw,options:{create:true,title}}),{error:'unsupported'});
+  }
+  assert.deepEqual(parseBookmarkMutation({...raw,list:{kind:10000},options}),{error:'unsupported'});
+});

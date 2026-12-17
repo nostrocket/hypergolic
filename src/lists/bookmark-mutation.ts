@@ -11,6 +11,7 @@ type Revision = Readonly<{id: string | null; profile: string}>;
 export type BookmarkGuard = Readonly<{
   action: BookmarkMutation['action'];
   members?: BookmarkMutation['members'];
+  title?: string;
   items: readonly string[];
   counts: Counts;
   revalidate(signal: AbortSignal, active: () => void): Promise<void>;
@@ -54,6 +55,7 @@ function createTicket(fields: Omit<Prepared,'guard'>, user: string, mutation: Bo
   const ticket: Prepared = {
     ...fields,
     guard: Object.freeze({
+      ...(mutation.title ? {title:mutation.title} : {}),
       ...(mutation.members ? {members: mutation.members} : {}), action: mutation.action, items: changed, counts,
       revalidate: (signal: AbortSignal, check: () => void) => verifyRevision(revision.id, signal, check),
       confirm: verifyRevision,
@@ -99,13 +101,14 @@ export function createBookmarkMutations(queries: RelayQueryService, cryptography
         const current = await source.latest(user, signal, active, mutation.members);
         const revision: Revision = {id: current?.id ?? null, profile: JSON.stringify(relays)};
         checkRelayProfile(revision, active);
+        if (current && mutation.title) throw new BookmarkMutationError('list-conflict');
         if (!current && mutation.action === 'add' && !mutation.create) throw new BookmarkMutationError('list-not-found');
         // Public member changes never decrypt, replace or expose private entries.
         const members = mutation.members;
         if (members && current?.content && (!encryptedEvent(members.kind, current.content) || current.content.includes('?iv='))) {
           throw new BookmarkMutationError('private-items-unsupported');
         }
-        const existing = members ? current?.tags ?? (members.identifier ? [['d',members.identifier]] : [])
+        const existing = members ? current?.tags ?? (members.identifier ? [['d',members.identifier], ...(mutation.title ? [['title',mutation.title]] : [])] : [])
           : await source.open(user, current, active);
         const {tags, changed, counts} = editPrivateBookmarks(existing, mutation);
         if (!changed.length) return Object.freeze({status: 'unchanged' as const, counts});

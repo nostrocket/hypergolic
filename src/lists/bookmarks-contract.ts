@@ -1,3 +1,4 @@
+import {utf8Bytes} from '../storage/codec.ts';
 import {memberList, parseMemberList, type MemberList} from './public-members.ts';
 import {isRecord} from './napplet-recommendations.ts';
 
@@ -13,6 +14,7 @@ export type BookmarkMutation = Readonly<{
   action: 'add' | 'remove';
   items: readonly string[];
   create: boolean;
+  title?: string;
   members?: MemberList;
 }>;
 export function isBookmarkMutation(message: Record<string, unknown>): boolean {
@@ -24,8 +26,12 @@ export function parseBookmarkMutation(message: Record<string, unknown>): Bookmar
   const members = memberList(list) && isRecord(list) ? parseMemberList(list) : undefined;
   if (!isBookmarkMutation(message) || !isRecord(list) || members === null || (!members && Object.keys(list).length !== 1) ||
     Object.keys(message).some(key => !['type', 'id', 'list', 'items', 'options'].includes(key))) return {error: 'invalid-list-ref'};
-  if (options !== undefined && (!isRecord(options) || Object.keys(options).some(key => key !== 'create') ||
+  if (options !== undefined && (!isRecord(options) || Object.keys(options).some(key => key !== 'create' && key !== 'title') ||
     'create' in options && typeof options.create !== 'boolean')) return {error: 'unsupported'};
+  const title = isRecord(options) ? options.title : undefined;
+  if (title !== undefined && (!members?.identifier || type !== 'lists.add' ||
+    !isRecord(options) || options.create !== true || typeof title !== 'string' ||
+    !title.trim() || /[\x00-\x1f\x7f]/.test(title) || utf8Bytes(title.trim()) > 256)) return {error:'unsupported'};
   if (!Array.isArray(items) || items.length < 1 || items.length > 16) return {error: 'invalid-item'};
   const references: string[] = [];
   for (const item of items) {
@@ -40,5 +46,5 @@ export function parseBookmarkMutation(message: Record<string, unknown>): Bookmar
     references.push(item.value);
   }
   return Object.freeze({action: type === 'lists.add' ? 'add' : 'remove',
-    ...(members ? {members} : {}), items: Object.freeze(references), create: isRecord(options) && options.create === true});
+    ...(members ? {members} : {}), ...(title ? {title:title.trim()} : {}), items: Object.freeze(references), create: isRecord(options) && options.create === true});
 }
