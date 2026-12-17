@@ -54,6 +54,14 @@ function one(event: NostrEvent, name: string): string | undefined {
   return rows[0]?.[1];
 }
 
+function validTarget(request: NostrEvent, receipt: NostrEvent): boolean {
+  const event = one(request, 'e'), address = one(request, 'a');
+  if (event !== one(receipt, 'e') || address !== one(receipt, 'a')) return false;
+  if (event && !/^[0-9a-f]{64}$/.test(event)) return false;
+  if (address && !/^3[0-9]{4}:[0-9a-f]{64}:.*$/s.test(address)) return false;
+  return true;
+}
+
 function projectZapReceipt(receipt: NostrEvent, user: string, provider: string, endpoint: string): ZapReceipt | null {
   try {
     if (receipt.kind !== 9735 || receipt.pubkey !== provider || one(receipt, 'p') !== user) return null;
@@ -63,14 +71,17 @@ function projectZapReceipt(receipt: NostrEvent, user: string, provider: string, 
     if (fields.descriptionHash !== bytesToHex(sha256(utf8ToBytes(description)))) return null;
     const filters = parseQueryFilters([{kinds: [9734], '#p': [user], limit: 1}]);
     const request = verifyQueryEvent(JSON.parse(description), filters);
-    if (one(request, 'p') !== user || one(request, 'e') !== one(receipt, 'e') || one(request, 'a') !== one(receipt, 'a') ||
-      request.tags.some(tag => tag[0] === 'anon')) return null;
+    if (one(request, 'p') !== user || !validTarget(request, receipt)) return null;
+    const anonymous = request.tags.filter(tag => tag[0] === 'anon');
+    if (anonymous.length > 1 || anonymous.some(tag => tag.length > 2)) return null;
     const sender = one(receipt, 'P'), amount = one(request, 'amount'), lnurl = one(request, 'lnurl');
     if ((sender && sender !== request.pubkey) || (amount && amount !== String(fields.amount))) return null;
     if (lnurl) {
       const decoded = bech32.decode(lnurl as `${string}1${string}`, 2048);
       if (decoded.prefix !== 'lnurl' || new TextDecoder('utf-8', {fatal: true}).decode(bech32.fromWords(decoded.words)) !== endpoint) return null;
     }
+    // The request key is ephemeral for an anonymous zap. Never label it as a person or include their comment.
+    if (anonymous.length) return Object.freeze({eventId: receipt.id, sender: 'anonymous', amount: fields.amount});
     return Object.freeze({eventId: receipt.id, sender: request.pubkey, amount: fields.amount,
       ...(request.content ? {content: request.content} : {})});
   } catch { return null; }

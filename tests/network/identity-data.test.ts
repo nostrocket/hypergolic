@@ -179,3 +179,32 @@ test('revoking a preview prevents the relay lookup and final delivery', async t 
   assert.equal(controller.signal.aborted,true);
   assert.equal(calls,0);
 });
+
+test('only an exact own follow projection can use the larger verified cache after upgrading from v1', async t => {
+  const sqlite = new DiskSQLite(); t.after(() => sqlite.cleanup());
+  const db = sqlite.raw(IDENTITY_DATA_DATABASE);
+  db.exec('CREATE TABLE identity_cache (user TEXT NOT NULL, cache_key TEXT NOT NULL, fetched_at INTEGER NOT NULL CHECK (fetched_at >= 0), payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 262144), PRIMARY KEY (user, cache_key)) WITHOUT ROWID; PRAGMA user_version = 1');
+  db.prepare('INSERT INTO identity_cache VALUES (?, ?, ?, ?)').run(user, 'profile', 900, JSON.stringify([event({name:'retained'})]));
+  const cache = await openIdentityCache(sqlite, 'android');
+  const keys = Array.from({length:10_000}, (_,i) => (i+1).toString(16).padStart(64, '0'));
+  const contacts = JSON.parse(JSON.stringify(finalizeEvent({kind:3,tags:keys.map((key,i)=>['p',key,'wss://relay.example','Name '+i]),content:'preserve',created_at:100}, secret)));
+  const service = createIdentityDataService(cache,{
+    async query() {throw new Error('ordinary lookup not expected');},
+    async queryDetailed(_filters,_signal,_active,options) {
+      assert.equal(options?.followOwner,user);
+      return {events:[{event:contacts}],incomplete:false};
+    },
+  },()=>1000);
+  const read = {type:'identity.getFollows',id:'follow-1'} as const;
+  const answer = await service.read(read, registration, signal(), () => {});
+  assert.equal(answer.error, undefined);
+  assert.deepEqual(answer.pubkeys, keys);
+  assert.deepEqual((await service.read(request, registration, signal(), () => {})).profile,{name:'retained'});
+  await assert.rejects(cache.write(user,'mutes',{fetchedAt:1000,events:[contacts]},()=>{},signal()));
+  await cache.close();
+  const again = await openIdentityCache(sqlite, 'ios');
+  const offline = createIdentityDataService(again,{async query(){throw new RelayQueryError();}},()=>1001);
+  assert.deepEqual((await offline.read(read,registration,signal(),()=>{})).pubkeys,keys);
+  assert.equal(await again.read(hex(4),'follows',()=>{},signal()),null);
+  await again.close();
+});

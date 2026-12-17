@@ -105,8 +105,10 @@ without redirects or credentials. The operation makes no payment requests.
 The shell verifies the wallet's kind 9735 receipt and the nested kind 9734
 request, their target and the invoice description hash and amount. A valid
 result includes the receipt event ID, the request signer's public key, the
-amount in millisatoshis and the optional public message. Anonymous requests
-are skipped. Results cover only receipts signed by the currently configured
+amount in millisatoshis and the optional public message. Verified anonymous requests return the literal
+sender `anonymous` and omit content. The signing key on such a request is
+not a public attribution. Consumers can match the receipt by its event ID.
+A wallet receipt alone cannot establish settlement. Results cover only receipts signed by the currently configured
 wallet and observed on the configured relays. Hypergolic holds these results
 in memory during the approved request.
 
@@ -150,10 +152,10 @@ refreshed. A freshness extension is a recorded future gap.
 | Bound | Selected limit |
 | --- | --- |
 | Identity reads | Two concurrent, one reserved for shell reads, one per user/category, 20 seconds each |
-| Cache | 64 rows, 4 MiB total, 256 KiB per source bundle |
+| Cache | 64 rows, 4 MiB total, 256 KiB per source bundle except a single signed follow list of up to 1.5 MiB |
 | Query | Four filters, 32 events, 64 KiB per event, 512 KiB result, 64 frames, 15 seconds |
 | Event tags | 256 tags; 1024 UTF-8 bytes per tag field |
-| Public list | 256 public tags before deduplication |
+| Public list | 256 public tags before deduplication, or 10,000 p tags for the current account’s kind 3 |
 | Badges | 12 accepted pairs, four public sets, one expansion level, eight thumbnails |
 | Remembered permission | 64 exact tuples; no automatic permission eviction |
 
