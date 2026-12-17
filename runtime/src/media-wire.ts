@@ -1,5 +1,4 @@
 declare const __MEDIA_PREVIEW__: boolean;
-declare const __FEED_BASE_PREVIEW__: boolean;
 const listeningActions = ['observe', 'rate-1', 'rate-1.25', 'rate-1.5', 'rate-2',
   'cancel-next', 'sleep-off', 'sleep-15', 'sleep-30', 'sleep-60', 'sleep-end'] as const;
 type PreviewCommand = Readonly<{type: 'media.experimental.listening'; sessionId: string; action: typeof listeningActions[number]}>;
@@ -165,14 +164,21 @@ function command(row: Record<string, unknown>, sessionId: string): CommandMessag
   const reason = mediaReason(row.reason);
   return {type: 'media.command', sessionId, action, ...(typeof value === 'number' && {value}), ...(reason && {reason})};
 }
+// Native filters both endpoints. Refuse to forward credential-shaped path
+// segments or to deliver a malformed receipt even on the legacy wire.
+function publicFeedLocation(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 1024 &&
+    /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(value) &&
+    !/(?:token|secret|private|member|patreon|premium|signed|auth|passkey|access.key|[a-f0-9]{24}|[a-z0-9_-]{35}|\/\.{1,2}(?:\/|$))/i.test(value);
+}
+
 export function projectMediaRequest(value: unknown): MediaRequest | null {
   const row = record(value);
   if (!row) return null;
   if (row.type === 'media.session.create') return create(row);
-  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && row.type === 'media.experimental.feedBase') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.feedBase') {
     const id = mediaRequestId(row.id);
-    return id && Object.keys(row).length === 3 && typeof row.url === 'string' && row.url.length <= 1024 &&
-      /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/.test(row.url)
+    return id && Object.keys(row).length === 3 && publicFeedLocation(row.url)
       ? {type:row.type, id, url:row.url} : null;
   }
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ &&
@@ -210,11 +216,10 @@ export function mediaEvent(value: unknown): MediaEvent | null {
     const id = mediaRequestId(row.id);
     return id && Object.keys(row).length === 2 ? {type:row.type, id} : null;
   }
-  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && row.type === 'media.experimental.feedDirectory') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.feedDirectory') {
     const id = mediaRequestId(row.id);
     const value = row.directory;
-    return id && Object.keys(row).length === 3 && typeof value === 'string' && value.length <= 1024 &&
-      (!value || /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/(?:[a-zA-Z0-9._/-]*\/)?$/.test(value))
+    return id && Object.keys(row).length === 3 && (value === '' || (publicFeedLocation(value) && value.endsWith('/')))
       ? {type:row.type, id, directory:value} : null;
   }
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && row.type === 'media.experimental.recovered') {

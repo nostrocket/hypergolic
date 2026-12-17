@@ -7,13 +7,13 @@ const media = 'media-90c4a736-d407-472b-bf89-8b6de2abdd0d';
 const defaultPublisher = {generation, media, publisher: '1'.repeat(64), appId: 'media-test', eventId: '2'.repeat(64)};
 const localPublisher = {generation:'79e57bb8-4f36-46df-b2ac-b2e964a0e999', media:'media-72cf9777-61bc-47be-aafb-c46e791a4cee',
   publisher:'3'.repeat(64), appId:'local-tone', eventId:'4'.repeat(64)};
-async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false, guestProfile = false, localTone = false) {
+async function open(page: Page, grant = true, mixed = false, liveProfile = false, modern = false, guestProfile = false, localTone = false, resource = false) {
   const publishing = localTone ? localPublisher : defaultPublisher;
   const html = localTone ? readFileSync(new URL('./fixtures/local-media-player.html', import.meta.url), 'utf8') :
     '<!doctype html><html><head><title>Media proof</title></head><body><p>Media proof</p></body></html>';
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const hash = digest(html);
-  await page.addInitScript(({generation, media, publisher, appId, eventId, html, hash, version, grant, mixed, liveProfile, modern, guestProfile}) => {
+  await page.addInitScript(({generation, media, publisher, appId, eventId, html, hash, version, grant, mixed, liveProfile, modern, guestProfile, resource}) => {
     if (window !== window.top) return;
     const listeners = new Set<(event:{data:string})=>void>();
     const send = (value:object) => { for (const listener of listeners) listener({data:window.nativeMessage(value)}); };
@@ -22,6 +22,7 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
     let lastSequence = 0;
     const effects = {transfers:0};
     const domains = mixed ? ['intent','keys','media','outbox'] : grant ? ['media','storage'] : ['storage'];
+    if (resource) domains.splice(1,0,'resource');
     const acceptedWire: string[] = [];
     Object.defineProperty(window, '__mediaProof', {value:{requests,push,acceptedWire,effects,nativePlay:()=>{if(liveProfile){effects.transfers++;push({type:'media.state',sessionId:media,status:'buffering'});}}}});
     Object.defineProperty(window, 'HypergolicHost', {value:{
@@ -78,7 +79,7 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
         }
       },
     }});
-  }, {...publishing,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern,guestProfile});
+  }, {...publishing,html,hash,version:digest(`${hash} /index.html\n`),grant,mixed,liveProfile,modern,guestProfile,resource});
   await page.goto(`/assets/runtime/index.html?sessionId=${publishing.generation}&source=published`);
   await expect(page.frameLocator('#napplet').getByText(localTone ? 'Start local tone' : 'Media proof')).toBeVisible();
   const guest = await (await page.locator('#napplet').elementHandle())?.contentFrame();
@@ -538,22 +539,23 @@ test('extensionless finite audio reaches native detection without autoplay or an
 
 const manifest = JSON.parse(readFileSync(new URL('../assets-manifest.json', import.meta.url), 'utf8'));
 if (manifest.variant === 'production') {
-  for (const modern of [true,false]) test('production exposes listening without development fixtures or feed lookups, modern=' + modern, async ({page}) => {
+  for (const modern of [true,false]) test('production refuses feed lookups without Resource access, modern=' + modern, async ({page}) => {
     expect(Object.keys(manifest.fixtures).sort()).toEqual(['nap-support','napplet-discovery']);
     const guest = await open(page, true, false, false, modern);
     const result = await guest.evaluate(async modern => {
       const api = (window as any).napplet.media;
       // Only the legacy transport accepts window messages after bootstrap.
       if (!modern) window.parent.postMessage({type:'media.experimental.feedBase', id:'raw', url:'https://audio.example.org/feed.xml'}, '*');
+      const base = await api.experimentalListening.feedBase('https://audio.example.org/feed.xml');
       const session = await api.createSession({owner:'shell',source:{url:'https://audio.example.org/show.mp3'}});
-      return [api.experimentalListening.planVersion, typeof api.experimentalListening.feedBase, session.owner];
+      return [api.experimentalListening.planVersion, typeof api.experimentalListening.feedBase, base, session.owner];
     }, modern);
-    expect(result).toEqual([1, 'undefined', 'shell']);
+    expect(result).toEqual([1, 'function', null, 'shell']);
     expect(await page.evaluate(() => (window as any).__mediaProof.acceptedWire)).toEqual(['media.session.create']);
   });
 }
-if (manifest.variant === 'development') for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
-  const guest = await open(page, true, false, false, modern);
+for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
+  const guest = await open(page, true, false, false, modern, false, false, true);
   await guest.evaluate(() => {
     const api = (window as any).napplet.media.experimentalListening;
     (window as any).directory = api.feedBase('https://podcast.example/feed.xml');
@@ -564,6 +566,9 @@ if (manifest.variant === 'development') for (const modern of [true,false]) test(
     const event = {id:requests[0].id, type:'media.experimental.feedDirectory', directory:'https://cdn.example/feed/'};
     push({...event, directory:'https://cdn.example/feed/?secret=x'});
     push({...event, token:'unexpected'});
+    push({...event, directory:'https://cdn.example/private/episodes/'});
+    push({...event, directory:'https://cdn.example/show/../episodes/'});
+    push({...event, directory:'https://cdn.example/show/feed.xml'});
     push(event);
   });
   expect(await guest.evaluate(() => (window as any).directory)).toEqual('https://cdn.example/feed/');

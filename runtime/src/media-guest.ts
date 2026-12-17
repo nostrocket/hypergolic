@@ -2,7 +2,6 @@ import type {GuestBindingTransport} from './guest-transport.ts';
 import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire.ts';
 
 declare const __MEDIA_PREVIEW__: boolean;
-declare const __FEED_BASE_PREVIEW__: boolean;
 
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
@@ -17,7 +16,7 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
     if (request?.revision) request.settle({});
     return;
   }
-  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
+  if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
     const request = pending.get(message.id);
     if (request?.revision === 'feed') request.settle({directory:message.directory});
     return;
@@ -128,7 +127,7 @@ export function createListeningPreview({pending, post, send, subscribe, isClosed
     independentSaveVersion: 1,
     saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
     cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
-    ...(typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && {feedBase(url: string) {
+    ...(typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && {feedBase(url: string) {
       return lookup('feed', {type:'media.experimental.feedBase', url}, url,
         value => 'directory' in value && value.directory || null, 600);
     }}),
