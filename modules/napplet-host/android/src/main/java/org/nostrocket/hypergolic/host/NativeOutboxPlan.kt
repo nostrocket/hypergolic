@@ -105,7 +105,9 @@ internal class NativeOutboxPlan private constructor(
       val hash = eventHash(event.getJSONObject("event"), identity)
       require(event.getString("hash") == hash)
       val dummy = JSONObject(template).put("id", hash).put("pubkey", identity).put("sig", "0".repeat(128))
-      require(("[\"EVENT\"," + signed(dummy, identity, bookmarks, direct) + "]").toByteArray(Charsets.UTF_8).size <= PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES)
+      val frameLimit = if (derived != null && kind == 3 && type in setOf("common.follow", "common.unfollow"))
+        PublishedRelayWebSocketClientFrames.MAX_FOLLOW_BYTES else PublishedRelayWebSocketClientFrames.MAX_TEXT_BYTES
+      require(("[\"EVENT\"," + signed(dummy, identity, bookmarks, direct) + "]").toByteArray(Charsets.UTF_8).size <= frameLimit)
       val destinations = strings(event.getJSONArray("destinations"))
       require(destinations.size in 1..16 && destinations.toSet().size == destinations.size)
       val neighbor=validateDestinations(registration,request,destinations,template)

@@ -119,9 +119,10 @@ final class PublishedRelayBridgeOwner: @unchecked Sendable {
     lock.unlock()
     guard allowed else { return }
     do {
-      let operation = try PublishedRelayWebSocketQuery.query(url, subscription: requestText, profile: profile, timeoutMs: timeoutMs,
+      let follows = profile != .count && subscriptionId.range(of: "^follow_[0-9a-f]{32}$", options: .regularExpression) != nil
+      let operation = try PublishedRelayWebSocketQuery.query(url, subscription: requestText, profile: follows ? .follow : profile, timeoutMs: timeoutMs,
         timings: timings, readAuthorized: readAuthorized, classifyText: { text in
-        PublishedRelayEnvelope.classify(text, subscriptionId: subscriptionId, count: profile == .count)
+        PublishedRelayEnvelope.classify(text, subscriptionId: subscriptionId, count: profile == .count, follows: follows)
       }) { [weak self] result in
         self?.complete(operationId: operationId, result: readAuthorized() ? result : .failure(Failure.inactive))
       }

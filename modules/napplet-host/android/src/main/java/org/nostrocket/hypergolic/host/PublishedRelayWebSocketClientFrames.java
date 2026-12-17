@@ -11,6 +11,13 @@ import java.security.SecureRandom;
 public final class PublishedRelayWebSocketClientFrames {
   public static final int MAX_RAW_BYTES = 66_560;
   public static final int MAX_TEXT_BYTES = 8_192;
+  static final int MAX_FOLLOW_BYTES = 960 * 1024;
+
+  // Only an admitted publication can reach this path. REQ and stream frames
+  // keep the ordinary text ceiling. A masked 64-bit frame adds fourteen bytes.
+  static byte[] publication(String text) {
+    return boundedText(text, randomMask(), MAX_FOLLOW_BYTES, MAX_FOLLOW_BYTES + 14);
+  }
   private static final int MAX_CONTROL_BYTES = 125;
   private static final SecureRandom RANDOM = new SecureRandom();
 

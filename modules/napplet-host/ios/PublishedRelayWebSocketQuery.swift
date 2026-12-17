@@ -36,7 +36,8 @@ enum PublishedRelayWebSocketQuery {
   }
 
   enum ResponseProfile: Sendable {
-    case standard, outbox, count
+    case standard, outbox, count, follow
+    var frameBytes: Int { self == .follow ? 1536 * 1024 + 1024 : PublishedRelayWebSocketFrames.maxBytes }
     var events: Int { self == .outbox ? 200 : PublishedRelayWebSocketQuery.maxEvents }
     var frames: Int { self == .count ? 4 : self == .outbox ? 256 : PublishedRelayWebSocketQuery.maxTextMessages }
   }
@@ -126,7 +127,8 @@ enum PublishedRelayWebSocketQuery {
                     classifyText: @escaping @Sendable (String) throws -> TextKind,
                     completion: @escaping @Sendable (Result<[String], Error>) -> Void) throws -> Operation {
     let request = try Request(url)
-    guard (1...10_000).contains(timeoutMs), Data(subscription.utf8).count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
+    let maximum = publication == nil ? PublishedRelayWebSocketClientFrames.maxTextBytes : PublishedRelayWebSocketClientFrames.maxFollowBytes
+    guard (1...10_000).contains(timeoutMs), subscription.utf8.count <= maximum,
           String(data: Data(subscription.utf8), encoding: .utf8) == subscription else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription, classifyText: classifyText, completion: completion,
       profile: profile, timeoutMs: timeoutMs, readAuthorized: readAuthorized)
@@ -157,7 +159,8 @@ enum PublishedRelayWebSocketQuery {
                             classifyText: @escaping @Sendable (String) throws -> TextKind,
                             completion: @escaping @Sendable (Result<[String], Error>) -> Void) throws -> Operation {
     let request = try Request(url)
-    guard (1...10_000).contains(timeoutMs), Data(subscription.utf8).count <= PublishedRelayWebSocketClientFrames.maxTextBytes,
+    let maximum = publication == nil ? PublishedRelayWebSocketClientFrames.maxTextBytes : PublishedRelayWebSocketClientFrames.maxFollowBytes
+    guard (1...10_000).contains(timeoutMs), subscription.utf8.count <= maximum,
           String(data: Data(subscription.utf8), encoding: .utf8) == subscription,
           !addresses.isEmpty else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription,
@@ -186,7 +189,7 @@ enum PublishedRelayWebSocketQuery {
     private let classifyText: @Sendable (String) throws -> TextKind
     private let completion: @Sendable (Result<[String], Error>) -> Void
     private let queue = DispatchQueue(label: "org.nostrocket.hypergolic.published-relay-wss")
-    private let frames = PublishedRelayWebSocketFrames()
+    private let frames: PublishedRelayWebSocketFrames
     private let cancellation = CancellationState()
     private var connection: NWConnection?
     private var addresses: VettedAddressCursor<PublishedPinnedHTTPS.Address>?
@@ -220,6 +223,7 @@ enum PublishedRelayWebSocketQuery {
                      completion: @escaping @Sendable (Result<[String], Error>) -> Void,
                      profile: ResponseProfile = .standard, timeoutMs: Int = 10_000, readAuthorized: @escaping @Sendable () -> Bool = { true }) {
       self.request = request; self.subscription = subscription; self.classifyText = classifyText; self.completion = completion
+      self.frames = PublishedRelayWebSocketFrames(maximumBytes: profile.frameBytes)
       self.collector = TextCollector(profile: profile)
       self.timeoutMs = timeoutMs
       self.readAuthorized = readAuthorized
@@ -348,7 +352,9 @@ enum PublishedRelayWebSocketQuery {
           }
           catch { self.finish(.failure(error)); return }
           do {
-            let frame = try PublishedRelayWebSocketClientFrames.textReq(self.subscription)
+            let frame = self.publication == nil
+              ? try PublishedRelayWebSocketClientFrames.textReq(self.subscription)
+              : try PublishedRelayWebSocketClientFrames.publication(self.subscription)
             let emit: @Sendable () -> Void = {
               connection.send(content: frame, completion: .contentProcessed { sendError in
                 if sendError != nil { self.finish(.failure(Failure.connection)) }

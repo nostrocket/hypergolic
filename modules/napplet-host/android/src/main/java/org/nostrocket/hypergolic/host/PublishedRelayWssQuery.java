@@ -110,7 +110,9 @@ public final class PublishedRelayWssQuery {
     if (!policy.isAllowedHost(relay.host)) throw new IOException("Unsafe relay hostname");
     if (request == null || request.isEmpty()) throw new IOException("Missing relay request");
     byte[] requestFrame;
-    try { requestFrame = PublishedRelayWebSocketClientFrames.textReq(request); }
+    try { requestFrame = cancellation instanceof PublicationControl
+        ? PublishedRelayWebSocketClientFrames.publication(request)
+        : PublishedRelayWebSocketClientFrames.textReq(request); }
     catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounded relay request", invalid); }
 
     int timeoutMs = cancellation instanceof TimedRead ? ((TimedRead) cancellation).timeoutMs() : TOTAL_TIMEOUT_MS;
@@ -311,7 +313,7 @@ public final class PublishedRelayWssQuery {
 
   private static List<String> readMessages(DeadlineInput input, OutputStream output, AbortMonitor abort,
       TextStopPolicy shouldStop, Timings timings) throws IOException {
-    PublishedRelayWebSocketFrames frames = new PublishedRelayWebSocketFrames();
+    PublishedRelayWebSocketFrames frames = new PublishedRelayWebSocketFrames(shouldStop.profile().frameBytes());
     byte[] buffer = new byte[PublishedRelayWebSocketFrames.MAX_READ];
     ResponseCollector collector = new ResponseCollector(shouldStop, timings);
     int responseBytes = 0;

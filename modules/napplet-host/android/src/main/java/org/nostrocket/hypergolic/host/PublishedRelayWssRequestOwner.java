@@ -75,6 +75,8 @@ public final class PublishedRelayWssRequestOwner {
       throw new IOException("Invalid relay subscription id");
     }
     PublishedRelayResponseClassifier.validateRequest(request, subscriptionId, profile);
+    // The app generates this correlation id only for a scoped own-kind-3 read.
+    if (profile != ResponseProfile.COUNT && subscriptionId.matches("follow_[0-9a-f]{32}")) profile = ResponseProfile.FOLLOW;
     Operation operation = new Operation();
     synchronized (lock) {
       if (!foreground) throw new IOException("Published relay transport is inactive");
