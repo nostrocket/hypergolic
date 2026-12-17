@@ -7,7 +7,7 @@ import {protectGuestRealm} from './guest-realm';
 import {checkGamepadIsolation} from './gamepad-isolation';
 import {createGamepadSession} from './gamepad-session';
 import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
-import {deliveryBinding, catalogBinding, systemBinding, installSnapshotFacade, snapshotMethods, injectSnapshotFacade, snapshotReceiver} from './snapshot-guest';
+import {catalogBinding, systemBinding, installSnapshotFacade, snapshotMethods, injectSnapshotFacade, snapshotReceiver} from './snapshot-guest';
 import {installFileFacade, injectFileFacade, fileReceiver} from './file-guest';
 import { bindFrameListeners, createGuestFrame, createLoadHandler } from './guest-frame';
 import { NAPPLET_LINK_LEASE_MS } from '../../src/links/link-contract';
@@ -299,7 +299,7 @@ function mount(artifact: RuntimeMetadata) {
     (message, timeoutMs) => native.request(message, undefined, timeoutMs), native.cvm, live,
     pubkey => sendGuest({type:'hypergolic.private.cvm-open', pubkey})) : null;
   const cvm = artifact.domains.includes('cvm') ? createCvmGuestReceiver(sendGuest, directory?.call ?? native.cvm, live) : null;
-  const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live, privatePort && artifact.published);
+  const snapshots = snapshotReceiver(artifact.domains, native.request, sendGuest, live);
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
   const intentAddress = createIntentAddressReceiver(artifact.domains.includes('intent'), live, sendGuest);
@@ -361,7 +361,6 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
       ...(requiresPrivatePort(artifact) ? [[bindCloseCheck] as const] : []),
       [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
       ...(artifact.domains.includes('neighbor') ? [[installNeighborFacade, secureUuidV4] as const] : []),
-      ...(privatePort && artifact.published && artifact.domains.includes('outbox') ? [[deliveryBinding, installSnapshotFacade, secureUuidV4] as const] : []),
       ...(artifact.domains.includes('catalog') ? [[catalogBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),
       ...(artifact.domains.includes('system') ? [[systemBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),
       ...(artifact.domains.includes('fs') ? [[installFileFacade, secureUuidV4] as const] : []),

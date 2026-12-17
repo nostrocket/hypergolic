@@ -191,7 +191,7 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
     reserve(request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
       return reserveDelivery(reservation, request, origin, active, cancel);
     },
-    async confirmed(owner: DeliveryOwner, eventId: string, active: () => void): Promise<boolean> {
+    async confirmed(owner: DeliveryOwner, eventId: string, inboxes: readonly string[], active: () => void): Promise<boolean | null> {
       const account = authority.current();
       if (!account || account.user !== owner.user) return false;
       const check = () => {
@@ -203,9 +203,12 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
       check();
       const row = await store.findPublication(owner, eventId, check);
       check();
+      if (row === undefined) return null; // No journal for this read. Preserve ordinary Outbox behavior.
       const grant = await authority.grant(owner, account, check);
       check();
       if (!row || row.cancelled || !eligible(row, account, grant)) return false;
+      if (!row.required.length || inboxes.length !== row.required.length ||
+          !row.required.every(relay => inboxes.some(inbox => new URL(inbox).href === relay))) return false;
       const accepted = (relay: string) => row.outcomes[relay] === 'accepted';
       return row.destinations.some(accepted) && row.required.every(accepted);
     },

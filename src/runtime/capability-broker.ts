@@ -92,6 +92,24 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
       if (result.result && !allowAuthor(result.result.event.pubkey)) {
         return outboxReadFailure(request, 'not found')!;
       }
+      const event = result.result?.event;
+      const {author, relays} = request.options;
+      // A public echo alone cannot prove delivery. For a self-authored reply
+      // requested from specific inboxes, disclose only actual read sources and
+      // only after the same reviewed delivery has all required acknowledgements.
+      const confirmed = service.confirmed;
+      if (confirmed && allowsReviewedData(registration, 'outbox') && !registration.legacyReadOnly &&
+          event && event.id === request.eventId && (event.kind === 1 || event.kind === 1111) &&
+          event.pubkey === registration.user && author === registration.user && relays.length && result.result?.sidecar) {
+        const delivered = await pending.schedule(active, () => confirmed(registration, event.id, relays, active)).catch(() => false);
+        active();
+        if (delivered !== null) {
+          const sources = new Set(result.result.sidecar.relayHints);
+          const verified = delivered && !result.incomplete && !result.error && relays.every(relay => sources.has(relay));
+          return {type:'outbox.getEvent.result',id:request.id,...result,
+            result:verified ? {event,sidecar:{relayHints:relays}} : {event}};
+        }
+      }
       return {type:'outbox.getEvent.result',id:request.id,...result};
     }
     if (request.type === 'outbox.resolveRelays') {
@@ -336,16 +354,6 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     const trace = owner.diagnostics;
     const row = payload as Record<string, unknown>;
     const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
-    if (type === 'outbox.delivery') {
-      const {id, eventId} = row;
-      if (!allowsReviewedData(registration, 'outbox') || registration.legacyReadOnly || !outbox?.confirmed ||
-          typeof id !== 'string' || !id || utf8Bytes(id) > 128 || Object.keys(row).length !== 3 ||
-          typeof eventId !== 'string' || !/^[0-9a-f]{64}$/u.test(eventId) || seen.claim(id, type)) return null;
-      const lookup = outbox.confirmed;
-      const confirmed = await pending.schedule(active, () => lookup(registration, eventId, active)).catch(() => false);
-      active();
-      return JSON.stringify({type:'outbox.delivery.result', id, status:confirmed ? 'confirmed' : 'unconfirmed'});
-    }
     if (type === CVM_DIRECTORY_READ) {
       return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
         !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;

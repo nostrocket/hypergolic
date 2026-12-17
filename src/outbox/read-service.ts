@@ -20,7 +20,7 @@ export type NativeOutboxQueryPort = Pick<NativePublishedRelayPort, 'newInstanceI
 };
 type OutboxReadOptions = Readonly<{appData?: AppDataContext | undefined; partialAuthorRoutes?: true}>;
 export interface OutboxReadService {
-  confirmed?(owner: Readonly<{user:string; publisher:string; appId:string; version:string}>, eventId:string, active:()=>void): Promise<boolean>;
+  confirmed?(owner: Readonly<{user:string; publisher:string; appId:string; version:string}>, eventId:string, inboxes:readonly string[], active:()=>void): Promise<boolean | null>;
   query(input: unknown, user: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, options?: OutboxReadOptions): Promise<OutboxReadResult>;
   getEvent?(input: unknown, user: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, options?: OutboxReadOptions): Promise<OutboxEventResult>;
   resolveRelays?(input: unknown, user: string, signal: AbortSignal, assertActive: () => void): Promise<OutboxReadPlan>;

@@ -37,7 +37,7 @@ object CapabilityConfigurationProof {
     }
     fun admitted(token: String) = OutboxQueryCapability.admits(leases, token)
     for ((type, domains) in listOf("relay.query" to listOf("outbox", "relay"),
-        "outbox.delivery" to listOf("outbox"), "outbox.resolveRelays" to listOf("outbox"), "outbox.query" to listOf("relay"),
+        "outbox.resolveRelays" to listOf("outbox"), "outbox.query" to listOf("relay"),
         "common.getProfile" to listOf("common"), "common.getProfile" to listOf("outbox"),
         "common.follows" to listOf("common", "outbox"))) {
       val token = issue(type, domains)

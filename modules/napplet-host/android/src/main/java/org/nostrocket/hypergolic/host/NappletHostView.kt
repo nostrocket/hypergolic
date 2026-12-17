@@ -828,7 +828,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       "common.follows" -> "common" in config.grantedDomains && request.length() == 2
       "count.query" -> "count" in config.grantedDomains
       "relay.query" -> config.allowsRelay
-      "outbox.query", "outbox.getEvent", "outbox.resolveRelays", "outbox.delivery" -> "outbox" in config.grantedDomains
+      "outbox.query", "outbox.getEvent", "outbox.resolveRelays" -> "outbox" in config.grantedDomains
       "storage.get", "storage.keys", "storage.set", "storage.remove" -> "storage" in config.grantedDomains
       else -> false
     }

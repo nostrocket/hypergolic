@@ -66,35 +66,31 @@ for(const operation of ['outbox.getEvent','outbox.resolveRelays'] as const) test
   assert.equal((native.results.get(a) as {type:string}).type,operation+'.result');
 });
 
-test('the private delivery lookup exposes only a reviewed owner’s confirmation and fences stale calls', async t => {
+test('self-reply readback needs every real inbox source and matching reviewed acknowledgements', async t => {
   const {database} = await setup(t), native = new NativeLeases();
   const owner = registration({fixture:'published',domains:['outbox'],dataAccessProfile:'reviewed-data-v1'});
-  const request = {type:'outbox.delivery',id:'lookup',eventId:hex(6)};
-  let calls = 0;
-  const service: OutboxReadService = {async query(){return assert.fail('unexpected network read');},
-    async confirmed(scope,id,active) {
-      calls++;
-      assert.equal(scope.user,owner.user); assert.equal(scope.version,owner.version);
-      assert.equal(scope.appId,owner.appId); assert.equal(scope.publisher,owner.publisher);
-      assert.equal(id,request.eventId); active(); return true;
-    }};
-  for (const invalid of [registration(),registration({fixture:'published'}),registration({domains:['relay']})]) {
-    const token = native.add(invalid,request);
-    await bind(database,native,invalid,service).dispatch(token);
-    assert.equal(native.results.get(token),null);
+  const relays = ['wss://a.example.org', 'wss://b.example.org'];
+  const event = {id:hex(6),pubkey:owner.user,kind:1111,content:'reply',tags:[],created_at:1,sig:'ab'.repeat(64)};
+  for (const mode of ['all','no journal','no receipt','missing relay','incomplete','revoked']) {
+    let token:string;
+    const broker = bind(database,native,owner,{async query(){return assert.fail('unexpected');},
+      async getEvent() {
+        const relayHints = mode==='missing relay' ? relays.slice(1) : [...relays,'wss://other.example/'];
+        return {result:{event,sidecar:{relayHints}},...(mode==='incomplete'?{incomplete:true as const}:{})};
+      },
+      async confirmed(scope,id,inboxes,active) {
+        active();assert.equal(scope.user,owner.user);assert.equal(scope.version,owner.version);
+        assert.equal(scope.publisher,owner.publisher);assert.equal(scope.appId,owner.appId);
+        assert.equal(id,event.id);assert.deepEqual(inboxes,relays);
+        if(mode==='revoked')native.revoke(token);
+        return mode==='no journal' ? null : mode!=='no receipt';
+      }});
+    token=native.add(owner,{type:'outbox.getEvent',id:'read',eventId:event.id,options:{author:owner.user,relays}});
+    await broker.dispatch(token);
+    if(mode==='revoked')assert.equal(native.results.get(token),null);
+    else if(mode==='no journal')assert.deepEqual(native.results.get(token),{type:'outbox.getEvent.result',id:'read',
+      result:{event,sidecar:{relayHints:[...relays,'wss://other.example/']}}});
+    else assert.deepEqual(native.results.get(token),{type:'outbox.getEvent.result',id:'read',
+      result:mode==='all'?{event,sidecar:{relayHints:relays}}:{event},...(mode==='incomplete'?{incomplete:true}:{})});
   }
-  const broker = bind(database,native,owner,service);
-  for (const invalid of [{...request,user:hex(7)},{...request,eventId:'bad'}]) {
-    const token = native.add(owner,invalid);
-    await broker.dispatch(token); assert.equal(native.results.get(token),null);
-  }
-  const token = native.add(owner,request);
-  await broker.dispatch(token);
-  assert.deepEqual(native.results.get(token),{type:'outbox.delivery.result',id:request.id,status:'confirmed'});
-  const replay = native.add(owner,request);
-  await broker.dispatch(replay); assert.equal(native.results.get(replay),null);
-  assert.equal(calls,1);
-  const late = native.add(owner,{...request,id:'late'});
-  const stale = bind(database,native,owner,{...service,async confirmed(){native.revoke(late); return true;}});
-  await stale.dispatch(late); assert.equal(native.results.get(late),null);
 });
