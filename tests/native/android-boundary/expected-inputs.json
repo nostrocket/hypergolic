@@ -3,7 +3,7 @@
   "scope": "Reviewed unmodified Android native host, owning transports and packaged runtime; no device execution. Future changes require scope review before rebaseline.",
   "sources": {
     "modules/napplet-host/android/build.gradle": "b87a4c660d37f6d3790dc0c30afd0a4ddd20d087e2962c35cca204acf87d708e",
-    "modules/napplet-host/android/src/main/assets/runtime/host.js": "7311a1ff9433ac3a5bfdad0083cfff71003f119c926ee378e00843dc5f188e75",
+    "modules/napplet-host/android/src/main/assets/runtime/host.js": "1aa918dd690f476012d8c2d2f64f80ec3b68c2a766376fb8bdd0e52a719caab4",
     "modules/napplet-host/android/src/main/assets/runtime/index.html": "fd6050c771a827b11cb9e3987b0287d4b7d48764a93541ee7174d92ee78470fc",
     "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/ApprovalLeaseRegistry.java": "ed09c0eca35652a0ecd03b784d1b1cce48d6d72122142e33b7f169fb3e6e47d9",
     "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/ApprovalTransport.kt": "8894c39f6d32140b8872fae7328ba98e8ded936768f539a1d185875dcbeb33d8",

@@ -692,3 +692,20 @@ test('a saved pre-expansion profile preserves optional grants until a fresh revi
     async () => assert.fail('a reviewed current grant needs no repeated review'), 'saved-pin');
   assert.deepEqual(configuration(resumed), configuration(renewed));
 });
+
+test('a v0.7.0 Lists review does not silently grant public membership operations', async t => {
+  const {database} = await setup(t);
+  const {owner, storage} = control(database);
+  const required = ['identity', 'lists', 'relay'];
+  const candidate = await artifact(required, []);
+  const current = publishedCapabilityCompatibility(required, []);
+  const prior = current.review.replace('public-private-list-mutations-v2','public-private-list-mutations-v1');
+  assert.notEqual(prior, current.review);
+  const stored = await storage.replaceAccessGrant(current.domains, null, {}, prior);
+  const signal = new AbortController().signal;
+  await assert.rejects(requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive,
+    async () => false, 'saved-pin'), FirstOpenConsentError);
+  assert.deepEqual(await storage.readAccessGrant(), stored);
+  await requestFirstOpenConsent(candidate, owner, storage, signal, owner.assertActive, async () => true, 'direct-open');
+  assert.equal((await storage.readAccessGrant())?.supportReview, current.review);
+});

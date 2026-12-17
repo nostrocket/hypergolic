@@ -16,7 +16,7 @@ Only the requested/supported intersection is granted and sent to native
 configuration. Native parsers still reject unsupported domains. Outbox admission
 uses [its selected profile](outbox-routing.md). Raw Relay access requires a separate grant.
 
-SQLite schema v4 stores bounded trusted `support_review` metadata beside the
+SQLite schema v7 retains bounded trusted `support_review` metadata beside the
 grant: requested set, allowed intersection and support-profile revision. The v3
 migration preserves owners, revisions and domain sets. Grant and metadata use
 the same transaction/revision compare-and-swap. Legacy grants without metadata
@@ -67,6 +67,14 @@ an exhaustive protocol registry or approval to implement a draft. Availability
 metadata is not a live operation test. Change the support-profile revision when
 availability, supported operations or limits change; display-only corrections
 that preserve authority do not require a new fingerprint.
+
+## v0.7.1 review
+
+The Lists review fingerprint advances to `public-private-list-mutations-v2`.
+Napplets requesting Lists require review again before using the added public
+membership operations. Existing bookmark entries and independent grants remain
+in storage. The diagnostic reports the larger Common follow replacement frame
+and the per-value and per-namespace storage limits.
 
 ## v0.4.0 capability scope
 
