@@ -22,7 +22,7 @@ Some podcast hosts split the `Connection` options `close` and `Transfer-Encoding
 
 | Scheme | Behavior |
 | --- | --- |
-| `https:` | Native bounded HTTPS GET, at most two public HTTPS redirects under the original deadline. Every hop repeats URL, DNS/address and TLS checks. Loop, private destination, mixed DNS, downgrade, credentials and hop overflow fail closed. |
+| `https:` | Native bounded HTTPS GET, at most two public HTTPS redirects under the original deadline. [NIP-05 name records](people.md#public-discovery) at `/.well-known/nostr.json` allow no redirect and bypass the Resource cache. Every hop repeats URL, DNS/address and TLS checks. Loop, private destination, mixed DNS, downgrade, credentials and hop overflow fail closed. |
 | `blossom:sha256:<hash>`, `blossom:<hash>[.<extension>]` | Fetch by lowercase SHA-256 from configured HTTPS origins and verify the complete bytes. Advisory `servers` and URI `xs` hints move exact matching configured origins earlier in the search. Unmatched hints confer no destination authority. The extension has no effect on the verified MIME type. |
 | `nostr:note…`, `nostr:nevent…`, `nostr:naddr…` | One query through the configured shell relays; strictly verify the signed event/filter and return UTF-8 JSON. Do not follow content URLs, relay hints, decrypt or recursively resolve. Kinds 4 and 1059 are denied. This is a selected public-event representation, not generic encrypted-resource support. |
 | `data:` | Decode through the trusted broker, then apply the same byte/MIME limits. MIME labels are untrusted. |

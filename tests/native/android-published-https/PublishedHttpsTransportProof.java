@@ -48,6 +48,8 @@ public final class PublishedHttpsTransportProof {
       "https://0x7f.0.0.1/a", "https://127.1/a"
     };
     for (String value : rejectedHosts) throwsIo(() -> PublishedHttpsTransport.validateRequest(value, permitHost));
+    check(!PublishedHttpsTransport.allowsRedirect(URI.create("https://id.example.org/.well-known/nostr.json?name=alice")));
+    check(PublishedHttpsTransport.allowsRedirect(URI.create("https://id.example.org/feed.xml")));
     check(!PublishedHttpsTransport.isDnsHostname("192.168.1.2"));
     check(!PublishedHttpsTransport.isDnsHostname("::1"));
     check(!PublishedHttpsTransport.isDnsHostname("single-label"));

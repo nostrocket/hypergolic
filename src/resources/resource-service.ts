@@ -299,8 +299,10 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         if (usesStorageServers && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');
         }
-        // Mutable pointers are resolved on every request. No cache key retains a link secret.
-        const key = target.scheme === 'htree' && target.kind === 'mutable' ? null
+        // Never reuse a mutable pointer or a previous NIP-05 name binding.
+        const fresh = target.scheme === 'htree' && target.kind === 'mutable' ||
+          target.scheme === 'https' && new URL(target.url).pathname === '/.well-known/nostr.json';
+        const key = fresh ? null
           : target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
         const hit = key === null ? undefined : cache.get(key);
         if (key !== null && hit) { cache.delete(key); hit.used = ++process.revision; cache.set(key, hit); return charge(hit.value); }

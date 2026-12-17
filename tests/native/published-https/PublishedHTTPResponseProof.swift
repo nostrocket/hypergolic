@@ -98,6 +98,8 @@ import Foundation
       wire: "GET /abc?format=html HTTP/1.1\r\nHost: blossom.example.net:8443\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
     checks += 1
     let resource = try PublishedPinnedHTTPS.Request("https://media.example.net/image.jpg", resourceProfile: true)
+    let identifier = try PublishedPinnedHTTPS.Request("https://id.example.org/.well-known/nostr.json?name=alice", resourceProfile: true)
+    try check(!identifier.allowsRedirect && resource.allowsRedirect, "NIP-05 cannot redirect")
     try checkRequest(resource, host: "media.example.net", port: 443,
       wire: "GET /image.jpg HTTP/1.1\r\nHost: media.example.net\r\nAccept: */*\r\nUser-Agent: Hypergolic-Resource/1.0 (https://github.com/nostrocket/hypergolic)\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
     checks += 1

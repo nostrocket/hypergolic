@@ -170,6 +170,7 @@ public final class PublishedHttpsTransport {
           abort.check();
           return result;
         } catch (PublishedHttpsResponseReader.ResourceRedirect redirect) {
+          if (!allowsRedirect(uri)) throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "NIP-05 redirects are forbidden");
           if (hop == wireProfile.redirects) throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "Resource redirect limit");
           try { current = uri.resolve(redirect.location).toString(); validateRequest(current, policy); }
           catch (IOException | IllegalArgumentException invalid) {
@@ -179,6 +180,10 @@ public final class PublishedHttpsTransport {
       }
       throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "Resource redirect limit");
     } finally { abort.close(); }
+  }
+
+  static boolean allowsRedirect(URI uri) {
+    return !"/.well-known/nostr.json".equals(uri.getPath());
   }
 
   static URL parseUrl(String rawUrl) throws IOException {

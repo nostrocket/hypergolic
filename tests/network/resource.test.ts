@@ -438,3 +438,16 @@ test('explicit RSS and Atom refreshes read new bytes from the same URL', async (
     }
   } finally { service.revokeAll(); }
 });
+
+test('NIP-05 address lookups read the current name binding on each explicit request', async () => {
+  let calls = 0;
+  const body = (n: number) => text(JSON.stringify({names: {alice: String(n).repeat(64)}}));
+  const {service, bind} = setup({https: async () => body(++calls)});
+  const session = bind();
+  try {
+    for (let i = 1; i <= 2; i++) {
+      const result = await session.execute(bytes('lookup' + i, 'https://id.example.org/.well-known/nostr.json?name=alice'));
+      assert.deepEqual(result?.value, {mime: 'application/json', bytes: body(i)});
+    }
+  } finally { service.revokeAll(); }
+});
