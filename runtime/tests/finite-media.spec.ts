@@ -87,6 +87,16 @@ async function open(page: Page, grant = true, mixed = false, liveProfile = false
   return guest;
 }
 
+for (const grant of [false, true]) {
+  test(`published media policy allows only ${grant ? 'local blobs' : 'no media'} with the selected grants`, async ({page}) => {
+    const guest = await open(page, grant, false, false, true);
+    const policy = await guest.locator('meta[http-equiv="Content-Security-Policy"]').first().getAttribute('content');
+    const directives = policy?.split('; ');
+    expect(directives?.filter(rule => rule.startsWith('media-src '))).toEqual([grant ? 'media-src blob:' : "media-src 'none'"]);
+    expect(directives).toContain("connect-src 'none'");
+  });
+}
+
 test('modern Media creates and retires a session on one port while Shell readiness is withheld', async ({page}) => {
   const readWire = await holdShellReadiness(page);
   const guest = await open(page, true, false, false, true);

@@ -44,6 +44,23 @@ export class UploadRecoveryService {
   }
   getSnapshot = (): UploadRecoveryPresentation => this.snapshot;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => {this.listeners.delete(listener);}; };
+  observeRecords(hasSource: boolean): () => void {
+    // Both native platforms need a registered host to list records. A native
+    // transfer can outlive its JS entry, so wait for the last host to detach.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const update = () => {
+      if (hasSource || this.snapshot.available || this.snapshot.checking.length) {
+        timer ??= setInterval(() => this.refresh(), 1000);
+      } else if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    this.refresh();
+    update();
+    const stop = this.subscribe(update);
+    return () => { stop(); clearInterval(timer); };
+  }
   private publish(available: boolean, records: readonly UploadRecoveryRecord[]): void {
     const checking = [...this.busy], feedback = {...this.feedback};
     const next = Object.freeze({available, records: Object.freeze([...records]), checking: Object.freeze(checking), feedback: Object.freeze(feedback)});

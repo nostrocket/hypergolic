@@ -19,7 +19,9 @@ class Matrix(module.Journey):
             receipt=f'PASS {name}: calls 1, cancel {0 if positive else 1}, late {1 if revoked else 0}, events {2 if name=="signed-live" else 1 if name=="duplicate" else 0}, EOSE {1 if positive else 0}, closed {0 if positive or revoked else 1}'
             self.find(receipt)
             if positive:self.live(2 if name=='signed-live' else 1)
-            elif not revoked:self.find('Live feed closed: invalid or excessive relay stream')
+            elif not revoked:
+                self.find('Live feed closed: invalid or excessive relay stream')
+                assert self.find('Start live feed').get('enabled') == 'true', 'Restart still disabled after terminal close'
             if name=='view-revoke':assert not any(n.get('class')=='android.webkit.WebView' for n in self.nodes())
             if not positive:assert not any(n.get('text')=='Native query acceptance fixture' for n in self.nodes())
             self.check(name);self.capture('stream-matrix-'+name)

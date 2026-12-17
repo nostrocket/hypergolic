@@ -1,3 +1,4 @@
+import type {PublishedUpdateReview} from '../napplets/published-session.ts';
 import { LinkOpenFeedback } from '../links/link-open-feedback.ts';
 import { ReviewBusyError, type ReviewSlot } from '../shell/review-slot.ts';
 import type { NappletDescriptor } from '../shell/workspace.ts';
@@ -7,6 +8,8 @@ import type { NativeRegistration } from '../runtime/capability-protocol.ts';
 import type { IntentRequest } from './routing-contract.ts';
 import type { CatalogHandler } from './routing-catalog.ts';
 export type RoutingReviewRequest = Readonly<{ kind: 'intent'; origin: NativeRegistration; request: IntentRequest; candidates: readonly CatalogHandler[]; selected: CatalogHandler | null; recommendation?: CatalogHandler; newInstance: boolean }>
+  | Readonly<{ kind: 'published-update'; origin: NativeRegistration; session: NappletDescriptor; update: PublishedUpdateReview }>
+  | Readonly<{ kind: 'discover'; origin: NativeRegistration; convention: string }>
   | Readonly<{ kind: 'topic'; origin: NativeRegistration; topic: string }>
   | Readonly<{ kind: 'channel'; origin: NativeRegistration; peer: NativeRegistration }>
   | Readonly<{ kind: 'permissions'; origin: NativeRegistration; consent: NappletConsentReview }>
@@ -28,6 +31,7 @@ export class RoutingReviewService {
   private counter = 0;
   private listeners = new Set<() => void>();
   private snapshot: RoutingReviewItem | null = null;
+  private refreshTimer?: ReturnType<typeof setInterval>;
   private readonly slot?: ReviewSlot;
   constructor(slot?: ReviewSlot) { this.slot = slot; }
   assertAvailable(mayReview: () => boolean = () => true): void {
@@ -35,7 +39,20 @@ export class RoutingReviewService {
     this.slot.refresh();
     if (this.slot.getSnapshot()) throw new ReviewBusyError();
   }
-  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    this.updateRefreshTimer();
+    return () => { this.listeners.delete(listener); this.updateRefreshTimer(); };
+  };
+  private updateRefreshTimer() {
+    // A request waiting for focus can be pending with no visible sheet.
+    if (this.pending.length && this.listeners.size) {
+      this.refreshTimer ??= setInterval(() => this.refresh(), 250);
+    } else if (this.refreshTimer !== undefined) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
+  }
   getSnapshot = (): RoutingReviewItem | null => this.snapshot;
   private publish() {
     let item = this.pending.find(entry => { try { entry.active(); return entry.mayReview(); } catch { return false; } });
@@ -43,6 +60,7 @@ export class RoutingReviewService {
     if (item && this.slot && !this.slot.reserveRouting({id: item.id, origin: item.request.origin})) {
       this.end(item, new ReviewBusyError()); item = undefined;
     }
+    this.updateRefreshTimer();
     if (item?.id === this.snapshot?.id) return;
     this.snapshot = item ? Object.freeze({ id: item.id, request: item.request }) : null;
     this.notifyListeners();
@@ -75,7 +93,7 @@ export class RoutingReviewService {
       entry.active(); if (!entry.mayReview()) throw new Error('Review unavailable');
       if (decision.allow && entry.request.kind === 'intent') {
         const selected = decision.selected ?? entry.request.selected;
-        if (!selected || !entry.request.candidates.includes(selected) || (entry.request.selected !== null && entry.request.selected !== selected)) throw new Error('Handler unavailable');
+        if (!selected || !entry.request.candidates.includes(selected)) throw new Error('Handler unavailable');
         this.end(entry, Object.freeze({ allow: true, selected, remember: decision.remember === true }));
       } else {
         if (decision.legacyReadOnly && (entry.request.kind !== 'published-open' || entry.request.legacyReadOnlyAvailable !== true)) throw new Error('Legacy mode unavailable');

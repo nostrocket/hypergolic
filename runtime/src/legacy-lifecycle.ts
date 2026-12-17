@@ -1,4 +1,4 @@
-import {observePortLifetime} from './port-lifetime';
+import {claimGuestPort, closeFreshPorts, observePortLifetime} from './port-lifetime';
 const MAX_QUEUED = 32, MAX_BYTES = 256 * 1024, TIMEOUT_MS = 1000, INITIAL_TIMEOUT_MS = 10_000;
 /** A private port belongs to the original Document, unlike its navigation-stable WindowProxy. */
 export function createLegacyDocumentGuard(frame: HTMLIFrameElement, source: Window, session: string,
@@ -49,7 +49,8 @@ export function createLegacyDocumentGuard(frame: HTMLIFrameElement, source: Wind
     port.onmessageerror = fail;
     port.onmessage = event => {
       if (state === 'closed' || !event.isTrusted || event.origin !== '') return;
-      if (event.ports.length) {for (const unused of event.ports) unused.close(); return;}
+      if (source.length > 0) {closeFreshPorts(event); fail(); return;}
+      if (event.ports.length) {closeFreshPorts(event); return;}
       const value = event.data;
       if (value?.type === 'revoke' && Object.keys(value).length === 1) {fail(); return;}
       if ((value?.type === 'legacy.readonly' || value?.type === 'legacy.image') && value.session === session) {
@@ -75,11 +76,11 @@ export function createLegacyDocumentGuard(frame: HTMLIFrameElement, source: Wind
     if (state === 'closed' || !event.isTrusted || frame.contentWindow !== source || Reflect.apply(sourceGetter, event, []) !== source) return;
     const value = Reflect.apply(dataGetter, event, []);
     if (event.origin === 'null' && state === 'starting' && !port && value?.type === 'napplet.hello' &&
-        Object.keys(value).length === 1 && event.ports.length === 1) {
+        Object.keys(value).length === 1 && event.ports.length === 1 && claimGuestPort(event.ports[0]!)) {
       connect(event.ports[0]!, dispatch);
     } else {
-      for (const unused of event.ports) unused.close();
-      if (port) fail();
+      closeFreshPorts(event);
+      fail();
     }
   }
   return Object.freeze({receive, run, destroy, send(value: object) {

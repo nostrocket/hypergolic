@@ -17,6 +17,11 @@ and spelling assistance, with a URL keyboard hint for older mobile WebViews.
 They preserve the entered options; the draft keeps its existing text editor.
 A physical Android run observed `toInboxes` becoming `to inboxes` before this
 change. Browser typing/blur tests cover exact SDK delivery; a desktop browser
-cannot prove mobile keyboard behavior. The previous bundled artifact remains
-byte-pinned as `feed-lab-v1` for saved sessions, with its original authority.
-It is excluded from fresh openings and fixture publication.
+cannot prove mobile keyboard behavior. Saved sessions retain the exact `feed-lab-v1` and `feed-lab-v2` bytes and grants.
+Both archives are excluded from fresh openings and fixture publication.
+
+For new sessions Feed Lab registers the subscription handle’s optional
+`onClosed` callback. This reports the shell’s terminal reason on the same channel
+as events and restores Start without discarding the draft. Older window-only
+bindings still use the parent message listener. Closing or replacing a stream
+invalidates the previous handle’s callbacks.

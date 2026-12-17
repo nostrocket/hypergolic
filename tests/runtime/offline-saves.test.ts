@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {bindOfflineSaves, readOfflineSave} from '../../src/runtime/offline-saves.ts';
+import {bindOfflineSaves, readOfflineSave, watchOfflineSave, type OfflineSave} from '../../src/runtime/offline-saves.ts';
 import {registration, setup} from '../storage/harness.ts';
 
 test('offline save controls fence durable grant mutations and release on close', async t => {
@@ -41,4 +41,77 @@ test('offline status rejects invalid bounds and excludes title and URL', () => {
   for (const patch of [{id:'bad id'}, {total:5}, {total:1}, {state:'complete'}, {progress:-1}, {progress:2.1}]) {
     assert.equal(readOfflineSave({...valid,...patch}),null);
   }
+});
+
+const saving: OfflineSave = {id:'job',state:'downloading',index:0,total:1,progress:40};
+
+test('Home reads once when idle, tracks waiting and downloading on return, then stops after cancellation', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const shown: (OfflineSave | null)[] = [];
+  let current: OfflineSave | null = null, reads = 0;
+  const service = {
+    async status() { reads++; return current; },
+    cancel(id: string) { if (current?.id === id) current = null; },
+  };
+  const show = (job: OfflineSave | null) => shown.push(job);
+  const stop = watchOfflineSave(service, show);
+  await Promise.resolve();
+  t.mock.timers.tick(60_000);
+  assert.equal(reads, 1);
+  stop();
+  const waiting: OfflineSave = {...saving, state:'waiting', progress:0};
+  current = waiting;
+  const leave = watchOfflineSave(service, show);
+  await Promise.resolve();
+  current = saving;
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  service.cancel(shown.at(-1)!.id);
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(shown, [null, waiting, saving, null]);
+  assert.equal(reads, 4);
+  leave();
+});
+
+test('a suspended Home drops late status without scheduling overlapping or stale reads', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pending = Promise.withResolvers<OfflineSave | null>();
+  const shown: (OfflineSave | null)[] = [];
+  let reads = 0;
+  const stop = watchOfflineSave({status() { reads++; return pending.promise; }}, job => shown.push(job));
+  t.mock.timers.tick(5000);
+  stop();
+  const resumed = watchOfflineSave({status:async () => null}, job => shown.push(job));
+  pending.resolve(saving);
+  await Promise.resolve();
+  t.mock.timers.tick(5000);
+  assert.equal(reads, 1);
+  assert.deepEqual(shown, [null]);
+  resumed();
+});
+
+test('temporary status failures preserve cancellation, back off, and recover until Home closes', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const shown: (OfflineSave | null)[] = [];
+  let reads = 0;
+  const stop = watchOfflineSave({async status() {
+    reads++;
+    if (reads === 2 || reads === 3) throw Error('status unavailable');
+    return saving;
+  }}, job => shown.push(job));
+  await Promise.resolve();
+  for (const delay of [1000, 1000, 1999]) {
+    t.mock.timers.tick(delay);
+    await Promise.resolve();
+  }
+  assert.equal(reads, 3);
+  assert.deepEqual(shown, [saving]);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.deepEqual(shown, [saving, saving]);
+  stop();
+  t.mock.timers.tick(5000);
+  assert.equal(reads, 4);
 });

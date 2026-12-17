@@ -1,11 +1,17 @@
+import {createInteractiveLookup} from './interactive-lookup.ts';
 import { downloadPublishedArtifact, PublishedLoadError, resolvePublishedManifest, type PublishedLoadOptions } from './loader.ts';
 import { verifiedPublicationIdentity } from './verified-publication-identity.ts';
 import { assertVerifiedArtifact, retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 
+export class ReviewedRevisionChanged extends Error {
+  constructor() { super('The reviewed publication changed'); }
+}
+
 type Authority = { user: string; epoch: number; assertActive(): void };
 type ReadCache = (authority: Authority, publisher: string, appId: string, eventId: string,
   signal: AbortSignal, assertActive: () => void) => Promise<VerifiedNappletArtifact | null>;
-type Flight = {controller: AbortController; consumers: number; result: Promise<VerifiedNappletArtifact>};
+type ReadResult = {artifact: VerifiedNappletArtifact; fromCache: boolean};
+type Flight = {controller: AbortController; consumers: number; result: Promise<ReadResult>};
 
 function revisionKey(authority: Authority, manifest: VerifiedNappletManifest): string {
   return JSON.stringify([authority.user, authority.epoch, manifest.pubkey, verifiedPublicationIdentity(manifest).appId,
@@ -20,7 +26,7 @@ function matches(artifact: VerifiedNappletArtifact, manifest: VerifiedNappletMan
 }
 
 /** A cancelled catalog request cannot receive a result or cancel a concurrent Settings request. */
-function subscribe(flight: Flight, signal: AbortSignal, retire: () => void): Promise<VerifiedNappletArtifact> {
+function subscribe(flight: Flight, signal: AbortSignal, retire: () => void): Promise<ReadResult> {
   flight.consumers++;
   return new Promise((resolve, reject) => {
     let done = false;
@@ -37,9 +43,9 @@ function subscribe(flight: Flight, signal: AbortSignal, retire: () => void): Pro
     flight.result.then(value => {
       if (done) return;
       try {
-        const owned = retainPublishedArtifact(value);
+        const artifact = retainPublishedArtifact(value.artifact);
         leave();
-        resolve(owned);
+        resolve({artifact, fromCache: value.fromCache});
       } catch (error) { leave(); reject(error); }
     }, error => { if (leave()) reject(error); });
   });
@@ -47,8 +53,17 @@ function subscribe(flight: Flight, signal: AbortSignal, retire: () => void): Pro
 
 export function createPublishedRevisionReads(readCache: ReadCache) {
   const flights = new Map<string, Flight>();
+  const verifiedCacheReads = new WeakMap<VerifiedNappletArtifact, {user: string; epoch: number}>();
+  function wasCached(authority: Authority, artifact: VerifiedNappletArtifact) {
+    const origin = verifiedCacheReads.get(artifact);
+    return origin?.user === authority.user && origin.epoch === authority.epoch;
+  }
+  function markCached(authority: Authority, artifact: VerifiedNappletArtifact) {
+    verifiedCacheReads.set(artifact, {user: authority.user, epoch: authority.epoch});
+  }
   const held = new Map<string, {eventId: string; count: number; reference?: WeakRef<VerifiedNappletArtifact>}>();
   return {
+    wasCached,
     hold(authority: Authority, artifact: VerifiedNappletArtifact) {
       const key = revisionKey(authority, artifact.manifest);
       const entry = held.get(key) ?? {eventId: artifact.manifest.eventId, count: 0};
@@ -63,46 +78,58 @@ export function createPublishedRevisionReads(readCache: ReadCache) {
       };
     },
     protectedEvents: () => new Set([...held.values()].map(entry => entry.eventId)),
-    async load(link: string, options: PublishedLoadOptions, authority: Authority): Promise<VerifiedNappletArtifact> {
+    async load(link: string, options: PublishedLoadOptions & {interactive?: boolean; waiting?: (value: boolean) => void}, authority: Authority, reviewedEventId?: string): Promise<VerifiedNappletArtifact> {
       const active = () => {
         if (options.signal.aborted) throw new PublishedLoadError();
         authority.assertActive();
         options.assertActive();
       };
       active();
-      const manifest = await resolvePublishedManifest(link, options);
+      const read = options.interactive && reviewedEventId === undefined ? createInteractiveLookup(options.waiting) : resolvePublishedManifest;
+      const manifest = await read(link, {...options, assertActive:active});
       active();
+      // A changed target needs a new review before contacting any of its file servers.
+      if (reviewedEventId !== undefined && manifest.id !== reviewedEventId) throw new ReviewedRevisionChanged();
       const key = revisionKey(authority, manifest);
       const live = held.get(key)?.reference?.deref();
       if (live && matches(live, manifest)) {
-        try { return retainPublishedArtifact(live); } catch { /* A mounted guest may already have released its file handle. */ }
+        try {
+          const artifact = retainPublishedArtifact(live);
+          if (wasCached(authority, live)) markCached(authority, artifact);
+          return artifact;
+        } catch { /* A mounted guest may already have released its file handle. */ }
       }
       let flight = flights.get(key);
       if (!flight) {
         const controller = new AbortController();
         const signal = controller.signal;
         const assertActive = () => { if (signal.aborted) throw new PublishedLoadError(); authority.assertActive(); };
-        const read = async () => {
+        const read = async (): Promise<ReadResult> => {
           const stored = await readCache(authority, manifest.pubkey, verifiedPublicationIdentity(manifest).appId,
             manifest.eventId, signal, assertActive);
           if (stored) {
-            try { assertActive(); if (matches(stored, manifest)) return stored; }
+            try { assertActive(); if (matches(stored, manifest)) return {artifact: stored, fromCache: true}; }
             catch (error) { releasePublishedArtifact(stored); throw error; }
             releasePublishedArtifact(stored);
           }
           assertActive();
-          return downloadPublishedArtifact(manifest, {source: options.source, signal, assertActive});
+          const artifact = await downloadPublishedArtifact(manifest, {source: options.source, signal, assertActive});
+          return {artifact, fromCache: false};
         };
         flight = {controller, consumers: 0, result: read()};
         flights.set(key, flight);
       }
       const shared = flight;
-      const artifact = await subscribe(shared, options.signal, () => {
+      const {artifact, fromCache} = await subscribe(shared, options.signal, () => {
         if (flights.get(key) === shared) flights.delete(key);
         shared.controller.abort();
-        void shared.result.then(releasePublishedArtifact, () => {});
+        void shared.result.then(result => releasePublishedArtifact(result.artifact), () => {});
       });
-      try { active(); return artifact; }
+      try {
+        active();
+        if (fromCache) markCached(authority, artifact);
+        return artifact;
+      }
       catch (error) { releasePublishedArtifact(artifact); throw error; }
     },
   };

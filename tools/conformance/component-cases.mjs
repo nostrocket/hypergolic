@@ -5,6 +5,13 @@ import {fileURLToPath} from 'node:url';
 // These named production-component tests already have fixtures for the shell's selected profile.
 export const componentCases = [
   ...referenceCases.map(([name, domain, file, title]) => ['lean-' + name, domain, file, title]),
+  ['inc-size','INC','routing/inc','oversized topic messages are not routed and oversized channel messages close both ends','payloads'],
+  ['inc-overflow','INC','routing/inc','INC broadcast closes an overflowed recipient and delivers the exact payload on surviving channels','shell-behavior'],
+  ['keys-ownership','KEYS','runtime/lean-operations','occupied KEYS shortcuts stay with their owner and release on unregister or close','wire-protocol'],
+  ['storage-scope','STORAGE','runtime/published-storage','signed named, root and snapshot admissions isolate real broker and SQLite Storage','identity-scope'],
+  ['storage-upgrade','STORAGE','storage/continuity','accepted copy preserves exact shared/instance values, old data, order/focus; receipt and selection survive reopen','identity-scope'],
+  ...[15129,35129].map(kind => ['neighbor-update-'+kind,'NEIGHBOR','runtime/neighbor-peer-content',
+    'kind '+kind+' exchange fetches the lowest-ID replacement at the installed timestamp only with consent','napplet-updates-extension']),
   ['common-identifiers','COMMON','runtime/common-read','Common public NIP-19 helpers round trip all six types without using a secret'],
   ['config-reference-trace','CONFIG','presentation/config-oracle','Config matches the seven post-bootstrap steps of the pinned Lean trace'],
   ['config-bounded-schema','CONFIG','presentation/config-schema','declared string and array sizes can exceed the earlier bounds inside the JSON envelope','core-subset'],

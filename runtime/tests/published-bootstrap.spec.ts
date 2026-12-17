@@ -17,6 +17,9 @@ const declared = ['catalog', 'common', 'config', 'count', 'cvm', 'fs', 'gamepad'
 // Expected members come from the NAP revisions pinned in tools/conformance/specs.json.
 const pinnedMembers = {
   count: { query: 'function' },
+  notify: { badge: 'function', dismiss: 'function', onAction: 'function', onClicked: 'function',
+    onControls: 'function', onDismissed: 'function', registerChannel: 'function', requestPermission: 'function', send: 'function' },
+  upload: { info: 'function', onStatus: 'function', status: 'function', upload: 'function' },
   outbox: { getEvent: 'function', publish: 'function', query: 'function', resolveRelays: 'function', subscribe: 'function' },
   shell: { onReady: 'function', ready: 'function', services: 'object', supports: 'function' },
   storage: { getItem: 'function', instance: 'object', keys: 'function', removeItem: 'function', setItem: 'function' },
@@ -151,7 +154,10 @@ for (const [label, grants] of [['no grants', []], ['Outbox only', ['outbox']], [
     await published(page, [...grants]);
     const guest = await surface(page, '#napplet');
     expect(await page.locator('#napplet').getAttribute('sandbox')).toBe('allow-scripts');
-    expect(guest.globals.filter(key => !baseline.globals.includes(key))).toEqual(['napplet']);
+    const aliases = ['webkit', 'moz'].flatMap(prefix =>
+      ['RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate'].map(name => prefix + name));
+    expect(guest.globals.filter(key => !baseline.globals.includes(key))).toEqual(
+      ['napplet', ...aliases.filter(key => !baseline.globals.includes(key))].sort());
     expect(guest.browserObjects).toEqual(baseline.browserObjects);
     expect(guest.portPaths).toEqual([]);
     const exposed = ['shell', ...grants].sort();
@@ -173,5 +179,42 @@ for (const [label, grants] of [['no grants', []], ['Outbox only', ['outbox']], [
     });
     expect(host).toEqual({nativeBridge:true, controls:true, guestApiInHost:false,
       state:{diagnostics:['ready'], hello:[1], queries:exposed.includes('outbox') ? [[{kinds:[1],limit:1}]] : []}});
+  });
+}
+
+// Observe the host side of the real port. An absent JS binding alone cannot prove
+// that the shell withheld a push from a guest that declared but did not receive Theme.
+for (const granted of [false, true]) {
+  test(`published Theme delivery with domain ${granted ? 'granted' : 'withheld'}`, async ({page}) => {
+    await page.emulateMedia({colorScheme: 'dark'});
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      const send = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<typeof send>) {
+        if (args[0]?.type === 'theme.changed') {
+          const root = document.documentElement;
+          root.dataset.themePushes = String(Number(root.dataset.themePushes ?? 0) + 1);
+        }
+        return Reflect.apply(send, this, args);
+      };
+    });
+    await published(page, granted ? ['theme'] : []);
+    const root = page.frameLocator('#napplet').locator('html');
+    await expect(root).toHaveAttribute('data-bootstrap-environment', JSON.stringify(granted ? ['shell', 'theme'] : ['shell']));
+    if (granted) await root.evaluate(element => {
+      type Listener = (value: {colors: {background: string}}) => void;
+      const {theme} = (window as Window & {napplet: {theme: {onChanged(cb: Listener): {close(): void}}}}).napplet;
+      const first = theme.onChanged(() => element.setAttribute('data-closed-listener', 'called'));
+      theme.onChanged(value => element.setAttribute('data-background', value.colors.background));
+      first.close();
+      first.close();
+    });
+    for (const [scheme, color] of [['light', '#F5F2E9'], ['dark', '#211E1D']] as const) {
+      await page.emulateMedia({colorScheme: scheme});
+      await expect(page.locator('html')).toHaveCSS('color-scheme', scheme);
+      if (granted) await expect(root).toHaveAttribute('data-background', color);
+    }
+    expect(await root.getAttribute('data-closed-listener')).toBeNull();
+    expect(await page.locator('html').getAttribute('data-theme-pushes')).toBe(granted ? '2' : null);
   });
 }

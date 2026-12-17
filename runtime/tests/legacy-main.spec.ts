@@ -109,6 +109,11 @@ for(const appId of ['recipe-cards','longform'] as const)test(`actual main reads 
   expect(await frame.locator('img').first().getAttribute('src')).toMatch(/^blob:/);expect(remotes).toEqual([]);
   await expect(page.locator('body > [role=status]')).toContainText('Read-only compatibility');
   expect(await frame.locator('body').evaluate(()=>({nostr:typeof(window as any).nostr,napplet:typeof(window as any).napplet}))).toEqual({nostr:'undefined',napplet:'undefined'});
+  await page.evaluate(() => window.postMessage({type:'hypergolic.close-check.request',id:'legacy'}, '*'));
+  await expect.poll(() => page.evaluate(() => (window as any).__legacyMain.wire
+    .find((value:any) => value.type === 'close-check.result')?.state)).toBe('unknown');
+  expect(await frame.locator('body').evaluate(() => (window as any).readerWindowTraffic
+    .some((row:any) => row.type === 'hypergolic.closeCheck'))).toBe(false);
   expect(await page.evaluate(() => (window as any).readerWindowTraffic)).toEqual([{type:'napplet.hello',ports:1}]);
   expect(await frame.locator('body').evaluate(() => (window as any).readerWindowTraffic.filter((row:any) => row.ports || row.type?.startsWith('legacy.')))).toEqual([]);
   const types = await page.evaluate(() => {

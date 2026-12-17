@@ -121,6 +121,45 @@ for (const revoke of [false, true]) {
   });
 }
 
+test('a published guest can refresh its rooms while a change listener and three subscriptions hold all slots', async ({page}) => {
+  await tracePort(page, ['neighbor.list', 'neighbor.list.result', 'relay.closed']);
+  const calls: string[] = [];
+  const first = Promise.withResolvers<void>(), rest = Promise.withResolvers<void>();
+  const rooms = ['a', 'b', 'c'].map(id => ({id, address: 'neighborhood://' + id.repeat(64), name: id}));
+  const guest = await open(page, async row => {
+    calls.push(row.type);
+    if (row.type === 'neighbor.list') return {neighborhoods: rooms};
+    if (row.type === 'neighbor.subscribe') return {events: []};
+    if (row.type === 'neighbor.poll' || row.type === 'neighbor.changes') {
+      const firstPoll = row.type === 'neighbor.poll' && calls.filter(type => type === row.type).length === 1;
+      await (firstPoll ? first : rest).promise;
+      return {events: []};
+    }
+    return {};
+  });
+  try {
+    await guest.evaluate(rooms => {
+      const {neighbor, relay} = (window as any).napplet;
+      neighbor.onEvent(() => {});
+      for (const room of rooms) relay.subscribe({kinds: [1]}, () => {}, () => {}, {relay: room.address});
+    }, rooms);
+    await expect.poll(() => calls.filter(type => type === 'neighbor.poll')).toHaveLength(3);
+    expect(calls).toContain('neighbor.changes');
+    const result = call<Room[]>(guest, 'list').catch(error => error.message);
+    await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests.length)).toBe(1);
+    expect(calls).not.toContain('neighbor.list');
+    expect(await page.evaluate(() => (window as any).portTrace.replies)).toEqual([]);
+    first.resolve();
+    expect(await result).toEqual(rooms);
+    expect(calls.filter(type => type === 'neighbor.list')).toHaveLength(1);
+    expect(await page.evaluate(() => (window as any).portTrace.replies.map((reply: Row) => reply.type)))
+      .toEqual(['neighbor.list.result']);
+  } finally {
+    first.resolve();
+    rest.resolve();
+  }
+});
+
 test('path manifest without Neighbor permission keeps the namespace unavailable',async({page})=>{
   const calls:string[]=[];
   const guest=await open(page,async row=>{calls.push(row.type);return {};},'path',['relay']);
@@ -288,4 +327,41 @@ test('leaving during the initial peer replay closes both owning SDK domains befo
     complete();
     await expect.poll(observed).toEqual([['outbox.closed','revoked'],['relay.closed','revoked']]);
   }finally{complete();relay.close();outbox.close();await catalog.close();disk.cleanup();}
+});
+
+test('a published guest releases all neighborhood handles after closing under full load', async ({page}) => {
+  const controls = ['relay.close','outbox.close','hypergolic.neighbor.unlisten'];
+  await tracePort(page, controls);
+  const gate = Promise.withResolvers<void>();
+  let held = 0;
+  const opened: unknown[] = [], closed: unknown[] = [];
+  const guest = await open(page, async row => {
+    const handle = row.subId ?? row.token ?? row.listener;
+    if (['neighbor.subscribe','neighbor.outboxStart','neighbor.changes'].includes(row.type)) opened.push(handle);
+    if (['neighbor.poll','neighbor.outboxPoll','neighbor.changes'].includes(row.type)) {
+      held++;
+      await gate.promise;
+    }
+    if (['neighbor.close','neighbor.outboxClose','neighbor.unwatch'].includes(row.type)) closed.push(handle);
+    return {events:[]};
+  });
+  try {
+    await guest.evaluate(address => {
+      const {neighbor, relay, outbox} = (window as any).napplet;
+      (window as any).handles = [
+        neighbor.onEvent(() => {}),
+        relay.subscribe({kinds:[1]}, () => {}, () => {}, {relay:address}),
+        relay.subscribe({kinds:[2]}, () => {}, () => {}, {relay:address}),
+        outbox.subscribe({kinds:[1]}, {relays:[address]}),
+      ];
+    }, 'neighborhood://' + 'c'.repeat(64));
+    await expect.poll(() => held).toBe(4);
+    await guest.evaluate(() => { for (const handle of (window as any).handles) handle.close(); });
+    await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests.length)).toBe(4);
+    expect(closed).toHaveLength(0);
+    gate.resolve();
+    await expect.poll(() => closed.length).toBe(4);
+    expect(new Set(opened).size).toBe(4);
+    expect(closed.sort()).toEqual(opened.sort());
+  } finally {gate.resolve();}
 });

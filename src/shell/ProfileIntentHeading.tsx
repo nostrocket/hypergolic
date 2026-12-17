@@ -1,33 +1,16 @@
-import {useContext, useEffect, useState} from 'react';
-import {AppState, StyleSheet, Text, View} from 'react-native';
+import {useState} from 'react';
+import {StyleSheet, Text, View} from 'react-native';
 import {Image} from 'expo-image';
 import {compactPublisher} from '../security/public-identity';
-import type {NativeRegistration} from '../runtime/capability-protocol';
-import {OwnerContext} from './IdentityOwnerContext';
-import {readReviewPerson, type ReviewPerson} from './profile-review-person';
+import {useReviewPerson, type ReviewOrigin} from './useReviewPerson';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
 export function ProfileIntentHeading({pubkey, target, origin}: {
-  pubkey: string; target: string; origin: Pick<NativeRegistration, 'user'|'epoch'>;
+  pubkey: string; target: string; origin: ReviewOrigin;
 }) {
   const {styles} = useShellStyles(createStyles);
-  const owner = useContext(OwnerContext);
-  const [resolved, setResolved] = useState<{owner: typeof owner; pubkey: string; epoch: number; person: ReviewPerson}>();
+  const person = useReviewPerson(pubkey, {origin, avatar: true})?.person;
   const [failedImage, setFailedImage] = useState<string>();
-  useEffect(() => {
-    const media = owner?.launchReviewMedia;
-    if (!owner || !media || AppState.currentState !== 'active') return;
-    const authority = owner.transition.sessionAuthority();
-    if (authority.user !== origin.user || authority.epoch !== origin.epoch) return;
-    const controller = new AbortController();
-    const cancel = () => {controller.abort(); setResolved(undefined);};
-    const release = owner.transition.subscribe(() => {try {authority.assertActive();} catch {cancel();}});
-    const app = AppState.addEventListener('change', next => {if (next !== 'active') cancel();});
-    void readReviewPerson(pubkey, media, controller.signal, authority.assertActive,
-      person => setResolved({owner, pubkey, epoch: origin.epoch, person})).catch(() => undefined);
-    return () => {controller.abort(); app.remove(); release();};
-  }, [owner, pubkey, origin.user, origin.epoch]);
-  const person = resolved && resolved.owner === owner && resolved.pubkey === pubkey && resolved.epoch === origin.epoch ? resolved.person : undefined;
   const title = person?.name ? `View ${person.name}’s profile?` : 'View this profile?';
   const initial = Array.from(person?.name ?? '')[0]?.toLocaleUpperCase() || '·';
   return <View style={styles.identity}>
@@ -39,7 +22,8 @@ export function ProfileIntentHeading({pubkey, target, origin}: {
     </View>
     <View style={styles.copy}>
       <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
-      <Text style={styles.destination}>{person?.name ? `Open in ${target}` : `${compactPublisher(pubkey)} · Open in ${target}`}</Text>
+      {person?.saved && <Text style={styles.destination}>Saved name</Text>}
+      <Text style={styles.destination}>{compactPublisher(pubkey)} · Open in {target}</Text>
     </View>
   </View>;
 }

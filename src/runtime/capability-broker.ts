@@ -299,8 +299,13 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
   } else if (request.type === 'count.query') {
     result = await readCountReply(request, queries?.count, pending, token, active);
   } else if (request.type === 'outbox.query' || request.type === 'outbox.getEvent' || request.type === 'outbox.resolveRelays') result = await readOutboxQuery(request, outbox, registration, pending, active, token, allowAuthor);
-  else if (request.type === 'relay.query') result = await readRelayQuery(request, queries, pending, active, allowAuthor);
-  else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
+  else if (request.type === 'relay.query') {
+    const finish = trace?.relayQuery();
+    result = await readRelayQuery(request, queries, pending, active, allowAuthor);
+    active();
+    finish?.(!('error' in result));
+    return JSON.stringify(result);
+  } else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
   else result = await operateStorage(database, registration, request, active);
   active();
   if ('error' in result || ('ok' in result && result.ok === false)) trace?.requestFailed(type);

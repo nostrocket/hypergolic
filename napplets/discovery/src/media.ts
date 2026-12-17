@@ -92,6 +92,11 @@ export class ViewMedia {
     }
   }
 
+  forgetTarget(target: Element): void {
+    this.observer?.unobserve(target);
+    this.callbacks.delete(target);
+  }
+
   clearTargets(): void {
     this.observer?.disconnect();
     this.callbacks = new WeakMap();

@@ -24,8 +24,17 @@
     public void destroySession();
     private android.webkit.WebView webView;
     private java.lang.String generation;
+    public void setCovered(boolean);
+    public static final org.nostrocket.hypergolic.host.NappletHostView$Companion Companion;
+    private boolean loaded;
+    private boolean webViewPaused;
     private boolean ready;
     private boolean disposed;
+}
+
+-keep class org.nostrocket.hypergolic.host.NappletHostView$Companion {
+    public kotlin.Pair readyViewCounts();
+    public void setMediaForeground(boolean);
 }
 
 -keep class org.nostrocket.hypergolic.host.BuildConfig {

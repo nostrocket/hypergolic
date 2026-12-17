@@ -1,6 +1,6 @@
 import {useContext, useEffect, useState} from 'react';
 import {Alert, AppState, StyleSheet, Text, View} from 'react-native';
-import type {OfflineSave} from '../runtime/offline-saves';
+import {watchOfflineSave, type OfflineSave} from '../runtime/offline-saves';
 import {OwnerContext} from './IdentityOwnerContext';
 import {ShellPressable} from './ShellPressable';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
@@ -12,18 +12,14 @@ export function OfflineSaveControls({disabled}: {disabled: boolean}) {
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
     if (!service) return;
-    let stopped = false;
-    let pending = false;
-    const read = async () => {
-      if (pending || AppState.currentState !== 'active') return;
-      pending = true;
-      const status = await service.status().catch(() => null);
-      if (!stopped) setJob(status);
-      pending = false;
+    let stop: (() => void) | undefined;
+    const update = (state: typeof AppState.currentState) => {
+      stop?.();
+      stop = state === 'active' ? watchOfflineSave(service, setJob) : undefined;
     };
-    void read();
-    const timer = setInterval(() => void read(), 1000);
-    return () => { stopped = true; clearInterval(timer); };
+    const subscription = AppState.addEventListener('change', update);
+    update(AppState.currentState);
+    return () => { subscription.remove(); stop?.(); };
   }, [service]);
   if (!job || !service) return null;
   const cancel = async () => {

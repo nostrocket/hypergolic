@@ -29,6 +29,9 @@ final class LinkLeaseRegistry: @unchecked Sendable {
     guard sessions.count < 64 else {return false}; sessions[generation] = Session(user: user, epoch: epoch); return true
   }}
   func canDeliver(_ generation: String) -> Bool {locked {sessions[generation].map {owns($0)} ?? false}}
+  func canPresent(_ generation: String) -> Bool {locked {
+    foreground && (sessions[generation].map {owns($0) && $0.focused} ?? false)
+  }}
   func admit(_ generation: String) -> String? {locked {
     let now = clock()
     guard foreground, var s = sessions[generation], owns(s), s.focused else {return nil}

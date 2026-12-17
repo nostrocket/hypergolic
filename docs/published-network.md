@@ -16,6 +16,33 @@ Settings opens and saved revisions resolve through trusted Lookup relays. Review
 
 The bounded `REQ` captures exact publisher, kind35129 and `d`, with exact event ID on pinned reopening. Fanout is at most four native queries. Match the active subscription ID, collect initial EVENTs through EOSE, and end a connection on CLOSED, malformed/overflow data, timeout, cancellation or revocation. NOTICE grants no authority. The lookup authenticates each event against its requested coordinate before charging it to the shared candidate budget. The trusted loader verifies the selected manifest and artifact bytes. Relay framing follows [NIP-01](https://github.com/nostr-protocol/nips/blob/400d157c53264b8e58c7b3cdbd21ef546fb7a157/01.md). Lookup transport does not publish/sign. Exact bounded NIP-42 announcements are discarded without AUTH response; see [subscriptions](relay-subscriptions.md#optional-auth-announcements).
 
+### Interrupted interactive reads
+
+Home update review, saved pins that need the network, Settings and named links can
+keep an unapproved lookup pending when the active path disappears. A new attempt
+waits for 350 ms of stable foreground availability. One fresh attempt is allowed
+after a path interruption or explicit native transport failure. This replaces
+the ordinary peer retry for these requests. The installed and proposed manifests
+share ten seconds of active work, including queue time, and thirty seconds
+overall. A shorter caller lifetime wins. Cancellation, revoked access and changed
+destinations invalidate the request. A refused or unverifiable result cannot
+trigger automatic recovery. Download, review and installation have separate
+lifetimes. An explicit Retry always starts a new review.
+
+Recent anonymous lookup observations order the existing destinations within
+one source. An authenticated match gets priority even if it was slow. A transport
+failure lowers priority temporarily. Observations expire after a minute and
+are discarded on invalidation. All selected peers must still be attempted for a
+replaceable result. Neither the eligible set nor the winning revision is chosen
+by response speed. No new sockets persist between reads. The [native reuse
+trial](../tests/native/relay-reuse/README.md) is isolated from app traffic.
+
+The local failure details contain stage and timing counters only. Connection,
+first event and end-of-history times come from completed native reads, measured
+from the start of the lookup. Each field is the earliest observed across peers.
+Queue time sums individual waits and may exceed wall time when peers overlap.
+A timed-out or rejected read may have no usable frame measurements.
+
 ## Published admission and updates
 
 Hypergolic admits two signed shapes for named kind-35129 publications.
@@ -25,7 +52,7 @@ Hypergolic admits two signed shapes for named kind-35129 publications.
 | Legacy single path | One `path /index.html <sha256>` tag and an optional matching `x <aggregate> aggregate` | `requires` |
 | NIP-5D named | One two-field `x <sha256>` tag and a nonempty plain-text description in event `content` | `R` required and `O` optional |
 
-Both formats require one exact `d` tag and the same signed-event, HTTPS and HTML validation. Hypergolic rejects mixed shapes and duplicate capability declarations, including a domain declared as both required and optional. Settings also opens a signed kind-5129 snapshot by exact event link. Root publications remain unsupported. See [supported publication kinds](published-open.md#supported-publication-kinds) for the entry points. Source and artwork metadata are independent of artifact admission. Modern `z` and `i` advertisements describe [Intent routes](intent-inc.md). Every dispatch still requires review and the recipient's approved Intent grant. [Audited NIP-5D draft](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md)
+Both formats require one exact `d` tag and the same signed-event, HTTPS and HTML validation. Hypergolic rejects mixed shapes and duplicate capability declarations, including a domain declared as both required and optional. Settings also opens a signed kind-5129 snapshot by exact event link. Root publications remain unsupported. See [supported publication kinds](published-open.md#supported-publication-kinds) for the entry points. Source and artwork metadata are independent of artifact admission. Modern `z` and `i` advertisements describe [Intent routes](intent-inc.md). Every dispatch still requires review and the recipient's approved Intent grant. [Audited NIP-5D draft](https://github.com/dskvr/nips/blob/c56ab13d448b9995db58885813e9901569a96218/5D.md)
 
 The cache stores the original signed event and HTML. Native storage keeps its single-path aggregate so saved pins can reopen. For a modern release the runtime hashes the HTML, checks the result against the signed `x`, and registers that digest with Kehto. An older-format release uses the aggregate for registration. See [artifact identity](published-artifact-registry.md) and [guest transport](published-open.md#guest-transport) for the handoff to the running napplet.
 

@@ -30,7 +30,7 @@ export function SettingsIndex({identity, identities, lock, published, open}: {
   return <>
     <View style={styles.card}>
       <View style={styles.identity}>
-        <Text style={styles.eyebrow}>Active identity</Text>
+        <Text style={styles.eyebrow}>{identity.savedName ? 'Active identity · Saved name' : 'Active identity'}</Text>
         <View style={styles.person}>
           <ShellAvatar key={identity.avatarKey ?? identity.npub} identity={identity} size={48} />
           <View style={styles.label}>

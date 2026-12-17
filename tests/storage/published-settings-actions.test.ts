@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
-import {publishedSettingsActions} from '../../src/shell/published-settings-actions.ts';
+import {publishedOpenFailureText, publishedSettingsActions} from '../../src/shell/published-settings-actions.ts';
 import {pinNapplet} from '../../src/shell/pins.ts';
 import {emptyWorkspace, openNapplet, type NappletDescriptor} from '../../src/shell/workspace.ts';
 import {openWorkspaceController} from '../../src/storage/workspace-controller.ts';
@@ -36,7 +36,7 @@ test('Settings releases a stage when the workspace freezes during preparation', 
   const opening = actions.openPublished('link', new AbortController().signal, approve);
   controller.freeze();
   staged.resolve();
-  await assert.rejects(opening, /could not be added/);
+  await assert.rejects(opening, error => /could not be added/.test(publishedOpenFailureText(error)));
   assert.deepEqual(controller.getSnapshot().workspace.sessions, []);
   assert.deepEqual(discarded, [next.id]);
   assert.deepEqual(navigation, []);
@@ -56,10 +56,13 @@ test('Settings releases a stage if cancelled before workspace handoff', async t 
 
 test('a refused update releases only the new stage and keeps the previous pin', async t => {
   const {actions, controller, discarded, navigation, staged} = await fixture(t, true);
-  const updating = actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve);
+  const steps: string[] = [];
+  const updating = actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve,
+    false, 'home', next.eventId, step => steps.push(step));
   controller.freeze();
   staged.resolve();
   await assert.rejects(updating, /could not be added/);
+  assert.deepEqual(steps, ['install']);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [previous]);
   assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), previous);
   assert.deepEqual(discarded, [next.id]);
@@ -69,7 +72,10 @@ test('a refused update releases only the new stage and keeps the previous pin', 
 test('an accepted update transfers the stage and releases the previous runtime', async t => {
   const {actions, controller, discarded, navigation, staged} = await fixture(t, true);
   staged.resolve();
-  assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve), true);
+  const steps: string[] = [];
+  assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve,
+    false, 'home', next.eventId, step => steps.push(step)), true);
+  assert.deepEqual(steps, ['install', 'launch']);
   assert.deepEqual(controller.getSnapshot().workspace.sessions, [next]);
   assert.deepEqual(controller.getSnapshot().workspace.pins?.at(-1), next);
   assert.deepEqual(discarded, [previous.id]);

@@ -25,13 +25,13 @@ export async function readCvmDirectory(queries: RelayQueryService, operation: un
   const peers = hints?.filter(url => allowed.has(url));
   if (hints?.length && (!peers?.length || !queries.queryDetailed)) throw new CvmError('policy denied');
   const deadline = Date.now() + QUERY_LIMITS.timeoutMs;
-  async function read(filter:QueryFilter) {
+  async function read(filter:QueryFilter, enrichment=false) {
     active();
     try {
       const timeoutMs = deadline - Date.now();
       if (timeoutMs <= 0) throw new CvmError('relay timeout');
       const rows = queries.queryDetailed ? (await queries.queryDetailed([filter],signal,active,{
-        publicOnly:true, timeoutMs, ...(peers?.length ? {onlyRelays:peers} : {})})).events : await queries.query([filter],signal,active,true);
+        publicOnly:true, timeoutMs, ...(enrichment ? {enrichment:true} : {}), ...(peers?.length ? {onlyRelays:peers} : {})})).events : await queries.query([filter],signal,active,true);
       active();
       return rows.map(row=>row.event);
     } catch {
@@ -45,7 +45,7 @@ export async function readCvmDirectory(queries: RelayQueryService, operation: un
   for (const event of announcements) if (kinds.has(event.kind)) authors.add(event.pubkey);
   let routing: Awaited<ReturnType<typeof read>> = [];
   if (authors.size && allowed.size) {
-    try { routing = await read({kinds:[10002],authors:[...authors],limit:QUERY_LIMITS.events}); }
+    try { routing = await read({kinds:[10002],authors:[...authors],limit:QUERY_LIMITS.events},true); }
     catch { active(); /* Operational hints are optional. */ }
   }
   return directoryReply(request,[...announcements,...routing],[...allowed]);

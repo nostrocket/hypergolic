@@ -15,7 +15,7 @@ final class Winners: @unchecked Sendable {
     check(LinkUrl.displayIdentity("消息 🚀") == "消息 🚀")
     check(LinkUrl.displayIdentity("app\nPublisher: fake\u{202E}\u{2028}\u{2066}") == "app\\u000APublisher: fake\\u202E\\u2028\\u2066")
     let clock=Clock(), r=LinkLeaseRegistry(clock:{clock.now})
-    check(r.synchronizeOwner("owner",epoch:0,available:true) != nil);check(r.register("one",user:"owner",epoch:0));check(r.admit("one")==nil);_ = r.setForeground(true);check(r.admit("one")==nil);_ = r.focus("one",true)
+    check(r.synchronizeOwner("owner",epoch:0,available:true) != nil);check(r.register("one",user:"owner",epoch:0));check(r.admit("one")==nil);check(!r.canPresent("one"));_ = r.setForeground(true);check(r.admit("one")==nil);check(!r.canPresent("one"));_ = r.focus("one",true);check(r.canPresent("one"))
     var token=r.admit("one")!;check(r.admit("one")==nil);check(r.claim(token));check(!r.claim(token));check(r.setForeground(false).isEmpty);check(r.finish(token));check(!r.finish(token));check(r.admit("one")==nil)
     _ = r.setForeground(true);token=r.admit("one")!;check(r.focus("one",false).contains(token));check(!r.claim(token));check(!r.finish(token));_ = r.focus("one",true)
     token=r.admit("one")!;check(r.claim(token));check(r.revoke("one").contains(token));check(!r.finish(token));check(r.admit("one")==nil)
@@ -24,7 +24,7 @@ final class Winners: @unchecked Sendable {
     _ = r.setForeground(true); clock.now=180_000;token=r.admit("two")!;check(r.claim(token))
     check(r.synchronizeOwner("owner",epoch:0,available:false)!.contains(token));check(!r.canDeliver("two"));check(!r.finish(token))
     check(r.synchronizeOwner("owner",epoch:0,available:true) != nil);check(r.canDeliver("two"));token=r.admit("two")!
-    check(r.synchronizeOwner("other",epoch:1,available:true)!.contains(token));check(!r.canDeliver("two"));check(!r.claim(token));check(!r.finish(token))
+    check(r.synchronizeOwner("other",epoch:1,available:true)!.contains(token));check(!r.canDeliver("two"));check(!r.canPresent("two"));check(!r.claim(token));check(!r.finish(token))
     check(r.synchronizeOwner("owner",epoch:0,available:true) == nil);check(r.synchronizeOwner("owner",epoch:1,available:true) == nil)
     check(r.register("new",user:"other",epoch:1));_ = r.focus("new",true);check(!r.register("new",user:"owner",epoch:0));token=r.admit("new")!
     let raceToken=token, winners=Winners();DispatchQueue.concurrentPerform(iterations:20) {_ in if r.claim(raceToken) {winners.add()}}

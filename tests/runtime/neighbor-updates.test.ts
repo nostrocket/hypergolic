@@ -15,11 +15,14 @@ const random=()=>randomBytes(32).toString('hex');
 const png=new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNM0AAAAASUVORK5CYII=','base64'));
 const html=new TextEncoder().encode('<!doctype html><html><head><title>App</title></head><body>content</body></html>');
 const owner=registration(),other=registration({user:'b'.repeat(64)});
-async function artifact(extra:string[][]=[],kind=35129,time=100){
+async function artifact(extra:string[][]=[],kind:15129|35129=35129,time=100,label='content'){
+  const bytes=label==='content'?html:new TextEncoder().encode('<!doctype html><html><head><title>App</title></head><body>'+label+'</body></html>');
+  const names=kind===35129?[['d','desk']]:[];
   const input=JSON.parse(JSON.stringify(finalizeEvent({kind,created_at:time,content:'Version details',
-    tags:[['d','desk'],['x',hash(html)],...extra]},new Uint8Array(32).fill(7))));
-  const manifest=await verifyManifest({kind:35129,pubkey:input.pubkey,identifier:'desk',relayHints:[]},input);
-  return {value:await verifyArtifact(manifest,html),event:input};
+    tags:[...names,['x',hash(bytes)],...extra]},new Uint8Array(32).fill(7))));
+  const coordinate=kind===15129?{kind,pubkey:input.pubkey,identifier:'' as const,relayHints:[]} : {kind,pubkey:input.pubkey,identifier:'desk',relayHints:[]};
+  const manifest=await verifyManifest(coordinate,input);
+  return {value:await verifyArtifact(manifest,bytes),event:input};
 }
 async function setup(t:TestContext,body?:ReturnType<typeof readUpdateBody>) {
   const disk=new DiskSQLite();t.after(()=>disk.cleanup());
@@ -65,6 +68,37 @@ test('new rooms have independent update choices; complete signed packages surviv
   assert.notEqual(before.channelKey,after.channelKey);assert.equal(after.share,false);
   await restarted.close();
 });
+test('staged versions replace within their own slot by timestamp then ID, including existing historical rows',async t=>{
+  const {disk,c}=await setup(t),u=c.updates,[room]=await u.choices(owner);
+  const channel=room.channelKey;
+  await u.setChoice(owner,channel,'get',true);
+  const root=await artifact([],15129,100,'root');
+  const named=await Promise.all([artifact([],35129,100,'left'),artifact([],35129,100,'right')]);
+  named.sort((a,b)=>a.event.id.localeCompare(b.event.id));
+  const [winner,loser]=[named[0]!,named[1]!];
+  const old=await artifact([],35129,99,'older');
+  const newer=await artifact([],35129,101,'newer');
+  await u.save(owner,channel,'get',root.value);
+  await u.save(owner,channel,'get',winner.value);
+  // Simulate an earlier database that retained both signed packages by event ID.
+  const raw=disk.raw(NEIGHBOR_DATABASE);
+  const signed=JSON.stringify(loser.event);
+  raw.prepare(`INSERT INTO neighbor_updates(user,channel,mode,event,signed,html_hash,html,icon_hash,icon,size)
+    VALUES(?,?,'get',?,?,?,?,'',NULL,?)`).run(owner.user,channel,loser.event.id,signed,loser.value.htmlHash,
+    loser.value.htmlBytes,Buffer.byteLength(signed)+loser.value.htmlByteLength);
+  assert.deepEqual((await u.list(owner,channel,'get')).map(row=>row.id).sort(),[root.event.id,winner.event.id].sort());
+  assert.equal(await u.hasFile(owner,channel,loser.value.htmlHash,'get'),false);
+  assert.equal(await u.file(owner,channel,loser.value.htmlHash,'get'),null);
+  assert.equal(await u.save(owner,channel,'get',old.value),'superseded');
+  assert.equal(await u.save(owner,channel,'get',loser.value),'superseded');
+  assert.equal(await u.save(owner,channel,'get',newer.value),'saved');
+  assert.deepEqual((await u.list(owner,channel,'get')).map(row=>row.id).sort(),[root.event.id,newer.event.id].sort());
+  assert.deepEqual(await u.file(owner,channel,root.value.htmlHash,'get'),root.value.htmlBytes);
+  assert.equal(await u.file(owner,channel,winner.value.htmlHash,'get'),null);
+  assert.equal(raw.prepare('SELECT count(*) AS count FROM neighbor_updates').get()?.count,2);
+  await c.close();
+});
+
 test('lookalikes, missing, ambiguous and extra icons and changed HTML never expose a partial update; files recheck persisted bytes',async t=>{
   const {disk,c}=await setup(t),u=c.updates,[room]=await u.choices(owner);
   await u.setChoice(owner,room.channelKey,'share',true);

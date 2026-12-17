@@ -34,6 +34,9 @@ SOURCE_PATHS = (
     'src/shell/IdentitySettings.tsx',
     'src/shell/OpenPublishedNapplet.tsx',
     'src/shell/UpdatePublishedNapplet.tsx',
+    'src/shell/UpdateReview.tsx',
+    'src/shell/update-presentation.ts',
+    'src/napplets/update-release.ts',
     'modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/NappletHostView.kt',
 )
 
@@ -165,7 +168,9 @@ class LiveUpdateDriver(embedded.PublishedUpdateDriver):
         self.tap(embedded.find_update_control(nodes, 'published-update-check-'))
         _, nodes = self.wait(lambda observed: any(embedded.resource_id_suffix(node).startswith('published-update-review-')
                                                   for node in observed), 'live v2 update review', timeout=150)
-        nodes = self.scroll_until(lambda node: label(node) == self.fixture['v1'], 'visible old signed event')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session = self.check_review(nodes, update=True)
         self.result['sessionId'] = session
         self.check('live-update-review', {'oldEvent': self.fixture['v1'], 'newEvent': self.fixture['v2'],
@@ -190,7 +195,9 @@ class LiveUpdateDriver(embedded.PublishedUpdateDriver):
         self.tap(embedded.find_update_control(nodes, 'published-update-check-'))
         _, nodes = self.wait(lambda observed: any(embedded.resource_id_suffix(node).startswith('published-update-review-')
                                                   for node in observed), 'second live update review', timeout=150)
-        nodes = self.scroll_until(lambda node: label(node) == self.fixture['v1'], 'visible old event again')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         if self.check_review(nodes, update=True) != session:
             raise CheckFailed('Session changed after declining the live update')
         nodes = self.scroll_until(lambda node: embedded.resource_id_suffix(node) == 'published-update-accept-' + session,

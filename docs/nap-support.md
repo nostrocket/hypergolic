@@ -125,7 +125,11 @@ Each neighborhood also has independent **Send napplet updates** and **Receive na
 updates** switches. Both start off. Sharing publishes a newly installed version's
 original signed manifest and serves the files it names. Receiving stages a newer
 verified version of an installed napplet for the usual update and capability
-review. Opening that review from a neighborhood works offline.
+review. Root publications are matched by publisher and kind. Named publications
+also match the signed identifier. The newest timestamp wins within each slot,
+with the lowest event ID breaking a tie. Snapshots keep their exact event IDs.
+Opening the review from a neighborhood works offline.
+[Napplet-updates extension](https://github.com/napplet/naps/blob/e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b/naps/NAP-NEIGHBOR.md#napplet-updates-extension)
 
 ## Verification
 

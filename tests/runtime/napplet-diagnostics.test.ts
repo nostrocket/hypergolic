@@ -4,6 +4,17 @@ import {createNappletDiagnostics, redactedSummary} from '../../src/runtime/nappl
 import {createSessionDiagnostics} from '../../src/runtime/session-diagnostics.ts';
 import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 
+test('neighborhood queue pressure is distinct from a rejected read', () => {
+  const trace = createNappletDiagnostics();
+  trace.neighborBusy();
+  trace.requestFailed('neighbor.list', false, 'denied');
+  const [, busy, denial] = trace.snapshot();
+  assert.equal(busy?.title, 'Neighborhood request queue busy');
+  assert.doesNotMatch(busy!.detail, /denied/);
+  assert.equal(denial?.detail, 'neighbor.list · denied');
+  assert.match(redactedSummary(trace.snapshot()), /Neighborhood request queue busy/);
+});
+
 const raw = {type:'relay.subscribe', id:'private-id', subId:'private-sub', relay:'wss://relay.example.org/private-path',
   filters:[{kinds:[31237],limit:500,authors:['a'.repeat(64)]}]};
 test('relay observations distinguish refusal, empty history and timeout without exporting destinations or filters', () => {
@@ -72,4 +83,28 @@ test('recording is opt-in and stays within one exact publication and account gen
   assert.equal(fresh.snapshot().length, 1);
   registry.clear();
   assert.equal(registry.trace(session, account), undefined);
+});
+
+test('saved launch timing measures host readiness separately from consent and final staging', () => {
+  let now=0;
+  const trace=createNappletDiagnostics(()=>now), attempt=trace.pinnedStartup();
+  now=18; attempt.stage('Review');
+  now=1018; attempt.stage('Verification and staging');
+  now=1045; attempt.stage('Host startup');
+  now=1061; attempt.finish('ready');
+  now=2050; attempt.finish('closed');
+  const [row]=trace.snapshot().slice(1);
+  assert.equal(row?.title,'Saved napplet host ready');
+  assert.equal(row?.detail,'Verification and staging 45 ms · Review 1000 ms · Host startup 16 ms');
+});
+
+test('only attributed native exits identify a renderer crash in local diagnostics', () => {
+  const trace = createNappletDiagnostics();
+  trace.hostError('renderer-crashed');
+  trace.hostError('renderer-stopped', 'crashed');
+  trace.hostError('renderer-stopped', 'terminated');
+  const entries = trace.snapshot().slice(1);
+  assert.deepEqual(entries.map(entry => entry.title), ['Host failed', 'Renderer stopped', 'Renderer stopped']);
+  assert.match(entries[1]!.detail, /crash/);
+  assert.match(entries[2]!.detail, /process ended/);
 });

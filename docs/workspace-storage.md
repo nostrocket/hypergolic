@@ -28,8 +28,13 @@ ordinary napplet strings are stored as text.
 
 ## Prepared storage capabilities
 
-Namespaces use account, verified publisher, stable app, aggregate version and
-shared/instance scope. Instance scope additionally includes a persisted native
+Namespaces use the account, the verified manifest key, the verified artifact
+version and the shared or instance scope. Named manifests use publisher, kind
+and signed identifier. Roots use publisher and kind. Snapshots use the exact
+signed event ID. Hypergolic's single-file aggregate version is derived from the
+verified HTML hash. [NAP-STORAGE identity scope](https://github.com/napplet/naps/blob/4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca/naps/NAP-STORAGE.md#identity-scope)
+
+Instance scope additionally includes a persisted native
 UUID that survives restart. Reopening a saved Home pin restores its instance
 ID. A fresh opening gets a new ID. Closing retains shared data. Already-saved legacy numeric UX Lab descriptors remain
 compatible.
@@ -69,6 +74,55 @@ records requested set, supported intersection and profile in the same transactio
 see [admission](nap-support.md). A persisted grant alone does not authorize a live
 generation or approve an operation.
 
+## Home update checks
+
+While the shell is active, Home checks named and publisher-root pins due after
+24 hours. A sweep sends up to four exact public coordinates per request to the
+configured Lookup relays, using the background read queue. It verifies signed
+metadata without fetching HTML or starting a guest. Fixed snapshots and
+bundled fixtures are excluded. Turn off **Check daily** to use **Check now**
+only. A reviewed Discover link can also use Network relays when its original
+caller has that read permission.
+
+The separate `hypergolic-pin-updates-v1.db` stores the preference, successful
+check times, candidate IDs and retry state per account and installed revision.
+A failed or stale check retains the last successful result with its age. Retries
+start at five minutes and stop increasing at six hours. Cached IDs can display
+a badge but confer no authority.
+
+Opening a Home badge checks the signed release again. The installed and
+proposed manifest lookups share one retry before review, with up to ten
+seconds of active lookup time and thirty seconds elapsed. **Waiting for
+connection…** keeps **Cancel** available. A change to the account, pin,
+grant, Lookup relays or available update invalidates the pending request.
+After a decision, an interrupted download or install never resumes
+automatically. **Retry** starts a new check and requires a fresh review.
+
+On failure, **Show details** reveals the stage and available timing and
+connection counts for the pre-review lookup. These details stay on the
+device until the review closes or restarts. They omit identities, relay
+addresses, filters and event content.
+
+Home, Settings and Discover share the same update review. Its actions stay
+outside the scrolling text and clear of system bars. Publisher names are
+profile hints beside a shortened public key. Expand **Technical details** for
+the full key, publication identifier and exact signed event IDs. The summary
+shows permission changes even when the full permission list is collapsed.
+
+Version labels come from a single version tag or an explicit Version line
+or sentence in the signed description. When absent or repeated across
+releases, the review uses a short event reference. Only explicit publisher
+release notes or a labelled changelog supply **What’s new**. These display
+hints never determine which event is newer or authorize a replacement.
+
+Update review binds the original card and pin, verifies the candidate HTML,
+checks changed access and rechecks the signed release before committing. A
+different release needs another review. A closed pin can supply the old
+instance directly. Its replacement opens a card and keeps the original Home
+position. Multiple open cards require closing the extras first. The workspace,
+changed grant and storage migration commit together. A failed commit leaves
+the old selection and grant in place.
+
 ## Lazy restoration and transitions
 
 Restore initially mounts the focused napplet when its card is open. Other cards
@@ -89,9 +143,12 @@ pnpm run test:storage
 pnpm run test:capabilities
 ```
 
-Tests cover namespaces, quotas, SQL parameters, corruption, cancellation,
-copy/rollback, lost acknowledgements, real process restarts and explicit-empty
-restoration. [Workspace restart](../tests/native/workspace-restart.md) and
+The signed publication test exercises namespace identity through admission,
+the native registration decoder, the broker and on-disk SQLite. The accepted
+update test copies values into a separate version and checks that subsequent
+writes stay within their own version and instance. Other tests cover quotas,
+SQL parameters, corruption, cancellation, rollback, lost acknowledgements,
+process restarts and explicit-empty restoration. [Workspace restart](../tests/native/workspace-restart.md) and
 co-located native drivers describe installed-app scenarios. Native fixtures
 establish only their own storage/UI scope, not physical key protection. Full
 ordinary-app and Phase 2/3 acceptance remain open in [testing](testing.md).
@@ -120,9 +177,29 @@ last removed shortcut to its position. Done closes editing, and All napplets
 opens the switcher. Screen readers offer an Unpin action on each shortcut.
 The minus remains visible with reduced motion enabled.
 
-Signed content-addressed artwork uses the existing bounded native image loader;
-missing or unavailable artwork uses a title monogram. Discover uses bundled brand
-artwork. No arbitrary remote image URL is passed to the native image component.
+### Signed shortcut artwork
+
+Home can show a verified image from memory immediately. Otherwise the shortcut
+stays usable with a title monogram while visible icons load. Discover uses
+bundled brand artwork. After 150 ms at rest, Home checks the next row against
+local storage only. At most two Home reads run at once, leaving a third slot
+for launch review. Views requesting the same signed image from the same sources
+share a read. Leaving a view cancels only its own interest.
+
+The shell checks the signed SHA-256 digest, media type, dimensions and 768 KiB
+limit on downloads and disk reads. It supplies a data URI to the native image
+component and preserves the original verified bytes for Neighbor. Memory holds
+up to 64 entries or 4 Mi characters of encoded data, whichever comes first.
+Changing the active account or session clears memory and cancels pending reads.
+
+Only installed pins can persist artwork. The separate SQLite cache
+`hypergolic-launch-icons-v1.db` keys original bytes by account public key, media
+type and hash. It omits mirror URLs. It discards entries after 30 idle days and
+evicts older images above 16 MiB per account or 32 MiB across all accounts.
+The shell also clears removed accounts’ entries when it reconciles active
+identities. Unpinning or accepting a replacement drops images no other pin needs. A proposed
+update leaves the installed image intact. Cache failures leave the workspace
+usable. Images never replace artifact verification or permission checks.
 
 ### Game controls
 
@@ -144,6 +221,48 @@ A focused napplet uses the landscape viewport. Swipe inward from either side to 
 ### Follow-up
 
 - Manual reordering of Home shortcuts.
+
+### Recovering a stopped renderer
+
+A renderer can exit even while the shell remains open. Android can report a
+crash or termination. iOS reports a terminated web content process. Each affected
+card discards its dead view and retires the old binding. Only a native exit for
+a previously ready generation qualifies for automatic recovery. The shell waits
+for the foreground and an unobstructed, selected card, then opens the same
+revision through normal admission. It never replays an interrupted approval,
+signature or publication. In-memory changes that the napplet did not save can
+be lost.
+
+An exit before readiness or within a minute of replacement readiness leaves
+**Try again** available. Other host failures keep their existing error handling.
+On Android, a loaded view fully covered by Home or another card stops drawing.
+The overview and card transitions can show the live views again. Opt-in local
+diagnostics record renderer exits separately from relay failures.
+
+### Shell diagnostics
+
+Open **Settings → Shell diagnostics** for a local view of the shell. While
+this screen is open in the foreground it samples every five seconds and keeps
+up to five minutes of shell memory and CPU readings in memory. **Refresh**
+also reads the counters on demand. Closing the screen clears its graph data.
+Backgrounding pauses sampling. The first reading after a gap has no CPU rate.
+One busy core equals 100%, so a multithreaded process can exceed 100%.
+The charts make no relay probes and cannot measure a separate renderer.
+
+- Android reports the shell’s proportional set size (PSS). iOS reports the
+  shell’s physical footprint. Neither includes a separate web content process.
+  A missing reading appears as unavailable. View counts include only ready
+  napplets. Home or another card can cover a ready view.
+- Relay activity describes current Relay and Outbox streams. It counts each
+  responding connection per subscription, including separate links to the same
+  relay. A valid event or end of stored events counts as a reply. The latency
+  is the latest time from opening to that first reply. Paused subscriptions
+  still count. Closing a subscription retires its counters. One-off reads,
+  publishing and signer traffic are outside this view.
+- The last 12 renderer events are held in memory for the current shell
+  process. Each affected card records its own exit and recovery, so a shared
+  process failure can produce more than one entry. No napplet names, account
+  identifiers, relay addresses or message contents are stored here.
 
 ### Reclaiming background views
 

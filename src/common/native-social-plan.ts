@@ -1,3 +1,4 @@
+import {nativeRelayReads} from '../network/relay-read-queue.ts';
 import type {RelaySettingsSnapshot} from '../network/relay-settings.ts';
 import {createNativeRelayQuery} from '../network/native-relay-query.ts';
 import type {NativePublishedRelayPort} from '../napplets/native-published-relay.ts';
@@ -18,7 +19,7 @@ export function createNativeCommonSocialPlanner(native:NativePublishedRelayPort,
         const plan=await resolveOutboxPlan(resolver,trusted,registration.user,authors,[],'read',signal,active,false,{wide:false,timeoutMs:7500});
         routingIncomplete=plan.incomplete;relays=[...plan.relays];
       }
-      active();const result=await createNativeRelayQuery(native,()=>relays).queryDetailed(filters,signal,active,{timeoutMs:7500});
+      active();const result=await createNativeRelayQuery(native,()=>relays,undefined,{queue:nativeRelayReads}).queryDetailed(filters,signal,active,{timeoutMs:7500});
       return routingIncomplete?{...result,incomplete:true}:result;
     },
     async publication(template,id,registration,signal,active){

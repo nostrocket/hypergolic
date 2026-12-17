@@ -1,5 +1,6 @@
 import { ReviewBusyError } from '../shell/review-slot.ts';
 import { assertVerifiedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
+import type { UpdateAccess } from '../storage/access-grants.ts';
 import type { AppStorageControl } from '../storage/database.ts';
 import type { TrustedApp } from '../storage/ports.ts';
 import { REVIEWED_DATA_DOMAINS } from '../runtime/reviewed-data-access.ts';
@@ -83,6 +84,7 @@ export async function requestFirstOpenConsent(
   assertActive: () => void,
   review: (request: NappletConsentReview) => Promise<boolean>,
   mode: 'review' | 'direct-open' | 'saved-pin' = 'review',
+  deferUpdateAccess?: (access: UpdateAccess) => void,
 ): Promise<VerifiedNappletAdmission> {
   assertVerifiedArtifact(artifactInput);
   const artifact: VerifiedNappletArtifact = artifactInput;
@@ -143,11 +145,13 @@ export async function requestFirstOpenConsent(
   }
   if (!accepted) {
     try {
-      await storage.replaceAccessGrant(domains, current?.revision ?? null, { signal }, supportReview);
+      const expected = current?.revision ?? null;
+      if (deferUpdateAccess) deferUpdateAccess({expected, replacement: {domains, supportReview}});
+      else await storage.replaceAccessGrant(domains, expected, { signal }, supportReview);
     } catch { return fail(); }
     active(signal, owner, identity, assertActive);
     accepted = { domains, supportProfile: 'current' };
-  }
+  } else deferUpdateAccess?.({expected: current?.revision ?? null});
 
   const assertAdmissionActive = (): void => active(signal, owner, identity, assertActive);
   const admission = Object.freeze({ user, publisher, appId, eventId, ...accepted, assertActive: assertAdmissionActive });

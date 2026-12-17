@@ -176,6 +176,13 @@ and Settings through an app-only `readProfile` method. The guest wire and native
 list approval, cache signature checks and replacement ordering are unchanged;
 the shell does not manufacture a napplet registration to read its own profile.
 
+Settings and the two shell review screens can show a verified saved name
+while a refresh is pending. They label it as saved and keep the key visible.
+The preview contains only name fields. An offline, empty or older reply
+cannot make an old picture URL fresh. A signed replacement clears any
+superseded name before the shell requests the new portrait. Launch reviews
+use the publication's signed icon and never request the publisher's portrait.
+
 A process-owned store captures the selected public key and session epoch, starts
 without blocking the workspace, and cancels pending work immediately on identity
 transition or recovery. Background and unmount clear the in-memory image and abort

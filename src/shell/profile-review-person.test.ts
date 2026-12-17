@@ -47,3 +47,57 @@ test('missing metadata leaves the key fallback, and image failure keeps a bounde
     signal, noop, value => shown.push(value)));
   assert.deepEqual(shown, [{name: 'a'.repeat(128)}]);
 });
+
+test('a saved name is visibly stale and cannot supply an avatar when refresh yields nothing', async () => {
+  const shown: ReviewPerson[] = [];
+  await readReviewPerson(key, {
+    async readProfile(_user, _signal, _active, preview) {
+      preview?.({displayName: '  Saved\u202e name  ', picture: 'https://old.example/avatar'});
+      return null;
+    },
+    async readAvatar() {return assert.fail('Saved portraits must not be fetched');},
+  }, new AbortController().signal, noop, value => shown.push(value));
+  assert.deepEqual(shown, [{name: 'Saved name', saved: true}]);
+});
+
+test('a fresh profile replaces a saved name before its portrait and respects an empty name', async () => {
+  const shown: ReviewPerson[] = [];
+  await readReviewPerson(key, {
+    async readProfile(_user, _signal, _active, preview) {
+      preview?.({name: 'Old name', picture: 'https://old.example/avatar'});
+      return {picture: 'https://fresh.example/avatar'};
+    },
+    async readAvatar(url) {
+      assert.equal(url, 'https://fresh.example/avatar');
+      assert.deepEqual(shown, [{name: 'Old name', saved: true}, {name: ''}]);
+      return image;
+    },
+  }, new AbortController().signal, noop, value => shown.push(value));
+  assert.deepEqual(shown, [{name: 'Old name', saved: true}, {name: ''}, {name: '', avatar: image.uri}]);
+});
+
+test('launch review can show an updated publisher name without fetching their avatar', async () => {
+  const shown: ReviewPerson[] = [];
+  await readReviewPerson(key, {
+    async readProfile() {return {name: 'Publisher', picture: 'https://publisher.example/pixel'};},
+    async readAvatar() {return assert.fail('The launch review cannot fetch publisher avatars');},
+  }, new AbortController().signal, noop, value => shown.push(value), false);
+  assert.deepEqual(shown, [{name: 'Publisher'}]);
+});
+
+test('revoked and late preview callbacks cannot update a review', async () => {
+  const shown: ReviewPerson[] = [];
+  const controller = new AbortController();
+  let late: (() => void) | undefined;
+  await assert.rejects(readReviewPerson(key, {
+    async readProfile(_user, _signal, _active, preview) {
+      late = () => preview?.({name: 'Late'});
+      controller.abort();
+      late();
+      return {name: 'Revoked', picture: 'https://public.example/avatar'};
+    },
+    async readAvatar() {return assert.fail('No avatar after revocation');},
+  }, controller.signal, noop, value => shown.push(value)));
+  late?.();
+  assert.deepEqual(shown, []);
+});

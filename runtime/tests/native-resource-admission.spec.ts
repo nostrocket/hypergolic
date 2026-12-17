@@ -1,5 +1,6 @@
 import {expect, test} from '@playwright/test';
 import {createNativeClient} from '../src/native-client';
+import {createNeighborSession} from '../src/neighbor-session';
 import {createResourceAdapter} from '../src/resource-adapter';
 import type {NappletMessage} from '@kehto/runtime';
 
@@ -9,7 +10,7 @@ function harness(timeouts: Record<string, number> = {}) {
   const timers = new Map<number, {at: number; callback(): void}>();
   let now = 0, timer = 0, receive: ((event: {data: unknown}) => void) | undefined;
   const sent: {sequence: number; deferred?: true; message: string}[] = [];
-  let throwId = '';
+  let throwId = '', busy = 0;
   Object.defineProperty(globalThis, 'performance', {configurable: true, value: {now: () => now}});
   Object.defineProperty(globalThis, 'window', {configurable: true, value: {
     addEventListener() {}, removeEventListener() {},
@@ -19,7 +20,7 @@ function harness(timeouts: Record<string, number> = {}) {
   const client = createNativeClient({addEventListener(_type, listener) {receive = listener;}, postMessage(raw) {
     const row = JSON.parse(raw); sent.push(row);
     if (JSON.parse(row.message).id === throwId) throw new Error('bridge unavailable');
-  }}, 'resource-admission', {requestTimeoutsMs: timeouts});
+  }}, 'resource-admission', {requestTimeoutsMs: timeouts, onNeighborBusy: () => { busy++; }});
   const calls = () => sent.map(row => ({...JSON.parse(row.message), deferred: row.deferred, sequence: row.sequence}));
   const reply = (id: string, fields: object = {}, generation = 'resource-admission') => {
     const row = sent.filter(row => JSON.parse(row.message).id === id).at(-1)!;
@@ -30,6 +31,8 @@ function harness(timeouts: Record<string, number> = {}) {
   const hold = (count = 4) => Array.from({length: count}, (_, index) => client.request({type: 'outbox.query',
     id: 'query-' + index, filters: [{kinds: [1], limit: 1}]} as NappletMessage).catch(() => {}));
   return {client, calls, reply, hold, throwNext(id: string) {throwId = id;}, timers,
+    busy: () => busy,
+    elapse(duration: number) { now += duration; },
     advance(duration: number) {
       now += duration;
       for (const [id, entry] of [...timers]) if (entry.at <= now && timers.delete(id)) entry.callback();
@@ -205,13 +208,15 @@ test('pending approval receipts leave four ordinary slots for Nearby and resourc
     await expect(request('common.report', 'overflow')).rejects.toThrow('unavailable');
     const reads = ['neighbor.changes', 'neighbor.list', 'neighbor.poll'].map(type => request(type, type));
     const resource = h.client.resourceRequest(message('blob'), 'blob');
-    await expect(request('neighbor.list', 'fifth-read')).rejects.toThrow('unavailable');
+    const refresh = request('neighbor.list', 'fifth-read');
     expect(h.calls().map(call => call.id)).toEqual([
       'approval-0', 'approval-1', 'approval-2', 'approval-3',
       'neighbor.changes', 'neighbor.list', 'neighbor.poll', 'blob',
     ]);
     for (const id of ['neighbor.changes', 'neighbor.list', 'neighbor.poll', 'blob']) h.reply(id);
-    await Promise.all([...reads, resource]);
+    expect(h.calls().at(-1).id).toBe('fifth-read');
+    h.reply('fifth-read', {neighborhoods: []});
+    await Promise.all([...reads, resource, refresh]);
     expect(h.client.idleForCheckpoint()).toBe(false);
     h.reply('approval-0', {ok:false, error:'user denied'});
     expect(await approvals[0]).toMatchObject({ok:false, error:'user denied'});
@@ -220,4 +225,222 @@ test('pending approval receipts leave four ordinary slots for Nearby and resourc
     await Promise.all([...approvals, replacement]);
     expect(h.client.idleForCheckpoint()).toBe(true);
   } finally { h.restore(); }
+});
+
+test('neighbor reads and resources share FIFO order but not cancellation or write admission', async () => {
+  const h = harness();
+  try {
+    h.hold();
+    const list = h.client.request({type:'neighbor.list', id:'same'} as NappletMessage);
+    const removed = h.client.request(message('same')).catch(() => 'cancelled');
+    const resource = h.client.request(message('blob'));
+    const peers = h.client.request({type:'neighbor.peers', id:'people', neighborhood:'team'} as NappletMessage);
+    await h.client.request({type:'resource.cancel', id:'same'} as NappletMessage);
+    expect(await removed).toBe('cancelled');
+    await expect(h.client.request({type:'neighbor.leave', id:'write', neighborhood:'team'} as NappletMessage)).rejects.toThrow();
+    h.reply('query-0', {}, 'old-generation');
+    expect(h.calls()).toHaveLength(4);
+    h.reply('query-0');
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.list', id:'same'});
+    h.reply('same', {error:'denied'});
+    expect(await list).toMatchObject({id:'same', error:'denied'});
+    expect(h.calls().at(-1).id).toBe('blob');
+    h.reply('blob');
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.peers', neighborhood:'team'});
+    h.reply('people', {peers:[]});
+    await Promise.all([peers, resource]);
+    expect(h.calls().slice(4).map(row => row.id)).toEqual(['same', 'blob', 'people']);
+    expect(h.busy()).toBe(0);
+  } finally { h.restore(); }
+});
+
+test('neighbor admission consumes the original read deadline and never posts expired work on resume', async () => {
+  const h = harness({'neighbor.info':100});
+  try {
+    h.hold();
+    let expired = false;
+    const read = h.client.request({type:'neighbor.info', id:'info'} as NappletMessage).catch(() => {expired = true;});
+    h.advance(60);
+    h.reply('query-0');
+    expect(h.calls().at(-1).id).toBe('info');
+    h.advance(39); await flush(); expect(expired).toBe(false);
+    h.advance(1); await read; expect(expired).toBe(true);
+    h.client.request({type:'neighbor.info', id:'held'} as NappletMessage, undefined, 10_000).catch(() => {});
+    const queued = h.client.request({type:'neighbor.list', id:'stale'} as NappletMessage).catch(() => 'expired');
+    // A covered document can resume with a native reply ahead of the timer callback.
+    h.elapse(4_001);
+    h.reply('query-1');
+    h.advance(0);
+    expect(await queued).toBe('expired');
+    expect(h.calls().some(row => row.id === 'stale')).toBe(false);
+    expect(h.busy()).toBe(1);
+  } finally { h.restore(); }
+});
+
+test('neighbor contention expires without a reply, and teardown drops queued work without reporting a denial', async () => {
+  const h = harness();
+  try {
+    h.hold();
+    const refresh = (id: string) => h.client.request({type:'neighbor.list', id} as NappletMessage).catch(() => 'closed');
+    const blocked = refresh('blocked');
+    h.advance(3_999); await flush(); expect(h.busy()).toBe(0);
+    h.advance(1); expect(await blocked).toBe('closed'); expect(h.busy()).toBe(1);
+    const pending = Array.from({length:16}, (_, i) => refresh('waiting-' + i));
+    expect(await refresh('overflow')).toBe('closed');
+    expect(h.busy()).toBe(2);
+    h.client.destroy();
+    expect(await Promise.all(pending)).toEqual(Array(16).fill('closed'));
+    expect(h.timers.size).toBe(0);
+    h.reply('query-0');
+    expect(h.calls()).toHaveLength(4);
+    expect(h.busy()).toBe(2);
+  } finally { h.restore(); }
+});
+
+test('missing grants and a closed neighbor session never post a waiting read', async () => {
+  const h = harness(), replies: object[] = [];
+  const session = (domains: string[]) => createNeighborSession(domains, h.client.request, value => replies.push(value), () => true);
+  try {
+    h.hold();
+    session([]).receive({type:'neighbor.list', id:'not-granted'});
+    expect(replies).toEqual([{type:'neighbor.list.result', id:'not-granted', error:'denied'}]);
+    const permitted = session(['neighbor']);
+    permitted.receive({type:'hypergolic.neighbor.listen'});
+    permitted.receive({type:'hypergolic.neighbor.unlisten'});
+    permitted.receive({type:'neighbor.list', id:'former'});
+    permitted.close();
+    h.reply('query-0');
+    await flush();
+    expect(h.calls()).toHaveLength(4);
+    expect(replies).toHaveLength(1);
+    expect(h.busy()).toBe(0);
+  } finally { h.restore(); }
+});
+
+const room = 'neighborhood://' + 'c'.repeat(64);
+const relayStart = (id: string) => ({type: 'relay.subscribe', id, subId: 'same', filters: [{kinds: [1]}], relay: room});
+const relayEnd = {type: 'relay.close', id: 'end', subId: 'same'};
+
+test('a full read queue cannot strand the three kinds of neighborhood cleanup', async () => {
+  const h = harness();
+  const session = createNeighborSession(['neighbor','relay','outbox'], h.client.request, () => {}, () => true);
+  try {
+    session.receive({type:'hypergolic.neighbor.listen'});
+    session.receive(relayStart('begin'));
+    session.receive({type:'outbox.subscribe',id:'sub',subId:'same',filters:[{kinds:[1]}],options:{relays:[room]}});
+    const [watch, relay, outbox] = h.calls();
+    h.reply(relay.id, {events:[]});
+    h.reply(outbox.id, {events:[]});
+    await flush();
+    expect(h.calls().slice(3).map(r => r.type).sort()).toEqual(['neighbor.outboxPoll','neighbor.poll']);
+    h.hold(1);
+    const waiting = Array.from({length:16}, (_,i) => h.client.request(message('read-'+i)).catch(() => {}));
+    session.receive(relayEnd);
+    session.receive({type:'outbox.close',id:'stop',subId:'same'});
+    session.receive({type:'hypergolic.neighbor.unlisten'});
+    expect(h.calls()).toHaveLength(6);
+    h.reply('query-0');
+    const close = h.calls().at(-1);
+    expect(close).toMatchObject({type:'neighbor.close',subId:relay.subId});
+    h.reply(close.id);
+    const stop = h.calls().at(-1);
+    expect(stop).toMatchObject({type:'neighbor.outboxClose',token:outbox.token});
+    h.reply(stop.id);
+    const unwatch = h.calls().at(-1);
+    expect(unwatch).toMatchObject({type:'neighbor.unwatch',listener:watch.listener});
+    h.reply(unwatch.id);
+    expect(h.calls().at(-1).id).toBe('read-0');
+    expect(h.calls().map(r => r.sequence)).toEqual([1,2,3,4,5,6,7,8,9,10]);
+    h.client.destroy();
+    await Promise.all(waiting);
+    expect(h.timers.size).toBe(0);
+  } finally {session.close(); h.restore();}
+});
+
+test('a late close or poll cannot affect a replacement using the same guest id', async () => {
+  const h = harness(), delivered: object[] = [];
+  const session = createNeighborSession(['neighbor','relay'], h.client.request, row => delivered.push(row), () => true);
+  try {
+    session.receive(relayStart('first'));
+    h.reply('first', {events:[]});
+    await flush();
+    const [first, poll] = h.calls();
+    session.receive(relayEnd);
+    const oldClose = h.calls().at(-1);
+    session.receive(relayStart('second'));
+    const second = h.calls().at(-1);
+    expect(second.subId).not.toBe(first.subId);
+    expect(oldClose.subId).toBe(first.subId);
+    expect(poll.subId).toBe(first.subId);
+    h.reply('second', {events:[]});
+    await flush();
+    h.reply(oldClose.id);
+    h.reply(poll.id, {error:'revoked'});
+    await flush();
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.poll',subId:second.subId});
+    expect(delivered).toEqual(Array(2).fill({type:'relay.eose',subId:'same'}));
+    session.receive(relayEnd);
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.close',subId:second.subId});
+  } finally {session.close(); h.restore();}
+});
+
+test('failed starts cannot crowd out cleanup, and destruction cancels undelivered controls', async () => {
+  const h = harness();
+  const session = createNeighborSession(['neighbor','relay'], h.client.request, () => {}, () => true);
+  try {
+    session.receive(relayStart('first'));
+    const first = h.calls()[0];
+    h.hold(3);
+    for (let n = 0; n < 32; n++) {
+      session.receive({...relayStart('blocked-'+n),subId:'other'});
+      await flush();
+    }
+    session.receive(relayEnd);
+    h.elapse(4_001);
+    h.reply('query-0');
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.close',subId:first.subId});
+    h.reply('first',{events:[]});
+    await flush();
+    expect(h.calls()).toHaveLength(5);
+    session.receive(relayStart('next'));
+    session.receive(relayEnd);
+    expect(h.calls()).toHaveLength(6);
+    h.client.destroy();
+    h.reply('query-1');
+    await flush();
+    expect(h.calls()).toHaveLength(6);
+    expect(h.timers.size).toBe(0);
+  } finally {session.close(); h.restore();}
+});
+
+test('all seven owners can retire during a burst and a receipt timeout releases cleanup capacity', async () => {
+  const h = harness();
+  const request = (type:string, id:string, fields:object) =>
+    h.client.request({type,id,...fields} as NappletMessage);
+  const handles: [string,string,object][] = [['neighbor.changes','neighbor.unwatch',{listener:'watch'}]];
+  for (let n = 0; n < 3; n++) {
+    handles.push(['neighbor.subscribe','neighbor.close',{subId:'relay-'+n}],
+      ['neighbor.outboxStart','neighbor.outboxClose',{token:'outbox-'+n}]);
+  }
+  try {
+    for (const [type,,fields] of handles) {
+      const start = request(type,'open',fields);
+      h.reply('open',{events:[]});
+      await start;
+    }
+    h.hold();
+    const pending = handles.map(([,type,fields],i) => request(type,'close-'+i,fields));
+    expect(h.calls()).toHaveLength(11);
+    h.advance(27_000);
+    expect(h.calls()).toHaveLength(15);
+    for (const [i,[,type,fields]] of handles.entries()) {
+      const id = 'close-'+i;
+      expect(h.calls()[11+i]).toMatchObject({id,type,...fields});
+      h.reply(id);
+    }
+    await Promise.all(pending);
+    expect(h.calls()).toHaveLength(18);
+    expect(h.client.idleForCheckpoint()).toBe(true);
+    expect(h.timers.size).toBe(0);
+  } finally {h.restore();}
 });

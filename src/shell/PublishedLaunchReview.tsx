@@ -1,15 +1,15 @@
 import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { accessIconUri } from './access-icon';
 import { Image } from 'expo-image';
-import { AccessibilityInfo, AppState, ScrollView, StyleSheet, useWindowDimensions, Text, View, type TextInstance } from 'react-native';
+import { AccessibilityInfo, ScrollView, StyleSheet, useWindowDimensions, Text, View, type TextInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { boundedPublishedTitle, publishedAppLabel, rootPublisher, snapshotEventId } from '../napplets/published-identity';
+import { publishedAppLabel, rootPublisher, snapshotEventId } from '../napplets/published-identity';
 import type { VerifiedLaunchMetadata } from '../napplets/verified-launch-metadata';
 import { launchAccessCopy, LEGACY_MANIFEST_NOTICE } from './launch-access-copy';
 import { compactPublisher, formatNpub } from '../security/public-identity';
-import { OwnerContext } from './IdentityOwnerContext';
+import { useReviewPerson, type ReviewOrigin } from './useReviewPerson';
 import { ThumbAction } from './ThumbAction';
 import { ShellModal } from './ShellModal';
 import { ShellPressable } from './ShellPressable';
@@ -80,26 +80,6 @@ function RequestedAccess({ target, changesAccess }: { target: ReviewTarget; chan
   </View>;
 }
 
-function useLaunchArtwork({ publisher, metadata: { icon } }: ReviewTarget) {
-  const media = useContext(OwnerContext)?.launchReviewMedia;
-  const [name, setName] = useState('');
-  const [artwork, setArtwork] = useState<string>();
-  useEffect(() => {
-    if (!media || AppState.currentState !== 'active') return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const live = () => { if (signal.aborted) throw new Error('Review closed'); };
-    const subscription = AppState.addEventListener('change', next => { if (next !== 'active') controller.abort(); });
-    void media.readProfile(publisher, signal, live).then(result => {
-      live();
-      setName(boundedPublishedTitle(result?.displayName ?? '') || boundedPublishedTitle(result?.name ?? ''));
-    }).catch(() => undefined);
-    if (icon) void media.readIcon(icon, signal).then(uri => { live(); setArtwork(uri); }).catch(() => undefined);
-    return () => { controller.abort(); subscription.remove(); };
-  }, [icon, media, publisher]);
-  return { name, artwork };
-}
-
 function ReviewImage({ uri }: { uri: string | undefined }) {
   const { styles } = useShellStyles(createStyles);
   const [failedUri, setFailedUri] = useState<string>();
@@ -110,16 +90,16 @@ function ReviewImage({ uri }: { uri: string | undefined }) {
   </View>;
 }
 
-function LaunchIdentity({ target, source }: { target: ReviewTarget; source: LaunchSource | undefined }) {
+function LaunchIdentity({ target, source, origin }: { target: ReviewTarget; source: LaunchSource | undefined; origin: ReviewOrigin | undefined }) {
   const { styles } = useShellStyles(createStyles);
-  const { name, artwork } = useLaunchArtwork(target);
+  const media = useReviewPerson(target.publisher, {origin, icon: target.metadata.icon});
   const largeType = useWindowDimensions().fontScale > 1.4;
   return <View style={styles.section}>
     <View style={largeType ? styles.identityColumn : styles.identityRow}>
-      <ReviewImage uri={artwork} />
+      <ReviewImage uri={media?.artwork} />
       <View style={largeType ? styles.fullIdentityCopy : styles.identityCopy}>
         <Text testID="published-review-publisher" style={styles.name}>Publisher · {compactPublisher(target.publisher)}</Text>
-        {name && <Text style={styles.detail}>Profile name · {name}</Text>}
+        {media?.person?.name && <Text style={styles.detail}>{media.person.saved ? 'Saved name' : 'Profile name'} · {media.person.name}</Text>}
         {source && <Text style={styles.detail}>{source.label}</Text>}
       </View>
     </View>
@@ -156,9 +136,10 @@ function TechnicalDetails({ target, source }: { target: ReviewTarget; source: La
   </View>;
 }
 
-export function PublishedLaunchReview({ target, source, changesAccess, onAccept, onCancel, ids, title, approveLabel, readOnly = false, children }: {
+export function PublishedLaunchReview({ target, source, origin, changesAccess, onAccept, onCancel, ids, title, approveLabel, readOnly = false, children }: {
   target: ReviewTarget;
   source?: LaunchSource;
+  origin?: ReviewOrigin;
   changesAccess: boolean;
   onAccept(): void;
   onCancel(): void;
@@ -187,7 +168,7 @@ export function PublishedLaunchReview({ target, source, changesAccess, onAccept,
         <ScrollView testID="published-review-content" contentContainerStyle={styles.content} style={styles.scroll}>
           <Text ref={heading} accessibilityRole="header" style={[styles.heading, {fontSize: displayFontSize(30, fontScale)}]}>{title ?? `Open ${target.metadata.title}?`}</Text>
           {largeType && cancel}
-          <LaunchIdentity key={`${target.publisher}:${target.eventId}:${target.metadata.icon ?? ''}`} target={target} source={source} />
+          <LaunchIdentity key={`${target.publisher}:${target.eventId}:${target.metadata.icon ?? ''}`} target={target} source={source} origin={origin} />
           {target.metadata.legacyManifest && <Text style={styles.body}>{LEGACY_MANIFEST_NOTICE}</Text>}
           {readOnly ? <Text style={styles.body}>Legacy read-only mode supplies compatibility libraries and bounded public content. Declared capability access is not granted. Signing, publishing and uploads are unavailable.</Text> : <RequestedAccess key={`access:${target.eventId}`} target={target} changesAccess={changesAccess} />}
           <Text style={styles.detail}>Hypergolic restricts direct network connections. Full network isolation is still being tested on mobile devices.</Text>

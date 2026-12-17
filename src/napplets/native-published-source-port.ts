@@ -1,3 +1,4 @@
+import {nativeRelayReads} from '../network/relay-read-queue.ts';
 import { requireNativeModule } from 'expo';
 import { adoptNativePublishedBody, type NativePublishedBodyPort } from './native-published-body.ts';
 import { NappletHashMismatchError, NappletHtmlEnvelopeError } from './verified-artifact.ts';
@@ -7,7 +8,7 @@ import { createNativePublishedArtifactSource } from './published-source.ts';
 import type { PublishedArtifactSource } from './loader.ts';
 
 /** Trusted app-side composition for published artifact lookup; never pass this port to a napplet WebView. */
-export function loadNativePublishedArtifactSource(development = false): PublishedArtifactSource {
+export function loadNativePublishedArtifactSource(development = false, priority: 'open' | 'background' = 'open'): PublishedArtifactSource {
   const nativePort = requireNativeModule<NativePublishedArtifactHttpsPort & NativePublishedRelayPort & NativePublishedBodyPort & {
     readDevelopmentSnapshot(eventId: string): Promise<string | null>;
     retainDownloadedPublishedBody(operation: string, token: string, hash: string): Promise<number>;
@@ -39,7 +40,7 @@ export function loadNativePublishedArtifactSource(development = false): Publishe
         if (!transferred) nativePort.releasePublishedBody(token);
       }
     },
-    relayLookup: createNativePublishedRelayLookup(nativePort),
+    relayLookup: createNativePublishedRelayLookup(nativePort, undefined, {queue:nativeRelayReads, priority}),
     fetchPublicHttps: createNativePublishedArtifactHttpsFetch(nativePort),
   });
   if (!development) return source;

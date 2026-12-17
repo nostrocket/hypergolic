@@ -27,7 +27,7 @@ export interface RoutingCatalog {
   remember(owner: TrustedUser, artifact: VerifiedNappletArtifact, options?: RequestOptions): Promise<readonly string[]>;
   list(owner: TrustedUser, options?: RequestOptions): Promise<CatalogSnapshot>;
   inspect(owner: TrustedUser, options?: RequestOptions): Promise<CatalogSnapshot>;
-  prefer(owner: TrustedUser, archetype: string, handler: Readonly<{ publisher: string; appId: string }> | null, options?: RequestOptions): Promise<void>;
+  prefer(owner: TrustedUser, archetype: string, handler: Readonly<{ publisher: string; appId: string; eventId?: string }> | null, options?: RequestOptions): Promise<void>;
   importDefault(owner: TrustedUser, reviewed: ReviewedDefaultImport, options?: RequestOptions): Promise<void>;
   remove(owner: TrustedUser, handler: Readonly<{ publisher: string; appId: string }>, options?: RequestOptions): Promise<void>;
   close(): Promise<void>;
@@ -46,7 +46,7 @@ function legacyRoles(manifest: VerifiedNappletManifest): readonly HandlerRole[] 
   return Object.freeze([...roles].map(([archetype, conventions]) => Object.freeze({ archetype, conventions: Object.freeze([...conventions]) })));
 }
 
-function modernRoles(manifest: VerifiedNappletManifest): readonly HandlerRole[] {
+export function modernRoles(manifest: VerifiedNappletManifest): readonly HandlerRole[] {
   if (!manifest.requiredDomains.includes('intent') && !manifest.optionalDomains.includes('intent')) return [];
   const roles = new Map<string, Map<string, IntentContract | null>>();
   for (const tag of manifest.tags) {
@@ -331,12 +331,14 @@ export async function openRoutingCatalog(sqlite: SQLiteModule, platform: 'androi
     },
     list: (owner: TrustedUser, options?: RequestOptions) => request(owner, options, (io, user, check) => read(io, user, check, verify)),
     inspect: (owner: TrustedUser, options?: RequestOptions) => request(owner, options, (io, user, check) => read(io, user, check, verify, false)),
-    prefer: (owner: TrustedUser, archetypeInput: string, selected: Readonly<{ publisher: string; appId: string }> | null, options?: RequestOptions) => {
+    prefer: (owner: TrustedUser, archetypeInput: string, selected: Readonly<{ publisher: string; appId: string; eventId?: string }> | null, options?: RequestOptions) => {
+      const reviewedEvent = selected?.eventId;
       const archetype = routingRole(archetypeInput), selectedKey = selected === null ? null : key(selected);
       return request(owner, options, async (io, user, check) => {
         if (selectedKey === null) { await io.run('DELETE FROM routing_defaults WHERE user = ? AND archetype = ?', user, archetype); return; }
         const snapshot = await read(io, user, check, verify);
-        if (!snapshot.handlers.some(handler => handler.publisher === selectedKey.publisher && handler.appId === selectedKey.appId && handler.roles.some(role => role.archetype === archetype))) return fail('INVALID_INPUT');
+        if (!snapshot.handlers.some(handler => handler.publisher === selectedKey.publisher && handler.appId === selectedKey.appId &&
+          (reviewedEvent === undefined || handler.eventId === reviewedEvent) && handler.roles.some(role => role.archetype === archetype))) return fail('INVALID_INPUT');
         await writeDefault(io, user, archetype, selectedKey);
       });
     },

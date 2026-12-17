@@ -1,3 +1,5 @@
+import {discoveryRelayScope} from './discovery-scope.ts';
+import {nativeRelayReads} from './relay-read-queue.ts';
 import type { NativePlatform } from '../security/android-encrypted-secrets.ts';
 import type { SQLiteConnection, SQLiteModule } from '../storage/sqlite.ts';
 import { openRelaySettings, type RelaySettingsService, type RelaySettingsStoragePort } from './relay-settings.ts';
@@ -74,7 +76,14 @@ export async function openNativeRelaySettings(sqlite: SQLiteModule, platform: Na
     }),
   });
   try {
-    const service = await openRelaySettings(storage);
+    // onChange runs only on a committed edit and after the in-memory settings update.
+    const service = await openRelaySettings(storage, () => {
+      nativeRelayReads.invalidate();
+      const next = service.getSettings();
+      discoveryRelayScope.settingsChanged(previous,next);
+      previous = next;
+    });
+    let previous = service.getSettings();
     return Object.freeze({ ...service, close: () => serial(async () => { closed = true; await db.closeAsync(); }) });
   }
   catch (error) { closed = true; try { await db.closeAsync(); } catch { /* preserve invalid stored settings */ } throw error; }

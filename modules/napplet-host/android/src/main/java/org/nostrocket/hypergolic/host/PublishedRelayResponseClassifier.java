@@ -56,7 +56,11 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
     parser.end();
   }
 
-  @Override public PublishedRelayWssQuery.TextKind classify(String text) throws IOException {
+  @Override public TextKind classify(String text) throws IOException { return classify(text, false); }
+
+  TextKind classifyStream(String text) throws IOException { return classify(text, true); }
+
+  private TextKind classify(String text, boolean stream) throws IOException {
     if (text == null || text.length() > MAX_TEXT_BYTES || text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) throw invalid();
     Parser parser = new Parser(text);
     parser.expect('[');
@@ -105,9 +109,10 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
       case "CLOSED":
         requireSubscription(parser.string());
         parser.expect(',');
-        parser.string();
+        String reason = parser.string();
         parser.expect(']');
         parser.end();
+        if (stream && reason.getBytes(StandardCharsets.UTF_8).length <= MAX_NOTICE_BYTES) return TextKind.CLOSED;
         throw new IOException("Relay closed the active subscription");
       default:
         throw invalid();
@@ -273,7 +278,13 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
     private int totalBytes;
     private int eventCount;
     private boolean complete;
-    ResponseCollector(TextStopPolicy stopPolicy) { this.stopPolicy = stopPolicy; this.profile = stopPolicy.profile(); }
+    private final PublishedRelayWssQuery.Timings timings;
+    ResponseCollector(TextStopPolicy stopPolicy) { this(stopPolicy, null); }
+    ResponseCollector(TextStopPolicy stopPolicy, PublishedRelayWssQuery.Timings timings) {
+      this.stopPolicy = stopPolicy;
+      this.profile = stopPolicy.profile();
+      this.timings = timings;
+    }
     void preflight(List<PublishedRelayWebSocketFrames.Event> batch) throws IOException {
       int textCount = 0;
       int textBytes = 0;
@@ -303,6 +314,7 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
       catch (RuntimeException invalid) { throw new IOException("Relay text validation failed", invalid); }
       if (kind == null) throw new IOException("Relay text validation failed");
       if (kind == TextKind.EVENT && ++eventCount > profile.events) throw new IOException("Relay query exceeded event limit");
+      if (timings != null) timings.accepted(kind);
       complete = kind == TextKind.EOSE;
       return complete;
     }

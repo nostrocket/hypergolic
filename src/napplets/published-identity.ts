@@ -11,6 +11,12 @@ export function isPublishedEventId(value: unknown): value is string {
   return typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
 }
 
+/** NIP-01 replacement order within one publication slot. */
+export function isNewerPublication(candidate: {created_at:number;id:string}, current: {created_at:number;id:string}): boolean {
+  return candidate.created_at > current.created_at ||
+    candidate.created_at === current.created_at && candidate.id < current.id;
+}
+
 /** Named identifiers cannot contain leading whitespace. Never trim this private owner key. */
 export const snapshotAppKey = (eventId: string): string => SNAPSHOT_PREFIX + eventId;
 

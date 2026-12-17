@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
+  private val relayNetwork = RelayNetworkMonitor()
   private val neighbor = NeighborLinks
   private var workspaceFullscreen = false
   private val publishedBodyIO = Dispatchers.IO.limitedParallelism(2)
@@ -97,7 +98,7 @@ class NappletHostModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     registerNeighborFunctions()
     AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
       DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
@@ -108,6 +109,9 @@ class NappletHostModule : Module() {
       clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Napplet diagnostics", text))
     }.runOnQueue(Queues.MAIN)
     OnCreate {
+      appContext.runtime.reactContext?.let { context ->
+        relayNetwork.start(context) { snapshot -> sendEvent("onRelayNetwork", mapOf("snapshot" to snapshot)) }
+      }
       neighbor.observe { name, data -> sendEvent(name,data) }
       NeighborRoutes.currentPeer = neighbor::connectedPeer
       OutboxPublicationOwner.enqueueNearby = neighbor::enqueue
@@ -145,6 +149,18 @@ class NappletHostModule : Module() {
     AsyncFunction("controlAudio") { generation: String, mediaId: String, action: String ->
       NativeFiniteVideo.controlAudio(generation, mediaId, action)
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("shellMemorySnapshot") Coroutine { ->
+      // Only our own process. Chromium's isolated renderer is not included in this PSS.
+      val appBytes = withContext(Dispatchers.IO) {
+        android.os.Debug.getPss().takeIf { it > 0 }?.times(1024L)
+      }
+      val (views, covered) = withContext(Dispatchers.Main.immediate) { NappletHostView.readyViewCounts() }
+      // Cumulative across shell threads. Only differences within this process are meaningful.
+      val cpuMs = android.os.Process.getElapsedCpuTime().takeIf { it >= 0 }
+      val elapsedMs = android.os.SystemClock.elapsedRealtime()
+      mapOf<String, Any?>("appBytes" to appBytes, "rendererBytes" to null, "views" to views, "covered" to covered,
+        "cpuMs" to cpuMs, "elapsedMs" to elapsedMs)
+    }
     AsyncFunction("getMediaSessionCount") { sessionId: String, generation: String ->
       NappletHostView.getMediaSessionCount(sessionId, generation)
     }.runOnQueue(Queues.MAIN)
@@ -222,6 +238,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      relayNetwork.stop()
       RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
       neighbor.observe(null)
@@ -351,6 +368,17 @@ class NappletHostModule : Module() {
         }
       }
     }
+    AsyncFunction("queryPublishedRelayMeasured") Coroutine { operationId: String, url: String, requestText: String,
+      subscriptionId: String ->
+      val job = currentCoroutineContext()[Job]
+      withContext(Dispatchers.IO) {
+        try {
+          PublishedRelayWssRequestOwner.INSTANCE.queryMeasured(operationId, url, requestText, subscriptionId) { job?.isActive == true }
+        } catch (failure: PublishedRelayWssQuery.TransportFailure) {
+          throw CodedException("ERR_RELAY_TRANSPORT", "Relay connection unavailable", failure)
+        }
+      }
+    }
     AsyncFunction("countRelay") Coroutine { token: String, operationId: String, url: String, wire: String, subscription: String ->
       val leases = CapabilityTransport.leases
       val snapshot = leases.borrowedSnapshot(token) ?: throw java.io.IOException("Inactive count query")
@@ -424,6 +452,7 @@ class NappletHostModule : Module() {
       check(LinkTransport.synchronizeOwner(user, epoch.toLong(), available)) { "Stale link owner" }
       PublishedBodyStore.synchronize(user, epoch.toLong(), available)
     }
+    Function("relayNetwork") { relayNetwork.snapshot() }
     Function("relayLifecycle") { RelaySubscriptionTransport.lifecycle() }
     Function("startRelayStream") { id: String, token: String, url: String, request: String, subId: String ->
       RelayStreamWssOwner.start(id, token, url, request, subId) { event -> sendEvent("onRelayStream", event) }
@@ -477,6 +506,7 @@ class NappletHostModule : Module() {
       Prop("publishedArtifact") { view: NappletHostView, raw: String -> view.startPublishedArtifact(raw) }
       Prop("sessionId") { view: NappletHostView, id: String -> view.startSession(id) }
       Prop("closeCheck") { view: NappletHostView, raw: String -> view.setCloseCheck(raw) }
+      Prop("covered") { view: NappletHostView, covered: Boolean -> view.setCovered(covered) }
       Prop("active") { view: NappletHostView, active: Boolean -> view.setActive(active) }
       Prop("gameControls") { view: NappletHostView, enabled: Boolean -> view.setGameControls(enabled) }
       Prop("inputBlocked") { view: NappletHostView, blocked: Boolean -> view.setInputBlocked(blocked) }

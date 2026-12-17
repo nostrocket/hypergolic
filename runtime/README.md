@@ -56,13 +56,15 @@ registered, not that guest rendering or acceptance completed. Capability, stream
 routing and private byte-transfer messages use separate validated lanes; this
 bridge is no longer diagnostic-only.
 
-The frame uses `sandbox="allow-scripts"`, no-referrer and a leading default-deny
-CSP. Direct network, external scripts, workers, nested frames, forms and navigation
-are unavailable. Granted resources may project bounded Blob media; WebView policy
-still does not grant direct guest networking. Exact source Window, trusted event,
-schema, readiness and rate checks precede Kehto dispatch. Close/pagehide or a
-subsequent document load tears down listeners, registry, native client and frame.
-Native code separately revokes callbacks and effect authority.
+The parent checks `frame-src 'none'` before it creates the opaque
+`sandbox="allow-scripts"` frame. The guest receives a leading default-deny
+CSP and WebRTC restrictions before publisher scripts run. See the
+[artifact and browser boundary](../docs/native-contract.md#artifact-and-browser-boundary)
+for permitted Blob resources, child detection and limits on physical-device evidence.
+NIP-5D guests transfer one port in their first window message. A malformed
+handoff, later window traffic from that guest, observed child or second load
+retires the session. Close and pagehide also release the port, listeners,
+registry, native client and frame. Native code separately revokes authority.
 
 ## Selected capability surface
 
@@ -76,8 +78,9 @@ Theme uses the shell's current system appearance; identity is read-only and
 native-backed. Whole-operation adapters handle storage, relay/Outbox reads,
 subscriptions and publication, resources, uploads, intent/INC, foreground
 notifications and shell configuration. Link handling is native-mediated. The
-optional [close-check service](../docs/close-check.md) and advisory
-[support report](../docs/nap-support.md) confer no additional authority.
+optional [close-check service](../docs/close-check.md) uses v2 on the strict
+private channel and v1 for compatible window guests and development labs.
+It and the advisory [support report](../docs/nap-support.md) confer no additional authority.
 
 The [capability contract](../docs/capability-contract.md) and its linked references
 own wire fields, limits, permission and lifecycle policy. Incoming signer services,

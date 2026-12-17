@@ -9,6 +9,7 @@ type GuestMessageRoutes = Readonly<{
   routing: ReturnType<typeof createGuestRouting>;
   keys: ReturnType<typeof createKeysSession> | null;
   intentAddress(value: unknown): boolean;
+  incLimit?: (value: unknown) => boolean;
   sendMedia: ReturnType<typeof createNativeClient>['sendMedia'] | null;
   snapshots?: (value:unknown)=>boolean;
   neighbor?: ((value:unknown)=>boolean) | undefined;
@@ -39,6 +40,7 @@ export function guestMessageReceiver(frame: HTMLIFrameElement, source: Window, r
   return (event: MessageEvent): void => {
     if (routes.closed() || !event.isTrusted || event.source !== source || frame.contentWindow !== source) return;
     if (performance.now() - windowStart > 1000) { operations = 0; windowStart = performance.now(); }
+    if (!event.ports.length && event.origin === 'null' && routes.incLimit?.(event.data)) return;
     const type = event.data?.type;
     const cleanup = type === 'gamepad.unsubscribe' || type === 'hypergolic.gamepad.unsubscribe' || type === 'relay.close' || type === 'outbox.close' || type === 'resource.cancel' || type === 'media.session.destroy';
     if (++operations > 64 && (!cleanup || event.ports.length)) {

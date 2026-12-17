@@ -12,6 +12,8 @@ export type NotifyReview = Readonly<{id: string; origin: NativeRegistration; cha
 type Pending = {review: NotifyReview; active(): void; resolve(allow: boolean): void};
 export type NotificationBadge = Readonly<{origin: NativeRegistration; count: number}>;
 export type NotifySnapshot = Readonly<{cards: readonly NotificationCard[]; badges: Readonly<Record<string, number>>; attributedBadges: readonly NotificationBadge[]; toast: NotificationCard | null; review: NotifyReview | null}>;
+const CARD_LIFETIME_MS = 300_000;
+const REVIEW_CHECK_MS = 250;
 const revoked = (): never => {throw new ShellStorageError('REVOKED');};
 const scopeKey = (origin: Pick<NativeRegistration, 'user' | 'publisher' | 'appId'>, channel: string) => JSON.stringify([origin.user, origin.publisher, origin.appId, channel]);
 /** Shell-owned foreground notifications. Native attestation, not guest payload, selects every source. */
@@ -24,6 +26,7 @@ export class NotifyBroker {
   private revision = -1;
   private policyRevision = 0;
   private stopped = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private blocked = new Set<string>();
   private listeners = new Set<() => void>();
   private snapshot: NotifySnapshot = Object.freeze({cards: Object.freeze([]), badges: Object.freeze({}), attributedBadges: Object.freeze([]), toast: null, review: null});
@@ -38,11 +41,36 @@ export class NotifyBroker {
   }
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   getSnapshot = () => this.snapshot;
+  private scheduleRefresh(now: number, toast: NotificationCard | null) {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    // Native request leases can expire silently, even for a review hidden by focus.
+    let delay = this.pending.length ? REVIEW_CHECK_MS : Infinity;
+    if (toast) delay = Math.min(delay, toast.toastUntil - now);
+    for (const card of this.cards) delay = Math.min(delay, card.created + CARD_LIFETIME_MS - now);
+    if (Number.isFinite(delay)) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.refresh();
+      }, Math.max(0, Math.min(delay, CARD_LIFETIME_MS)));
+    }
+  }
   private publish() {
     const visible = this.pending.find(item => {try {item.active(); return this.native.mayReview(item.review.origin.generation, this.revision);} catch {return false;}});
-    const attributedBadges: NotificationBadge[] = [], now = this.now();
-    for (const [generation, count] of Object.entries(this.badges)) {const origin = this.endpoints.get(generation)?.registration; if (origin && count > 0) attributedBadges.push(Object.freeze({origin, count}));}
-    this.snapshot = Object.freeze({cards: Object.freeze([...this.cards]), badges: Object.freeze({...this.badges}), attributedBadges: Object.freeze(attributedBadges), toast: this.cards.find(card => card.toastUntil > now) ?? null, review: visible?.review ?? null});
+    const now = this.now();
+    const toast = this.cards.find(card => card.toastUntil > now) ?? null;
+    const review = visible?.review ?? null;
+    this.scheduleRefresh(now, toast);
+
+    const previous = this.snapshot;
+    const badges = Object.entries(this.badges);
+    if (previous.review === review && previous.toast === toast &&
+        previous.cards.length === this.cards.length && this.cards.every((card, i) => previous.cards[i] === card) &&
+        Object.keys(previous.badges).length === badges.length && badges.every(([key, count]) => previous.badges[key] === count)) return;
+
+    const attributedBadges: NotificationBadge[] = [];
+    for (const [generation, count] of badges) {const origin = this.endpoints.get(generation)?.registration; if (origin && count > 0) attributedBadges.push(Object.freeze({origin, count}));}
+    this.snapshot = Object.freeze({cards: Object.freeze([...this.cards]), badges: Object.freeze({...this.badges}), attributedBadges: Object.freeze(attributedBadges), toast, review});
     for (const listener of this.listeners) try {listener();} catch { /* Presentation cannot grant authority. */ }
   }
   refresh() {
@@ -56,7 +84,7 @@ export class NotifyBroker {
     const now = this.now();
     for (const card of this.cards) {
       const endpoint = this.endpoints.get(card.origin.generation);
-      try {if (!endpoint) throw new ShellStorageError('REVOKED'); this.active(endpoint, this.revision); if (now - card.created >= 300_000) this.dismiss(card.id, 'timeout');} catch {this.cards = this.cards.filter(value => value !== card); delete this.badges[card.origin.generation];}
+      try {if (!endpoint) throw new ShellStorageError('REVOKED'); this.active(endpoint, this.revision); if (now - card.created >= CARD_LIFETIME_MS) this.dismiss(card.id, 'timeout');} catch {this.cards = this.cards.filter(value => value !== card); delete this.badges[card.origin.generation];}
     }
     this.publish();
   }

@@ -201,12 +201,24 @@ public final class PublishedRelayWssTlsProof {
       @Override public boolean isAllowedHost(String value) { return value.equals(host); }
       @Override public boolean isAllowedAddress(InetAddress value) { return value.isLoopbackAddress(); }
     };
-    return PublishedRelayWssQuery.queryWithTransport("wss://" + host + ":" + relay.port() + "/nostr",
-        relay.mode == Mode.AUTH_ANNOUNCEMENT ? SEARCH_REQUEST : REQUEST, proofPolicy, cancellation,
+    PublishedRelayWssQuery.Timings timing = new PublishedRelayWssQuery.Timings();
+    PublishedRelayWssQuery.TimedRead measure = new PublishedRelayWssQuery.TimedRead() {
+      public int timeoutMs() { return PublishedRelayWssQuery.TOTAL_TIMEOUT_MS; }
+      public boolean isCancelled() { return false; }
+      public PublishedRelayWssQuery.Timings timings() { return timing; }
+    };
+    List<String> frames = PublishedRelayWssQuery.queryWithTransport("wss://" + host + ":" + relay.port() + "/nostr",
+        relay.mode == Mode.AUTH_ANNOUNCEMENT ? SEARCH_REQUEST : REQUEST, proofPolicy, cancellation == null ? measure : cancellation,
         text -> relay.mode == Mode.AUTH_ANNOUNCEMENT ? new PublishedRelayResponseClassifier("sub-1").classify(text) :
             "event".equals(text) ? PublishedRelayWssQuery.TextKind.EVENT :
             "eose".equals(text) ? PublishedRelayWssQuery.TextKind.EOSE : PublishedRelayWssQuery.TextKind.OTHER,
         resolver, dns, factory, PublishedHttpsTlsProof.PROOF_HOSTNAME_VERIFIER);
+    if (cancellation == null && (timing.connectedMs < 0 || timing.eoseMs < timing.connectedMs ||
+        (relay.mode == Mode.AUTH_ANNOUNCEMENT ? timing.firstEventMs != -1 :
+            timing.firstEventMs < timing.connectedMs || timing.firstEventMs > timing.eoseMs))) {
+      throw new AssertionError("Missing or unordered relay timings");
+    }
+    return frames;
   }
 
   private enum Mode { VALID, AUTH_ANNOUNCEMENT, REDIRECT, BAD_ACCEPT, OVERSIZED_FRAME, HOLD_RESPONSE, EMPTY_CLOSE, PARTIAL_CLOSE, SERVICE_UNAVAILABLE, MALFORMED_503 }

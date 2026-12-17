@@ -124,6 +124,7 @@ test('explicit Settings open retains bounded loader reasons before consent or st
   });
   const source = { query: async () => [event], readHtml: async () => html };
   const review = async () => assert.fail('an unverified napplet must not request consent');
+  const pin = descriptorForPublishedArtifact(await verifyArtifact(await verifyManifest({kind: 5129, eventId: event.id, pubkey: event.pubkey}, event), html), SESSION);
   const outcomes = [
     { query: async () => { throw lookupError; }, code: 'PUBLISHED_LOOKUP_UNAVAILABLE', text: /could not complete its relay lookup/ },
     { query: async () => [], code: 'PUBLISHED_NOT_FOUND', text: /No matching signed publication/ },
@@ -135,6 +136,13 @@ test('explicit Settings open retains bounded loader reasons before consent or st
       assert.equal((error as { code?: string }).code, code);
       const message = publishedOpenFailureText(error);
       assert.match(message, text);
+      assert.doesNotMatch(message, /private|wss:/);
+      return true;
+    });
+    await assert.rejects(coordinator({ ...source, ...override }).reopenPinned(pin, new AbortController().signal, review), error => {
+      assert.equal((error as { code?: string }).code, code);
+      const message = publishedOpenFailureText(error, 'saved-pin');
+      assert.match(message, code === 'PUBLISHED_NOT_FOUND' ? /The saved version was unavailable/ : text);
       assert.doesNotMatch(message, /private|wss:/);
       return true;
     });
@@ -198,7 +206,7 @@ test('restored exact pins retain prior game access and require approval before s
     assert.equal(request.eventId, handler.id);
     assert.deepEqual(request.domains, ['intent']);
     return false;
-  }));
+  }), error => publishedOpenFailureText(error, 'saved-pin').startsWith('Opening cancelled.'));
   assert.deepEqual(calls, before);
   assert.equal((await oldHandler.store.readAccessGrant())?.supportReview, oldHandler.review);
   const accepted = await service.reopenPinned(restored.sessions[1]!, signal, async () => true);
@@ -354,7 +362,7 @@ test('unsupported requested capabilities warn without granting unsupported domai
   const deniedDomains: (readonly string[])[] = [];
   await assert.rejects(service.openLink(link, new AbortController().signal, async review => {
     deniedDomains.push(review.unsupportedDomains); return false;
-  }), { code: 'PUBLISHED_SESSION_FAILED' });
+  }), error => publishedOpenFailureText(error).startsWith('Opening cancelled.'));
   assert.deepEqual(deniedDomains, [['webrtc']]);
   assert.equal(calls.length, 0);
   const opened = await service.openLink(link, new AbortController().signal, async review => {
@@ -369,7 +377,7 @@ test('unsupported requested capabilities warn without granting unsupported domai
     assert.equal(review.metadata.legacyManifest, true);
     assert.equal(review.eventId, event.id);
     return false;
-  }), {code:'PUBLISHED_SESSION_FAILED'});
+  }), error => publishedOpenFailureText(error).startsWith('Opening cancelled.'));
   assert.deepEqual(calls, staged);
   const reopened = await service.reopenPinned(opened.descriptor, new AbortController().signal, async () => {
     assert.fail('unchanged support warning is remembered across reopen');
@@ -548,7 +556,7 @@ test('verified update is inert until explicit review and cannot roll back to an 
     async () => { assert.fail('same event is not an update'); }, async () => true), null);
   latest = oldEvent;
   await assert.rejects(service.prepareUpdate(updated.descriptor, new AbortController().signal,
-    async () => { assert.fail('rollback cannot be reviewed'); }, async () => true));
+    async () => { assert.fail('rollback cannot be reviewed'); }, async () => true), {code: 'PUBLISHED_REVISION_CONFLICT'});
   updated.revoke();
   epoch++;
 });
@@ -811,26 +819,35 @@ test('named repeat opens resolve the selected relay roles before reusing only th
   assert.equal(reads, 5);
 });
 
-test('nearby update review stays offline, uses normal version grants, and fences a revoked room at commit',async t=>{
+for (const kind of [15129,35129] as const) test(`kind ${kind} nearby update review checks the timestamp tie, normal grants and room revocation offline`,async t=>{
   const {database,sqlite}=await setup(t);
   const appId='garden', secret=new Uint8Array(32).fill(9);
   const body=(label:string)=>new TextEncoder().encode('<!doctype html><html><head><title>Garden</title></head><body>'+label+'</body></html>');
-  const sign=(time:number,html:Uint8Array,domain:string)=>finalizeEvent({kind:35129,created_at:time,content:'Garden',
-    tags:[['d',appId],['x',createHash('sha256').update(html).digest('hex')],['R',domain]]},secret);
-  const oldBody=body('old'),nextBody=body('new');
-  const previous=sign(23,oldBody,'theme'),next=sign(24,nextBody,'relay');
-  const coordinate={kind:35129 as const,identifier:appId,pubkey:next.pubkey,relayHints:[]};
+  const name=kind===35129?[['d',appId]]:[];
+  const releases=['theme','relay'].map(domain=>{
+    const bytes=body(domain);
+    const event=finalizeEvent({kind,created_at:23,content:'Garden',
+      tags:[...name,['x',createHash('sha256').update(bytes).digest('hex')],['R',domain]]},secret);
+    return {event,bytes};
+  }).sort((a,b)=>a.event.id.localeCompare(b.event.id));
+  const {event:next,bytes:nextBody}=releases[0]!,{event:previous,bytes:oldBody}=releases[1]!;
+  const coordinate=kind===15129?{kind,identifier:'' as const,pubkey:next.pubkey,relayHints:[]}:
+    {kind,identifier:appId,pubkey:next.pubkey,relayHints:[]};
   const artifact=await verifyArtifact(await verifyManifest(coordinate,next),nextBody);
   const link=naddrEncode(coordinate),signal=new AbortController().signal,calls:string[]=[];
   let online=true,available=false,access=true;
   const check=()=>{if(!access)throw Error('revoked');};
-  const service=createPublishedSessionCoordinator({database,sqlite,native:native(calls),newInstanceId:()=>SESSION,
+  const service=createPublishedSessionCoordinator({database,sqlite,native:{...native(calls),beginPublishedRoot:()=> 'root-upload'},newInstanceId:()=>SESSION,
     identity:{sessionAuthority:()=>({user:USER,epoch:1,assertActive:()=>{}}),
       getSnapshot:()=>({session:{epoch:1}})} as PublishedSessionDependencies['identity'],
     lookupRelays:()=>{assert.ok(online);return ['wss://relay.example.org'];},
     source:{query:async()=>{assert.ok(online);return [previous];},readHtml:async()=>{assert.ok(online);return oldBody;}},
     neighborUpdates:{available:async()=>available?'Garden':undefined,installed:async()=>assert.fail(),
-      candidate:async()=>available?{artifact,neighborhood:'Garden',assertActive:check}:null},
+      candidate:async(_owner,_pin,installed)=>{
+        assert.equal(installed.id,previous.id);
+        assert.equal(installed.created_at,previous.created_at);
+        return available?{artifact,neighborhood:'Garden',assertActive:check}:null;
+      }},
   });
   const opened=await service.openLink(link,signal,async()=>true);
   online=false;

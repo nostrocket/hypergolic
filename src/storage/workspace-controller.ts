@@ -33,11 +33,17 @@ function immutable(workspace: Workspace, previous?: Workspace): Workspace {
     const original = workspace.sessions[index]!;
     return existing.has(original) ? original : normalized;
   }));
+  // A removed pin must invalidate pending reviews, even if the same revision is pinned again.
+  const previousPins = new Set(previous?.pins);
+  const pins = Object.freeze(saved.pins!.map((normalized, index) => {
+    const original = workspace.pins?.[index];
+    return original && previousPins.has(original) ? original : normalized;
+  }));
   // Identity-scoped history lives only on this controller. The database format contains no return links.
   const trail = workspace.intentTrail;
   const retain = trail && !workspace.home && !workspace.overview && trail.at(-1) === workspace.focusedId &&
     trail.every(id => sessions.some(session => session.id === id));
-  return Object.freeze({ ...restoreWorkspace(saved), sessions, pins: saved.pins, overview: workspace.overview,
+  return Object.freeze({ ...restoreWorkspace(saved), sessions, pins, overview: workspace.overview,
     ...(retain ? {intentTrail: Object.freeze([...trail])} : {}) });
 }
 

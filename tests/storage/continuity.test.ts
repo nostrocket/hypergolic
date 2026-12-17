@@ -35,6 +35,13 @@ test('accepted copy preserves exact shared/instance values, old data, order/focu
   assert.equal(await reopenedControl.selectedVersion(), next); assert.deepEqual(await reopenedControl.receipt(receipt.receiptId), receipt);
   assert.deepEqual(await reopenedControl.acceptUpdate(update()), receipt); // Idempotent observed result; never re-copy.
   await assert.rejects(reopenedControl.acceptUpdate({ ...update(), targetEventId: hex(9) }), assertCode('CONFLICT'));
+  const from = reopened.bindStorage(registration({version:old})).port;
+  const to = reopened.bindStorage(registration({version:next})).port;
+  await to.set('shared', 'changed after approval');
+  await to.set('instance', 'changed in first instance', 'instance');
+  assert.equal(await from.get('shared'), 'saved💫');
+  assert.equal(await from.get('instance', 'instance'), 'first');
+  assert.equal(await reopened.bindStorage(registration({version:next, instanceId:'instance_2'})).port.get('instance', 'instance'), 'second');
   assert.equal(sqlite.calls.filter(call => call.sql.startsWith('INSERT INTO saved_strings') && call.sql.includes(' SELECT ')).length, 1);
 });
 

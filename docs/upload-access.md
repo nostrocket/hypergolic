@@ -1,6 +1,6 @@
 # Upload access
 
-The selected profile pins [NAP-UPLOAD a7cc174](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md) and [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990). Public operations are `upload.info`, `upload.upload`, `upload.status` and `upload.status.changed`. Blossom is selected; NIP-96 is rejected. Ordinary verified-published admission requires first-open consent, persisted grant and exact native binding; unsigned bundled fixtures are separate.
+The selected profile pins [NAP-UPLOAD f5cc981](https://github.com/napplet/naps/blob/f5cc981e527e2cc1572793a7a6e5082e5271ac49/naps/NAP-UPLOAD.md) and [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990). Public operations are `upload.info`, `upload.upload`, `upload.status` and `upload.status.changed`. Blossom is selected; NIP-96 is rejected. Ordinary verified-published admission requires first-open consent, persisted grant and exact native binding; unsigned bundled fixtures are separate.
 
 Android and iOS let the user choose one file when a napplet requests files through either a single-file or multiple-file HTML input. The existing size limits, file preparation and separate approval for upload apply to both.
 

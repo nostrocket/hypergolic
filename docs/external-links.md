@@ -16,7 +16,10 @@ native-captured napplet/publisher and complete actual destination. The device’
 normal handler may open a browser or associated installed app. The guest label
 cannot choose the destination, review buttons or policy. No remembered link
 allowance, guest opener, shell fetch or returned bytes is granted. `opened` means
-accepted OS handoff for HTTPS.
+accepted OS handoff for HTTPS. If the device rejects the approved handoff,
+the current focused napplet has a native notice that suggests checking the browser.
+If the iOS handoff receipt is missing, the notice asks the person to check their
+browser before opening again. These notices leave the Link result codes unchanged.
 
 Any foreground caller with the link grant can request `link.open("nostr:" + naddr)`.
 Hypergolic resolves the supported kind-35129 coordinate on the account's
@@ -25,7 +28,8 @@ revision may have changed since a catalog displayed it. The shell checks the
 signed manifest and artifact bytes and presents its own review with the verified
 target, publisher, revision and requested access. Approval is required even for
 an already-running target. A conflicting saved revision uses the ordinary update
-flow. The caller gets a correlated NAP-LINK result. `opened` follows successful
+flow. The notice offers All napplets for an open card or Home for a closed pin. Discover shows a neutral failure for policy denials and keeps
+the publication address under Details. The caller gets a correlated NAP-LINK result. `opened` follows successful
 workspace navigation. The shell shows the person opening a link why it failed, including relay or download failures, a conflicting saved revision, or a busy review. The requesting napplet receives the portable denial and cannot use it to find out whether the target is installed.
 Other Nostr references, HTTP, mailto and tel are unsupported.
 

@@ -1,13 +1,16 @@
+import {nativeRelayReads} from './relay-read-queue';
+import type { FeedNotices } from './feed-notices';
 import {requireNativeModule} from 'expo';
 import {createRelaySubscriptions,type NativeRelayStreamPort} from './relay-subscriptions';
 
-interface StreamModule {
+import {relayAvailability,observeRelayLifecycle,type RelayLifecycleTarget,type RelayLifecycleSource} from './relay-stream-lifecycle.ts';
+
+interface StreamModule extends RelayLifecycleSource {
   newInstanceId():string;
   startRelayStream(id:string,token:string,url:string,request:string,subId:string):boolean;
   acknowledgeRelayStream(id:string,sequence:number):void;
   cancelRelayStream(id:string):void;
-  relayLifecycle():string;
-  addListener(name:'onRelayStream'|'onRelayLifecycle',listener:(event:unknown)=>void):{remove():void};
+  addListener(name:'onRelayStream'|'onRelayLifecycle'|'onRelayNetwork',listener:(event:unknown)=>void):{remove():void};
 }
 /** App-only native stream events; no socket, URL hook or lookup token enters WebView props. */
 export function loadNativeRelayStreamPort():NativeRelayStreamPort {
@@ -33,26 +36,26 @@ export function loadNativeRelayStreamPort():NativeRelayStreamPort {
     }};
   return Object.freeze(port);
 }
-/** Native epochs handle a whole background/return interval even when RN receives only its end. */
-export function attachNativeRelayLifecycle(manager:Pick<ReturnType<typeof createRelaySubscriptions>,'setForeground'>):()=>void {
-  const module=requireNativeModule<StreamModule>('HypergolicNappletHost');
-  let revision=-1;
-  manager.setForeground(false);
-  const apply=(raw:unknown)=> {
-    try {
-      if(typeof raw!=='string'||raw.length>256)return;
-      const value=JSON.parse(raw);
-      if(!value||Object.keys(value).length!==2||typeof value.active!=='boolean'||!Number.isSafeInteger(value.revision)||value.revision<0||value.revision<=revision)return;
-      // Invalidate retained connection IDs before honoring a newer native epoch.
-      manager.setForeground(false);revision=value.revision;manager.setForeground(value.active);
-    }catch{manager.setForeground(false);}
-  };
-  const listener=module.addListener('onRelayLifecycle',event=>{if(event&&typeof event==='object'&&Object.keys(event).length===1&&'snapshot' in event)apply(event.snapshot);});
-  apply(module.relayLifecycle());
-  return()=>{listener.remove();manager.setForeground(false);};
+export function attachNativeRelayLifecycle(manager:RelayLifecycleTarget):()=>void {
+  return observeRelayLifecycle(requireNativeModule<StreamModule>('HypergolicNappletHost'),manager);
 }
-export function loadNativeRelaySubscriptions(destinations:()=>readonly string[]) {
-  const manager=createRelaySubscriptions(loadNativeRelayStreamPort(),destinations);
-  const detach=attachNativeRelayLifecycle(manager);
+export function loadNativeRelaySubscriptions(destinations:()=>readonly string[], notices?: FeedNotices) {
+  const manager=createRelaySubscriptions(loadNativeRelayStreamPort(),destinations,{notices});
+  let lastPath = -1;
+  const reads=relayAvailability(active => nativeRelayReads.setForeground(active));
+  const detach=attachNativeRelayLifecycle({
+    setForeground(active) {
+      reads.setForeground(active);
+      manager.setForeground(active);
+    },
+    setNetwork(available,revision) {
+      if (revision > lastPath) {
+        if (lastPath >= 0) nativeRelayReads.networkChanged();
+        lastPath = revision;
+      }
+      reads.setNetwork(available,revision);
+      manager.setNetwork(available,revision);
+    },
+  });
   return Object.freeze({...manager,dispose(){detach();manager.revokeAll();}});
 }

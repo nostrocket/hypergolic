@@ -1,7 +1,7 @@
 import type {NostrEvent} from 'nostr-tools/pure';
 import {openPublishedArtifactCache} from '../napplets/published-artifact-cache.ts';
 import type {PublishedSessionDependencies} from '../napplets/published-session.ts';
-import {verifyManifest, verifyArtifact, type VerifiedNappletArtifact} from '../napplets/verified-artifact.ts';
+import {verifyArtifact, type VerifiedNappletArtifact} from '../napplets/verified-artifact.ts';
 import type {LaunchReviewMedia} from '../napplets/launch-review-media.ts';
 import {verifiedLaunchMetadata} from '../napplets/verified-launch-metadata.ts';
 import type {IdentityTransition} from '../security/identity-transition.ts';
@@ -14,6 +14,8 @@ import type {ConnectedPeer} from './control.ts';
 import {neighborLink} from './native.ts';
 import {fetchUpdateFile} from './peer-content.ts';
 import {createUpdateExchange} from './update-exchange.ts';
+import {isNewerPublication} from '../napplets/published-identity.ts';
+import {isUpdateKind, matchesUpdateSlot, updateSlot, verifyUpdateManifest} from './update-manifest.ts';
 
 const peers = new Map<string, ConnectedPeer>();
 let exchange: ReturnType<typeof createUpdateExchange>|undefined;
@@ -32,7 +34,7 @@ export function offerNeighborUpdates(catalog:NeighborCatalog, peer:ConnectedPeer
 }
 export function retireUpdatePeer(session:string) {peers.delete(session);exchange?.close(session);}
 export function incomingNeighborUpdate(catalog:NeighborCatalog, peer:ConnectedPeer, wire:string, event:NostrEvent) {
-  if (event.kind !== 35129) return;
+  if (!isUpdateKind(event.kind)) return;
   void exchange?.receive(catalog,peer,wire,event).catch(()=>{});
 }
 
@@ -82,17 +84,16 @@ export function bindNeighborUpdates(identity:IdentityTransition, sqlite:SQLiteMo
       return undefined;
     }});
   const bound=exchange;
-  async function find(catalog:NeighborCatalog,owner:NeighborOwner,pin:NappletDescriptor,previous:number) {
+  async function find(catalog:NeighborCatalog,owner:NeighborOwner,pin:NappletDescriptor,previous:{created_at:number;id:string}) {
     const rooms=(await catalog.updates.choices(owner)).filter(room=>room.get);
     const carried=await Promise.all(rooms.map(async room=>({
       room, events:await catalog.updates.list(owner,room.channelKey,'get'),
     })));
     let best:{channel:string;name:string;event:NostrEvent}|undefined;
     for (const {room,events} of carried) for (const event of events) {
-      if (event.pubkey!==pin.publisher || !event.tags.some(t=>t[0]==='d' && t[1]===pin.appId) ||
-          event.created_at<=previous || event.id===pin.eventId) continue;
-      if (!best || event.created_at>best.event.created_at ||
-          event.created_at===best.event.created_at && event.id<best.event.id) {
+      const slot=updateSlot(event);
+      if (!slot || !matchesUpdateSlot(pin,slot) || !isNewerPublication(event,previous)) continue;
+      if (!best || isNewerPublication(event,best.event)) {
         best={channel:room.channelKey,name:room.name,event};
       }
     }
@@ -104,7 +105,7 @@ export function bindNeighborUpdates(identity:IdentityTransition, sqlite:SQLiteMo
       if (!(await catalog.updates.choices(owner)).some(room=>room.get)) return undefined;
       const current=await retained(owner,pin);
       if (!current || current.manifest.eventId!==pin.eventId) return undefined;
-      return (await find(catalog,owner,pin,current.manifest.created_at))?.name;
+      return (await find(catalog,owner,pin,current.manifest))?.name;
     },
     async installed(owner,pin,source) {
       const catalog=await getNeighborCatalog();
@@ -117,7 +118,7 @@ export function bindNeighborUpdates(identity:IdentityTransition, sqlite:SQLiteMo
       if (!best) return null;
       const [assertActive,manifest]=await Promise.all([
         catalog.updates.lease(owner,best.channel,'get'),
-        verifyManifest({kind:35129,pubkey:pin.publisher,identifier:pin.appId,relayHints:[]},best.event),
+        verifyUpdateManifest(best.event),
       ]);
       const bytes=await catalog.updates.file(owner,best.channel,manifest.expectedHtmlHash,'get');
       if (!bytes) throw Error('Missing verified neighborhood update');

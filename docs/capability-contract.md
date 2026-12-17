@@ -14,13 +14,13 @@ revision before changing wire behavior:
 | --- | --- | --- |
 | SYSTEM | [43a112d](https://github.com/napplet/naps/blob/43a112db9d1c22aaa644939a673d126d31fca8a6/naps/NAP-SYSTEM.md) | [Read-only scoped status](system-status.md) |
 | SHELL | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-SHELL.md) | Immediate discovery for injected domains and one guest-scoped environment snapshot. Verified guests can call granted domains before `shell.ready`. |
-| THEME | [5ac0490](https://github.com/napplet/naps/blob/5ac0490461ca6fec2f0d2e45b4835cf9bc08de24/naps/NAP-THEME.md) | Shell theme |
+| THEME | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-THEME.md) | Shell theme |
 | IDENTITY | [005a70f](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-IDENTITY.md) | Read-only account data with separate permission for zap receipts and the shell’s block list. The bookmark projection returns public entries. [Identity data](public-identity-data.md) |
-| STORAGE | [f71e84e](https://github.com/napplet/naps/blob/f71e84ebca7474db260346cbfc2d88f41b4e421e/naps/NAP-STORAGE.md) | get/set/remove/keys |
+| STORAGE | [4f4cf0c](https://github.com/napplet/naps/blob/4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca/naps/NAP-STORAGE.md) | get/set/remove/keys |
 | RELAY | [9f30b35](https://github.com/napplet/naps/blob/9f30b3505335a52c574ff570576687d6467021ff/naps/NAP-RELAY.md) | Bounded reads, subscriptions and individually approved publication, including direct NIP-04 and NIP-44 messages. [Encrypted message profile](relay-subscriptions.md#encrypted-relay-messages) |
 | CATALOG | [7573383](https://github.com/napplet/naps/blob/7573383ffe33b9ef7c57248ec84736cc93d8d184/naps/NAP-CATALOG.md) | Read the [verified local catalog](catalog.md) and implicit handler state |
 | RESOURCE | [ae5b9c6](https://github.com/napplet/naps/blob/ae5b9c64ab8a4d8909f288829a01e99d6bd713bc/naps/NAP-RESOURCE.md) | Bounded info/bytes/bytesMany/cancel; [limits](resource-access.md) |
-| UPLOAD | [a7cc174](https://github.com/napplet/naps/blob/a7cc17463cbf5d9cb87884b31071bc4fc826034c/naps/NAP-UPLOAD.md), [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990) | Per-file approval and metadata-only recovery; [profile](upload-access.md) |
+| UPLOAD | [f5cc981](https://github.com/napplet/naps/blob/f5cc981e527e2cc1572793a7a6e5082e5271ac49/naps/NAP-UPLOAD.md), [Blossom b5bd280](https://github.com/hzrd149/blossom/tree/b5bd2801d1763aa635fc8fea7a76597e0eb18990) | Per-file approval and metadata-only recovery; [profile](upload-access.md) |
 | OUTBOX | [8865f73](https://github.com/napplet/naps/blob/8865f73d52a4864afee145f28d26520476273927/naps/NAP-OUTBOX.md) | Selected reads, subscriptions and approved publication; [routing](outbox-routing.md) |
 | KEYS | [f3292a1](https://github.com/napplet/naps/blob/f3292a15479a5a99520e89176abba51d6d9a9cef/naps/NAP-KEYS.md) | Focused ordinary shortcuts with shell-wide collision handling |
 | MEDIA | [7806f43](https://github.com/napplet/naps/blob/7806f438530251fce5129f8e6239d6b642278759/naps/NAP-MEDIA.md) | [Both playback owners](media-playback.md), with background finite MP3 or AAC/M4A, foreground video and bounded live MP3 |
@@ -141,6 +141,32 @@ An expired call fails under its own correlation and is never resubmitted. Public
 Identity and Relay reads can wait behind the two active broker reads using their
 existing native leases. Public writes, review requests, protected Identity
 lists, uploads and subscriptions keep their existing immediate admission paths.
+
+## Runtime read admission
+
+When all four ordinary request slots are occupied, each document has one
+first-in, first-out queue for Resource work, `neighbor.info`, `neighbor.list`,
+`neighbor.peers` and ongoing neighborhood change, Relay and Outbox polls.
+It holds at most 16 requests and 256 KiB of captured payloads in total.
+Queued work takes no native lease or sequence number. Neighborhood reads wait
+up to four seconds within their original request deadline. The runtime checks
+the deadline and session or subscription lifetime again when a slot opens,
+including after a suspended WebView resumes.
+
+A full queue or expired wait can produce a local busy diagnostic without
+changing the guest protocol or the document’s grants. The runtime never
+replays a posted request. Neighborhood mutations and subscription starts
+still require immediate admission.
+
+A document tracks at most seven private neighborhood handles (three Relay
+subscriptions, three Outbox subscriptions and one change listener). Each
+admitted handle reserves room for one cleanup request, independent of the
+read queue. Closing a handle stops local delivery immediately. Its cleanup
+uses the next free ordinary slot ahead of waiting reads, even after the
+four-second read budget expires. The normal native receipt timeout starts
+at dispatch. Reusing a guest subscription ID creates a fresh private handle,
+so an old poll or close cannot target its replacement. Teardown discards
+unsent controls and the native document owner releases its registrations.
 
 ## Native ownership and storage continuity
 

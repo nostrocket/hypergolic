@@ -48,6 +48,57 @@ export interface DiagnosticEntry {
   networkSettings?: boolean;
 }
 
+function recordLink(entry: DiagnosticEntry, now: () => number) {
+  let last = now();
+  let phase = 'Admission';
+  const times: string[] = [];
+  function record() {
+    const end = now();
+    times.push(phase + ' ' + Math.max(0, end - last) + ' ms');
+    last = end;
+  }
+  return {
+    stage(next: 'Resolution' | 'Review' | 'Preparation' | 'Startup') {
+      record();
+      phase = next;
+      entry.detail = [...times, phase + ' pending'].join(' · ');
+    },
+    finish(outcome: 'opened' | 'failed' | 'rejected' | 'mount-timeout') {
+      record();
+      entry.title = outcome === 'opened' ? 'Napplet opened' :
+        outcome === 'rejected' ? 'Opening declined' : 'Napplet did not open';
+      entry.detail = times.join(' · ');
+    },
+  };
+}
+
+type StartupPhase = 'Verification and staging' | 'Review' | 'Host startup';
+function recordPinnedStartup(entry: DiagnosticEntry, now: () => number) {
+  let phase: StartupPhase = 'Verification and staging';
+  let last = now(), finished = false;
+  const times: Record<StartupPhase, number> = {'Verification and staging':0, Review:0, 'Host startup':0};
+  function record() {
+    const current = now();
+    times[phase] += Math.max(0, current - last);
+    last = current;
+  }
+  return {
+    stage(next: StartupPhase) {
+      if (finished) return;
+      record();
+      phase = next;
+      entry.detail = phase + ' pending';
+    },
+    finish(result:'ready'|'failed'|'closed') {
+      if (finished) return;
+      finished = true;
+      record();
+      entry.title = result === 'ready' ? 'Saved napplet host ready' : result === 'failed' ? 'Saved napplet open failed' : 'Saved napplet open cancelled';
+      entry.detail = Object.entries(times).map(([name,elapsed]) => name + ' ' + elapsed + ' ms').join(' · ');
+    },
+  };
+}
+
 export function createNappletDiagnostics(now = Date.now) {
   const start = now();
   let sequence = 0;
@@ -70,7 +121,11 @@ export function createNappletDiagnostics(now = Date.now) {
         'Granted: ' + domainSummary(granted), 'Unavailable: ' + domainSummary(unavailable),
       ].join('\n'));
     },
-    hostError(code?: string) {
+    hostError(code?: string, exit?: 'crashed' | 'terminated') {
+      if (exit) {
+        add('Renderer stopped', exit === 'crashed' ? 'Android reported a renderer crash.' : 'The web content process ended.');
+        return;
+      }
       const detail = code && hostFailureCodes.has(code) ? code : 'The native host stopped this document.';
       add('Host failed', detail);
     },
@@ -82,7 +137,19 @@ export function createNappletDiagnostics(now = Date.now) {
       const detail = [label, ...safeReasons(domain ?? '', [reason])].join(' · ');
       add(unavailable ? 'Unsupported or invalid operation' : 'Capability request failed', detail);
     },
+    neighborBusy: () => add('Neighborhood request queue busy',
+      'A read could not start before the queue filled or the wait expired. Access was not revoked.'),
     ready: () => add('Host ready', 'The native host reported the document ready.'),
+    // No address, title, peer or identity is passed to the timing recorder.
+    link: () => recordLink(add('Opening napplet', 'Checking availability.'), now),
+    pinnedStartup: () => recordPinnedStartup(add('Opening saved napplet', 'Verification and staging pending'), now),
+    relayQuery() {
+      const entry = add('Relay query pending', 'Waiting for the shell.');
+      return (ok: boolean) => {
+        entry.title = ok ? 'Relay query completed' : 'Relay query failed';
+        entry.detail = 'Elapsed ' + Math.max(0, now() - start - entry.elapsed) + ' ms.';
+      };
+    },
     resource() {
       const entry = add('Resource request pending', 'Waiting for the resource broker.');
       return (ok: boolean, ...reasons: unknown[]) => {

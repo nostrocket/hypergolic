@@ -41,11 +41,19 @@ With an address configured, Hypergolic checks for a release when the user opens 
 
 An unchanged grant under the current support profile allows the verified update to proceed automatically. A new or changed grant opens trusted access review showing the publisher, exact release, and required and optional capabilities. Declining the review, losing focus during the check, or failing to reach a verified release leaves the current catalog in place. Other published napplets retain explicit version review. [Published admission and grants](published-network.md#published-admission-and-updates)
 
-A retained published pin can reopen from its verified artifact cache. Directory
-rows live in the current guest session. After a failed refresh, Discover
-keeps the last results, shows when it checked them and pauses Open until a
-refresh succeeds. Reloading starts a fresh directory. The bundled catalog has
-no storage grant or portable account-and-relay key for a persistent directory.
+A retained published pin can reopen from its verified artifact cache. Discover
+keeps at most 250 verified directory rows or 4 MiB of signed events in the
+current guest document. Refresh keeps loaded pages browsable, reuses unchanged
+rows, and anchors the viewport to a visible publication when the list shifts.
+Older rows absent from the refreshed page show a saved marker. Details include
+their check age. If the page refresh fails, Discover keeps its last results
+and pauses Open until a refresh succeeds. A named Open always resolves the
+address again through the shell and uses the shell’s access review.
+
+Reloading or replacing the guest starts a fresh directory. If the guest detects
+a missing or replaced Relay grant, it clears its result and profile caches and
+ignores completions from the old grant. The bundled catalog has no storage
+grant or portable account-and-relay key for a persistent directory.
 
 ## First page and relay coverage
 

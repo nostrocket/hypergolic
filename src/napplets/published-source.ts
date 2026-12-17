@@ -327,6 +327,7 @@ export function createNativePublishedArtifactSource(options: NativePublishedSour
   if (typeof options.fetchPublicHttps !== 'function' || typeof options.relayLookup?.query !== 'function') return fail();
   const readNative = options.readVerifiedBody;
   return Object.freeze({
+    ...(options.relayLookup.queryBatch ? {queryBatch: options.relayLookup.queryBatch} : {}),
     ...(readNative ? {readVerifiedBody: async (hash: string, hints: readonly string[], limit: number, signal: AbortSignal) =>
       readSignedMirrors(signedMirrorUrls(hash, hints, limit), blossomTimeoutMs, signal,
         (url, attempt) => readNative(url, hash, limit, attempt), body => body.dispose())} : {}),

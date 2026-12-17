@@ -182,6 +182,12 @@ struct PublishedRelayWebSocketQueryProof {
               "AUTH cannot exceed frame byte budget")
     try check(PublishedRelayEnvelope.classify(try jsonText(["CLOSED", sid, "closed"]), subscriptionId: sid) == .invalid,
               "CLOSED fails closed")
+    try check(PublishedRelayEnvelope.classify(try jsonText(["CLOSED", sid, "auth-required: restricted"]), subscriptionId: sid, stream: true) == .closed,
+              "stream CLOSED reaches the coordinator")
+    for invalid: [Any] in [["CLOSED", "wrong", "policy"], ["CLOSED", sid, false], ["CLOSED", sid, String(repeating: "é", count: 129)], ["CLOSED", sid, "policy", 0]] {
+      try check(PublishedRelayEnvelope.classify(try jsonText(invalid), subscriptionId: sid, stream: true) == .invalid,
+                "invalid stream refusal")
+    }
     try check(PublishedRelayEnvelope.classify(try jsonText(["EOSE", "prefix-\(sid)"]), subscriptionId: sid) == .invalid,
               "substring subscription id rejected")
     try check(PublishedRelayEnvelope.classify(try jsonText(["UNKNOWN", sid]), subscriptionId: sid) == .invalid,

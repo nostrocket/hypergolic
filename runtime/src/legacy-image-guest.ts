@@ -54,7 +54,7 @@ export function installLegacyImages(session: string, post: (value: object) => vo
   };
   Object.defineProperty(HTMLImageElement.prototype, 'src', {configurable: false, enumerable: descriptor.enumerable === true,
     get: descriptor.get!, set(this: HTMLImageElement, value: unknown) {assign(this, value);}});
-  Object.defineProperty(Element.prototype, 'setAttribute', {configurable: false, writable: false,
+  Object.defineProperty(HTMLImageElement.prototype, 'setAttribute', {configurable: false, writable: false,
     value(this: Element, name: unknown, value: unknown): void {
       const attribute = String(name);
       if (this instanceof HTMLImageElement && attribute.toLowerCase() === 'src') {assign(this, value); return;}

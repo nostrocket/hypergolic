@@ -63,6 +63,22 @@ test('queries every normalized selected relay with the exact lookup REQ and coll
   assert.equal(Object.isFrozen(result), true);
 });
 
+test('background metadata request keeps named and root filters separate and rejects oversized batches', async () => {
+  const root = {kind:15129 as const,pubkey:getPublicKey(key),identifier:'' as const};
+  const signed = finalizeEvent({kind:15129,created_at:2,content:'Root',tags:[]},key);
+  const fixture = harness((_url,_request,sub) => [eventFrame(sub,signed),eventFrame(sub,event('named')),eose(sub)]);
+  const lookup = createNativePublishedRelayLookup(fixture.port);
+  const signal = new AbortController().signal;
+  const events = await lookup.queryBatch!([coordinate,root],[relayA],signal);
+  assert.deepEqual(events.map(item => (item as NostrEvent).id),[signed.id,event('named').id]);
+  assert.deepEqual(JSON.parse(fixture.calls[0]!.requestText).slice(2),[
+    {kinds:[35129],authors:[coordinate.pubkey],'#d':[coordinate.identifier],limit:8},
+    {kinds:[15129],authors:[root.pubkey],limit:8},
+  ]);
+  await assert.rejects(lookup.queryBatch!([root,root,root,root,root],[relayA],signal));
+  assert.equal(fixture.calls.length,1);
+});
+
 test('uses at most four concurrent native operations while eventually trying 7 relays', async () => {
   let nextId = 0, inFlight = 0, maximum = 0, calls = 0;
   const port: NativePublishedRelayPort = {
@@ -263,13 +279,12 @@ test('Discover keeps a matched EOSE reply at the deadline and cancels only the o
   assert.equal(fixture.calls.length, 2);
 });
 
-test('the shared deadline rejects incomplete, empty, unattempted and ordinary lookup cases', async () => {
+test('the shared deadline rejects incomplete, empty and unattempted lookup cases', async () => {
   const relays = Array.from({length: 6}, (_, index) => `wss://relay-${index}.example.org`);
   for (const {destinations, discovery, response} of [
     {destinations: [relayA, relayB], discovery: true as const, response: 'incomplete'},
     {destinations: [relayA, relayB], discovery: true as const, response: 'empty'},
     {destinations: relays, discovery: true as const, response: 'complete'},
-    {destinations: [relayA, relayB], discovery: undefined, response: 'complete'},
   ]) {
     const wait = deferred<string[]>();
     const fixture = harness((url, _wire, sub) => {
@@ -281,7 +296,7 @@ test('the shared deadline rejects incomplete, empty, unattempted and ordinary lo
     await assert.rejects(createNativePublishedRelayLookup(fixture.port, 5).query(
       coordinate, destinations, null, new AbortController().signal, discovery), NativePublishedRelayError);
     if (destinations === relays) assert.equal(fixture.calls.length, 5);
-    assert.deepEqual(fixture.cancelled, fixture.calls.slice(1).map(call => call.id));
+    assert.deepEqual(fixture.cancelled, fixture.calls.filter(call => call.url !== destinations[0]).map(call => call.id));
   }
 });
 
@@ -485,43 +500,42 @@ test('an authenticated exact pin completes before an unrelated silent peer; an i
   assert.deepEqual(fixture.cancelled, [fixture.calls[2]!.id]);
 });
 
-test('the normal native lookup reconciles responding peers and cancels a silent peer after its own budget', async t => {
+test('a named Lookup-only open reconciles responding peers and cancels a silent peer at the shared deadline', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const signed = event('a'.repeat(64)), waiting = deferred<string[]>();
   const fixture = harness((url, _wire, sub) => url === relayA ? [eventFrame(sub, signed), eose(sub)] : waiting.promise);
   const result = createNativePublishedRelayLookup(fixture.port).query(coordinate, [relayA, relayB], null, new AbortController().signal);
   await new Promise<void>(resolve => setImmediate(resolve));
-  t.mock.timers.tick(1_999);
+  t.mock.timers.tick(9_999);
   assert.deepEqual(fixture.cancelled, []);
   t.mock.timers.tick(1);
   assert.deepEqual(await result, [signed]);
   assert.deepEqual(fixture.cancelled, [fixture.calls[1]!.id]);
 });
 
-test('a catalog retry accepts a verified response that takes longer than two seconds on both connections', async t => {
+test('a catalog lookup keeps a verified response that needs longer than two seconds after every peer starts', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const signed = event('a'.repeat(64));
   const fixture = harness((url, _wire, sub) => url === relayA ? [eose(sub)] :
     new Promise(resolve => setTimeout(() => resolve([eventFrame(sub, signed), eose(sub)]), 2_100)));
   const result = createNativePublishedRelayLookup(fixture.port).query(coordinate, [relayA, relayB], null, new AbortController().signal, true);
   await new Promise<void>(resolve => setImmediate(resolve));
-  t.mock.timers.tick(2_000);
-  await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB, relayB]);
   t.mock.timers.tick(2_100);
   assert.deepEqual(await result, [signed]);
-  assert.deepEqual(fixture.cancelled, [fixture.calls[1]!.id]);
+  assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB]);
+  assert.deepEqual(fixture.cancelled, []);
 });
 
-test('named Open retries only a timed-out Lookup relay with the original exact query and a longer connection budget', async t => {
+test('named Open retries a failed Lookup relay with the original exact query and remaining budget', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const signed = event('named');
-  const fixture = harness((url, _wire, sub) => url === relayA ? [eose(sub)] :
-    new Promise(resolve => setTimeout(() => resolve([eventFrame(sub, signed), eose(sub)]), 2_650)));
+  const fixture = harness((url, _wire, sub, index) => {
+    if (url === relayA) return [eose(sub)];
+    if (index === 1) throw new Error('Connection unavailable');
+    return new Promise(resolve => setTimeout(() => resolve([eventFrame(sub, signed), eose(sub)]), 2_650));
+  });
   const result = createNativePublishedRelayLookup(fixture.port)
     .query(coordinate, [relayA, relayB], null, new AbortController().signal).catch(error => error);
-  await new Promise<void>(resolve => setImmediate(resolve));
-  t.mock.timers.tick(2_000);
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(fixture.calls.map(call => call.url), [relayA, relayB, relayB]);
   const [first, retry] = fixture.calls.slice(1);
@@ -529,7 +543,7 @@ test('named Open retries only a timed-out Lookup relay with the original exact q
   assert.notEqual(retry!.id, first!.id);
   t.mock.timers.tick(2_650);
   assert.deepEqual(await result, [signed]);
-  assert.deepEqual(fixture.cancelled, [first!.id]);
+  assert.deepEqual(fixture.cancelled, []);
 });
 
 test('aborting a named Open during its retry cancels the fresh native operation and discards its late reply', async () => {
@@ -563,4 +577,31 @@ test('only an unpinned named Open retries a failed ordinary lookup', async () =>
       .query(target, [relayA], pin, new AbortController().signal), NativePublishedRelayError);
     assert.equal(fixture.calls.length, expected);
   }
+});
+
+test('root and named lookups from one port do not share filters, candidates or cancellation', async () => {
+  const root = {kind: 15129 as const, pubkey: coordinate.pubkey, identifier: '' as const};
+  const rootReply = JSON.parse(JSON.stringify(finalizeEvent({
+    kind: root.kind, created_at: 1, content: 'root', tags: [['x', 'a'.repeat(64)]],
+  }, key)));
+  const namedReply = event('named');
+  const late = deferred<string[]>();
+  const controller = new AbortController();
+  const fixture = harness((_url, wire, sub) => JSON.parse(wire)[2].kinds[0] === 15129
+    ? [eventFrame(sub, rootReply), eventFrame(sub, namedReply), eose(sub)] : late.promise);
+  const lookup = createNativePublishedRelayLookup(fixture.port);
+  const pending = lookup.query(coordinate, [relayA], null, controller.signal);
+  const pinned = await lookup.query(root, [relayA], rootReply.id, new AbortController().signal);
+  assert.deepEqual(pinned, [rootReply]);
+  const rootFilter = JSON.parse(fixture.calls[1]!.requestText)[2];
+  assert.deepEqual(rootFilter, {ids: [rootReply.id], kinds: [15129], authors: [root.pubkey], limit: 32});
+  assert.deepEqual(fixture.cancelled, []);
+  controller.abort();
+  await assert.rejects(pending, NativePublishedRelayError);
+  const cancelled = fixture.calls[0]!;
+  late.resolve([eventFrame(cancelled.subscriptionId, namedReply), eose(cancelled.subscriptionId)]);
+  const reopened = await lookup.query(root, [relayA], null, new AbortController().signal);
+  assert.deepEqual(reopened, [rootReply]);
+  assert.deepEqual(fixture.cancelled, [cancelled.id]);
+  assert.equal(fixture.calls.length, 3);
 });

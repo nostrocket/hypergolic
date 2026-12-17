@@ -1,4 +1,4 @@
-import {bootstrapBrowserCases} from './bootstrap.mjs';
+import {bootstrapBrowserCases, isolationBrowserCases, routingBrowserCases} from './bootstrap.mjs';
 import {relayBrowserCases} from './relay.mjs';
 import {mediaBrowserCases} from './media.mjs';
 import {browserCases} from './neighbor.mjs';
@@ -27,7 +27,8 @@ export const rules = [
   ['theme-reply', 'NAP-THEME', 'error-handling', 'Return the correlated Theme result on quota refusal'],
   ['cleartext-publication', 'NIP-5D', 'security-considerations', 'Refuse ciphertext submitted through generic Relay and Outbox publication'],
   ...['chromium', 'webkit'].flatMap(engine => [
-    ...bootstrapBrowserCases.map(([id,section,title])=>[engine+'-'+id,'NIP-5D',section,engine+' '+title]),
+    ...[...bootstrapBrowserCases, ...isolationBrowserCases].map(([id,section,title,,spec = 'NIP-5D'])=>[engine+'-'+id,spec,section,engine+' '+title]),
+    ...routingBrowserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-INC',section,engine+' '+title]),
     ...relayBrowserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-RELAY',section,engine+' '+title]),
     ...mediaBrowserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-MEDIA',section,engine+' '+title]),
     ...browserCases.map(([id,section,title])=>[engine+'-'+id,'NAP-NEIGHBOR',section,engine+' '+title]),

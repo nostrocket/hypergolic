@@ -176,3 +176,26 @@ test('profile name without a picture uses the signed username when display_name 
   assert.deepEqual(store.getSnapshot(), {user, epoch: 0, displayName: 'mira'});
   store.dispose();
 });
+
+test('a verified saved name appears before refresh and a signed removal clears it without fetching stale media', async t => {
+  const {cache} = await cacheFor(t);
+  const refresh = deferred(), started = deferred();
+  const previous = profileEvent({display_name:'Local', picture});
+  await cache.write(user, 'profile', {events:[previous], fetchedAt:100}, active, signal());
+  const profiles = createIdentityDataService(cache, {async query() {
+    started.resolve();
+    await refresh.promise;
+    return [{event:profileEvent({}, 20)}];
+  }}, () => 100 + IDENTITY_LIMITS.freshMs);
+  let downloads = 0;
+  const store = createProfileAvatarStore(profiles, async () => {downloads++; throw Error('stale picture');});
+  t.after(() => {refresh.resolve(); store.dispose();});
+  store.setIdentity(user, 5, true);
+  store.setForeground(true);
+  await started.promise;
+  assert.deepEqual(store.getSnapshot(), {user,epoch:5,displayName:'Local',savedName:true});
+  refresh.resolve();
+  for (let n = 0; n < 100 && store.getSnapshot()?.savedName; n++) await tick();
+  assert.deepEqual(store.getSnapshot(), {user,epoch:5});
+  assert.equal(downloads,0);
+});

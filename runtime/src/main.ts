@@ -1,7 +1,9 @@
 import {UPDATE_RESOURCE_GUEST_MS} from '../../src/resources/resource-update';
+import {captureRoutingPayload, ROUTING_LIMITS} from '../../src/routing/routing-contract';
 import {createRuntimeShellAdapter, type RuntimeMetadata} from './shell-adapter';
 import {createNeighborSession} from './neighbor-session';
 import {injectNeighborFacade, installNeighborFacade} from './neighbor-guest';
+import {protectGuestRealm} from './guest-realm';
 import {checkGamepadIsolation} from './gamepad-isolation';
 import {createGamepadSession} from './gamepad-session';
 import {installGamepad, grantedGamepad, browserGamepad, injectGamepad, guardGamepadEvents, projectBrowserGamepad} from './gamepad-guest';
@@ -35,9 +37,10 @@ import { createListeningPreview, deliverMediaEvent, injectMediaFacade, installMe
 import { guestMessageReceiver, handleMediaRequest } from './guest-message-receiver';
 import {routeDirectRelay} from './direct-relay';
 import { injectAndroidGuestHelpers } from './android-guest-helpers';
-import { installCloseCheck, CLOSE_CHECK_SERVICE } from './close-check';
+import { installCloseCheck, bindCloseCheck, CLOSE_CHECK_SERVICE, PRIVATE_CLOSE_CHECK_SERVICE } from './close-check';
 import { createGuestRouting } from './intent-delivery';
 import {createIntentAddressReceiver} from './intent-address';
+import {createIncLimitReceiver} from './routing-adapter';
 import { bindResourceMedia, injectResourceMediaGate, isRuntimeGamepadFocused, isRuntimeInputActive } from './resource-media';
 import { createKeysSession } from './keys-adapter';
 import {
@@ -52,7 +55,7 @@ import { ensureSecureRandomUuid, secureUuidV4 } from './secure-random-compat';
 
 type FailureCode = 'invalid-session' | 'bridge-unavailable' | 'fixture-integrity'
   | 'artifact-integrity' | 'gamepad-isolation' | 'runtime-bootstrap' | 'runtime-timeout' | 'frame-navigation';
-type HostDiagnostic = { type: 'ready'; sessionId: string }
+type HostDiagnostic = { type: 'ready' | 'neighbor-busy'; sessionId: string }
   | { type: 'error'; sessionId: string; code: FailureCode };
 declare const __MEDIA_PREVIEW__: boolean;
 
@@ -98,13 +101,6 @@ const csp = [
   "form-action 'none'",
 ].join('; ');
 
-/** Only fixed generated HTML whose bytes were independently verified is admitted. */
-function injectCsp(html: string, policy: string): string {
-  if (!/^<!doctype html>\s*<html lang="en">\s*<head>/i.test(html)) {
-    throw new Error('Unexpected fixture structure');
-  }
-  return html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`);
-}
 async function digest(value: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -124,6 +120,11 @@ function approvalTimeouts(artifact: RuntimeMetadata): Readonly<Record<string, nu
   });
 }
 
+function requiresPrivatePort(artifact: RuntimeMetadata): boolean {
+  if (!artifact.published) return fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
+  return !artifact.legacyReadOnly && (artifact.manifestFormat === 'nip-5d' || artifact.journalCheckpoint === true);
+}
+
 function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sendInputState?: (value: object) => void) {
   const bridge = createShellBridge(hooks);
   const identity = Object.freeze({ dTag: artifact.appId, aggregateHash: artifact.identityHash ?? artifact.aggregateHash });
@@ -137,7 +138,7 @@ function createGuestEndpoint(artifact: RuntimeMetadata, hooks: ShellAdapter, sen
   }
   const environment = {...resolved, capabilities: {...resolved.capabilities,
     domains: Object.freeze(projectedDomains)},
-    services: [...resolved.services, CLOSE_CHECK_SERVICE]};
+    services: [...resolved.services, requiresPrivatePort(artifact) ? PRIVATE_CLOSE_CHECK_SERVICE : CLOSE_CHECK_SERVICE]};
   const frame = createGuestFrame(artifact.title);
   const source = frame.contentWindow;
   if (!source) { bridge.destroy(); throw new Error('Frame unavailable'); }
@@ -186,7 +187,14 @@ function guestStartup() {
 
 function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, send: (message: unknown) => void,
   account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>, afterDelivery:(ack:()=>void)=>void) {
+  let nextBusyReport = 0;
   return createNativeClient(hostWindow.HypergolicHost!, sessionId, {
+    onNeighborBusy() {
+      const now = performance.now();
+      if (!live() || !artifact.published || !artifact.domains.includes('neighbor') || now < nextBusyReport) return;
+      nextBusyReport = now + 5_000;
+      diagnostic({type: 'neighbor-busy', sessionId});
+    },
     ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(key:string,ack:()=>void)=>{
       account.update(key,true);
       afterDelivery(ack);
@@ -242,7 +250,8 @@ function runtimeDispatch(artifact: RuntimeMetadata, bridge: ReturnType<typeof cr
 function mount(artifact: RuntimeMetadata) {
   let legacyGuard: ReturnType<typeof createLegacyDocumentGuard> | undefined;
   const live = () => !stopped && frame.contentWindow === source && (artifact.legacyReadOnly !== undefined ? legacyGuard?.isActive() === true : startup.isReady() && bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId) !== undefined);
-  const privatePort = !artifact.published || artifact.journalCheckpoint === true || (artifact.manifestFormat === 'nip-5d' && !artifact.legacyReadOnly);
+  const enforcePrivateChannel = requiresPrivatePort(artifact);
+  const privatePort = !artifact.published || enforcePrivateChannel;
   const routing = createGuestRouting(artifact.domains, sessionId, live,
     () => { void native.routing({type: 'routing.__register'}).catch(() => {}); }, () => fail('runtime-bootstrap'),
     privatePort ? message => guestPort?.send(message) : undefined);
@@ -273,9 +282,10 @@ function mount(artifact: RuntimeMetadata) {
     ? createMeshGuestReceiver(frame, source, native.mesh, live, sendGuest) : null;
   const keys = artifact.domains.includes('keys') ? createKeysSession(sendGuest, () =>
     live() && isRuntimeInputActive() && document.hasFocus() && document.activeElement === frame, native.keys) : null;
-  const closeCheck = installCloseCheck(source, live,
+  const closeCheck = installCloseCheck(legacyMount ? null : source, live,
     (id, state) => hostWindow.HypergolicHost?.postMessage(JSON.stringify({type: 'close-check.result', sessionId, id, state})),
-    artifact.journalCheckpoint ? {idle: () => frame.inert && native.idleForCheckpoint(), send:sendGuest} : undefined);
+    artifact.journalCheckpoint ? {idle: () => frame.inert && native.idleForCheckpoint(), send:sendGuest} : undefined,
+    enforcePrivateChannel ? sendGuest : undefined);
   const markReady = () => {
     if (!bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId) || !startup.complete()) return;
     if ((keys || artifact.journalCheckpoint) && privatePort) media.refresh();
@@ -291,12 +301,12 @@ function mount(artifact: RuntimeMetadata) {
   const files = artifact.domains.includes('fs') ? fileReceiver(native.request,sendGuest,live,() => isRuntimeInputActive() && document.hasFocus()) : undefined;
   const neighbor = createNeighborSession(artifact.domains, native.request, sendGuest, live);
   const intentAddress = createIntentAddressReceiver(artifact.domains.includes('intent'), live, sendGuest);
-  const enforcePrivateChannel = artifact.published || fixtureName === 'napplet-discovery' || fixtureName === 'nap-support';
+  const incLimit = createIncLimitReceiver(native, artifact.domains.includes('inc'), live);
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
-    {enforcePrivateChannel, direct: artifact.published && artifact.domains.includes('relay') ?
+    {enforcePrivateChannel, incLimit, closeReply:closeCheck.portReply, direct: artifact.published && artifact.domains.includes('relay') ?
       value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
-    domains: artifact.domains, routing, keys, intentAddress, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
+    domains: artifact.domains, routing, keys, intentAddress, incLimit, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     ...runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),
@@ -330,12 +340,12 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
   if (stopped) return;
   if (!isolated) { fail('gamepad-isolation'); return; }
   const {frame, environment, policy, legacyNonce, privatePort} = mount(artifact);
-  const [prefix, withCsp] = artifact.published
-    ? publishedCspParts(rawHtml, policy) : ['', injectCsp(rawHtml, policy)] as const;
+  const [prefix, withCsp] = publishedCspParts(rawHtml, policy);
   if (legacyNonce) {
     const modules = artifact.appId === 'recipe-cards' ? injectLegacyRecipeModules(withCsp) : withCsp;
     const layout = artifact.appId === 'longform' ? injectLegacyLongformLayout(modules) : modules;
-    frame.srcdoc = prefix + guardGamepadEvents(injectLegacyReadOnly(injectAndroidGuestHelpers(injectResourceMediaGate(layout)), legacyNonce));
+    const legacy = injectLegacyReadOnly(injectAndroidGuestHelpers(injectResourceMediaGate(layout)), legacyNonce);
+    frame.srcdoc = prefix + protectGuestRealm(guardGamepadEvents(legacy));
     return;
   }
   const presentation = injectReviewedPresentation(injectEmojiImages(withCsp, artifact), artifact);
@@ -343,8 +353,10 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
   const hasMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
   const injected = injectNappletNamespacePrelude(injectCreatorUpload(guest, artifact), {
     ...environment.capabilities, privatePort,
+    ...(artifact.domains.includes('inc') ? {incPayloadCapture: [captureRoutingPayload, ROUTING_LIMITS] as const} : {}),
     guestBindings: [
       [installPortLiveness],
+      ...(requiresPrivatePort(artifact) ? [[bindCloseCheck] as const] : []),
       [artifact.domains.includes('gamepad') ? grantedGamepad : browserGamepad, installGamepad, projectBrowserGamepad],
       ...(artifact.domains.includes('neighbor') ? [[installNeighborFacade, secureUuidV4] as const] : []),
       ...(artifact.domains.includes('catalog') ? [[catalogBinding, installSnapshotFacade, secureUuidV4, snapshotMethods] as const] : []),
@@ -366,7 +378,7 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
   const withGamepad = privatePort ? withFiles : injectGamepad(withFiles, artifact.domains.includes('gamepad'));
   const withMedia=!privatePort && artifact.published && artifact.domains.includes('media') ? injectMediaFacade(withGamepad) : withGamepad;
   const withCvm = !privatePort && artifact.published && artifact.domains.includes('cvm') ? injectCvmFacade(withMedia) : withMedia;
-  frame.srcdoc = prefix + guardGamepadEvents(!privatePort && hasMesh ? injectMeshFacade(withCvm) : withCvm);
+  frame.srcdoc = prefix + protectGuestRealm(guardGamepadEvents(!privatePort && hasMesh ? injectMeshFacade(withCvm) : withCvm));
 }
 
 async function start(): Promise<void> {

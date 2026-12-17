@@ -27,6 +27,14 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private static let views = NSMapTable<NSString, RestrictedNappletHost>.strongToWeakObjects()
   private let generation = UUID().uuidString.lowercased()
 
+  // Shell layout hint for diagnostics only. It does not change WebKit visibility.
+  var covered = false
+  static func readyViewCounts() -> (Int, Int) {
+    let hosts = views.objectEnumerator()?.allObjects.compactMap { $0 as? RestrictedNappletHost } ?? []
+    let readyViews = hosts.filter { $0.live && $0.ready && !$0.disposed && $0.webView != nil }
+    return (readyViews.count, readyViews.filter { $0.covered }.count)
+  }
+
   static func getMediaSessionCount(_ sessionId: String, generation: String) -> Int? {
     guard CapabilityTransport.leases.sessionActive(generation), let view = views.object(forKey: generation as NSString),
           view.configuration?.sessionId == sessionId, view.live, view.ready, !view.disposed else { return nil }
@@ -820,6 +828,9 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     }
     guard text.utf8.count <= 2048 else { reply(nil, "Diagnostic rejected"); return }
     switch value["type"] as? String {
+    case "neighbor-busy" where value.count == 2:
+      if ready, publishedSource != nil, configuration?.domains.contains("neighbor") == true { emit("neighbor-busy") }
+      reply(nil, nil)
     case "close-check.result":
       receiveCloseCheck(value)
       reply(nil, nil)
@@ -898,7 +909,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
           capturedView.url?.absoluteString == capturedURL.absoluteString else { return }
         let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(envelope) + "}, '*')"
         capturedView.evaluateJavaScript(script, in: nil, in: self.bridgeWorld) { [weak self] result in
-          if case .failure = result { self?.fail("renderer-stopped") }
+          if case .failure(let error) = result { self?.deliveryFailed(error) }
         }
       }) else { return }
     onEvent?(["type": "capability", "lane": type == "legacy.subscribe" ? "legacy-subscription" : type == "outbox.subscribe" ? "outbox-subscription" : "subscription", "sessionId": configuration.sessionId,
@@ -924,7 +935,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       let envelope: [String: Any] = ["type":"cvm.event","sessionId":self.generation,"message":response]
       guard let data = try? JSONSerialization.data(withJSONObject:envelope) else { return }
       let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(String(decoding:data,as:UTF8.self)) + "}, '*')"
-      capturedView.evaluateJavaScript(script,in:nil,in:self.bridgeWorld) { [weak self] result in if case .failure = result { self?.fail("renderer-stopped") } }
+      capturedView.evaluateJavaScript(script,in:nil,in:self.bridgeWorld) { [weak self] result in if case .failure(let error) = result { self?.deliveryFailed(error) } }
     }, reply: deliver)
     guard let token else { deliver(nil); return }
     if !token.isEmpty { onEvent?(["type":"capability","lane":"cvm","sessionId":configuration.sessionId,"generation":generation,"token":token]) }
@@ -949,7 +960,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         let data = try? JSONSerialization.data(withJSONObject: ["type":"media.event", "sessionId":self.generation, "message":message]) else { return }
       let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(String(decoding:data, as:UTF8.self)) + "}, '*')"
       capturedView.evaluateJavaScript(script, in:nil, in:self.bridgeWorld) { [weak self] result in
-        if case .failure = result { self?.fail("renderer-stopped") }
+        if case .failure(let error) = result { self?.deliveryFailed(error) }
       }
     }
     let deliver: ([String: Any]) -> Void = { [weak self] message in
@@ -1072,7 +1083,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
               capturedView.url?.absoluteString == capturedURL.absoluteString else { return }
             let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(envelope) + "}, '*')"
             capturedView.evaluateJavaScript(script, in: nil, in: self.bridgeWorld) { [weak self] result in
-              if case .failure = result { self?.fail("renderer-stopped") }
+              if case .failure(let error) = result { self?.deliveryFailed(error) }
             }
           }, reply: respond) else { return }
       let type = (request["message"] as? [String: Any])?["type"] as? String
@@ -1101,7 +1112,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
             capturedView.url?.absoluteString == capturedURL.absoluteString else { return }
           let script = "window.postMessage({type:'hypergolic.native-response',message:" + self.jsString(envelope) + "}, '*')"
           capturedView.evaluateJavaScript(script, in: nil, in: self.bridgeWorld) { [weak self] result in
-            if case .failure = result { self?.fail("renderer-stopped") }
+            if case .failure(let error) = result { self?.deliveryFailed(error) }
           }
         }, onReview: { [weak self] token in
           guard let self, self.live, !self.disposed else { return }
@@ -1143,14 +1154,24 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     onEvent?(["type": "capability", "sessionId": configuration.sessionId, "generation": generation, "token": token])
   }
 
-  private func emit(_ type: String, code: String? = nil) {
+  private func emit(_ type: String, code: String? = nil, rendererExited: Bool = false) {
     var event: [String: Any] = ["type": type, "sessionId": sessionId ?? ""]
-    if type == "ready" { event["generation"] = generation }
+    if type == "ready" || type == "neighbor-busy" || rendererExited { event["generation"] = generation }
+    if rendererExited { event["rendererExit"] = "terminated" }
     if let code { event["code"] = code }
     onEvent?(event)
   }
 
-  private func fail(_ code: String) {
+  // A pending JavaScript delivery can report process death before WKNavigationDelegate.
+  private func deliveryFailed(_ error: Error) {
+    if (error as? WKError)?.code == .webContentProcessTerminated {
+      fail("renderer-stopped", rendererExited: true)
+    } else {
+      fail("response-delivery-failed")
+    }
+  }
+
+  private func fail(_ code: String, rendererExited: Bool = false) {
     ShellUserIdentity.shared.remove(generation)
     guard !disposed else { return }
     live = false
@@ -1159,7 +1180,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     LinkTransport.revoke(generation)
     ApprovalTransport.revoke(generation)
     CapabilityTransport.leases.revoke(generation)
-    emit("error", code: code)
+    emit("error", code: code, rendererExited: rendererExited)
     destroySession()
   }
 
@@ -1250,7 +1271,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     if view === webView && live { fail("host-load-failed") }
   }
   func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
-    if view === webView { fail("renderer-stopped") }
+    if view === webView { fail("renderer-stopped", rendererExited: true) }
   }
   func webView(_ view: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

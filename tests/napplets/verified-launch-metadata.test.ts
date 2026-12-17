@@ -52,7 +52,7 @@ test('legacy descriptions and snapshot references preserve the signed publicatio
 
 test('launch artwork reuses bounded verified Blossom bytes and rejects mismatched raster formats or cancellation', async () => {
   const fallback = 'https://mirror.example.org/';
-  const requests: unknown[] = [];
+  const requests: {hash:string; mirrors:readonly string[]; maxBytes:number; signal:AbortSignal}[] = [];
   const media = createLaunchReviewMedia({ async readProfile() { return null; } },
     async () => assert.fail('Icon read must not fetch a profile avatar'),
     { async readHtml(hash, mirrors, maxBytes, signal) {
@@ -65,7 +65,12 @@ test('launch artwork reuses bounded verified Blossom bytes and rejects mismatche
   assert.equal(await media.readIcon(icon, controller.signal), 'data:image/png;base64,' + png.toString('base64'));
   await assert.rejects(media.readIcon({...icon, serverHints: []}, controller.signal));
   await media.readIcon({...icon, serverHints: [fallback]}, controller.signal);
-  assert.deepEqual(requests, [server, fallback].map(origin => ({ hash: hash(png), mirrors: [origin], maxBytes: 768 * 1024, signal: controller.signal })));
+  assert.deepEqual(requests.map(({hash,mirrors,maxBytes})=>({hash,mirrors,maxBytes})),
+    [server, fallback].map(origin => ({ hash: hash(png), mirrors: [origin], maxBytes: 768 * 1024 })));
+  for (const request of requests) {
+    assert.notEqual(request.signal, controller.signal); // The shared transport owns cancellation.
+    assert.equal(request.signal.aborted, false);
+  }
   await assert.rejects(media.readIcon({ ...icon, mime: 'image/jpeg' }, controller.signal));
   controller.abort();
   await assert.rejects(media.readIcon(icon, controller.signal));

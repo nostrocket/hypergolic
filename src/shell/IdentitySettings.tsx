@@ -2,6 +2,7 @@ import {LocalKeyNameField} from './LocalKeyNameField';
 import {NearbyDeveloperTools} from './NearbyDeveloperTools';
 import {NeighborSettings} from './NeighborSettings';
 import { developerToolsEnabled } from '../config/build-info';
+import { ShellDiagnostics } from './ShellDiagnostics';
 import { AboutSettings } from './AboutSettings';
 import {DisplaySettings} from './DisplaySettings';
 import { backgroundIdentitySettings } from './identity-settings-lifecycle';
@@ -234,13 +235,12 @@ function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onI
 }
 
 function NappletAccessRoom({session, publishedSessions, checkPublishedUpdate}: Pick<SettingsActions, 'publishedSessions' | 'checkPublishedUpdate'> & {session: IdentitySession}) {
-  const {routing, notificationSettings, listAccess, runtime} = useIdentityOwner();
+  const {notificationSettings, listAccess, runtime} = useIdentityOwner();
   const publishedCount = publishedSessions.length;
   return <>
     {notificationSettings && <NotificationSettings key={`notifications-${session.epoch}`} service={notificationSettings} />}
     <ConversationTrustSettings vault={session.vault} napplets={publishedSessions} />
     <IdentityListSettings service={listAccess ?? null} user={session.vault.selectedPubkey} />
-    {routing && <RoutingSettings key={`routing-${session.epoch}`} service={routing.settings} />}
     {runtime && publishedCount > 0 && <SettingsSection title="Published napplet updates"
       detail={`${publishedCount} ${publishedCount === 1 ? 'napplet' : 'napplets'} in this workspace`} id="published-updates">
       {publishedSessions.map(napplet => <UpdatePublishedNapplet key={napplet.id} session={napplet} check={checkPublishedUpdate} />)}
@@ -256,6 +256,7 @@ function SettingsRooms(props: SettingsRoomProps) {
   const {room, settings, onBack} = props;
   const {relaySettings, resourceSettings, uploadSettings} = useIdentityOwner();
   if (room === 'open-napplet') return <OpenPublishedNapplet open={settings.openPublished} onBack={onBack} />;
+  if (room === 'diagnostics') return <ShellDiagnostics onBack={onBack} />;
   if (room === 'relays') return <RelaySettings service={relaySettings} onBack={onBack} />;
   if (room === 'downloads') return <ResourceSettings service={resourceSettings} onBack={onBack} />;
   if (room === 'uploads') return <UploadSettings service={uploadSettings ?? null} onBack={onBack} />;
@@ -265,7 +266,7 @@ function SettingsRooms(props: SettingsRoomProps) {
 
 function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, failure}: SettingsRoomProps) {
   const {styles} = useShellStyles(createStyles);
-  const {formatNpub, runtime} = useIdentityOwner();
+  const {formatNpub, runtime, routing} = useIdentityOwner();
   const privacy = useDevicePrivacyPreferences(identity.session.vault.selectedPubkey);
   return <>
     {room === 'index' ? settings.indexHeader : <SettingsRoomHeader title={roomTitles[room]} onBack={onBack} />}
@@ -277,6 +278,7 @@ function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, 
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}
       {room === 'display' && <DisplaySettings />}
       {room === 'connections' && <ConnectionsIndex open={open} />}
+      {room === 'defaults' && routing && <RoutingSettings key={identity.session.epoch} service={routing.settings} open={settings.openPublished} />}
       {room === 'access' && <NappletAccessRoom session={identity.session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />}
       {room === 'developer' && <DeveloperSettings onSignedLab={onSignedLab} openBundledTest={settings.openBundledTest} openStateLab={settings.openStateLab} />}
       {room === 'about' && <AboutSettings />}

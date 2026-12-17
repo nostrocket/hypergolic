@@ -1,6 +1,6 @@
 {
   "NIP-5D": {
-    "shell": "f60550c3409d6d81a875088ec83e660571e10504",
+    "shell": "c56ab13d448b9995db58885813e9901569a96218",
     "model": [
       "f60550c3409d6d81a875088ec83e660571e10504"
     ]
@@ -24,7 +24,7 @@
     ]
   },
   "NAP-INC": {
-    "shell": "377bf939c6c906817084b43dd21d424de646dbc2",
+    "shell": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "model": [
       "377bf939c6c906817084b43dd21d424de646dbc2"
     ]
@@ -55,7 +55,7 @@
     ]
   },
   "NAP-NOTIFY": {
-    "shell": "e14f5c9d6a6dd2a69ccf79668c4a3c1e955e1ac9",
+    "shell": "67877ef6c31ec8acee3125c1d8b4c781010e37dc",
     "model": [
       "67877ef6c31ec8acee3125c1d8b4c781010e37dc"
     ]
@@ -85,19 +85,19 @@
     ]
   },
   "NAP-STORAGE": {
-    "shell": "f71e84ebca7474db260346cbfc2d88f41b4e421e",
+    "shell": "4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca",
     "model": [
       "4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca"
     ]
   },
   "NAP-THEME": {
-    "shell": "5ac0490461ca6fec2f0d2e45b4835cf9bc08de24",
+    "shell": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "model": [
       "377bf939c6c906817084b43dd21d424de646dbc2"
     ]
   },
   "NAP-UPLOAD": {
-    "shell": "a7cc17463cbf5d9cb87884b31071bc4fc826034c",
+    "shell": "f5cc981e527e2cc1572793a7a6e5082e5271ac49",
     "model": [
       "f5cc981e527e2cc1572793a7a6e5082e5271ac49"
     ]

@@ -1,6 +1,6 @@
 import Lean
 
-/- NAP-NEIGHBOR 7b81774a. A private address names a user, napplet, and exact
+/- NAP-NEIGHBOR e17ceb62. A private address names a user, napplet, and exact
    carried neighborhood generation. Group and direct traffic have distinct scopes.
    The catalog replay substitutes its actual opaque addresses and signed events. -/
 namespace NeighborIsolation

@@ -310,7 +310,7 @@ test('an authenticated modern guest gets one scoped Shell snapshot after other d
   });
   expect(ready).toMatchObject({cached:true, same:true, callbacks:1});
   expect(ready.snapshot.capabilities.domains.slice().sort()).toEqual(['identity','keys','outbox','resource','shell','storage','theme']);
-  expect(ready.snapshot.services.slice().sort()).toEqual(['hypergolic.close-check.v1','identity','theme']);
+  expect(ready.snapshot.services.slice().sort()).toEqual(['hypergolic.close-check.v2','identity','theme']);
   expect((await trace()).requests).toHaveLength(3);
   expect((await trace()).replies).toEqual([{type:'shell.init', ...ready.snapshot}]);
 });
@@ -424,10 +424,9 @@ test('a modern guest can answer a close check and retires on later window traffi
   const body = page.frameLocator('#napplet').locator('body');
   await expect(body).toHaveText(/#(?:F5A04B|AA4708)/i);
   await body.evaluate(() => {
-    window.addEventListener('message', event => {
-      if (event.source === parent && event.data?.type === 'hypergolic.closeCheck') {
-        parent.postMessage({type:'hypergolic.closeCheck.result', id:event.data.id, state:'dirty'}, '*');
-      }
+    window.addEventListener('hypergolic.closeCheck', event => {
+      (event as CustomEvent).detail.respond('dirty');
+      (event as CustomEvent).detail.respond('clean');
     });
   });
   await page.evaluate(() => window.postMessage({type:'hypergolic.close-check.request', id:'draft-check'}, '*'));
@@ -436,6 +435,68 @@ test('a modern guest can answer a close check and retires on later window traffi
   await body.evaluate(() => parent.postMessage({type:'fixture.finished'}, '*'));
   await expect(page.locator('#napplet')).toHaveCount(0);
   await expect(page.getByRole('alert')).toBeVisible();
+});
+
+test('a busy private guest can answer a close check without admitting malformed or stale clean replies', async ({page}) => {
+  await tracePort(page, ['theme.get.result']);
+  await page.addInitScript(() => {
+    if (window === top) return;
+    window.MessageChannel = class extends MessageChannel {
+      constructor() {
+        super();
+        const send = this.port1.postMessage.bind(this.port1);
+        let request = 0;
+        let late: () => void;
+        window.addEventListener('hypergolic.closeCheck', event => {
+          const {respond} = (event as CustomEvent).detail;
+          switch (++request) {
+            case 1:
+              for (let i = 0; i < 65; i++) send({type:'theme.get', id:'burst-' + i});
+              respond('clean');
+              break;
+            case 2:
+              send({type:'hypergolic.closeCheck.result', id:'malformed', state:'clean', extra:true});
+              break;
+            case 3:
+              late = () => respond('clean');
+              break;
+            case 4:
+              late();
+              respond('dirty');
+              break;
+          }
+        });
+      }
+    };
+  });
+  await openPublished(page, 'early-theme');
+  await expect(page.frameLocator('#napplet').locator('body')).toHaveText(/#(?:F5A04B|AA4708)/i);
+  for (const [id, state] of [['busy','clean'], ['malformed','unknown'], ['expired','unknown'], ['next','dirty']]) {
+    await page.evaluate(id => window.postMessage({type:'hypergolic.close-check.request', id}, '*'), id);
+    await expect.poll(() => page.evaluate(id => (window as any).__publishedTest.requests
+      .filter((request: any) => request.type === 'close-check.result' && request.id === id)
+      .map((request: any) => request.state), id)).toEqual([state]);
+  }
+  expect(await page.evaluate(() => (window as any).portTrace.replies.find((row: any) => row.id === 'burst-64')))
+    .toMatchObject({error:'quota-exceeded'});
+});
+
+test('a v1-only NIP-5D guest keeps its draft and receives no window prompt', async ({page}) => {
+  await openPublished(page, 'early-theme');
+  const body = page.frameLocator('#napplet').locator('body');
+  await expect(body).toHaveText(/#(?:F5A04B|AA4708)/i);
+  await body.evaluate(element => {
+    element.textContent = 'Unsaved draft';
+    window.addEventListener('message', event => {
+      if (event.data?.type === 'hypergolic.closeCheck') {
+        parent.postMessage({type:'hypergolic.closeCheck.result', id:event.data.id, state:'clean'}, '*');
+      }
+    });
+  });
+  await page.evaluate(() => window.postMessage({type:'hypergolic.close-check.request', id:'older'}, '*'));
+  await expect.poll(() => page.evaluate(() => (window as any).__publishedTest.requests
+    .find((request: any) => request.type === 'close-check.result')?.state)).toBe('unknown');
+  await expect(body).toHaveText('Unsaved draft');
 });
 
 test('closing the guest channel retires its published frame', async ({page}) => {

@@ -44,7 +44,7 @@
   "NAP-INC": {
     "repo": "napplet/naps",
     "ref": "master",
-    "revision": "377bf939c6c906817084b43dd21d424de646dbc2",
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "path": "naps/NAP-INC.md"
   },
   "NAP-INTENT": {
@@ -80,13 +80,13 @@
   "NAP-NEIGHBOR": {
     "repo": "napplet/naps",
     "ref": "nap-neighbor",
-    "revision": "7b81774ae8d0ab5c8dc66778d5fe0aae3b4005c3",
+    "revision": "e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b",
     "path": "naps/NAP-NEIGHBOR.md"
   },
   "NAP-NOTIFY": {
     "repo": "napplet/naps",
     "ref": "nub-notify",
-    "revision": "e14f5c9d6a6dd2a69ccf79668c4a3c1e955e1ac9",
+    "revision": "67877ef6c31ec8acee3125c1d8b4c781010e37dc",
     "path": "naps/NAP-NOTIFY.md"
   },
   "NAP-OUTBOX": {
@@ -116,7 +116,7 @@
   "NAP-STORAGE": {
     "repo": "napplet/naps",
     "ref": "nub-storage",
-    "revision": "f71e84ebca7474db260346cbfc2d88f41b4e421e",
+    "revision": "4f4cf0ca7ecbd24c284a5d63bcd85e3de6af37ca",
     "path": "naps/NAP-STORAGE.md"
   },
   "NAP-SYSTEM": {
@@ -128,19 +128,19 @@
   "NAP-THEME": {
     "repo": "napplet/naps",
     "ref": "master",
-    "revision": "5ac0490461ca6fec2f0d2e45b4835cf9bc08de24",
+    "revision": "005a70fd3e3f80f8221219c298c3a74170735b82",
     "path": "naps/NAP-THEME.md"
   },
   "NAP-UPLOAD": {
     "repo": "napplet/naps",
     "ref": "nap-upload",
-    "revision": "a7cc17463cbf5d9cb87884b31071bc4fc826034c",
+    "revision": "f5cc981e527e2cc1572793a7a6e5082e5271ac49",
     "path": "naps/NAP-UPLOAD.md"
   },
   "NIP-5D": {
     "repo": "dskvr/nips",
     "ref": "nip/5d",
-    "revision": "f60550c3409d6d81a875088ec83e660571e10504",
+    "revision": "c56ab13d448b9995db58885813e9901569a96218",
     "path": "5D.md"
   }
 }

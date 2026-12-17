@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {finalizeEvent} from 'nostr-tools/pure';
+import {FeedNotices} from '../../src/network/feed-notices.ts';
 import {createOutboxSubscriptions} from '../../src/outbox/subscriptions.ts';
 import {parseOutboxSubscribe,parseOutboxClose,type OutboxSubscriptionMessage} from '../../src/outbox/subscription-contract.ts';
 import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
@@ -14,12 +15,12 @@ const owner=(generation='outbox-1'):NativeRegistration=>({sessionId:generation,g
 const input=(subId='live',limit=1)=>({type:'outbox.subscribe',id:'request-'+subId,subId,filters:{kinds:[1],limit:8},options:{limit,timeoutMs:1000}});
 const close=(subId='live')=>({type:'outbox.close',id:'close-'+subId,subId});
 const flush=()=>new Promise(resolve=>setTimeout(resolve,5));
-function harness(relays=['wss://one.nostr.net']) {
+function harness(relays=['wss://one.nostr.net'],notices?:FeedNotices) {
   let sequence=0,active=true,routes=relays;
-  const calls:{url:string;sub:string;id:string;wire:string;stopped:number;frame:(text:string)=>void}[]=[],messages:OutboxSubscriptionMessage[]=[],plans:{refresh:boolean;signal:AbortSignal}[]=[];
-  const port:NativeRelayStreamPort={newInstanceId:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,open(id,url,wire,sub,frame){const call={url,sub,id,wire,frame,stopped:0};calls.push(call);return()=>{call.stopped++;};}};
+  const calls:{url:string;sub:string;id:string;wire:string;stopped:number;failed:()=>void;frame:(text:string)=>void}[]=[],messages:OutboxSubscriptionMessage[]=[],plans:{refresh:boolean;signal:AbortSignal}[]=[];
+  const port:NativeRelayStreamPort={newInstanceId:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,open(id,url,wire,sub,frame,failed){const call={url,sub,id,wire,frame,failed,stopped:0};calls.push(call);return()=>{call.stopped++;};}};
   const reads:OutboxReadService={async query(){throw Error('wrong service');},async plan(_input,user,signal,assertActive,refresh){assert.equal(user,owner().user);assertActive();plans.push({refresh:!!refresh,signal});return {relays:routes,source:'cache',missingAuthors:[],incomplete:false};}};
-  const manager=createOutboxSubscriptions(port,reads),session=manager.session({registration:owner(),assertActive(){if(!active)throw Error('identity changed');}});
+  const manager=createOutboxSubscriptions(port,reads,notices),session=manager.session({registration:owner(),assertActive(){if(!active)throw Error('identity changed');}});
   const send=(message:OutboxSubscriptionMessage)=>{messages.push(message);return true;};
   const event=(index:number,content:string)=>calls[index]!.frame(JSON.stringify(['EVENT',calls[index]!.sub,signed(content)]));
   const eose=(index:number)=>calls[index]!.frame(JSON.stringify(['EOSE',calls[index]!.sub]));
@@ -150,4 +151,83 @@ test('a refreshed subscription resumes while its sibling is still resolving', as
     await flush();
     assert.equal(h.calls.length, 4);
   } finally { release(); h.manager.revokeAll(); }
+});
+
+test('network changes cancel pending routing, revalidate routes and skip previously refused peers',async t=>{
+  const h=harness(['wss://one.nostr.net','wss://two.nostr.net']);
+  const settle=async()=>{for(let turn=0;turn<6;turn++)await Promise.resolve();};
+  t.mock.timers.enable({apis:['setTimeout']});
+  try {
+    h.manager.setNetwork(true,1);
+    h.session.subscribe(input(),h.send,'token');
+    await settle();
+    const peer=h.calls[0]!;
+    peer.frame(JSON.stringify(['CLOSED',peer.sub,'restricted: denied']));
+    h.eose(1);
+    h.manager.setNetwork(false,2);
+    assert.ok(h.calls.every(c=>c.stopped===1));
+    h.manager.setNetwork(true,3);
+    h.manager.setNetwork(false,4);
+    t.mock.timers.tick(1000);await settle();assert.equal(h.plans.length,1);
+    h.manager.setNetwork(true,5);
+    t.mock.timers.tick(300);await settle();
+    assert.deepEqual(h.plans.map(p=>p.refresh),[false,true]);
+    assert.deepEqual(h.calls.map(c=>c.url),['wss://one.nostr.net','wss://two.nostr.net','wss://two.nostr.net']);
+    h.manager.setNetwork(true,6);
+    h.session.close(close());
+    t.mock.timers.tick(300);await settle();
+    assert.equal(h.calls.length,3);assert.equal(h.plans.length,2);
+  } finally {h.manager.revokeAll();}
+});
+
+test('a lost path aborts the outstanding Outbox plan and ignores late routes while offline',async()=>{
+  const h=harness();
+  let complete!:()=>void,signal!:AbortSignal;
+  h.reads.plan=async(_input,_user,operation)=>{
+    signal=operation;
+    await new Promise<void>(resolve=>{complete=resolve;});
+    return {relays:['wss://one.nostr.net'],source:'cache',missingAuthors:[],incomplete:false};
+  };
+  try {
+    h.session.subscribe(input(),h.send,'token');await flush();
+    h.manager.setNetwork(false,1);assert.equal(signal.aborted,true);
+    complete();await flush();
+    assert.equal(h.calls.length,0);assert.deepEqual(h.messages,[]);
+    h.manager.setNetwork(true,2);
+    h.session.revoke();
+  } finally {h.manager.revokeAll();}
+});
+
+test('Outbox path changes preserve retry exhaustion and Restart resolves current routes without restoring refused peers',async t=>{
+  t.mock.method(Math,'random',()=>0.5);
+  const notices=new FeedNotices();
+  const h=harness(['wss://one.nostr.net','wss://two.nostr.net'],notices);
+  const settle=async()=>{for(let turn=0;turn<6;turn++)await Promise.resolve();};
+  t.mock.timers.enable({apis:['setTimeout']});
+  try {
+    h.manager.setNetwork(true,1);
+    h.session.subscribe({...input(),options:{limit:1,timeoutMs:15_000}},h.send,'token');
+    await settle();
+    const denied=h.calls[0]!;
+    denied.frame(JSON.stringify(['CLOSED',denied.sub,'auth-required: challenge']));
+    for(let index=1;index<=6;index++){
+      h.eose(index);h.calls[index]!.failed();
+      if(index===6)break;
+      h.manager.setNetwork(true,index+1);
+      t.mock.timers.tick(300); await settle();
+      t.mock.timers.tick(750*2**(index-1));
+    }
+    assert.equal(h.calls.length,7);
+    assert.ok(notices.getSnapshot()[0]?.restart);
+    h.manager.setForeground(false);h.manager.setForeground(true);await settle();
+    assert.equal(h.plans.length,6);
+    h.setRoutes(['wss://one.nostr.net','wss://new.nostr.net']);
+    notices.getSnapshot()[0]!.restart!();await settle();
+    assert.equal(h.plans.length,7);
+    assert.equal(h.plans.at(-1)?.refresh,true);
+    assert.equal(h.calls[7]!.url,'wss://new.nostr.net');
+    h.eose(7);h.event(7,'fresh');
+    assert.equal(h.messages.at(-1)?.type,'outbox.event');
+    h.session.close(close());assert.deepEqual(notices.getSnapshot(),[]);
+  } finally {h.manager.revokeAll();}
 });

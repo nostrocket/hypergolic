@@ -1,7 +1,13 @@
+import {closeFreshPorts} from './port-lifetime';
 import type { bindResourceMedia } from './resource-media';
 import type { createLegacyDocumentGuard } from './legacy-lifecycle';
 
 export function sandboxedFrame(): HTMLIFrameElement {
+  // The packaged embedding page must already restrict network frame navigations.
+  // A later duplicate directive cannot override a permissive first one.
+  const policy = document.head.querySelector<HTMLMetaElement>('meta[http-equiv="Content-Security-Policy"]');
+  const directive = policy?.content.split(';').map(part => part.trim()).find(part => /^frame-src(?:\s|$)/i.test(part));
+  if (directive !== "frame-src 'none'") throw new Error('Missing embedding frame policy');
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -38,7 +44,11 @@ export function createLoadHandler(frame: HTMLIFrameElement, source: Window,
 export function bindFrameListeners(frame: HTMLIFrameElement, source: Window,
   receiveGuest: (event: MessageEvent) => void, loaded: () => void, failed: () => void) {
   const receive = (event: MessageEvent): void => {
-    if (event.isTrusted && (source.length > 0 || event.data?.type === 'hypergolic.nested-document')) {
+    if (!event.isTrusted) return;
+    const nested = event.data?.type === 'hypergolic.nested-document' && event.source &&
+      'parent' in event.source && event.source.parent === source;
+    if (source.length > 0 || nested || (event.source === source && event.data?.type === 'hypergolic.bootstrap-failed')) {
+      closeFreshPorts(event);
       failed();
       return;
     }

@@ -2,7 +2,7 @@ import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 import { publicResourceHttps } from '../resources/resource-contract.ts';
 
-export const UPLOAD_SPEC = 'a7cc17463cbf5d9cb87884b31071bc4fc826034c';
+export const UPLOAD_SPEC = 'f5cc981e527e2cc1572793a7a6e5082e5271ac49';
 export const BLOSSOM_SPEC = 'b5bd2801d1763aa635fc8fea7a76597e0eb18990';
 export const UPLOAD_LIMITS = Object.freeze({ fileBytes: 10 * 1024 * 1024, chunkBytes: 256 * 1024,
   sessionConcurrent: 1, processConcurrent: 2, pendingReviews: 8, retainedStatuses: 128,

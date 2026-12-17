@@ -17,6 +17,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from urllib.request import urlopen
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 IMPLEMENTED = ('trace-host', 'host-boundary', 'renderer-loss', 'network-receiver',
@@ -47,6 +48,24 @@ def parse_nodes(xml):
             visit(child, depth + int(is_web))
     visit(tree)
     return nodes
+
+def replacement_page(original, inventory):
+    if len(inventory) != 1 or inventory[0].get('type') != 'page':
+        return False
+    page = inventory[0]
+    if not page.get('id') or not original.get('id') or page['id'] == original['id']:
+        return False
+    def document(row):
+        url = urlsplit(row.get('url') or '')
+        query = parse_qs(url.query, keep_blank_values=True)
+        generation = query.pop('sessionId', [])
+        if len(generation) != 1 or not generation[0]:
+            return None, None
+        return (url.scheme, url.netloc, url.path, query, url.fragment), generation[0]
+    prior, first = document(original)
+    current, second = document(page)
+    return bool(prior and current == prior and first != second)
+
 
 def outer_webview(nodes):
     # Chromium can expose a nested virtual WebView with slightly different bounds.
@@ -394,6 +413,29 @@ class Driver:
         self.capture('02-boundary')
         self.result['limitations'] = self.result['boundary']['unproven']
 
+    def verify_renderer_recovery(self, targets, original, pid):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            try:
+                after = targets()
+            except (OSError, ValueError):
+                after = []
+            if replacement_page(original, after):
+                break
+            time.sleep(0.2)
+        else:
+            raise CheckFailed('No single replacement WebView with a fresh generation')
+        _, nodes = self.wait(lambda ns: any(label(n) == 'Host colors' for n in ns),
+                             'recovered host theme')
+        outer_webview(nodes)
+        self.dom_snapshot()  # Independently check guest readiness, theme and domains.
+        if self.adb_run('shell', 'pidof', self.args.package).split() != pid or targets() != after:
+            raise CheckFailed('App restarted or replacement page did not remain stable')
+        self.result['rendererLoss']['targetsAfter'] = after
+        self.check('renderer-recovered', 'New document and generation, same fixture and app process')
+        self.capture('02-renderer-recovered')
+        self.result['limitations'] = ['This observes one focused fixture. Stale native leases require the boundary tests.']
+
     def renderer_loss(self):
         self.session_loss('renderer-loss','renderer-stopped','rendererLoss')
 
@@ -434,6 +476,9 @@ class Driver:
             self.result[record_key]['probe'] = probe
             if probe.get('status') != 'passed':
                 raise CheckFailed(mode+' unsupported or unobserved: '+str(probe.get('error')))
+            if mode == 'renderer-loss':
+                self.verify_renderer_recovery(targets, pages[0], pid)
+                return
             expected = 'Runtime unavailable: '+expected_code
             _, nodes = self.wait(lambda ns: any(label(n) == expected for n in ns),
                                  'native '+expected_code+' callback', expected_error=expected)

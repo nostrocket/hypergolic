@@ -144,3 +144,38 @@ test('a held guest list review leaves capacity for the trusted profile', async t
     await assert.rejects(review);
   }
 });
+
+test('only the selected signed revision can confirm a saved profile or authorise avatar use', async t => {
+  const {cache} = await setup(t);
+  const current = event({name:'Local', picture:'https://files.example.org/p.png',about:'Private to this check'});
+  const now = 10 + IDENTITY_LIMITS.freshMs;
+  const live = () => {};
+  await cache.write(user,'profile',{fetchedAt:10,events:[current]},live,signal());
+  const seen: unknown[] = [];
+  const preview = (name: unknown) => {seen.push(name);};
+  for (const rows of [null, [], [{event:event({name:'Previous'}, 5)}]]) {
+    const resolver = createIdentityDataService(cache,{async query(){
+      if (!rows) throw new RelayQueryError();
+      return rows;
+    }}, () => now);
+    assert.equal(await resolver.readProfile(user,signal(),live,preview),null);
+    assert.deepEqual(seen.pop(),{name:'Local'});
+    assert.equal((await cache.read(user,'profile',live,signal()))?.fetchedAt,10);
+  }
+  const resolver = createIdentityDataService(cache,{async query(){return [{event:current}];}}, () => now);
+  assert.equal((await resolver.readProfile(user,signal(),live,preview))?.picture,'https://files.example.org/p.png');
+  assert.deepEqual(seen.pop(),{name:'Local'});
+  assert.equal((await resolver.readProfile(user,signal(),live,preview))?.name,'Local');
+  assert.deepEqual(seen,[]);
+});
+
+test('revoking a preview prevents the relay lookup and final delivery', async t => {
+  const {cache} = await setup(t);
+  const controller = new AbortController();
+  await cache.write(user,'profile',{fetchedAt:1,events:[event({name:'Ada'})]},()=>{},signal());
+  let calls = 0;
+  const resolver = createIdentityDataService(cache,{async query(){calls++;return [];}}, () => 1 + IDENTITY_LIMITS.freshMs);
+  await assert.rejects(resolver.readProfile(user,controller.signal,()=>{},()=>controller.abort()));
+  assert.equal(controller.signal.aborted,true);
+  assert.equal(calls,0);
+});

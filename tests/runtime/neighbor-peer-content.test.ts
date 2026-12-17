@@ -121,19 +121,36 @@ test('Own providers return only the current author’s retained public signed ar
   assert.equal(await own.blob(peer,digest),null);
 });
 
-async function signedUpdate(time:number, icon:Uint8Array) {
-  const body=new TextEncoder().encode('<!doctype html><html><head><title>Garden</title></head><body>'+time+'</body></html>');
-  const event=JSON.parse(JSON.stringify(finalizeEvent({kind:35129,created_at:time,content:'Garden',
-    tags:[['d','garden'],['x',sha(body)],['icon',sha(icon),'image/png']]},new Uint8Array(32).fill(4))));
-  const manifest=await verifyManifest({kind:35129,pubkey:event.pubkey,identifier:'garden',relayHints:[]},event);
+async function signedUpdate(time:number, icon:Uint8Array, kind:15129|35129|5129=35129, label=String(time)) {
+  const body=new TextEncoder().encode('<!doctype html><html><head><title>Garden</title></head><body>'+label+'</body></html>');
+  const names=kind===35129?[['d','garden']]:[];
+  const event=JSON.parse(JSON.stringify(finalizeEvent({kind,created_at:time,content:'Garden',
+    tags:[...names,['x',sha(body)],['icon',sha(icon),'image/png']]},new Uint8Array(32).fill(4))));
+  const coordinate=kind===5129?{kind,eventId:event.id}:
+    kind===15129?{kind,pubkey:event.pubkey,identifier:'' as const,relayHints:[]}:
+    {kind,pubkey:event.pubkey,identifier:'garden',relayHints:[]};
+  const manifest=await verifyManifest(coordinate,event);
   const artifact=await verifyArtifact(manifest,body);
   return {artifact,pin:descriptorForPublishedArtifact(artifact,'00000000-0000-4000-8000-000000000001'),event,body};
 }
 const artwork=new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNM0AAAAASUVORK5CYII=','base64'));
 
 test('installed-version exchange sends the original manifest, fetches its two signed files and stages only an opted-in installed slot',async t=>{
+  const [prior,next]=await Promise.all([signedUpdate(100,artwork),signedUpdate(101,artwork)]);
+  await checkExchange(t,35129,prior,next);
+});
+
+for (const kind of [15129,35129] as const) test(`kind ${kind} exchange fetches the lowest-ID replacement at the installed timestamp only with consent`,async t=>{
+  const [one,two]=await Promise.all([signedUpdate(100,artwork,kind,'one'),signedUpdate(100,artwork,kind,'two')]);
+  const [next,prior]=one.event.id<two.event.id?[one,two]:[two,one];
+  await checkExchange(t,kind,prior,next);
+});
+
+type SignedUpdate=Awaited<ReturnType<typeof signedUpdate>>;
+async function checkExchange(t:TestContext,kind:15129|35129,prior:SignedUpdate,next:SignedUpdate) {
   const {a,b,left}=await pair(t);
-  const prior=await signedUpdate(100,artwork), next=await signedUpdate(101,artwork);
+  const snapshot=await signedUpdate(101,artwork,5129);
+  const otherKind=await signedUpdate(101,artwork,kind===15129?35129:15129);
   const pushes:string[]=[]; const files:string[]=[];
   let installed=true,revision=0,published=0,icons=0;
   const receiver=createUpdateExchange({
@@ -142,7 +159,7 @@ test('installed-version exchange sends the original manifest, fetches its two si
     push:async()=>assert.fail(),published:()=>assert.fail(),staged:()=>{revision++;},
   });
   const sender=createUpdateExchange({
-    installed:()=>[next.pin],retained:async()=>next.artifact,
+    installed:()=>[next.pin,snapshot.pin],retained:async(_owner,pin)=>pin.eventId===next.event.id?next.artifact:snapshot.artifact,
     icon:async(_owner,_artifact,source)=>{assert.equal(source,'published');icons++;return artwork;},
     file:async()=>assert.fail(),published:()=>{published++;},staged:()=>assert.fail(),
     push:async(_session,wire,json)=>{pushes.push(json);await receiver.receive(a.catalog,a.peer,wire,JSON.parse(json));return true;},
@@ -158,7 +175,8 @@ test('installed-version exchange sends the original manifest, fetches its two si
   assert.deepEqual(files,[]);
   await a.catalog.updates.setChoice(a.peer.owner,a.group.channelKey,'get',true);
   installed=false; await receive(); installed=true;
-  await receiver.receive(a.catalog,a.peer,'nearby',prior.event);
+  for (const {event} of [prior,snapshot,otherKind]) await receiver.receive(a.catalog,a.peer,'nearby',event);
+  await sender.installed(b.catalog,b.peer.owner,snapshot.pin,'published');
   assert.deepEqual(files,[]);
   await Promise.all([receive(),receive()]);
   assert.equal(revision,1);
@@ -169,7 +187,7 @@ test('installed-version exchange sends the original manifest, fetches its two si
   assert.deepEqual(await a.catalog.updates.list(a.peer.owner,a.group.channelKey,'share'),[]);
   await assert.rejects(left.fetchUpdateFile(a.catalog,a.peer,'nearby',sha(prior.body)));
   await receive(); assert.equal(files.length,2);
-});
+}
 
 test('a missing or mismatched signed update proof cannot extend a Resource lease, and disabling Get aborts staging in flight',async t=>{
   const next=await signedUpdate(105,artwork), prior=await signedUpdate(99,artwork);

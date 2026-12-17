@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createCapabilityBroker } from '../../src/runtime/capability-broker.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 import { identityResult } from '../../src/runtime/capability-protocol.ts';
+import { createNappletDiagnostics } from '../../src/runtime/napplet-diagnostics.ts';
 import { NativeLeases } from './native-leases.ts';
 import { setup, hex } from '../storage/harness.ts';
 const registration = (patch: Partial<NativeRegistration> = {}): NativeRegistration => ({ sessionId: 'feed-lab-1', generation: 'generation-1', epoch: 0,
@@ -35,6 +36,29 @@ test('query broker preserves native correlation and canonical empty/error semant
   assert.deepEqual(native.results.get(second), { type: 'relay.query.result', id: 'failure', error: 'relay query failed' });
   assert.equal(sqlite.calls.length, before); assert.equal(calls, 2);
 });
+test('opt-in query diagnostics report elapsed time without retaining filters, identifiers or errors', async t => {
+  const {database} = await setup(t), native = new NativeLeases(), owner = registration();
+  let now = 100, offline = false;
+  const diagnostics = createNappletDiagnostics(() => now);
+  const broker = createCapabilityBroker(database, native, {registration: owner, diagnostics, assertActive() {}}, {
+    async query() {
+      assert.equal(diagnostics.snapshot().at(-1)?.title, 'Relay query pending');
+      now += 625;
+      if (offline) throw new Error('private transport detail');
+      return [];
+    },
+  });
+  for (const id of ['private-first', 'private-second']) {
+    const token = native.add(owner, {...request(id), filters:[{authors:[hex(4)], limit:1}]});
+    await broker.dispatch(token);
+    offline = true;
+  }
+  assert.deepEqual(diagnostics.snapshot().slice(1), [
+    {id:2, elapsed:0, title:'Relay query completed', detail:'Elapsed 625 ms.'},
+    {id:3, elapsed:625, title:'Relay query failed', detail:'Elapsed 625 ms.'},
+  ]);
+});
+
 test('missing grant, foreign generation and invalid filters cannot dispatch a read', async t => {
   const { database } = await setup(t), native = new NativeLeases(); let calls = 0;
   for (const [owner, captured, wire] of [

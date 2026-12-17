@@ -1,3 +1,4 @@
+import type {RelayReadQueue} from './relay-read-queue.ts';
 import {encryptedEvent} from '../security/encrypted-event.ts';
 import type { QueryBatchVerifier } from './native-event-verifier.ts';
 import type { NostrEvent } from 'nostr-tools/pure';
@@ -14,7 +15,7 @@ export interface RelayQueryService {
   queryDetailed?(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
 export type RelayQueryResult = Readonly<{ events: readonly Readonly<{ event: NostrEvent }>[]; incomplete: boolean; relayHints?: Readonly<Record<string, readonly string[]>>; failedRelays?: readonly string[]; reachableRelays?: readonly string[] }>;
-type DetailedQueryOptions = Readonly<{publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true; onlyRelays?: readonly string[]}>;
+type DetailedQueryOptions = Readonly<{enrichment?:true; publicOnly?: boolean; maximumFilters?: number; timeoutMs?: number; allowPartialOnLimit?: boolean; allowSearch?: boolean; completeRelays?: true; onlyRelays?: readonly string[]}>;
 export interface DetailedRelayQueryService extends RelayQueryService {
   queryDetailed(filters: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, options?: DetailedQueryOptions): Promise<RelayQueryResult>;
 }
@@ -63,9 +64,9 @@ function readPeerFrames(port: NativeQueryPort, request: PeerRequest, lifetime: R
     : port.queryPublishedRelay(operation,relay,wire,subscription);
 }
 type PeerRead = (relay: string, index: number) => Promise<'complete' | 'invalid' | 'failed'>;
-async function readPeers(relays: readonly string[], readRelay: PeerRead, retry: boolean, workers: 1 | 2): Promise<void> {
-  // Two peers leave native capacity for other reads. A failed connection gets
-  // one fresh attempt; invalid frames never retry or contribute partial data.
+async function readPeers(relays: readonly string[], readRelay: PeerRead, retry: boolean, workers: 1 | 2 | 3): Promise<void> {
+  // Only retry-enabled callers get a second attempt on connection failure.
+  // Invalid frames never retry or contribute partial data.
   let next = 0;
   const worker = async () => {
     while (next < relays.length) {
@@ -203,9 +204,45 @@ function queryLifetime(signal: AbortSignal, active: () => void, budget: number, 
     },
   };
 }
+type PeerDispatch = {
+  port: NativeQueryPort; relay: string; index: number; lifetime: ReturnType<typeof queryLifetime>;
+  active(): void; used: Set<string>; wireFilters: readonly QueryFilter[]; budget: number; peers: number;
+  completeRelays: boolean; outbox: boolean; background: boolean; queue: RelayReadQueue | undefined;
+  admitPeer: AdmitPeer | undefined; configuredRelays(): readonly string[];
+};
+
+/** Recheck the selected route and issue the native ticket only after both admission queues. */
+async function dispatchPeer(context: PeerDispatch) {
+  const {port, relay, lifetime, queue, admitPeer, used} = context;
+  const check = () => {
+    context.active();
+    lifetime.checkDeadline?.();
+    if (lifetime.aborted()) throw new RelayQueryError();
+  };
+  const release = admitPeer ? await admitPeer(lifetime.signal, check) : undefined;
+  const read = async () => {
+    check();
+    if (queue && !context.configuredRelays().includes(relay)) throw new RelayQueryError();
+    const operation = port.newInstanceId();
+    if (!uuid.test(operation) || used.has(operation)) throw new RelayQueryError();
+    used.add(operation);
+    const subscription = 'query_' + operation.replaceAll('-', '');
+    const wire = relayQueryWire(subscription, context.wireFilters);
+    lifetime.track(operation);
+    try {
+      const frames = await readPeerFrames(port, {operation,relay,wire,subscription}, lifetime,
+        context.budget, context.peers, context.index, context.completeRelays, context.outbox);
+      return {frames,subscription};
+    } finally { lifetime.complete(operation); }
+  };
+  try {
+    return await (queue ? queue.run(context.background ? 'background' : 'read', lifetime.signal, read) : read());
+  } finally { release?.(); }
+}
+
 /** App-side only. Destinations come from trusted Network settings, never guest JSON. */
 export function createNativeRelayQuery(port: NativeQueryPort,
-  destinations: () => readonly string[], timeoutMs: number = QUERY_LIMITS.timeoutMs, options:Readonly<{allowPartialOnLimit?:boolean;outbox?:true;admitPeer?:AdmitPeer;verifyBatch?:QueryBatchVerifier}> = {}): DetailedRelayQueryService {
+  destinations: () => readonly string[], timeoutMs: number = QUERY_LIMITS.timeoutMs, options:Readonly<{allowPartialOnLimit?:boolean;outbox?:true;admitPeer?:AdmitPeer;queue?:RelayReadQueue;verifyBatch?:QueryBatchVerifier}> = {}): DetailedRelayQueryService {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > QUERY_LIMITS.timeoutMs) throw new RelayQueryError();
   const counts = options.outbox ? OUTBOX_QUERY_COUNTS : QUERY_LIMITS;
   let concurrent = 0;
@@ -233,8 +270,12 @@ export function createNativeRelayQuery(port: NativeQueryPort,
   async function runQuery(input: readonly QueryFilter[], signal: AbortSignal, assertActive: () => void, partialAtDeadline: boolean,
     detailed?: DetailedQueryOptions): Promise<RelayQueryResult> {
       const {wireFilters,filters,ranked,budget,relays}=prepare(input,detailed);
+      const current = options.queue?.capture();
       if (concurrent >= QUERY_LIMITS.concurrent) throw new RelayQueryBusyError();
-      const active = () => { if (signal.aborted) throw new RelayQueryError('relay query cancelled'); assertActive(); };
+      const active = () => {
+        if (signal.aborted || (current && !current())) throw new RelayQueryError('relay query cancelled');
+        assertActive();
+      };
       active();
       concurrent++;
       const used = new Set<string>();
@@ -243,7 +284,7 @@ export function createNativeRelayQuery(port: NativeQueryPort,
         partial:partialAtDeadline && (detailed?.allowPartialOnLimit ?? options.allowPartialOnLimit) === true};
       const completeRelays = detailed?.completeRelays === true;
       const collection = queryCollection(filters, relays, aggregation, completeRelays), {result} = collection;
-      const lifetime = queryLifetime(signal, active, budget, options.outbox === true || completeRelays,
+      const lifetime = queryLifetime(signal, active, budget, !!options.queue || options.outbox === true || completeRelays,
         operation => port.cancelPublishedRelay(operation), () => partialAtDeadline && (collection.completed() > 0 || completeRelays) ? result(true) : undefined);
       const {checkDeadline} = lifetime;
       try {
@@ -251,28 +292,13 @@ export function createNativeRelayQuery(port: NativeQueryPort,
             active();
             checkDeadline?.();
             if (lifetime.aborted()) throw new RelayQueryError();
-            const operation = port.newInstanceId();
-            if (!uuid.test(operation) || used.has(operation)) throw new RelayQueryError();
-            used.add(operation);
-            const subscription = 'query_' + operation.replaceAll('-', '');
-            const wire = relayQueryWire(subscription, wireFilters);
             let batch: NostrEvent[];
             try {
-              const checkPeer = () => {
-                active();
-                checkDeadline?.();
-                if (lifetime.aborted()) throw new RelayQueryError();
-              };
-              const release = options.admitPeer ? await options.admitPeer(lifetime.signal, checkPeer) : undefined;
-              let frames: string[];
-              try {
-                checkPeer();
-                lifetime.track(operation);
-                frames = await readPeerFrames(port,{operation,relay,wire,subscription},lifetime,budget,relays.length,index,completeRelays,options.outbox===true);
-              } finally {
-                lifetime.complete(operation);
-                release?.();
-              }
+              const {frames,subscription} = await dispatchPeer({
+                port, relay, index, lifetime, active, used, wireFilters, budget, peers: relays.length,
+                completeRelays, outbox:options.outbox===true, background:detailed?.enrichment===true,
+                queue:options.queue, admitPeer:options.admitPeer, configuredRelays,
+              });
               active();
               if (lifetime.aborted()) throw new RelayQueryError();
               try {
@@ -297,10 +323,11 @@ export function createNativeRelayQuery(port: NativeQueryPort,
             return 'complete';
         };
         const work = async () => {
-          // Outbox data reads share native admission. Standalone verification
-          // callers without that pool retain their sequential dispatch contract.
-          const workers = !options.outbox || completeRelays || options.admitPeer ? 2 : 1;
-          await readPeers(relays, readRelay, completeRelays, workers);
+          // Start ordinary public reads together. The shared queue caps all such
+          // reads at three and reserves the fourth native slot for opening apps.
+          const parallelPublic = options.queue && !options.outbox && !partialAtDeadline && detailed?.publicOnly;
+          const serial = options.outbox && !completeRelays && !options.admitPeer;
+          await readPeers(relays, readRelay, completeRelays, parallelPublic ? 3 : serial ? 1 : 2);
           active();
           checkDeadline?.();
           if (collection.completed() === 0) {

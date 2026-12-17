@@ -17,19 +17,56 @@ Intent grant for modern delivery. An INC grant alone supplies only the existing
 INC operations. Public kind 31129 preferences affect local defaults only after
 the explicit Settings import described below.
 
+**Settings → Default Napplets** groups choices by task for the selected identity.
+Choose a registered napplet, switch publishers or clear a default without
+removing the registration. For an eligible publication included with Hypergolic,
+**Open to register** verifies the packaged signed event and exact HTML locally.
+The ordinary launch and access review applies. Return to Settings after launch
+to choose it. Opening or updating a package never sets a preference. A
+registered publisher and identifier take precedence over any packaged version
+of the same application.
+
 An explicit handler or chooser request takes precedence. Otherwise the shell
 uses the user's saved default if it supports the exact intent. Next it looks
 for an installed NIP-5D named napplet matching the supplied recommendation.
-The review can select another compatible handler. When a recommendation is
+The review can select another compatible handler for a single request or remember it. When a saved default or recommendation is
 unavailable or denied, the shell offers the other compatible installed choices
 through ordinary review. Cancelling the entire invocation ends the request.
 A recommendation alone leaves the user's saved default unchanged. A
 recommendation never triggers network lookup or installation.
- Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
+
+Modern handlers advertise matching signed `z` roles and `i` conventions. A convention matches its role and action exactly. Trailing `i` fields advertise parameter names. Incomplete or conflicting advertisements add no route. Catalog IDs distinguish publishers. Legacy roles and conventions can differ, and a specific legacy dTag shared by publishers is rejected. A channel target shared by multiple live views is also rejected.
+
+For the two public open conventions, shell policy matches signed parameter
+names on the destination. Modern profile viewers advertise `pubkey` for
+`napplet:profile/open` and note readers advertise `target` for
+`napplet:note/open`. This check also applies to a recommendation or an explicit
+modern selection. A verified legacy caller can still explicitly address a
+matching convention without modern parameter matching. Legacy INC topics retain
+their own exact subscription checks.
+
+[Manifest advertisements](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INTENT.md#manifest-catalog-contract)
+describe names only. Availability continues to show the actual signed
+advertisements. The shell never inspects payload contents to choose a handler
+or infers types and required fields from parameter names. Other conventions
+retain exact matching and support explicit payloads with empty advertisements.
+The receiver validates the actual data. See the [interoperability survey](intent-interoperability.md).
+
+A focused invocation without a compatible handler offers **Open Discover**.
+This separate navigation uses the ordinary catalog with no search, payload,
+sender or recommendation passed to the guest. The original request returns
+`no handler` even when Discover opens. Use Back and retry after verifying and
+opening a suitable napplet. Checking availability alone opens no sheet.
 
 Every dispatch reviews the actual native-bound requester, handler/publisher and complete bounded JSON payload. A default or explicit dTag never waives this approval. The user may explicitly save a default through the chooser or Settings. Settings also clears preferences and removes registration. Removal leaves napplet data and verified artifact storage intact. Opening the napplet again restores registration. Handlers that cannot be verified are hidden from routing and their saved preferences are inactive. Verifying that handler again restores its eligible preferences. If the historical v1 catalog is corrupt or incompatible, a fresh current catalog accepts new registrations and preserves the old database for recovery.
 
 Routing and Discover Open share a native review slot with Upload and signing. A focused requester receives `review busy` when that slot is occupied. Discover Open returns `busy`. A pending Upload or signing request can appear when the current review ends, subject to its existing lease. An in-flight signing presentation and its publication receipt keep the slot while focused and foregrounded.
+
+Before activation, the shell rechecks the reviewed publication, its existing
+workspace cards and native generations. It checks the registration again after
+waiting for readiness and before sending. Closing or replacing a reviewed
+destination can invalidate the request. Success means the shell accepted the
+delivery. It does not establish which content the napplet displayed.
 
 A matching loaded handler is reused unless `newWindow: true` or `reuse: false` requests another view. Review states that another view will open. `focus: false` preserves the caller's focus. A closed handler follows the ordinary exact pinned manifest and admission path. A modern `focus: false` dispatch requires an already-ready instance of the exact pin. A cold target returns `handler requires focus` without opening a view.
 
@@ -68,13 +105,13 @@ write. Normal dispatch review and recipient permission checks still apply.
 
 ## Topics and channels
 
-Every running view gets its own opaque peer ID. Read the sender ID from a topic event to open a channel back to that view. Restarting or replacing a view gives it a new ID. A catalog name or publisher address cannot open a channel. [NAP-INC endpoint identity](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md#L74-L87)
+Every running view gets its own opaque peer ID. Read the sender ID from a topic event to open a channel back to that view. Restarting or replacing a view gives it a new ID. A catalog name or publisher address cannot open a channel. [NAP-INC endpoint identity](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#L74-L87)
 
-The runtime matches opaque topics such as `napplet:ping` byte-for-byte. A convention such as `napplet:note/open?text=hello` routes to `napplet:note/open` with a text payload. Reusing a callback creates a separate handle each time. Each live handle receives the event, and closing the last handle unsubscribes the view and withdraws any pending review for that topic. [NAP-INC topic conventions](https://github.com/napplet/naps/blob/377bf939c6c906817084b43dd21d424de646dbc2/naps/NAP-INC.md#topic-conventions)
+The runtime matches opaque topics such as `napplet:ping` byte-for-byte. A convention such as `napplet:note/open?text=hello` routes to `napplet:note/open` with a text payload. Reusing a callback creates a separate handle each time. Each live handle receives the event, and closing the last handle unsubscribes the view and withdraws any pending review for that topic. [NAP-INC topic conventions](https://github.com/napplet/naps/blob/005a70fd3e3f80f8221219c298c3a74170735b82/naps/NAP-INC.md#topic-conventions)
 
 Each loaded view separately approves each exact topic. Emission targets only approved same-identity subscribers, with no sender echo. Foreground switching retains delivery. Background pauses topics and preserves the existing loaded session's approval, with no payload backlog. Close, update and identity transitions revoke the old generation and its topic authority.
 
-Each new channel reviews its two actual native endpoints once. The target's inbound handle is enqueued before opener success. Messages and broadcasts thereafter need no new prompts. Channels close on background, endpoint destruction, identity change or bounded delivery overflow. New channels on return require fresh approval. Bounded terminal control records can survive background and arrive on return; payloads cannot. Endpoint destruction reports `peer destroyed`, as required by the pinned draft.
+Each new channel reviews its two actual native endpoints once. The target's inbound handle is enqueued before opener success. Messages and broadcasts thereafter need no new prompts. Channels close on background, endpoint destruction, identity change or bounded delivery overflow. New channels on return require fresh approval. Bounded terminal control records can survive background and arrive on return; payloads cannot. Endpoint destruction reports `peer destroyed`, as required by the pinned draft. An oversized channel payload closes the affected channel with `payload too large`. Broadcast checks each channel independently. A recipient queue that cannot accept the message closes its channel with `buffer overflow` while healthy channels still receive the same payload.
 
 The pinned SDK retains an unclaimed channel handle/message/terminal record. Local `ChannelHandle.close()` immediately retains a record containing the channel id, without a reason; the other endpoint receives `closed`. The draft allows an absent reason. Native evidence checks these original SDK values rather than adding synthetic acknowledgements.
 
@@ -88,7 +125,7 @@ The locked Kehto runtime patch selects explicit whole-operation overrides after 
 
 ## Engineering bounds and unsupported input
 
-JSON capture rejects accessors, symbols, unexpected keys/prototypes, cycles, sparse arrays, nonfinite numbers, negative zero and unsupported values. Payload limits are 32KiB UTF-8, depth32 and 2048 nodes. Identifiers, roles, topics and conventions have explicit UTF-8/length limits. Modern `invoke(uri, options)` and `open(uri, options)` transpose unique decoded
+JSON capture rejects accessors, symbols, unexpected keys/prototypes, cycles, sparse arrays, nonfinite numbers, negative zero, unpaired UTF-16 surrogates and unsupported values. Payload limits are 32 KiB of UTF-8 JSON, depth 32 and 2,048 nodes. The INC binding rejects values outside its JSON model and rejects oversized topics before sending. For channel size failures and binding queue overflow it sends a private Hypergolic control. The broker verifies the INC grant and channel membership and supplies the terminal reason. The public `inc.channel.close` request takes only its channel ID. Identifiers, roles, topics and conventions have explicit UTF-8/length limits. Modern `invoke(uri, options)` and `open(uri, options)` transpose unique decoded
 query pairs into text fields. Literal plus stays plus. A bare NIP-19 `naddr`
 fragment supplies a kind 35129 recommendation for the exact publisher and
 case-sensitive identifier. The binding uses a local NIP-19 decode request

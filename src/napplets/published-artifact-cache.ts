@@ -4,7 +4,7 @@ import { fail, type RequestOptions, type SQLiteModule, type TrustedApp } from '.
 import { referenceForPublishedPin } from './resolve-link.ts';
 import {matchesPublishedAppKey,rootPublisher,snapshotEventId} from './published-identity.ts';
 import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
-import { NappletVerificationError, assertVerifiedArtifact, nativeBodyOf, verifyPublishedBody, MAX_HTML_BYTES, MAX_MANIFEST_BYTES, verifyArtifact, verifyManifest, type VerifiedNappletArtifact } from './verified-artifact.ts';
+import { NappletVerificationError, assertVerifiedArtifact, nativeBodyOf, verifyPublishedBody, MAX_HTML_BYTES, MAX_MANIFEST_BYTES, verifyArtifact, verifyManifest, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 
 export const PUBLISHED_ARTIFACT_CACHE_DATABASE = 'hypergolic-published-artifacts-v1.db';
 export const PUBLISHED_ARTIFACT_CACHE_MAX_ROWS = 32;
@@ -20,6 +20,7 @@ export type PublishedArtifactCacheAuthority = Readonly<{
 }>;
 
 export interface PublishedArtifactCache {
+  manifest(eventId: string, options?: RequestOptions): Promise<VerifiedNappletManifest | null>;
   get(identifier: string, eventId: string, options?: RequestOptions & {readonly repairCorrupt?: boolean}): Promise<VerifiedNappletArtifact | null>;
   put(artifact: VerifiedNappletArtifact, options?: RequestOptions): Promise<void>;
   revoke(): void;
@@ -133,6 +134,23 @@ export async function openPublishedArtifactCache(
       });
     };
     const cache: PublishedArtifactCache = {
+      async manifest(eventId, options) {
+        assertOpen();
+        if (!HEX64.test(eventId) || !matchesPublishedAppKey(appId,eventId,publisher)) return fail('INVALID_INPUT');
+        const rows = await request(options, io => io.all<{signed_event: string}>(
+          `SELECT signed_event FROM verified_published_artifacts WHERE user = ? AND publisher = ? AND identifier = ?
+            AND event_id = ? AND length(CAST(signed_event AS BLOB)) <= ?`, user, publisher, appId, eventId, MAX_MANIFEST_BYTES));
+        assertOpen();
+        if (rows.length !== 1) return null;
+        try {
+          const manifest = await verifyManifest(referenceForPublishedPin(publisher,appId,eventId), JSON.parse(rows[0]!.signed_event));
+          assertOpen();
+          return manifest.eventId === eventId ? manifest : null;
+        } catch (error) {
+          if (error instanceof NappletVerificationError || error instanceof SyntaxError) return null;
+          throw error;
+        }
+      },
       get: async (identifier, eventId, options) => {
         assertOpen();
         if (identifier !== appId || !HEX64.test(eventId) || !matchesPublishedAppKey(identifier,eventId,publisher)) return fail('INVALID_INPUT');

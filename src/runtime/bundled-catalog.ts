@@ -13,7 +13,7 @@ export const BUNDLED_FIXTURES = Object.freeze({
     domains: Object.freeze(['storage', 'system'])}),
   'close-lab': Object.freeze({title: 'Close Lab', appId: 'close-lab', sha256: 'b57c0dd6a86e9254c268cb72b26c5a8cd43db07906953cac2b959fb4ecb13a91', aggregateHash: '4bbc33b8f202b1ae603bf8aa0f5a37acb68470519a58bd0cfeb071b626dc280a', domains: Object.freeze(['theme'])}),
   'nap-support': Object.freeze({title: 'NAP Support', appId: 'nap-support',
-    sha256: '749e5414f784e84d3b94942d2d4f9a8b61b696edb967d2a593132102453eb252', aggregateHash: 'c3a7144af9459c516f07ef1732913d7edc3d059fc6a2e489f3e3bb33c2350337', domains: Object.freeze(['link', 'theme'])}),
+    sha256: 'e05d0c2359972fac79e420be86d22ff01c2bd0ed5ad2ac6e51dfe3f02a3fd640', aggregateHash: '4287dd0cd25f4e6bfcf5ccb042e2dbd3694cf6cc52fe22bcd33016879f6fc246', domains: Object.freeze(['link', 'theme'])}),
   'routing-lab-peer': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: '45e7580fb9469e9618a530be884dc2a585b09be3aa7b955082d565b36990d8a1', aggregateHash: '910af60f0b1a2ab065b262bf48a5cca9327286cfb44062fe1dd9fa17e8ef004e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'routing-lab': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: '45e7580fb9469e9618a530be884dc2a585b09be3aa7b955082d565b36990d8a1', aggregateHash: '910af60f0b1a2ab065b262bf48a5cca9327286cfb44062fe1dd9fa17e8ef004e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'upload-queue-lab': Object.freeze({title: 'Upload Queue Lab', appId: 'upload-queue-lab',
@@ -27,7 +27,7 @@ export const BUNDLED_FIXTURES = Object.freeze({
     sha256: '6ff9d52c117d030b28a66b3c2a6bc28674aef83a4148412cca3048cb49d8db1e', aggregateHash: '27a16dadfdd3768ac305bc05aa4d693fa3fdde429470e83057e3d675105a576f',
     domains: Object.freeze(['resource', 'link', 'theme']) }),
   'feed-lab': Object.freeze({ title: 'Feed Lab', appId: 'feed-lab',
-    sha256: 'f32d7e76ca80e5e210a81ffe8e03c799dcb35d6acc66765af728a87ca1a4da60', aggregateHash: '60ac82311fc04a93b3218d9bfaf23256c4a1f6902c59147a5542c9d2e27f0606',
+    sha256: '063396c1a4e0ee0be4b9fbb972f4e3b234ea1bb109ae2e11587613530de52ed3', aggregateHash: '5cb96e8ed79af63afee1578d6fad36282bfc9a8f46b02c7a0910cc4257591da4',
     domains: Object.freeze(['identity', 'outbox', 'relay', 'theme']) }),
   'ux-lab': Object.freeze({ title: 'UX Lab', appId: 'ux-lab',
     sha256: '01ab63dbcdadab0b44fd6f3b9a6bcfbd98d8c1de1510f96c821d3efe1876909c',
@@ -46,6 +46,9 @@ export const BUNDLED_FIXTURES = Object.freeze({
   // Exact previous artifacts for saved views; excluded from new openings and publication.
   'routing-lab-v1': Object.freeze({title: 'Routing Lab', appId: 'routing-lab', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
   'routing-lab-peer-v1': Object.freeze({title: 'Routing Lab Peer', appId: 'routing-lab-peer', sha256: 'e52489d7e52c6649b258312efe85d5e5206622551d95de117e0791bcbac7184c', aggregateHash: 'ca599ba52c91fcf8e5adff7e51312e2bacbda205bca57df613041ca46c2abe7e', domains: Object.freeze(['intent', 'inc', 'notify', 'config', 'theme'])}),
+  'feed-lab-v2': Object.freeze({ title: 'Feed Lab', appId: 'feed-lab',
+    sha256: 'f32d7e76ca80e5e210a81ffe8e03c799dcb35d6acc66765af728a87ca1a4da60', aggregateHash: '60ac82311fc04a93b3218d9bfaf23256c4a1f6902c59147a5542c9d2e27f0606',
+    domains: Object.freeze(['identity', 'outbox', 'relay', 'theme']) }),
   'feed-lab-v1': Object.freeze({ title: 'Feed Lab', appId: 'feed-lab',
     sha256: '2cb048da03eb3f9d9759a04961960ca2bc469386e8edddc58df4f54cdc8b92d0', aggregateHash: 'eec5f146e50415c9c07db0298682a75d4e4c94e7e3ef7e18a3f37a87e1825642',
     domains: Object.freeze(['identity', 'outbox', 'relay', 'theme']) }),
@@ -68,7 +71,7 @@ export const BUNDLED_FIXTURES = Object.freeze({
 });
 export type BundledFixture = keyof typeof BUNDLED_FIXTURES;
 export const ARCHIVED_FIXTURES = Object.freeze([
-  'state-lab-v1', 'state-lab-peer-v1', 'resource-lab-v1', 'approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3', 'feed-lab-v1', 'routing-lab-v1', 'routing-lab-peer-v1',
+  'state-lab-v1', 'state-lab-peer-v1', 'resource-lab-v1', 'approval-lab-v1', 'approval-lab-v2', 'approval-lab-v3', 'feed-lab-v1', 'feed-lab-v2', 'routing-lab-v1', 'routing-lab-peer-v1',
 ] as const satisfies readonly BundledFixture[]);
 export function isArchivedFixture(id: string): boolean {
   return ARCHIVED_FIXTURES.some(archive => archive === id);

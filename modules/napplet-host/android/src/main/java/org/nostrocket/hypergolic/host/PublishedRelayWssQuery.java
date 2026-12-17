@@ -73,7 +73,23 @@ public final class PublishedRelayWssQuery {
         InetAddress::getAllByName, DNS, defaultFactory(), HttpsURLConnection.getDefaultHostnameVerifier());
   }
 
-  interface TimedRead extends PublishedHttpsTransport.Cancellation { int timeoutMs(); }
+  interface TimedRead extends PublishedHttpsTransport.Cancellation {
+    int timeoutMs();
+    default Timings timings() { return null; }
+  }
+
+  /** Local to one opted-in read. Records envelope arrival, never event validity or contents. */
+  static final class Timings {
+    private final long started = System.nanoTime();
+    long connectedMs = -1, firstEventMs = -1, eoseMs = -1;
+
+    private long elapsed() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started); }
+    void connected() { connectedMs = elapsed(); }
+    void accepted(TextKind kind) {
+      if (kind == TextKind.EVENT && firstEventMs < 0) firstEventMs = elapsed();
+      if (kind == TextKind.EOSE) eoseMs = elapsed();
+    }
+  }
   @FunctionalInterface interface SendAction { void run() throws IOException; }
   interface PublicationControl extends PublishedHttpsTransport.Cancellation {
     default void attach(Socket socket) throws IOException {}
@@ -121,10 +137,12 @@ public final class PublishedRelayWssQuery {
         }
         catch (IllegalArgumentException invalid) { throw new IOException("Relay rejected WebSocket upgrade", invalid); }
         abort.check();
+        Timings timings = cancellation instanceof TimedRead ? ((TimedRead) cancellation).timings() : null;
+        if (timings != null) timings.connected();
         if (cancellation instanceof PublicationControl) {
           ((PublicationControl) cancellation).send(() -> { output.write(requestFrame); output.flush(); });
         } else { output.write(requestFrame); output.flush(); }
-        return readMessages(input, output, abort, shouldStop);
+        return readMessages(input, output, abort, shouldStop, timings);
       }
     } finally { abort.close(); }
   }
@@ -292,10 +310,10 @@ public final class PublishedRelayWssQuery {
   }
 
   private static List<String> readMessages(DeadlineInput input, OutputStream output, AbortMonitor abort,
-      TextStopPolicy shouldStop) throws IOException {
+      TextStopPolicy shouldStop, Timings timings) throws IOException {
     PublishedRelayWebSocketFrames frames = new PublishedRelayWebSocketFrames();
     byte[] buffer = new byte[PublishedRelayWebSocketFrames.MAX_READ];
-    ResponseCollector collector = new ResponseCollector(shouldStop);
+    ResponseCollector collector = new ResponseCollector(shouldStop, timings);
     int responseBytes = 0;
     while (!collector.complete()) {
       abort.check();
@@ -354,7 +372,7 @@ public final class PublishedRelayWssQuery {
     return false;
   }
   private static IOException invalidUrl() { return new IOException("Only credential-free public WSS DNS relay URLs are supported"); }
-  public enum TextKind { EVENT, OTHER, EOSE }
+  public enum TextKind { EVENT, OTHER, EOSE, CLOSED }
   /** Classification is made only after the caller structurally validates JSON and subscription id. */
   public interface TextStopPolicy {
     TextKind classify(String completeText) throws IOException;

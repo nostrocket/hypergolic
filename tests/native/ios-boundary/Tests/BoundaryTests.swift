@@ -21,6 +21,21 @@ final class BoundaryTests: XCTestCase {
     return value
   }
 
+  func testReadyViewCountsFollowCoverAndDisposal() async throws {
+    let (ready, covered) = RestrictedNappletHost.readyViewCounts()
+    let p = Probe()
+    probe = p
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().0, ready)
+    try await p.ready()
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().0, ready + 1)
+    p.host.covered = true
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().1, covered + 1)
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().0, ready + 1)
+    p.host.destroySession()
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().0, ready)
+    XCTAssertEqual(RestrictedNappletHost.readyViewCounts().1, covered)
+  }
+
   // Transport-only admission; this theme-only fixture confers no storage permission.
   // Genuine SDK authorization and SQLite are exercised in the owning-app journey.
   private func configured() async throws -> Probe {

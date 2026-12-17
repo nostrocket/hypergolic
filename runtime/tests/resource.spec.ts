@@ -159,6 +159,8 @@ for (const mode of ['one', 'all']) test(`SDK ${mode} object URL revocation befor
 
 test('trusted media gate pauses, retains position, rejects hidden play and requires manual Play on return', async ({page}) => {
   const frame = await open(page,'audio');
+  const policy = await frame.locator('meta[http-equiv="Content-Security-Policy"]').first().getAttribute('content');
+  expect(policy?.split('; ')).toEqual(expect.arrayContaining(['media-src blob:', "connect-src 'none'"]));
   await frame.locator('#load').click();await expect(frame.locator('#status')).toHaveText('Resource loaded.');
   await frame.locator('#play-resource').click();
   await expect.poll(() => frame.locator('audio').evaluate((media:HTMLAudioElement)=>media.currentTime)).toBeGreaterThan(0.5);

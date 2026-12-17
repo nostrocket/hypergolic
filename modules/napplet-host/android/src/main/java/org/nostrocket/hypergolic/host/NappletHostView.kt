@@ -173,7 +173,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
         if (request.isForMainFrame) fail("host-load-failed")
       }
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        fail("renderer-stopped"); destroySession(); return true
+        if (view === webView) fail("renderer-stopped", if (detail.didCrash()) "crashed" else "terminated")
+        return true
       }
     }
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -318,6 +319,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
           }
           if (text.toByteArray(Charsets.UTF_8).size > 2048) return@addWebMessageListener
           when (data.optString("type")) {
+            "neighbor-busy" -> if (ready && data.length() == 2 && published != null &&
+              configuration?.grantedDomains?.contains("neighbor") == true) emit("neighbor-busy")
             "close-check.result" -> receiveCloseCheck(data)
             "ready" -> if (data.length() == 2 && !ready) {
               ready = true
@@ -330,6 +333,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
                 reply.postMessage(JSONObject().put("type", "identity.snapshot").put("sessionId", generation)
                   .put("pubkey", pubkey).toString())
               }
+              updateDrawing()
               emit("ready")
             }
             "error" -> if (data.length() == 3 && data.optString("code").matches(Regex("[a-z-]{1,80}"))) fail(data.getString("code"))
@@ -549,6 +553,33 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     webView.evaluateJavascript("window.__hypergolicGamepadState?.($snapshot)", null)
   }
 
+  private var covered = false
+
+  // Alpha and off-screen transforms alone leave Chromium drawing invisible cards.
+  // Keep initial boot and the live overview visible. Never pause process-wide timers.
+  fun setCovered(value: Boolean) {
+    covered = value
+    updateDrawing()
+  }
+
+  private fun updateDrawing() {
+    if (disposed || !ready) return
+    webView.visibility = if (covered) View.INVISIBLE else View.VISIBLE
+    updateWebViewLifecycle()
+  }
+
+  private var webViewPaused = false
+
+  private fun updateWebViewLifecycle() {
+    // INVISIBLE alone leaves Chromium polling for controllers. Pause only this
+    // WebView, keeping boot, live overview cards and native media sessions intact.
+    val pause = !mediaForeground || (ready && loaded && covered && !active &&
+      !finiteVideo.hasSession() && !liveRadio.hasSession() && !guestMedia.hasSession())
+    if (webViewPaused == pause) return
+    webViewPaused = pause
+    if (pause) webView.onPause() else webView.onResume()
+  }
+
   fun setActive(active: Boolean) {
     if (disposed || this.active == active) return
     this.active = active
@@ -577,13 +608,11 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     guestMedia.focusChanged(playingAllowed)
     applyGuestMediaOutput()
     if (loaded) webView.evaluateJavascript("window.__hypergolicMediaActive?.($playingAllowed)", null)
-    // Loaded foreground views also render the live overview. Focus gates media and
-    // privileged actions separately; pausing an unfocused renderer blanks its card.
+    updateWebViewLifecycle()
     if (mediaForeground) {
-      webView.onResume()
       val deliveries = deferredMedia.values.toList(); deferredMedia.clear()
       deliveries.forEach { it() }
-    } else webView.onPause()
+    }
   }
 
   private fun setGuestMediaOutput(allowed: Boolean) {
@@ -933,16 +962,17 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     webView.postDelayed({ if (live && !ready) fail("readiness-timeout") }, 15000)
   }
 
-  private fun emit(type: String, code: String? = null) {
+  private fun emit(type: String, code: String? = null, rendererExit: String? = null) {
     val payload = mutableMapOf<String, Any>("type" to type, "sessionId" to (sessionId ?: ""))
-    if (type == "ready") payload["generation"] = generation
+    if (type == "ready" || type == "neighbor-busy" || rendererExit != null) payload["generation"] = generation
+    if (rendererExit != null) payload["rendererExit"] = rendererExit
     if (code != null) payload["code"] = code
     onHostEvent(payload)
   }
   private fun maySelectFile(): Boolean = live && loaded && ready && !disposed && active &&
     configuration?.allowsUpload == true && UploadTransport.leases.isRegistered(generation)
 
-  private fun fail(code: String) {
+  private fun fail(code: String, rendererExit: String? = null) {
     ShellUserIdentity.remove(generation)
     if (disposed) return
     live = false
@@ -953,7 +983,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     LinkTransport.revoke(generation)
     ApprovalTransport.revoke(generation)
     CapabilityTransport.leases.revoke(generation)
-    emit("error", code)
+    emit("error", code, rendererExit)
     destroySession()
   }
   fun destroySession() {
@@ -997,6 +1027,10 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       mediaForeground = foreground
       val views = synchronized(publishedViews) { publishedViews.toList() }
       views.forEach { if (!foreground) it.closeCheckId = null; it.updateMediaPlayback() }
+    }
+    fun readyViewCounts(): Pair<Int, Int> = synchronized(publishedViews) {
+      val readyViews = publishedViews.filter { it.live && it.ready && !it.disposed }
+      readyViews.size to readyViews.count { it.covered }
     }
     fun getMediaSessionCount(sessionId: String, generation: String): Int? {
       if (!CapabilityTransport.leases.sessionActive(generation)) return null

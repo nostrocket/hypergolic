@@ -8,6 +8,7 @@ export interface ShellIdentity {
   npub: string;
   keyLabel?: string;
   displayName?: string;
+  savedName?: boolean;
   avatar?: ImageProps['source'];
   avatarKey?: string;
 }

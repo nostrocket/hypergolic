@@ -28,7 +28,7 @@ Routing Peer has distinct `routing-lab-peer` dTag/session with matching HTML. To
 
 ## Tooling and reference provenance
 
-Use each fixture's pinned package/lockfile and [README](../napplets/ux-lab/README.md). UX and Approval currently pin SDK0.27.2, Vite plugin0.14.1, conformance CLI0.2.18, Playwright1.63.0, Vite7.3.7 and TypeScript6.0.3. SDK/core runtime behavior and conformance skips need separate review; a Ready/conformance label is not native boundary proof.
+Use each fixture's pinned package/lockfile and [README](../napplets/ux-lab/README.md). UX and Approval currently pin SDK0.27.2, Vite plugin0.14.1, conformance CLI0.2.18, Playwright1.63.0, Vite 7.3.8 and TypeScript6.0.3. SDK/core runtime behavior and conformance skips need separate review; a Ready/conformance label is not native boundary proof.
 
 | Reference | Role and pinned revision |
 | --- | --- |

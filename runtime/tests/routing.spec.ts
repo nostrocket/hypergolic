@@ -1,4 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
+import {tracePort} from './port-trace';
+import {createIncLimitReceiver} from '../src/routing-adapter';
 // Browser transport doubles verify shipped SDK/adapters; they are not native workflow proof.
 async function open(page: Page) {
   await page.addInitScript(() => {
@@ -105,6 +107,114 @@ test('INC emissions stay fire-and-forget in the guest wire despite internal nati
   expect(Object.keys(emit).sort()).toEqual(['payload','topic','type']); expect(emit).not.toHaveProperty('id'); expect(emit).not.toHaveProperty('sender');
   await expect(guest.locator('#topic-events')).toBeEmpty();
 });
+test('INC rejects a 32,808-byte topic payload before it reaches the private port', async ({page}) => {
+  await tracePort(page, ['inc.emit']);
+  await open(page);
+  const frame = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+  const fits = '⚡'.repeat(10_922);
+  const oversized = fits + 'é'.repeat(20);
+  const raw = '{"label":"é + ⚡ 😀","nested":[null,false,0,{"__proto__":{"literal":true},"empty":""}]}';
+  expect(Buffer.byteLength(JSON.stringify(fits))).toBe(32_768);
+  expect(Buffer.byteLength(JSON.stringify(oversized))).toBe(32_808);
+  const refusals = await frame.evaluate(({fits, oversized, raw}) => {
+    const inc = (window as any).napplet.inc;
+    const rejected: string[] = [];
+    for (const value of [oversized, {nested:[new Uint8Array([1])]}, {nested:{['\ud83d']:'invalid'}}, ['\ude00']]) {
+      try { inc.emit('opaque-topic', value); } catch (error) { rejected.push((error as Error).name); }
+    }
+    inc.emit('opaque-topic', JSON.parse(raw));
+    inc.emit('opaque-topic', fits);
+    return rejected;
+  }, {fits, oversized, raw});
+  const topic = 'opaque-topic';
+  const events = [{type:'inc.emit', topic, payload:JSON.parse(raw)}, {type:'inc.emit', topic, payload:fits}];
+  // Serialize in the browser before evaluation returns, including own __proto__ data.
+  const atPort = () => page.evaluate(() => JSON.stringify((window as any).portTrace.requests));
+  const atNative = () => page.evaluate(() => JSON.stringify(
+    (window as any).routingNative.calls.filter((call: any) => call.type === 'inc.emit')));
+  await expect.poll(async () => JSON.parse(await atPort())).toEqual(events);
+  await expect.poll(async () => JSON.parse(await atNative())).toEqual(events);
+  expect(refusals).toEqual(['RangeError', 'TypeError', 'TypeError', 'TypeError']);
+});
+
+test('INC size failures send only channel closure controls and retain the delivered reason', async ({page}) => {
+  await tracePort(page, ['inc.channel.broadcast', 'inc.channel.emit', 'inc.channel.close', 'hypergolic.inc.limit']);
+  await open(page);
+  const frame = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+  await frame.evaluate(async () => {
+    const guest = window as any;
+    const inc = guest.napplet.inc;
+    guest.sizeChannel = await inc.channel.open('peer-for-size');
+    const large = 'x'.repeat(32_767);
+    guest.sizeChannel.emit(large);
+    inc.channel.broadcast(large);
+  });
+  const controls = [
+    {type:'hypergolic.inc.limit', channelId:'native-channel', limit:'size'},
+    {type:'hypergolic.inc.limit', limit:'size'},
+  ];
+  await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests)).toEqual(controls);
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).routingNative.calls.filter((call: any) => call.type === 'inc.__limit')))
+    .toEqual(controls.map(control => ({...control, type:'inc.__limit'})));
+  await page.evaluate(() => (window as any).routingPush({type:'inc.channel.closed', channelId:'native-channel', reason:'payload too large'}));
+  await expect.poll(() => frame.evaluate(() => {
+    let closed;
+    const handle = (window as any).sizeChannel.onClosed((event: unknown) => { closed = event; });
+    handle.close();
+    return closed;
+  })).toEqual({channelId:'native-channel', reason:'payload too large'});
+});
+
+test('INC binding queue overflow reports the reason and retains its accepted messages', async ({page}) => {
+  await tracePort(page, ['inc.channel.close', 'hypergolic.inc.limit']);
+  await open(page);
+  const frame = page.frames().find(value => value.parentFrame() === page.mainFrame())!;
+  await frame.evaluate(async () => {
+    const guest = window as any;
+    guest.bufferedChannel = await guest.napplet.inc.channel.open('peer-with-buffer');
+  });
+  await page.evaluate(() => {
+    for (let payload = 0; payload < 33; payload++) {
+      (window as any).routingPush({type:'inc.channel.event', channelId:'native-channel', sender:'peer-with-buffer', payload});
+    }
+  });
+  const closed = {channelId:'native-channel', reason:'buffer overflow'};
+  const control = {type:'hypergolic.inc.limit', channelId:closed.channelId, limit:'buffer'};
+  await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests)).toEqual([control]);
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).routingNative.calls.filter((call: any) => call.type === 'inc.__limit')))
+      .toEqual([{...control, type:'inc.__limit'}]);
+  const retained = await frame.evaluate(() => {
+    const buffered: unknown[] = [];
+    let terminal;
+    const channel = (window as any).bufferedChannel;
+    channel.on((event: {payload:unknown}) => buffered.push(event.payload)).close();
+    channel.onClosed((event: unknown) => { terminal = event; }).close();
+    return {buffered, terminal};
+  });
+  expect(retained).toEqual({buffered:Array.from({length:32}, (_, index) => index), terminal:closed});
+});
+
+test('INC private limit notifications require the live INC grant and exact fields', () => {
+  const sent: unknown[] = [];
+  const native = {async routing(value: unknown) { sent.push(value); return null; }};
+  const limit = {type:'hypergolic.inc.limit', limit:'buffer', channelId:'channel'};
+  let live = false;
+  const receive = createIncLimitReceiver(native, true, () => live);
+  expect(receive(limit)).toBe(true);
+  live = true;
+  expect(createIncLimitReceiver(native, false, () => true)(limit)).toBe(true);
+  expect(receive({...limit, sender:'forged'})).toBe(true);
+  expect(receive({...limit, channelId:undefined})).toBe(true);
+  expect(receive({...limit, limit:'unauthorized'})).toBe(true);
+  expect(receive({...limit, type:'inc.__limit'})).toBe(false);
+  expect(receive({type:'inc.channel.close'})).toBe(false);
+  expect(sent).toEqual([]);
+  expect(receive(limit)).toBe(true);
+  expect(sent).toEqual([{...limit, type:'inc.__limit'}]);
+});
+
 test('a guest cannot forge native pushes and wrong-generation pushes have no SDK recipient', async ({page}) => {
   const guest = await open(page); await guest.locator('#subscribe').click();
   const frame = page.frames().find(value => value.parentFrame() === page.mainFrame())!;

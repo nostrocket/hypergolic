@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "platform": "ios",
-  "scope": "58 main ios JavaScript package contributors and 8 native notice entries. Other native/transitive and runtime attribution review remains open.",
+  "scope": "59 main ios JavaScript package contributors and 8 native notice entries. Other native/transitive and runtime attribution review remains open.",
   "components": [
     {
       "name": "SDWebImage",
@@ -1292,20 +1292,20 @@
     },
     {
       "name": "semver",
-      "version": "7.8.5",
+      "version": "7.8.6",
       "license": "ISC",
       "repository": {
         "type": "git",
         "url": "git+https://github.com/npm/node-semver.git"
       },
-      "packageJsonSha256": "7c94cb7f2a53c27b20d76386ec144c062894dbcc909cfabd0f728c37874b1776",
+      "packageJsonSha256": "0a3f93689bb0be4e2fcdabc585da62ae24695f1abefc6974d68968c8918af381",
       "scope": "main iOS JavaScript source-map contributor",
       "notices": [
         {
-          "file": "js-semver-7.8.5-LICENSE.txt",
+          "file": "js-semver-7.8.6-LICENSE.txt",
           "sourcePath": "LICENSE",
-          "sourceCoordinate": "semver@7.8.5",
-          "sourceUrl": "https://www.npmjs.com/package/semver/v/7.8.5",
+          "sourceCoordinate": "semver@7.8.6",
+          "sourceUrl": "https://www.npmjs.com/package/semver/v/7.8.6",
           "sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
           "bytes": 765
         }
@@ -1392,14 +1392,14 @@
   ],
   "mainJavaScriptProfile": {
     "platform": "ios",
-    "reviewedMetroBundleSha256": "f23214bc40f08114448fab9775ab86badb9c7ea783cec2ccb44296755ea4f2e7",
-    "sourceMapSha256": "81ccaf83e3a2678565f73d60c038d2ca9c6e1c91f09c6e212fc036da8e8e485c",
+    "reviewedMetroBundleSha256": "306ee3713269d91563ca64b99f2ce81435dae8a843c7bed4865e40c9be87e307",
+    "sourceMapSha256": "2f78840b7cf33dc83052f4229c4ccdfb35da5131592a8d922bfe7adbe46c555f",
     "packageIdentityCount": 59,
     "suppliedOriginalFileCount": 56,
     "sharedOriginalPackageCount": 4,
     "dependencyInputs": {
-      "package.json": "9d7b9b19e8231b84d0fefe8300dfb6bb0130d484aa2b680cec1dd3fd257a819a",
-      "pnpm-lock.yaml": "5b2e84398261256d226d986f8a65d46c0b6cdf21e1298b85acb761f1fbb09e78",
+      "package.json": "1c5868b8e85f50d27870cdb0d78af2c97ffaa94061ef2a14f0548117bcd57cdb",
+      "pnpm-lock.yaml": "d0452855b7c77e47d60199e619d2e5dff646e9080ad587cd9894aa76504fbb11",
       "node_modules/.pnpm/@expo+cli@58.1.20_@expo+dom-webview@58.0.2_expo-constants@58.0.16_expo@58.0.24_react-na_9e33ccae367f67a78635be2cb8b90a55/node_modules/@expo/cli/package.json": "98f35dbe2ac27fd7ee90905352ab6215fc157f80094f6e7c2bce87ebd1e85c39",
       "node_modules/.pnpm/@react-native+js-polyfills@0.88.1/node_modules/@react-native/js-polyfills/package.json": "4b540e4c8ea9920faeefdaa16a7da7dd49ff5521fd168153ef52aa5e975f837b",
       "node_modules/.pnpm/expo@58.0.24_@babel+core@7.29.7_@expo+dom-webview@58.0.2_react-native-worklets@0.13.0_@_e4077e8daa009d5de0ae5ebaf648044e/node_modules/expo/package.json": "a818f429d76946b5fddaa804ac67ebcc45cfe232a47b1bf7a30b66f1c0c3c9ac",
@@ -1426,7 +1426,7 @@
       "node_modules/.pnpm/react-native-gesture-handler@3.3.0_react-native@0.88.1_@babel+core@7.29.7_@react-native_b2f6696ee0a672602e00329259e59717/node_modules/react-native-gesture-handler/package.json": "e662c78f69e36947e39b7d4e1265e12a5c976dcdec584da4a1b7369cd44fbd05",
       "node_modules/.pnpm/react-native-worklets@0.13.0_@babel+core@7.29.7_@react-native+metro-config@0.88.1_@babe_bc56d9ab56e73b28d35c31eb1f837328/node_modules/react-native-worklets/package.json": "aa8f3e796568bedf9b72b8cac0b1935a2356a5cd5ba5bd7735e75e1bad7e9ead",
       "node_modules/.pnpm/react-native-reanimated@4.7.1_react-native-worklets@0.13.0_@babel+core@7.29.7_@react-na_bbb623bb11b5342864751febb74c7aff/node_modules/react-native-reanimated/package.json": "48f6747c1b290642a1391402d2b8f342ee2c141840a9c7a12afe0f72e55c170c",
-      "node_modules/.pnpm/semver@7.8.5/node_modules/semver/package.json": "7c94cb7f2a53c27b20d76386ec144c062894dbcc909cfabd0f728c37874b1776",
+      "node_modules/.pnpm/semver@7.8.6/node_modules/semver/package.json": "0a3f93689bb0be4e2fcdabc585da62ae24695f1abefc6974d68968c8918af381",
       "node_modules/.pnpm/react-native-is-edge-to-edge@1.3.1_react-native@0.88.1_@babel+core@7.29.7_@react-native_caa0fd8d5fa2fc426fb93dca17b7810b/node_modules/react-native-is-edge-to-edge/package.json": "4808c1cfb5e0c5d8d082c0d9e5efaf36eeb64da249fc65502d1a0333f3762a23",
       "node_modules/.pnpm/react-native-safe-area-context@5.11.1_react-native@0.88.1_@babel+core@7.29.7_@react-nat_87f127276331cf4845053b57b369b15e/node_modules/react-native-safe-area-context/package.json": "664910ae3a789f27bdbc31b9bc9e639fceb89d5d30294dc3bb4c209a67a27a83",
       "node_modules/.pnpm/expo-font@58.0.12_expo@58.0.24_react-native@0.88.1_@babel+core@7.29.7_@react-native+met_532e7938b90def2503a02dc772655522/node_modules/expo-font/package.json": "0b86ac4efb1c5cc4aa7a593b4fc096c96b1933aa57f8f71c145de6c87f9d2668",

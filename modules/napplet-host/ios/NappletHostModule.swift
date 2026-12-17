@@ -4,7 +4,28 @@ import Darwin
 import UIKit
 import ExpoModulesCore
 
+// Snapshot only the shell's footprint. WebKit manages its own content processes.
+private func shellFootprintBytes() -> Double? {
+  var info = task_vm_info_data_t()
+  let capacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+  var count = mach_msg_type_number_t(capacity)
+  let status = withUnsafeMutablePointer(to: &info) { pointer in
+    pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+      task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+    }
+  }
+  guard status == KERN_SUCCESS, info.phys_footprint > 0 else { return nil }
+  return Double(info.phys_footprint)
+}
+
+private func shellClockMilliseconds(_ clock: clockid_t) -> Double? {
+  var reading = timespec()
+  guard clock_gettime(clock, &reading) == 0 else { return nil }
+  return Double(reading.tv_sec) * 1_000 + Double(reading.tv_nsec) / 1_000_000
+}
+
 public final class NappletHostModule: Module {
+  private let relayNetwork = RelayNetworkMonitor()
   private let publishedHTTPS = PublishedHTTPSBridgeOwner()
   private let publishedRelay = PublishedRelayBridgeOwner()
   private let relayStreams = RelayStreamBridgeOwner.shared
@@ -24,12 +45,13 @@ public final class NappletHostModule: Module {
     let publishedHTTPS = self.publishedHTTPS
     let publishedRelay = self.publishedRelay
     let neighbor = NeighborLinks.shared
+    let relayNetwork = self.relayNetwork
     let relayStreams = self.relayStreams
     // Matches Expo 57's EventEmitter adapter: this captured identity is used only by emit,
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
     nonisolated(unsafe) weak let streamEmitter = self
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
@@ -68,6 +90,15 @@ public final class NappletHostModule: Module {
     AsyncFunction("cancelOfflineSave") { (id: String) async in
       await OfflineAudioSave.shared.cancel(id: id)
     }
+    AsyncFunction("shellMemorySnapshot") { () async -> [String: Any] in
+      let (views, covered) = await RestrictedNappletHost.readyViewCounts()
+      var result: [String: Any] = ["views": views, "covered": covered, "appBytes": NSNull(), "rendererBytes": NSNull()]
+      if let bytes = shellFootprintBytes() { result["appBytes"] = bytes }
+      // Cumulative across shell threads. Only differences within this process are meaningful.
+      result["cpuMs"] = shellClockMilliseconds(CLOCK_PROCESS_CPUTIME_ID).map { NSNumber(value: $0) } ?? NSNull()
+      result["elapsedMs"] = shellClockMilliseconds(CLOCK_MONOTONIC).map { NSNumber(value: $0) } ?? NSNull()
+      return result
+    }
     AsyncFunction("getMediaSessionCount") { (sessionId: String, generation: String) async -> Int? in
       await MainActor.run { RestrictedNappletHost.getMediaSessionCount(sessionId, generation: generation) }
     }
@@ -88,6 +119,7 @@ public final class NappletHostModule: Module {
       await MainActor.run { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true]) }
     }
     OnCreate {
+      relayNetwork.start { snapshot in streamEmitter?.emit(event: "onRelayNetwork", payload: ["snapshot": snapshot]) }
       neighbor.observe { name, data in streamEmitter?.emit(event:name,payload:data) }
       OutboxPublicationOwner.shared.configureNearby(send: { route, id, frame, ack in
         neighbor.enqueue(route, event: id, frame: frame, acknowledged: ack)
@@ -99,6 +131,7 @@ public final class NappletHostModule: Module {
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
     }
     OnDestroy {
+      relayNetwork.stop()
       RoutingTransport.shared.setOfflineSaveControls(false)
       Task { @MainActor in OfflineAudioSave.shared.revokeIfInactive() }
       neighbor.close(); neighbor.observe(nil)
@@ -117,6 +150,7 @@ public final class NappletHostModule: Module {
       }
       PublishedBodyStore.shared.synchronize(user, epoch: UInt64(epoch), available: available)
     }
+    Function("relayNetwork") { relayNetwork.snapshot() }
     Function("relayLifecycle") { RelaySubscriptionTransport.shared.lifecycle() }
     Function("startRelayStream") { (id: String, token: String, url: String, request: String, subId: String) -> Bool in
       relayStreams.start(id, token: token, url: url, request: request, subId: subId) { event in streamEmitter?.emit(event: "onRelayStream", payload: event.payload) }
@@ -227,6 +261,19 @@ public final class NappletHostModule: Module {
       do {
         return try await publishedRelay.query(operationId: operationId, url: url, requestText: requestText,
                                                subscriptionId: subscriptionId)
+      } catch PublishedRelayWebSocketQuery.Failure.unreachable {
+        throw Exception(name: "RelayTransportException", description: "Relay connection unavailable", code: "ERR_RELAY_TRANSPORT")
+      }
+    }
+    AsyncFunction("queryPublishedRelayMeasured") { (operationId: String, url: String, requestText: String,
+                                                      subscriptionId: String) async throws -> [String: Any] in
+      do {
+        let timings = PublishedRelayWebSocketQuery.Timings()
+        let frames = try await publishedRelay.query(operationId: operationId, url: url, requestText: requestText,
+                                                     subscriptionId: subscriptionId, timings: timings)
+        var result: [String: Any] = timings.snapshot()
+        result["frames"] = frames
+        return result
       } catch PublishedRelayWebSocketQuery.Failure.unreachable {
         throw Exception(name: "RelayTransportException", description: "Relay connection unavailable", code: "ERR_RELAY_TRANSPORT")
       }
@@ -360,6 +407,7 @@ public final class NappletHostModule: Module {
       Prop("uploadFaultProof") { (view: NappletHostView, action: String) in view.armUploadFaultProof(action) }
       Prop("closeCheck") { (view: NappletHostView, raw: String) in view.setCloseCheck(raw) }
       Prop("gameControls") { (view: NappletHostView, enabled: Bool) in view.setGameControls(enabled) }
+      Prop("covered") { (view: NappletHostView, covered: Bool) in view.setCovered(covered) }
       Prop("inputBlocked") { (view: NappletHostView, blocked: Bool) in view.setInputBlocked(blocked) }
       Prop("active") { (view: NappletHostView, active: Bool) in
         view.setActive(active)

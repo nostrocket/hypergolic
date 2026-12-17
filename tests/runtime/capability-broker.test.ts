@@ -3,6 +3,7 @@ import {DEVICE_FILE} from '../../src/files/file-picker.ts';
 import test from 'node:test';
 import {loadTrace, sends} from '../reference-shell/trace.mts';
 import {expectedResult, signedFixture} from '../reference-shell/relay-event.mts';
+import {RelayQueryDataError} from '../../src/network/relay-query-contract.ts';
 import {createNativeRelayQuery} from '../../src/network/native-relay-query.ts';
 import { createCapabilityBroker } from '../../src/runtime/capability-broker.ts';
 import { CAPABILITY_LIMITS, decodeNativeRegistration, IDENTITY_OPERATIONS, parseCapabilityRequest,
@@ -309,36 +310,48 @@ test('maximum control-character strings round trip within the native request and
   assert(Buffer.byteLength(response) <= CAPABILITY_LIMITS.messageBytes);
 });
 
-test('Lean relay-query correlates the signed public event after EOSE', async t => {
-  const [request, event, eose] = loadTrace('relay-query').steps.slice(4);
-  const input = event.input.reply;
-  const signed = signedFixture(input.event);
-  const filters = request.input.msg.filters.map((filter: {authors: string[]}) => {
-    assert.deepEqual(filter.authors, [input.event.pubkey]);
-    return {...filter, authors: [signed.pubkey]};
-  });
-  const urls: string[] = [];
-  const service = createNativeRelayQuery({
-    newInstanceId: () => '00000000-0000-4000-8000-000000000001',
-    cancelPublishedRelay() {},
-    async queryPublishedRelay(_id, url, wire, sub) {
-      urls.push(url);
-      assert.deepEqual(JSON.parse(wire), ['REQ', sub, ...filters]);
-      return [JSON.stringify(['EVENT', sub, signed]), JSON.stringify(['EOSE', sub])];
+for (const name of ['relay-query', 'relay-query-signed']) {
+  test('Lean ' + name + ' correlates the signed public event after EOSE', async t => {
+    const [request, event, eose] = loadTrace(name).steps.slice(4);
+    const input = event.input.reply;
+    // The original model trace has symbolic keys. The newer trace must cross
+    // the real verification boundary with its exact BIP-340 signature intact.
+    const exact = name === 'relay-query-signed';
+    let corrupt = false;
+    const signed = exact ? input.event : signedFixture(input.event);
+    const filters = request.input.msg.filters.map((filter: {authors: string[]}) => {
+      assert.deepEqual(filter.authors, [input.event.pubkey]);
+      return exact ? filter : {...filter, authors: [signed.pubkey]};
+    });
+    const urls: string[] = [];
+    const service = createNativeRelayQuery({
+      newInstanceId: () => '00000000-0000-4000-8000-000000000001',
+      cancelPublishedRelay() {},
+      async queryPublishedRelay(_id, url, wire, sub) {
+        urls.push(url);
+        assert.deepEqual(JSON.parse(wire), ['REQ', sub, ...filters]);
+        const response = corrupt ? {...signed, sig: '0'.repeat(128)} : signed;
+        return [JSON.stringify(['EVENT', sub, response]), JSON.stringify(['EOSE', sub])];
+      }
+    }, () => [input.relay]);
+    const owner = registration({user: signed.pubkey, domains: ['relay']});
+    const {database} = await setup(t);
+    const native = new NativeLeases();
+    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, service);
+    const token = native.add(owner, {...request.input.msg, filters});
+    await broker.dispatch(token);
+    const actual = native.results.get(token) as {events: Record<string, unknown>[]};
+    const [wanted] = sends(eose);
+    assert.deepEqual(urls, [input.relay]);
+    assert.equal(actual.events.length, 1);
+    assert.deepEqual(actual, {...wanted.msg, events: [expectedResult(wanted.msg.events[0], input.event, signed, actual.events[0])]});
+    if (exact) {
+      corrupt = true;
+      await assert.rejects(service.query(filters, new AbortController().signal, () => {}), RelayQueryDataError);
+      assert.deepEqual(urls, [input.relay, input.relay]);
     }
-  }, () => [input.relay]);
-  const owner = registration({user: signed.pubkey, domains: ['relay']});
-  const {database} = await setup(t);
-  const native = new NativeLeases();
-  const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, service);
-  const token = native.add(owner, {...request.input.msg, filters});
-  await broker.dispatch(token);
-  const actual = native.results.get(token) as {events: Record<string, unknown>[]};
-  const [wanted] = sends(eose);
-  assert.deepEqual(urls, [input.relay]);
-  assert.equal(actual.events.length, 1);
-  assert.deepEqual(actual, {...wanted.msg, events: [expectedResult(wanted.msg.events[0], input.event, signed, actual.events[0])]});
-});
+  });
+}
 
 test('Lean identity-teardown discards the pending follows reply after revocation', {timeout: 5000}, async t => {
   const [read, close, late] = loadTrace('identity-teardown').steps.slice(4);

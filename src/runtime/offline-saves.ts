@@ -48,3 +48,30 @@ export function bindOfflineSaves(database: Pick<ShellDatabase, 'observeAppAuthor
 }
 
 export type OfflineSaves = NonNullable<ReturnType<typeof bindOfflineSaves>>;
+
+/** Starting a save requires approval in a focused napplet. Check on Home entry
+ * and foreground return, then track only an existing native job. */
+export function watchOfflineSave(service: Pick<OfflineSaves, 'status'>, publish: (job: OfflineSave | null) => void) {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 1000;
+  async function read() {
+    let job: OfflineSave | null;
+    try {
+      job = await service.status();
+      retryDelay = 1000;
+    } catch {
+      if (stopped) return;
+      // A failed read does not confirm completion. Keep the cancel control
+      // usable while the native status is unknown.
+      timer = setTimeout(read, retryDelay);
+      retryDelay = Math.min(30_000, retryDelay * 2);
+      return;
+    }
+    if (stopped) return;
+    publish(job);
+    if (job) timer = setTimeout(read, 1000);
+  }
+  void read();
+  return () => { stopped = true; clearTimeout(timer); };
+}

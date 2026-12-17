@@ -1,8 +1,9 @@
+import {updateFromLink, type LinkUpdateRuntime, type LinkUpdateAttempt} from './link-update.ts';
+import {PublishedDuplicateCardsError} from '../napplets/published-session.ts';
 import { parseLinkRequest, linkDenied, NAPPLET_LINK_LEASE_MS } from './link-contract.ts';
 import { PublishedLoadError } from '../napplets/loader.ts';
-import { publishedOpenFailureText } from '../napplets/published-open-failure.ts';
-import { PublishedTransferError } from '../napplets/native-transfer.ts';
-import { ReviewBusyError } from '../shell/review-slot.ts';
+import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure.ts';
+import type { LinkNoticeAction } from './link-open-feedback.ts';
 import { verifiedLaunchMetadata } from '../napplets/verified-launch-metadata.ts';
 import { resolveNappletLink, type NappletCoordinate } from '../napplets/resolve-link.ts';
 import type { IdentityTransition } from '../security/identity-transition.ts';
@@ -13,14 +14,17 @@ import { routingRecord } from '../routing/routing-contract.ts';
 import type { RoutingNativePort } from '../routing/routing-port.ts';
 import type { RoutingReviewRequest, RoutingReviewService } from '../routing/routing-review.ts';
 import { resolveBundledSession } from '../shell/fixtures.ts';
-import { conflictsWithPublishedRevision, focusNapplet, openNapplet, showOverview, samePublishedPin, type NappletDescriptor } from '../shell/workspace.ts';
+import {recordIntentFocus} from '../shell/intent-navigation.ts';
+import { showHome } from '../shell/pins.ts';
+import { conflictsWithPublishedRevision, focusNapplet, openNapplet, showOverview, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
 import { ShellStorageError } from '../storage/ports.ts';
 import { publishedCapabilityCompatibility } from '../napplets/first-open-consent.ts';
 import { assertVerifiedArtifact, releasePublishedArtifact } from '../napplets/verified-artifact.ts';
 
 type Ports = Readonly<{
   identity: Pick<IdentityTransition, 'getSnapshot' | 'subscribe'>;
-  runtime: () => Pick<RuntimeOwner, 'resolveNappletLink' | 'prepareNappletLink' | 'publishedReadyGeneration' | 'discardPublished'> | null;
+  beforeClose?(id: string): void;
+  runtime: () => LinkUpdateRuntime & Pick<RuntimeOwner, 'resolveNappletLink' | 'prepareNappletLink' | 'publishedReadyGeneration' | 'discardPublished'> | null;
   capability: NativeCapabilityPort;
   native: RoutingNativePort;
   reviews: RoutingReviewService;
@@ -60,18 +64,16 @@ function capture(raw: string, owner: CapabilityOwner, source: NappletDescriptor)
 }
 
 type Captured = ReturnType<typeof capture>;
-type Workspace = ReturnType<Ports['identity']['getSnapshot']>['session']['workspace'];
+type LinkWorkspace = ReturnType<Ports['identity']['getSnapshot']>['session']['workspace'];
 type Launch = Readonly<{
-  source: NappletDescriptor; workspace: Workspace; captured: Captured; coordinate: NappletCoordinate;
+  trace: ReturnType<NonNullable<CapabilityOwner['diagnostics']>['link']> | undefined;
+  source: NappletDescriptor; workspace: LinkWorkspace; captured: Captured; coordinate: NappletCoordinate;
   runtime: NonNullable<ReturnType<Ports['runtime']>>; live: () => void;
 }>;
 type LaunchOutcome = 'opened' | 'rejected' | 'failed' | 'mount-timeout';
-const busyMessage = 'Another request is waiting for review. Finish it, then try opening this napplet again.';
-type Attempt = {
-  target: NappletDescriptor | null;
+type Attempt = LinkUpdateAttempt & {
   staged: NappletDescriptor | null;
   created: boolean;
-  declined: boolean;
 };
 
 function requestScope(ports: Ports, captured: Captured, token: string, owner: CapabilityOwner) {
@@ -89,7 +91,7 @@ function requestScope(ports: Ports, captured: Captured, token: string, owner: Ca
   return { workspace, live };
 }
 
-function sourceCanSeeNotice(ports: Ports, captured: Captured, source: NappletDescriptor, workspace: Workspace) {
+function sourceCanSeeNotice(ports: Ports, captured: Captured, source: NappletDescriptor, workspace: LinkWorkspace) {
   const current = workspace.getSnapshot();
   return current.error === null && !current.workspace.overview && current.workspace.focusedId === source.id &&
     ports.native.reviewRevision(captured.origin.generation, captured.revision) === captured.focusRevision;
@@ -109,27 +111,33 @@ function restoreWorkspace(ports: Ports, launch: Launch, attempt: Attempt) {
   workspace.change(selected ? focusNapplet(pruned, source.id) : pruned);
 }
 
-function reportCapacity(ports: Ports, launch: Launch, reason: 'cards' | 'views') {
-  const {workspace, captured, source} = launch;
-  ports.reportCapacity(reason, () => {
+function navigateWorkspace(ports: Ports, launch: Launch, changeView: (state: Workspace) => Workspace) {
+  return () => {
+    const {workspace, captured, source} = launch;
     const current = ports.identity.getSnapshot();
     const state = workspace.getSnapshot();
     if (current.phase !== 'ready' || current.session.workspace !== workspace ||
         current.session.epoch !== captured.origin.epoch || current.session.vault.selectedPubkey !== captured.origin.user ||
         state.error !== null || state.workspace.overview || state.workspace.focusedId !== source.id ||
         ports.native.reviewRevision(captured.origin.generation, captured.revision) !== captured.focusRevision) return;
-    workspace.change(showOverview(state.workspace));
-  });
+    workspace.change(changeView(state.workspace));
+  };
+}
+
+function reportCapacity(ports: Ports, launch: Launch, reason: 'cards' | 'views') {
+  ports.reportCapacity(reason, navigateWorkspace(ports, launch, showOverview));
 }
 
 function reviewLaunch(ports: Ports, launch: Launch, target: Extract<RoutingReviewRequest, {kind: 'published-open'}>['target'],
   attempt: Attempt, active: () => void) {
   return async (changesAccess: boolean, legacyReadOnlyAvailable = false) => {
     active();
+    launch.trace?.stage('Review');
     const decision = await ports.reviews.ask(Object.freeze({ kind: 'published-open', origin: launch.captured.origin,
       source: launch.source, changesAccess, target, ...(legacyReadOnlyAvailable ? {legacyReadOnlyAvailable: true as const} : {}) }), active, () => true);
     active();
     attempt.declined = !decision.allow;
+    if (decision.allow) launch.trace?.stage('Preparation');
     return decision.allow && decision.legacyReadOnly ? 'legacy-read-only-v1' as const : decision.allow;
   };
 }
@@ -146,8 +154,20 @@ async function waitForMount(ports: Ports, launch: Launch, target: NappletDescrip
   return 'mount-timeout';
 }
 
+function connectionNotice(ports: Ports, launch: Launch, signal: AbortSignal, cancel: () => void) {
+  const feedback = ports.reviews.linkFeedback;
+  let waiting: ReturnType<typeof feedback.getSnapshot> = null;
+  return (paused: boolean) => {
+    if (paused && !signal.aborted) {
+      feedback.show(launch.captured.origin, 'Waiting for connection…', {label:'Cancel', perform:cancel});
+      const notice = feedback.getSnapshot();
+      if (notice?.action && notice.origin === launch.captured.origin) waiting = notice;
+    } else waiting?.dismiss();
+  };
+}
+
 async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active: () => void,
-  signal: AbortSignal): Promise<LaunchOutcome> {
+  signal: AbortSignal, cancel: () => void): Promise<LaunchOutcome> {
   const { link } = launch.captured;
   const { runtime, workspace } = launch;
   const matches = () => workspace.getSnapshot().workspace.sessions.filter(session =>
@@ -165,7 +185,9 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
   }
   requireRoom(matches());
   const networkReadGranted = launch.captured.origin.domains.includes('relay');
-  const artifact = await runtime.resolveNappletLink(link.url, signal, active, networkReadGranted);
+  launch.trace?.stage('Resolution');
+  const artifact = await runtime.resolveNappletLink(link.url, signal, active, networkReadGranted,
+    connectionNotice(ports, launch, signal, cancel));
   try {
     active();
     assertVerifiedArtifact(artifact);
@@ -178,7 +200,14 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     const installed = matches();
     // Different saved revisions continue through the ordinary explicit update flow.
     const coordinate = {publisher, appId, eventId, version};
-    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) throw new PublishedLoadError('PUBLISHED_PIN_CONFLICT');
+    if (conflictsWithPublishedRevision(workspace.getSnapshot().workspace, coordinate)) {
+      launch.trace?.stage('Review');
+      const updated = await updateFromLink({runtime, artifact, workspace, signal, active, attempt,
+        source:launch.source, origin:launch.captured.origin, reviews:ports.reviews, beforeClose:ports.beforeClose});
+      if (!updated) return 'rejected';
+      launch.trace?.stage('Startup');
+      return waitForMount(ports,launch,updated,active,signal);
+    }
     const loaded = installed.find(session => runtime.publishedReadyGeneration(session) !== null);
     const existing = loaded ?? installed[0];
     const candidates = existing ? [existing] : [];
@@ -214,9 +243,11 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
     }
     attempt.created = !existing;
     attempt.target = next;
-    const opened = openNapplet(current, next);
+    const destination = openNapplet(current, next);
+    const opened = current.intentTrail ? recordIntentFocus(current, destination, launch.source.id, next.id) : destination;
     workspace.change(existing && !loaded ? {...opened, sessions: opened.sessions.map(session => session.id === next.id ? next : session)} : opened);
     await workspace.flush();
+    launch.trace?.stage('Startup');
     return waitForMount(ports, launch, next, active, signal);
   } finally { releasePublishedArtifact(artifact); }
 }
@@ -231,11 +262,14 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     live();
     const current = workspace.getSnapshot();
     // The source owns review and commit. The selected target takes focus only after commit.
-    const focused = attempt.target ?? source;
+    // The atomic update publishes its new focused card before commit returns.
+    const installing = attempt.installing;
+    const installed = installing && current.workspace.focusedId === installing.id ? installing : null;
+    const focused = attempt.target ?? installed ?? source;
     if (signal.aborted || current.error !== null || current.workspace.overview ||
         current.workspace.focusedId !== focused.id ||
         !current.workspace.sessions.some(session => session.id === focused.id && sameTarget(session, focused)) ||
-        (attempt.target === null && ports.native.reviewRevision(origin.generation, revision) !== focusRevision)) throw cancelled();
+        (focused === source && ports.native.reviewRevision(origin.generation, revision) !== focusRevision)) throw cancelled();
   };
   const abort = () => { controller.abort(); ports.reviews.refresh(); };
   const check = () => { try { active(); } catch { abort(); } };
@@ -245,11 +279,13 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
   const release: (() => void)[] = [];
   let status: LaunchOutcome = 'failed';
   let message: string | null = null;
+  let action: LinkNoticeAction | undefined;
   try {
     release.push(ports.identity.subscribe(check), workspace.subscribe(check));
     release.push(ports.native.subscribe(check));
     active();
     if (ports.reviews.linkFeedback.isPaused(origin)) {
+      launch.trace?.stage('Review');
       waitingForReview = true;
       const requested = await ports.reviews.linkFeedback.waitForReview(origin, launch.coordinate, signal);
       active();
@@ -257,16 +293,28 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
       if (!requested) return 'failed';
     }
     ports.reviews.assertAvailable();
-    status = await openExact(ports, launch, attempt, active, signal);
+    status = await openExact(ports, launch, attempt, active, signal, () => {
+      attempt.declined = true;
+      abort();
+    });
     active();
     if (status === 'opened') ports.reviews.linkFeedback.show(origin, null);
-    if (status === 'mount-timeout') message = 'The napplet did not finish starting. Try opening it again.';
+    if (status === 'mount-timeout') message = publishedOpenFailureText(new PublishedOpenError('startup'));
     return status;
   } catch (error) {
     if (expired && !waitingForReview) message = 'Opening this napplet timed out. Try again.';
     else if (!attempt.declined && !signal.aborted && !(error instanceof ShellStorageError && error.code === 'REVOKED')) {
-      message = error instanceof ReviewBusyError ? busyMessage : error instanceof PublishedTransferError
-        ? 'Hypergolic verified the file but could not prepare it to run. Try opening it again.' : publishedOpenFailureText(error);
+      message = error instanceof PublishedDuplicateCardsError
+        ? 'Close extra cards for this napplet before updating.' : publishedOpenFailureText(error);
+      if (error instanceof PublishedLoadError && error.code === 'PUBLISHED_PIN_CONFLICT') {
+        const {pubkey, identifier} = launch.coordinate;
+        const hasOpenCard = workspace.getSnapshot().workspace.sessions.some(card =>
+          card.source === 'published' && card.publisher === pubkey && card.appId === identifier);
+        action = {
+          label: hasOpenCard ? 'All napplets' : 'Home',
+          perform: navigateWorkspace(ports, launch, hasOpenCard ? showOverview : showHome),
+        };
+      }
     }
     status = attempt.declined ? 'rejected' : 'failed';
     return status;
@@ -279,7 +327,7 @@ async function runLaunch(ports: Ports, launch: Launch): Promise<LaunchOutcome> {
     if (message !== null && !restored.error && !restored.workspace.overview && restored.workspace.focusedId === source.id &&
         (attempt.target !== null || sourceCanSeeNotice(ports, captured, source, workspace))) {
       live();
-      ports.reviews.linkFeedback.show(origin, message);
+      ports.reviews.linkFeedback.show(origin, message, action);
     }
   }
 }
@@ -293,13 +341,16 @@ export function createNappletLinkBroker(ports: Ports) {
     if (pending) {
       const sameRequest = pending.captured.origin.generation === origin.generation &&
         pending.coordinate.pubkey === request.coordinate.pubkey && pending.coordinate.identifier === request.coordinate.identifier;
+      request.trace?.finish('failed');
       if (!sameRequest) ports.reviews.linkFeedback.show(origin, 'Another napplet is opening. Wait for it to finish, then try again.');
       return 'failed';
     }
     pending = request;
     try {
       ports.reviews.linkFeedback.show(origin, null);
-      return await runLaunch(ports, request);
+      const outcome = await runLaunch(ports, request);
+      request.trace?.finish(outcome);
+      return outcome;
     } finally { pending = null; }
   };
   return Object.freeze({ async dispatch(token: string, owner: CapabilityOwner, source: NappletDescriptor): Promise<void> {
@@ -320,7 +371,7 @@ export function createNappletLinkBroker(ports: Ports) {
       if (!coordinate && sourceCanSeeNotice(ports, captured, source, scope.workspace)) {
         ports.reviews.linkFeedback.show(captured.origin, 'This address does not identify a supported named napplet. Check the publication address.');
       }
-      const status = coordinate ? await launch({ captured, coordinate, runtime, source, ...scope }) : 'unavailable';
+      const status = coordinate ? await launch({ captured, coordinate, runtime, source, trace: owner.diagnostics?.link(), ...scope }) : 'unavailable';
       // Account or renderer revocation suppresses delivery, including after launch.
       scope.live();
       response = JSON.stringify({ type: 'routing.call.result', id: captured.id, response: status === 'opened' ? {type: 'link.open.result', id: captured.link.id, status: 'opened'}

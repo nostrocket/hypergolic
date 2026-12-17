@@ -1,3 +1,6 @@
+import {confirmedExit, rendererRecovery, type HostFailure} from './renderer-recovery';
+import {discoveryRelayScope, usesDiscoveryRelayScope} from '../network/discovery-scope';
+import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure';
 import {randomUUID} from 'expo-crypto';
 import {ShellAudioContext} from '../shell/ShellAudioContext';
 import type {ShellAudioEvent} from '../shell/shell-audio';
@@ -12,12 +15,12 @@ import { requireNativeView } from 'expo';
 import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import { ShellPressable as Pressable } from '../shell/ShellPressable';
 import type { NappletDescriptor } from '../shell/workspace';
-import type { NativeCapabilityEvent, PublishedRuntimeBinding } from './runtime-owner';
+import type { NativeCapabilityEvent, PublishedRuntimeBinding, RuntimeOwner } from './runtime-owner';
 import { RuntimeContext } from './RuntimeContext';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
 import { useShellStyles, type ShellPalette, type ShellFonts } from '../shell/theme';
 
-export type HostEvent = { type: 'ready'; sessionId: string; generation?: string } | { type: 'error'; sessionId: string; code: string } | CloseCheckEvent;
+export type HostEvent = { type: 'ready'; sessionId: string; generation?: string } | HostFailure | CloseCheckEvent;
 interface Props extends ViewProps {
   session: NappletDescriptor;
   closeCheck?: string;
@@ -25,9 +28,10 @@ interface Props extends ViewProps {
   active?: boolean;
   inputBlocked?: boolean;
   gameControls?: boolean;
+  covered?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<HostEvent>) => void;
 }
-type NativeEvent = HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
+type NativeEvent = {type: 'neighbor-busy'; sessionId: string; generation: string} | HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
 interface NativeProps extends ViewProps {
   ref?: Ref<object>;
   zoomReset?: string;
@@ -38,13 +42,71 @@ interface NativeProps extends ViewProps {
   active?: boolean;
   inputBlocked?: boolean;
   gameControls?: boolean;
+  covered?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<NativeEvent>) => void;
 }
 const NativeHost = (Platform.OS === 'android' || Platform.OS === 'ios') ? requireNativeView<NativeProps>('HypergolicNappletHost') : null;
 
-/** A component lifetime owns one immutable native generation, despite workspace snapshot updates. */
-export function NappletHost(props: Props) {
-  return props.session.source === 'published' ? <PublishedNappletHost {...props} /> : <BundledNappletHost {...props} />;
+/** Remove the failed host before opening a new generation through normal admission.
+ * A dead hidden card must not restart itself, other cards, or any prior requests. */
+export function NappletHost({onHostEvent, covered, ...props}: Props) {
+  const [recovery] = useState(() => rendererRecovery(props.session.id));
+  const [attempt, setAttempt] = useState(0);
+  const [pending, setPending] = useState<'reopen' | 'manual' | null>(null);
+  const visible = !!props.active && !props.inputBlocked && !props.closeCheck && !covered;
+  const receive = useCallback((event: NativeSyntheticEvent<HostEvent>) => {
+    const action = recovery.receive(attempt, event.nativeEvent);
+    if (action === 'ignore') return;
+    if (action !== 'forward') setPending(action);
+    onHostEvent(event);
+  }, [attempt, onHostEvent, recovery]);
+  const resume = useCallback(() => {
+    const next = recovery.resume(attempt, visible, AppState.currentState === 'active');
+    if (next !== undefined) { setAttempt(next); setPending(null); }
+  }, [attempt, recovery, visible]);
+  useLayoutEffect(() => {
+    if (pending !== 'reopen' || !visible) return;
+    // Let native teardown and the old binding's cleanup finish before remount.
+    const subscription = AppState.addEventListener('change', resume);
+    const scheduled = setTimeout(resume, 0);
+    return () => { clearTimeout(scheduled); subscription.remove(); };
+  }, [pending, visible, resume]);
+
+  if (pending) return <StoppedHost {...props} retry={pending === 'manual' ? resume : undefined} />;
+  return <HostGeneration key={attempt} {...props} covered={covered} onHostEvent={receive} />;
+}
+
+function StoppedHost({session, style, retry, active, inputBlocked}: Omit<Props, 'onHostEvent'> & {retry?: () => void}) {
+  const {styles, colors} = useShellStyles(createStyles);
+  return <View style={[style, styles.center]}>
+    {retry ? <>
+      <Text accessibilityRole="header" style={styles.heading}>{session.title} stopped</Text>
+      <Text style={styles.detail}>Unsaved changes may have been lost.</Text>
+      <Pressable accessibilityRole="button" testID={`renderer-retry-${session.id}`} onPress={retry} style={styles.action}>
+        <Text style={styles.actionText}>Try again</Text>
+      </Pressable>
+      {session.source === 'published' && <FailedPinUpdate session={session} active={active} inputBlocked={inputBlocked} />}
+    </> : <>
+      <ActivityIndicator color={colors.accent} />
+      <Text accessibilityLiveRegion="polite" style={styles.heading}>Reopening {session.title}…</Text>
+    </>}
+  </View>;
+}
+
+function HostGeneration(props: Props) {
+  if (props.session.source === 'published') return <PublishedNappletHost {...props} />;
+  if (usesDiscoveryRelayScope(props.session)) return <DiscoverNappletHost {...props} />;
+  return <BundledNappletHost {...props} />;
+}
+
+function DiscoverNappletHost(props: Props) {
+  const revision = useSyncExternalStore(discoveryRelayScope.subscribe, discoveryRelayScope.getSnapshot);
+  const [mountedRevision, setMountedRevision] = useState(revision);
+  const active = props.active === true;
+  if (active && mountedRevision !== revision) setMountedRevision(revision);
+  // Retire the old renderer immediately. Reopen on return from settings.
+  if (!active && mountedRevision !== revision) return null;
+  return <BundledNappletHost key={revision} {...props} />;
 }
 
 function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
@@ -59,11 +121,11 @@ function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Pr
   });
   const unavailable = binding instanceof UnavailableBundledVersion;
   const liveBinding = unavailable ? null : binding;
-  useEffect(() => () => liveBinding?.revoke(), [liveBinding]);
+  useLayoutEffect(() => () => liveBinding?.revoke(), [liveBinding]);
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id) return;
-    if (message.type === 'shell-audio') return;
+    if (message.type === 'shell-audio' || message.type === 'neighbor-busy') return;
     if (zoomReply(message)) return;
     if (message.type === 'capability') { liveBinding?.receive(message); return; }
     if (message.type === 'ready' && message.generation) zoomReady(message.generation);
@@ -104,28 +166,51 @@ function watchCheckpoint(binding: PublishedRuntimeBinding, background: boolean,
   return () => { clearTimeout(timeout); subscription.remove(); };
 }
 
-function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
-  const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
-  const { styles, colors } = useShellStyles(createStyles);
-  const runtime = useContext(RuntimeContext);
-  const [pinned] = useState(() => session);
-  const [attempt, setAttempt] = useState(0);
-  const [binding, setBinding] = useState<PublishedRuntimeBinding | null>(null);
-  const audio = useContext(ShellAudioContext);
-  const [ready, setReady] = useState<PublishedRuntimeBinding | null>(null);
-  const [review, setReview] = useState<NappletConsentReview | null>(null);
-  const [error, setError] = useState(false);
-  useLayoutEffect(() => {
-    if (binding && !error) return () => audio?.clear(binding);
-  }, [audio, binding, error]);
+function usePublishedCheckpoint(binding: PublishedRuntimeBinding | null, ready: PublishedRuntimeBinding | null,
+  runtime: RuntimeOwner | null, pinned: NappletDescriptor, {active, closeCheck}: Pick<Props, 'active' | 'closeCheck'>,
+  error: string | null, setError: (message: string) => void) {
   const checkpoint = binding?.checkpoint;
   const checkpointCommand = useSyncExternalStore(checkpoint?.subscribe ?? noCheckpointSubscription, checkpoint?.getSnapshot ?? noCheckpoint);
   const isRestoring = checkpoint?.restoring() === true;
   useLayoutEffect(() => {
     if (!binding || binding !== ready || !checkpoint || error) return;
-    return watchCheckpoint(binding, !props.active && !props.closeCheck,
-      () => runtime?.canSuspend(pinned) === true, () => setError(true));
-  }, [ready, binding, checkpoint, props.active, props.closeCheck, isRestoring, runtime, pinned, error]);
+    return watchCheckpoint(binding, !active && !closeCheck,
+      () => runtime?.canSuspend(pinned) === true, () => setError(publishedOpenFailureText(new PublishedOpenError('restore'))));
+  }, [ready, binding, checkpoint, active, closeCheck, isRestoring, runtime, pinned, error, setError]);
+  return {checkpointCommand, isRestoring};
+}
+
+function OpeningState({waiting, onCancel}: {waiting: AbortController | null; onCancel(): void}) {
+  const {styles, colors} = useShellStyles(createStyles);
+  if (waiting) return <View style={styles.center}>
+    <Text accessibilityLiveRegion="polite" style={styles.heading}>Waiting for connection…</Text>
+    <Pressable accessibilityRole="button" style={styles.action} onPress={onCancel}>
+      <Text style={styles.actionText}>Cancel</Text>
+    </Pressable>
+  </View>;
+  return <View style={styles.center}>
+    <ActivityIndicator color={colors.accent} />
+    <Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text>
+    <Text style={styles.detail}>Checking the saved version and its access.</Text>
+  </View>;
+}
+
+function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
+  const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
+  const { styles, colors } = useShellStyles(createStyles);
+  const runtime = useContext(RuntimeContext);
+  const [pinned] = useState(() => session);
+  const [waiting, setWaiting] = useState<AbortController | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [binding, setBinding] = useState<PublishedRuntimeBinding | null>(null);
+  const audio = useContext(ShellAudioContext);
+  const [ready, setReady] = useState<PublishedRuntimeBinding | null>(null);
+  const [review, setReview] = useState<NappletConsentReview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (binding && !error) return () => audio?.clear(binding);
+  }, [audio, binding, error]);
+  const {checkpointCommand, isRestoring} = usePublishedCheckpoint(binding, ready, runtime, pinned, props, error, setError);
   const decision = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -135,11 +220,13 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       if (!mounted || controller.signal.aborted) { resolve(false); return; }
       decision.current = resolve;
       setReview(request);
-    })).then(value => {
+    }), paused => {
+      if (mounted && !controller.signal.aborted) setWaiting(paused ? controller : null);
+    }).then(value => {
       if (!mounted || controller.signal.aborted) { value.revoke(); return; }
       opened = value;
       setBinding(value);
-    }).catch(() => { if (mounted) setError(true); });
+    }).catch(error => { if (mounted && !controller.signal.aborted) setError(publishedOpenFailureText(error, 'saved-pin')); });
     return () => {
       mounted = false;
       controller.abort();
@@ -156,6 +243,10 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id || !binding) return;
+    if (message.type === 'neighbor-busy') {
+      binding.neighborBusy?.(message.generation);
+      return;
+    }
     if (message.type === 'shell-audio') { audio?.receive(binding, message); return; }
     if (zoomReply(message)) return;
     if (message.type === 'capability') { binding.receive(message); return; }
@@ -170,13 +261,13 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     if (message.type === 'close-check' && (message.id.startsWith('resume-') || message.id.startsWith('restore-'))) {
       const restoring = binding.checkpoint?.restoring() === true;
       if (!binding.checkpoint?.receive(message) || !restoring) return;
-      if (binding.checkpoint.restoring()) {binding.revoke(); setError(true); return;}
+      if (binding.checkpoint.restoring()) {binding.revoke(); setError(publishedOpenFailureText(new PublishedOpenError('restore'))); return;}
       onHostEvent({...event, nativeEvent: {type: 'ready', sessionId: session.id, generation: message.generation}});
       return;
     }
     if (message.type === 'error') {
-      try { binding.hostFailed?.(message.code); } catch { /* This document may already have closed. */ }
-      clearZoomTarget(); binding.revoke(); setError(true);
+      try { binding.hostFailed?.(message.code, confirmedExit(message) ? message.rendererExit : undefined); } catch { /* This document may already have closed. */ }
+      clearZoomTarget(); binding.revoke(); setError(publishedOpenFailureText(new PublishedOpenError('startup')));
     }
     onHostEvent(event as NativeSyntheticEvent<HostEvent>);
   }, [audio, binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
@@ -185,11 +276,15 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}
       importantForAccessibility={isRestoring ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={isRestoring}
       style={styles.fill} active={props.active} publishedArtifact={binding.publishedArtifact} onHostEvent={receive} /> :
-      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text style={styles.detail}>Try opening the saved version again.</Text>
-        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(false); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
+      error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text testID="published-open-failure" accessibilityLiveRegion="polite" style={styles.detail}>{error ?? publishedOpenFailureText(new PublishedOpenError('unavailable'))}</Text>
+        <Pressable accessibilityRole="button" testID={`published-retry-${session.id}`} onPress={() => { setBinding(null); setError(null); setAttempt(value => value + 1); }} style={styles.action}><Text style={styles.actionText}>Try again</Text></Pressable>
         <FailedPinUpdate session={pinned} active={props.active} inputBlocked={props.inputBlocked} />
       </ScrollView> :
-        <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Opening napplet…</Text><Text style={styles.detail}>Checking the saved version and its access.</Text></View>}
+        <OpeningState waiting={waiting} onCancel={() => {
+          waiting?.abort();
+          setWaiting(null);
+          setError('Opening cancelled.');
+        }} />}
     {isRestoring && !error && <View style={[StyleSheet.absoluteFill, styles.restoring]}>
       <ActivityIndicator color={colors.accent} /><Text accessibilityLiveRegion="polite" style={styles.heading}>Restoring draft…</Text>
     </View>}

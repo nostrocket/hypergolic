@@ -1,6 +1,7 @@
 import type {NostrEvent} from 'nostr-tools/pure';
-import {verifyArtifact, verifyManifest, type VerifiedNappletManifest} from '../napplets/verified-artifact.ts';
+import {verifyArtifact, type VerifiedNappletManifest} from '../napplets/verified-artifact.ts';
 import {isLaunchIconMime} from '../napplets/verified-launch-metadata.ts';
+import {verifyUpdateManifest} from './update-manifest.ts';
 import {classifyResourceBytes} from '../resources/resource-mime.ts';
 
 export function namesUpdateFile(event:NostrEvent, hash:string) {
@@ -8,12 +9,7 @@ export function namesUpdateFile(event:NostrEvent, hash:string) {
     tag[0]==='icon' && tag.length===3 && isLaunchIconMime(tag[2])) && tag[1]===hash);
 }
 export async function verifyUpdateFileManifest(value:unknown, hash:string) {
-  if (!value || typeof value!=='object' || !('tags' in value) || !Array.isArray(value.tags) ||
-      !('pubkey' in value) || typeof value.pubkey!=='string') throw Error('invalid');
-  const identifier=value.tags.find(tag=>Array.isArray(tag) && tag[0]==='d')?.[1];
-  if (typeof identifier!=='string') throw Error('invalid');
-  const manifest=await verifyManifest({kind:35129,pubkey:value.pubkey,identifier,relayHints:[]},value);
-  if (manifest.format!=='nip-5d') throw Error('invalid');
+  const manifest=await verifyUpdateManifest(value);
   if (manifest.expectedHtmlHash!==hash && !manifest.tags.some(tag=>
     tag[0]==='icon' && tag.length===3 && tag[1]===hash && isLaunchIconMime(tag[2]))) throw Error('invalid');
   return manifest;

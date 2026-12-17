@@ -1,3 +1,4 @@
+import {createNappletDiagnostics} from '../../src/runtime/napplet-diagnostics.ts';
 import { WorkspaceViews } from '../../src/shell/workspace-views.ts';
 import { setup as setupStorage, registration as storageRegistration } from '../storage/harness.ts';
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ import { RoutingReviewService } from '../../src/routing/routing-review.ts';
 import { ReviewSlot } from '../../src/shell/review-slot.ts';
 import type { TransitionSnapshot } from '../../src/security/identity-transition.ts';
 import { bundledDescriptor, resolveBundledSession } from '../../src/shell/fixtures.ts';
-import { emptyWorkspace, focusNapplet, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
+import { emptyWorkspace, replacePublishedNapplet, focusNapplet, openNapplet, showOverview, type NappletDescriptor } from '../../src/shell/workspace.ts';
 import { openWorkspaceController, type WorkspaceController } from '../../src/storage/workspace-controller.ts';
 import type { NativeRegistration } from '../../src/runtime/capability-protocol.ts';
 
@@ -62,6 +63,9 @@ function subscriptions() {
 
 function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new RoutingReviewService(), persisted?: WorkspaceController, caller: NativeRegistration = registration) {
   let workspace = initial;
+  let allowUpdate = false;
+  let swapApproved = false;
+  const closed: string[] = [];
   let revision = 2;
   let focusRevision = 7;
   let available = true;
@@ -76,6 +80,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   const capacity: ('cards' | 'views')[] = [];
   let openOverview: (() => void) | undefined;
   let stageError: PublishedTransferError | null = null;
+  let offline = false;
   let paused: Promise<void> | null = null;
   let lookupError: PublishedLoadError | null = null;
   const discarded: string[] = [];
@@ -98,6 +103,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   };
   const held = new Map<string, string>(), responses = new Map<string, unknown>();
   const broker = createNappletLinkBroker({
+    beforeClose: id => closed.push(id),
     identity: { getSnapshot: () => transition, subscribe: account.subscribe }, reviews, native, reportCapacity: (reason, choose) => { capacity.push(reason); openOverview = choose; },
     capability: {
       take: token => held.get(token) ?? null, isActive: token => held.has(token),
@@ -109,13 +115,17 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     },
     runtime: () => ({
       
-      async resolveNappletLink(link, _signal, active, networkReadGranted) {
+      async resolveNappletLink(link, _signal, active, networkReadGranted, waiting) {
         lookups.push({ address: link, networkReadGranted });
-        if (paused) await paused;
+        if (paused) {
+          if (offline) waiting?.(true);
+          try { await paused; } finally { if (offline) waiting?.(false); }
+        }
         if (lookupError) throw lookupError;
         active();
         return publications.get(link)?.artifact ?? artifact;
       },
+      ...(allowUpdate ? updatePorts() : {}),
       async prepareNappletLink(candidate, _signal, active, review, existing) {
         const publication = [...publications.values()].find(value => value.artifact === candidate);
         assert.ok(publication);
@@ -129,12 +139,31 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
       discardPublished: id => { discarded.push(id); },
     }),
   });
+  function updatePorts(): Required<import('../../src/links/link-update.ts').LinkUpdateRuntime> {
+    return {
+      async prepareLinkUpdate(previous, exact, _signal, active, ask, _consent, network) {
+        active();
+        assert.equal(network,true);
+        assert.equal(exact.manifest.eventId,target.eventId);
+        if (!await ask({publisher, appId, previousEventId:previous.eventId!, previousVersion:previous.version,
+          nextEventId:signed.id,nextVersion:target.version,domains:['relay'],optionalDomains:['keys','pow']})) return null;
+        active();
+        return swapApproved ? {...target, eventId:'e'.repeat(64)} : target;
+      },
+      async commitPublishedUpdate(previous, next, active) {
+        active();
+        const old = workspace.sessions.find(item=>item.appId===previous.appId) ?? previous;
+        controller.change(replacePublishedNapplet(workspace,old.id,next));
+      },
+    };
+  }
+  const diagnostics=createNappletDiagnostics();
   const run = (token: string, options: { message?: unknown; origin?: typeof registration; source?: typeof source } = {}) => {
     held.set(token, JSON.stringify({
       registration: options.origin ?? caller,
       request: JSON.stringify({ type: 'routing.call', id: token, message: options.message ?? request, revision: 2, focusRevision: 7 }),
     }));
-    return broker.dispatch(token, { registration: caller, assertActive() {} }, options.source ?? source);
+    return broker.dispatch(token, { diagnostics, registration: caller, assertActive() {} }, options.source ?? source);
   };
   const review = async () => {
     await until(() => reviews.getSnapshot() !== null);
@@ -142,7 +171,8 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
   };
   const decide = (id: string, allow: boolean) => reviews.decide(id, { allow });
   return {
-    run, review, decide, reviews, responses, discarded, controller, transition,
+    diagnostics, run, review, decide, reviews, responses, discarded, controller, transition, closed,
+    allowUpdate(swap=false) {allowUpdate=true; swapApproved=swap;},
     state: () => controller.getSnapshot().workspace, staged: () => staged, lookups,
     capacity, chooseOverview: () => openOverview?.(), fillViews: () => { hasRoom = false; }, refuseAdmission: () => { admit = false; },
     async addPublication(identifier: string) {
@@ -162,7 +192,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     overview: () => controller.change(showOverview(controller.getSnapshot().workspace)),
     unfocus: (notify = true) => { focusRevision++; if (notify) lifecycle.emit(); },
     background: () => { available = false; revision++; lifecycle.emit(); },
-    holdLookup: (promise: Promise<void>) => { paused = promise; },
+    holdLookup: (promise: Promise<void>, disconnected = false) => { paused = promise; offline = disconnected; },
     failLookup: (error: PublishedLoadError | null) => { lookupError = error; },
     failStage: () => { stageError = new PublishedTransferError(); },
   };
@@ -198,6 +228,9 @@ test('the actual bundled source opens a verified exact cold target after review 
   env.focusTarget();
   await pending;
   assert.equal(env.responses.get('open'), 'opened');
+  const timing=env.diagnostics.snapshot().find(row=>row.title==='Napplet opened');
+  assert.match(timing!.detail,/Admission .*Resolution .*Review .*Preparation .*Startup /);
+  assert.ok(![address,publisher,appId].some(privateData=>JSON.stringify(timing).includes(privateData)));
   assert.deepEqual(env.state().sessions, [source, target]);
   assert.deepEqual(env.discarded, []);
 });
@@ -223,7 +256,37 @@ test('exact mounted pins are reviewed and reused, different saved revisions keep
   await other.run('conflict');
   assert.equal(other.responses.get('conflict'), 'blocked-by-policy');
   assert.equal(other.reviews.getSnapshot(), null);
-  assert.match(other.reviews.linkFeedback.getSnapshot()?.message ?? '', /different revision/);
+  const notice = other.reviews.linkFeedback.getSnapshot();
+  assert.match(notice?.message ?? '', /different revision/);
+  assert.equal(notice?.action?.label, 'All napplets');
+  notice!.action!.perform();
+  assert.equal(other.state().overview, true);
+  assert.equal(other.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(other.staged(), 0);
+});
+
+test('a conflict with a closed Home pin offers Home and keeps the saved revision', async () => {
+  const saved = {...target, eventId: '9'.repeat(64)};
+  const env = setup({...openNapplet(emptyWorkspace(), source), pins: [saved]});
+  await env.run('home-conflict');
+  const action = env.reviews.linkFeedback.getSnapshot()?.action;
+  assert.equal(action?.label, 'Home');
+  action?.perform();
+  assert.equal(env.state().home, true);
+  assert.deepEqual(env.state().pins, [saved]);
+  assert.equal(env.responses.get('home-conflict'), 'blocked-by-policy');
+  assert.equal(env.staged(), 0);
+});
+
+test('a stale pin conflict notice cannot change focus', async () => {
+  const env = setup(openNapplet(openNapplet(emptyWorkspace(), {...target, eventId: '9'.repeat(64)}), source));
+  await env.run('conflict');
+  const notice = env.reviews.linkFeedback.getSnapshot();
+  assert.ok(notice?.action);
+  env.unfocus();
+  notice.action.perform();
+  assert.equal(env.state().overview, false);
+  assert.equal(env.staged(), 0);
 });
 
 test('signed lookup outcomes stop before review and never substitute a target', async () => {
@@ -269,6 +332,23 @@ test('denial and focus loss during review leave the source intact', {timeout: 20
   assert.equal(revoked.responses.get('blur'), 'blocked-by-policy');
   assert.equal(revoked.reviews.getSnapshot(), null);
   assert.deepEqual(revoked.state().sessions, [source]);
+});
+
+test('a pending link can be cancelled from the connection notice before any review', async () => {
+  const env = setup();
+  const resume = Promise.withResolvers<void>();
+  env.holdLookup(resume.promise, true);
+  const pending = env.run('waiting');
+  await new Promise(resolve => setImmediate(resolve));
+  const notice = env.reviews.linkFeedback.getSnapshot();
+  assert.equal(notice?.action?.label, 'Cancel');
+  notice.action.perform();
+  resume.resolve();
+  await pending;
+  assert.equal(env.responses.get('waiting'), 'user-denied');
+  assert.equal(env.reviews.linkFeedback.getSnapshot(), null);
+  assert.equal(env.reviews.getSnapshot(), null);
+  assert.equal(env.staged(), 0);
 });
 
 test('background after a held lookup suppresses the late result', async () => {
@@ -650,3 +730,26 @@ test('an unanswered quiet action expires silently and cannot open a late review'
   assert.equal(env.reviews.getSnapshot(), null);
   assert.equal(env.lookups.length, 1);
 });
+
+for (const scenario of ['closed','other-card-id','decline','changed','blur']) {
+  test('Discover reviews an exact pin update before replacement · '+scenario, {timeout:3500}, async () => {
+    const saved = {...target,id:'saved',eventId:'9'.repeat(64),version:'8'.repeat(64)};
+    const initial = scenario === 'other-card-id' ? openNapplet(emptyWorkspace(),{...saved,id:'card'}) : emptyWorkspace();
+    const env = setup({...openNapplet(initial,source),pins:[saved]});
+    env.allowUpdate(scenario === 'changed');
+    const pending = env.run('discover-update');
+    const item = await env.review();
+    assert.equal(item.request.kind,'published-update');
+    assert.equal(env.state().pins?.[0],saved);
+    if (scenario === 'blur') env.unfocus();
+    else env.decide(item.id,scenario !== 'decline');
+    env.ready(); env.focusTarget();
+    await pending;
+    const accepted = scenario === 'closed' || scenario === 'other-card-id';
+    assert.equal(env.state().pins?.[0]?.eventId,accepted ? signed.id : saved.eventId);
+    assert.equal(env.state().focusedId,accepted ? target.id : source.id);
+    assert.deepEqual(env.closed,scenario === 'other-card-id' ? ['card'] : []);
+    assert.equal(env.responses.get('discover-update'),accepted ? 'opened' :
+      scenario === 'decline' ? 'user-denied' : 'blocked-by-policy');
+  });
+}

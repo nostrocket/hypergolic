@@ -99,7 +99,10 @@ final class FeedStreamTests: XCTestCase {
       let receipt = "PASS " + name + ": calls 1, cancel " + (positive ? "0" : "1") + ", late " + (revoked ? "1" : "0") + ", events " + (name == "signed-live" ? "2" : name == "duplicate" ? "1" : "0") + ", EOSE " + (positive ? "1" : "0") + ", closed " + (positive || revoked ? "0" : "1")
       XCTAssertTrue(app.staticTexts[receipt].waitForExistence(timeout: 10), app.debugDescription)
       if positive { XCTAssertTrue(app.staticTexts["Live · " + (name == "signed-live" ? "2 signed notes" : "1 signed note") + " · history loaded."].exists, app.debugDescription) }
-      else if !revoked { XCTAssertTrue(app.staticTexts["Live feed closed: invalid or excessive relay stream"].exists, app.debugDescription) }
+      else if !revoked {
+        XCTAssertTrue(app.staticTexts["Live feed closed: invalid or excessive relay stream"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Start live feed"].isEnabled, "Restart still disabled after terminal close")
+      }
       if name == "view-revoke" { XCTAssertFalse(app.webViews.firstMatch.exists) }
       if !positive { XCTAssertFalse(app.staticTexts["Native query acceptance fixture"].exists) }
       let image = XCTAttachment(screenshot:app.screenshot()); image.name="stream-matrix-" + name; image.lifetime = .keepAlways; add(image)

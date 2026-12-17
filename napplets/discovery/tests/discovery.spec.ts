@@ -238,7 +238,7 @@ test('sends the canonical publication link once while pending, and restores focu
   expect(await page.evaluate(() => (window as any).fixture.opens.at(-1))).toEqual('nostr:' + gridAddress);
 });
 
-test('keeps the search spinner through a redraw and clears it when the shell declines the link', async ({ page }) => {
+test('keeps the search spinner on the same row during enrichment and clears it after a failed link', async ({ page }) => {
   await boot(page, { pending: true, pendingProfiles: true });
   const search = page.getByRole('searchbox');
   await search.fill('Grid');
@@ -247,11 +247,12 @@ test('keeps the search spinner through a redraw and clears it when the shell dec
   const opening = page.getByRole('button', { name: 'Opening Grid Game…' });
   const original = await opening.elementHandle();
   await page.evaluate(() => (window as any).fixture.releaseProfiles());
-  await expect.poll(() => original!.evaluate(element => element.isConnected)).toBe(false);
+  await expect(page.locator('#results [data-publisher]')).toHaveText('by Delta Studio');
+  expect(await original!.evaluate(element => element.isConnected)).toBe(true);
   await expect(opening.locator('.open-spinner')).toBeVisible();
   await expect(opening).toBeFocused();
   await page.evaluate(() => (window as any).fixture.resolve({status: 'denied'}));
-  await expect(page.locator('.row').filter({has: open}).getByText(/declined this link/)).toBeVisible();
+  await expect(page.locator('.row').filter({has: open}).getByText(/napplet couldn’t be opened/)).toBeVisible();
   await expect(open).toBeEnabled();
   await expect(search).toHaveValue('Grid');
   await expect(open).toBeFocused();
@@ -262,8 +263,8 @@ test('handles unsupported links, policy denial and legacy bare denial without pr
   await page.getByRole('button', {name: 'Details for Grid Game'}).click();
   for (const [error, text] of [
     ['unsupported-scheme', 'does not handle napplet links'],
-    ['blocked-by-policy', 'declined this link'],
-    [undefined, 'declined this link'],
+    ['blocked-by-policy', 'napplet couldn’t be opened'],
+    [undefined, 'napplet couldn’t be opened'],
   ] as const) {
     await page.evaluate(error => {(window as any).fixture.error = error;}, error);
     await page.getByRole('button', {name: 'Open Napplet'}).click();
@@ -283,6 +284,53 @@ test('keeps saved rows with a stale label when refresh fails', async ({ page }) 
   await page.evaluate(() => { (window as any).fixture.fail = false; });
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open Grid Game' })).toBeVisible();
+});
+
+test('a slow refresh preserves loaded pages, the viewport and unchanged row nodes', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 500});
+  const feed = Array.from({length: 15}, (_, index) => manifest({d: 'stable-' + index, title: 'Stable ' + index,
+    timestamp: clock - 2 - index}));
+  await boot(page, {}, feed);
+  await page.getByRole('button', {name: 'Load more', exact: true}).click();
+  const older = page.getByRole('button', {name: 'Details for Stable 10', exact: true});
+  await expect(older).toBeVisible();
+  const newest = manifest({d: 'arrived', title: 'Arrived during refresh', timestamp: clock});
+  await page.evaluate(event => {
+    const fixture = (window as any).fixture;
+    fixture.manifests.unshift(event);
+    fixture.holdRefresh = true;
+    (document.getElementById('refresh') as HTMLButtonElement).click();
+  }, newest);
+  await expect(page.getByText(/Checking the relays…/)).toBeVisible();
+  await older.scrollIntoViewIfNeeded();
+  const top = await older.evaluate(element => {
+    element.dataset.originalRow = 'true';
+    return element.getBoundingClientRect().top;
+  });
+  await page.evaluate(() => (window as any).fixture.releaseRefresh());
+  await expect(page.getByRole('button', {name: 'Details for Arrived during refresh'})).toBeVisible();
+  await expect(older).toHaveAttribute('data-original-row', 'true');
+  expect(Math.abs(await older.evaluate(element => element.getBoundingClientRect().top) - top)).toBeLessThan(2);
+  await expect(page.locator('#coverage')).toContainText('saved in this session');
+  await expect(page.getByRole('button', {name: 'Details for Stable 13', exact: true})).toBeVisible();
+});
+
+test('relay access removed during a held refresh clears the directory and its late result', async ({page}) => {
+  await boot(page);
+  await expect(page.getByRole('button', {name: 'Details for Grid Game'})).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).fixture.holdRefresh = true;
+    (document.getElementById('refresh') as HTMLButtonElement).click();
+  });
+  await expect(page.getByText(/Checking the relays…/)).toBeVisible();
+  await page.evaluate(() => {
+    delete (window as any).napplet.relay;
+    window.dispatchEvent(new Event('focus'));
+    (window as any).fixture.releaseRefresh();
+  });
+  await expect(page.getByText(/Directory access is unavailable/)).toBeVisible();
+  await expect(page.locator('#results .row')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).fixture.opens)).toEqual([]);
 });
 
 test('missing relay grant is distinct from an empty directory', async ({ page }) => {
@@ -389,7 +437,8 @@ test('keeps row feedback through publisher enrichment of the same search', async
   await expect(feedback).toHaveText('Link accepted by your shell.');
   const originalRow = await page.getByRole('button', {name: 'Details for Grid Game'}).elementHandle();
   await page.evaluate(() => (window as any).fixture.releaseProfiles());
-  await expect.poll(() => originalRow!.evaluate(element => element.isConnected)).toBe(false);
+  await expect(page.locator('#results [data-publisher]')).toHaveText('by Delta Studio');
+  expect(await originalRow!.evaluate(element => element.isConnected)).toBe(true);
   await expect(feedback).toBeVisible();
   await expect(feedback).toHaveText('Link accepted by your shell.');
 });
@@ -511,7 +560,7 @@ test('compact phone feed keeps search, publisher, age and touch actions visible 
   await expect(card.locator('.community-cover img')).toHaveJSProperty('naturalWidth', 150);
   const first = page.locator('#results .row').first();
   await expect(first.locator('.row-publisher')).toContainText('by ');
-  await expect(first.locator('time')).toHaveAttribute('datetime', /T/);
+  await expect(first.locator('.row-age')).toHaveAttribute('datetime', /T/);
   for (const width of [320, 390]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.getByRole('heading', {name: 'Discover', exact: true})).toBeInViewport();

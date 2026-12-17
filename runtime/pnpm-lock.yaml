@@ -17,7 +17,7 @@ patchedDependencies:
     hash: 8588ca3ccbfe697ad8d6a6d247bf7bd3c70dc5a7c97ae3e23b342023e408f07d
     path: patches/@kehto__runtime@0.22.0.patch
   '@kehto/shell@0.20.0':
-    hash: a245e897705ee8401940c1e436c2c89d9207266cfed67b054f871e81325a2093
+    hash: b07931fd954c09d68172be2f631c59bcc0f8530b310c75b85c962e02a55d2243
     path: patches/@kehto__shell@0.20.0.patch
 
 importers:
@@ -32,7 +32,7 @@ importers:
         version: 0.20.0(@napplet/core@0.31.1)(@napplet/nap@0.31.1)(nostr-tools@2.24.0(typescript@6.0.3))
       '@kehto/shell':
         specifier: 0.20.0
-        version: 0.20.0(patch_hash=a245e897705ee8401940c1e436c2c89d9207266cfed67b054f871e81325a2093)(@napplet/core@0.31.1)(@napplet/nap@0.31.1)(nostr-tools@2.24.0(typescript@6.0.3))
+        version: 0.20.0(patch_hash=b07931fd954c09d68172be2f631c59bcc0f8530b310c75b85c962e02a55d2243)(@napplet/core@0.31.1)(@napplet/nap@0.31.1)(nostr-tools@2.24.0(typescript@6.0.3))
       '@napplet/core':
         specifier: 0.31.1
         version: 0.31.1
@@ -50,8 +50,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: 7.3.7
-        version: 7.3.7
+        specifier: 7.3.8
+        version: 7.3.8
 
 packages:
 
@@ -512,8 +512,8 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
-  vite@7.3.7:
-    resolution: {integrity: sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -658,7 +658,7 @@ snapshots:
     optionalDependencies:
       nostr-tools: 2.24.0(typescript@6.0.3)
 
-  '@kehto/shell@0.20.0(patch_hash=a245e897705ee8401940c1e436c2c89d9207266cfed67b054f871e81325a2093)(@napplet/core@0.31.1)(@napplet/nap@0.31.1)(nostr-tools@2.24.0(typescript@6.0.3))':
+  '@kehto/shell@0.20.0(patch_hash=b07931fd954c09d68172be2f631c59bcc0f8530b310c75b85c962e02a55d2243)(@napplet/core@0.31.1)(@napplet/nap@0.31.1)(nostr-tools@2.24.0(typescript@6.0.3))':
     dependencies:
       '@kehto/acl': 0.18.0(@napplet/core@0.31.1)(@napplet/nap@0.31.1)
       '@kehto/runtime': 0.22.0(patch_hash=8588ca3ccbfe697ad8d6a6d247bf7bd3c70dc5a7c97ae3e23b342023e408f07d)(@napplet/core@0.31.1)(@napplet/nap@0.31.1)
@@ -892,7 +892,7 @@ snapshots:
 
   typescript@6.0.3: {}
 
-  vite@7.3.7:
+  vite@7.3.8:
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)

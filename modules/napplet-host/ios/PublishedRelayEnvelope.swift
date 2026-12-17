@@ -4,7 +4,7 @@ import Foundation
 /// Structural classifier for one relay text envelope. Subscription ids are compared
 /// exactly; no substring matching is used to detect EOSE.
 enum PublishedRelayEnvelope {
-  static func classify(_ text: String, subscriptionId: String, count: Bool = false) -> PublishedRelayWebSocketQuery.TextKind {
+  static func classify(_ text: String, subscriptionId: String, count: Bool = false, stream: Bool = false) -> PublishedRelayWebSocketQuery.TextKind {
     guard text.utf8.count <= PublishedRelayWebSocketFrames.maxBytes,
           subscriptionId.utf8.count > 0, subscriptionId.utf8.count <= 64,
           let data = text.data(using: .utf8),
@@ -37,9 +37,9 @@ enum PublishedRelayEnvelope {
       guard envelope.count == 2, envelope[1] is String else { return .invalid }
       return .other
     case "CLOSED":
-      // A well-formed CLOSED is a terminal relay error for this query; all other
-      // shapes and subscription ids are invalid as well, so every CLOSED fails closed.
-      return .invalid
+      guard stream, envelope.count == 3, envelope[1] as? String == subscriptionId,
+            let reason = envelope[2] as? String, reason.utf8.count <= 256 else { return .invalid }
+      return .closed
     default:
       return .invalid
     }

@@ -15,12 +15,32 @@ enum PublishedRelayWebSocketQuery {
   static let maxTextMessages = 64
   static let maxTextBytes = 2 * 1024 * 1024
 
+  /// Opt-in monotonic offsets for a single app read. Envelope arrival precedes signature verification.
+  final class Timings: @unchecked Sendable {
+    private let lock = NSLock()
+    private let started = DispatchTime.now().uptimeNanoseconds
+    private var offsets: [String: Int] = [:]
+
+    private func mark(_ key: String) {
+      lock.withLock {
+        if offsets[key] == nil { offsets[key] = Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
+      }
+    }
+
+    func connected() { mark("connectedMs") }
+    func accepted(_ kind: TextKind) {
+      if kind == .event { mark("firstEventMs") }
+      if kind == .eose { mark("eoseMs") }
+    }
+    func snapshot() -> [String: Int] { lock.withLock { offsets } }
+  }
+
   enum ResponseProfile: Sendable {
     case standard, outbox, count
     var events: Int { self == .outbox ? 200 : PublishedRelayWebSocketQuery.maxEvents }
     var frames: Int { self == .count ? 4 : self == .outbox ? 256 : PublishedRelayWebSocketQuery.maxTextMessages }
   }
-  enum TextKind: Equatable { case event, other, eose, invalid }
+  enum TextKind: Equatable { case event, other, eose, closed, invalid }
 
   /// Holds bounded complete text envelopes, including OTHER and EOSE, like Android's
   /// `List<String>` result. Structural interpretation remains the trusted caller's job.
@@ -102,7 +122,7 @@ enum PublishedRelayWebSocketQuery {
   }
   static func query(_ url: String, subscription: String,
                     publication: PublicationControl? = nil, profile: ResponseProfile = .standard, timeoutMs: Int = 10_000,
-                    readAuthorized: @escaping @Sendable () -> Bool = { true },
+                    timings: Timings? = nil, readAuthorized: @escaping @Sendable () -> Bool = { true },
                     classifyText: @escaping @Sendable (String) throws -> TextKind,
                     completion: @escaping @Sendable (Result<[String], Error>) -> Void) throws -> Operation {
     let request = try Request(url)
@@ -110,6 +130,7 @@ enum PublishedRelayWebSocketQuery {
           String(data: Data(subscription.utf8), encoding: .utf8) == subscription else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription, classifyText: classifyText, completion: completion,
       profile: profile, timeoutMs: timeoutMs, readAuthorized: readAuthorized)
+    operation.timings = timings
     operation.publication = publication
     operation.start()
     return operation
@@ -122,7 +143,7 @@ enum PublishedRelayWebSocketQuery {
     let request = try Request(url)
     guard Data(subscription.utf8).count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription,
-      classifyText: { PublishedRelayEnvelope.classify($0, subscriptionId: subscriptionId) }, completion: completion)
+      classifyText: { PublishedRelayEnvelope.classify($0, subscriptionId: subscriptionId, stream: true) }, completion: completion)
     operation.streamDelivery = delivery
     operation.start()
     return operation
@@ -132,7 +153,7 @@ enum PublishedRelayWebSocketQuery {
   /// Host-only proof seam. The production query cannot choose addresses or trust anchors.
   static func queryForProof(_ url: String, subscription: String,
                             addresses: [PublishedPinnedHTTPS.Address], anchorDER: Data?,
-                            publication: PublicationControl? = nil, timeoutMs: Int = 10_000,
+                            publication: PublicationControl? = nil, timeoutMs: Int = 10_000, timings: Timings? = nil,
                             classifyText: @escaping @Sendable (String) throws -> TextKind,
                             completion: @escaping @Sendable (Result<[String], Error>) -> Void) throws -> Operation {
     let request = try Request(url)
@@ -141,6 +162,7 @@ enum PublishedRelayWebSocketQuery {
           !addresses.isEmpty else { throw Failure.invalidURL }
     let operation = Operation(request: request, subscription: subscription,
                               classifyText: classifyText, completion: completion, timeoutMs: timeoutMs)
+    operation.timings = timings
     operation.proofAddresses = addresses
     operation.proofAnchorDER = anchorDER
     operation.publication = publication
@@ -178,6 +200,7 @@ enum PublishedRelayWebSocketQuery {
     private let readAuthorized: @Sendable () -> Bool
     private let timeoutMs: Int
     private var ended = false
+    fileprivate var timings: Timings?
     fileprivate var publication: PublicationControl?
     fileprivate var streamDelivery: StreamDelivery?
     private var streamTexts: [String] = []
@@ -321,6 +344,7 @@ enum PublishedRelayWebSocketQuery {
           do {
             if try PublishedRelayWebSocketHandshake.isServiceUnavailable(parts.headers) { self.finish(.failure(Failure.unreachable)); return }
             try PublishedRelayWebSocketHandshake.validate(parts.headers, nonce: self.nonce)
+            self.timings?.connected()
           }
           catch { self.finish(.failure(error)); return }
           do {
@@ -382,6 +406,14 @@ enum PublishedRelayWebSocketQuery {
         guard rateFrames <= 64, streamTexts.count + texts.count <= 64 else { finish(.failure(Failure.limit)); return }
         let bytes = texts.reduce(0) { $0 + $1.0.utf8.count }
         guard streamBytes + bytes <= 256 * 1024 else { finish(.failure(Failure.limit)); return }
+        // Preserve the refusal when the WebSocket closes in the same read.
+        if let refusal = texts.firstIndex(where: { $0.1 == .closed }) {
+          let accepted = texts[...refusal].map(\.0)
+          streamTexts.append(contentsOf: accepted)
+          streamBytes += accepted.reduce(0) { $0 + $1.utf8.count }
+          pumpStream()
+          return
+        }
         for event in events {
           switch event {
           case .ping(let payload):
@@ -399,6 +431,7 @@ enum PublishedRelayWebSocketQuery {
       let sawEOSE: Bool
       do { sawEOSE = try collector.accept(texts) }
       catch { finish(.failure(error)); return }
+      if let timings { for (_, kind) in texts { timings.accepted(kind) } }
       for event in events {
           switch event {
           case .text:

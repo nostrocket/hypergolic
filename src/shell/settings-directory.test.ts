@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {connectionLinks, parentRoom, settingsLinks} from './settings-directory.ts';
+import {connectionLinks, parentRoom, roomTitles, settingsLinks} from './settings-directory.ts';
 
 const development = {identities: 1, lock: true, published: true, developer: true, version: '0.2.0'};
 
 test('settings presents the supported rooms in order and reports confirmed workspace lock state', () => {
   const links = settingsLinks(development);
-  assert.deepEqual(links.map(link => link.room), ['open-napplet', 'identity', 'device-privacy', 'display', 'connections', 'nearby', 'access', 'developer', 'about']);
+  assert.deepEqual(links.map(link => link.room), ['open-napplet', 'identity', 'device-privacy', 'display', 'connections', 'diagnostics', 'nearby', 'access', 'defaults', 'developer', 'about']);
   assert.equal(links[1].detail, '1 saved identity · Signing and backup');
   assert.equal(links[2].detail, 'Lock on · Signing confirmations');
   assert.equal(links[2].accent, true);
@@ -20,8 +20,16 @@ test('settings presents the supported rooms in order and reports confirmed works
 
 test('unavailable runtime and developer tools stay out of Settings', () => {
   const links = settingsLinks({...development, identities: 2, developer: false, published: false});
-  assert.deepEqual(links.map(link => link.room), ['identity', 'device-privacy', 'display', 'connections', 'nearby', 'access', 'about']);
+  assert.deepEqual(links.map(link => link.room), ['identity', 'device-privacy', 'display', 'connections', 'diagnostics', 'nearby', 'access', 'about']);
   assert.equal(links[0].detail, '2 saved identities · Signing and backup');
+});
+
+test('shell diagnostics remain reachable directly from Settings even without a napplet runtime', () => {
+  const rooms = settingsLinks({...development, developer: false, published: false});
+  const link = rooms.find(row => row.room === 'diagnostics');
+  assert.ok(link);
+  assert.equal(roomTitles[link.room], 'Shell diagnostics');
+  assert.equal(parentRoom(link.room), 'index');
 });
 
 test('Back returns each connection editor to its directory, then to Settings', () => {

@@ -39,6 +39,9 @@ SOURCE_PATHS = (
     'src/shell/IdentitySettings.tsx',
     'src/shell/OpenPublishedNapplet.tsx',
     'src/shell/UpdatePublishedNapplet.tsx',
+    'src/shell/UpdateReview.tsx',
+    'src/shell/update-presentation.ts',
+    'src/napplets/update-release.ts',
     'modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/NappletHostView.kt',
 )
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
@@ -223,7 +226,10 @@ class PublishedUpdateDriver(base.Driver):
         self.scroll_until(lambda n: resource_id_is(n, 'settings-napplet-address'),
                           'first-open naddr field')
         self.tap_id('settings-napplet-address', 'public naddr field')
-        self.adb_run('shell', 'input', 'text', address)
+        # Pace input so the controlled field can keep up on a busy emulator.
+        for offset in range(0, len(address), 4):
+            self.adb_run('shell', 'input', 'text', address[offset:offset + 4])
+            time.sleep(0.13)
         self.adb_run('shell', 'input', 'keyevent', '4')
         self.scroll_until(lambda n: resource_id_is(n, 'settings-open-napplet'),
                           'verify and open action')
@@ -259,7 +265,9 @@ class PublishedUpdateDriver(base.Driver):
         _, nodes = self.wait(lambda observed: any(
             re.fullmatch(r'published-update-review-' + UUID.pattern, resource_id_suffix(n)) for n in observed),
             'verified old/new update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session_id = verify_update_review(nodes)
         self.result['sessionId'] = session_id
         self.check('update-review-exact', {'publisher': FIXTURE['publisher'], 'app': FIXTURE['app'],
@@ -274,6 +282,9 @@ class PublishedUpdateDriver(base.Driver):
         self.wait(lambda observed: any(
             resource_id_suffix(n) == 'published-update-check-' + session_id for n in observed),
             'update review cancelled with session retained')
+        self.wait(lambda observed: any(
+            label(n) == 'Update postponed. Your current version is still selected.' for n in observed),
+            'explicit postponement confirmed without an update error')
         self.check('cancel-keeps-old-session', 'Update was declined and the original published session remains')
         self.capture('05-cancelled-v1')
         self.tap_id('settings-room-back', 'return from Napplet access')
@@ -291,7 +302,9 @@ class PublishedUpdateDriver(base.Driver):
         _, nodes = self.wait(lambda observed: any(
             re.fullmatch(r'published-update-review-' + UUID.pattern, resource_id_suffix(n)) for n in observed),
             'second verified update review')
-        nodes = self.scroll_until(lambda n: label(n) == FIXTURE['oldEvent'], 'visible current event field')
+        self.scroll_until(lambda node: node.get('resource-id', '').endswith('update-technical'), 'technical details')
+        self.tap_id('update-technical', 'show exact update claims')
+        nodes = self.scroll_until(lambda node: label(node).startswith('Requested access: '), 'update claims')
         session_id2 = verify_update_review(nodes)
         if session_id2 != session_id:
             raise CheckFailed('Session identity changed after declining the update')
@@ -331,7 +344,7 @@ class PublishedUpdateDriver(base.Driver):
         restarted_session_id = resource_id_suffix(check).removeprefix('published-update-check-')
         self.tap(check)
         _, nodes = self.wait(lambda observed: any(
-            'current version remains open' in label(n) or 'latest verified version' in label(n)
+            label(n) == 'The signed releases conflict or changed during review. Check for updates again later.'
             for n in observed), 'older fixture revision rejected without review')
         if any(resource_id_suffix(n).startswith('published-update-review-') for n in nodes) or not any(
                 label(n) == 'Pinned event ' + FIXTURE['newEvent'] for n in nodes):

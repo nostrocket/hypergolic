@@ -65,3 +65,51 @@ test('missing or malformed persistent upload evidence cannot permit clean close'
   const service = new UploadRecoveryService({list: () => {throw Error('unavailable');}, check: async () => ({})}, () => identity);
   assert.equal(service.hasUnresolvedOutcome('b'.repeat(64), 'app'), true);
 });
+
+test('empty Home stops polling until a session opens and a native host registers', t => {
+  t.mock.timers.enable({apis:['setInterval']});
+  let available = false, lists = 0, reads = 0;
+  const service = new UploadRecoveryService({
+    list() { lists++; return {available, identity, records:[row()]}; },
+    async check() { reads++; return {}; },
+  }, () => identity);
+  const leaveHome = service.observeRecords(false);
+  t.mock.timers.tick(60_000);
+  assert.equal(lists, 1);
+  leaveHome();
+  const close = service.observeRecords(true);
+  assert.equal(service.getSnapshot().available, false);
+  available = true;
+  t.mock.timers.tick(1000);
+  assert.equal(service.getSnapshot().records[0]?.state, 'unknown');
+  close();
+  t.mock.timers.tick(5000);
+  assert.equal(lists, 3);
+  assert.equal(reads, 0);
+});
+
+test('recovery sees a late native outcome before detach, clears stale rows and rechecks on foreground', t => {
+  t.mock.timers.enable({apis:['setInterval']});
+  let available = true, lists = 0, records: UploadRecoveryRecord[] = [];
+  const service = new UploadRecoveryService({
+    list() { lists++; return {available, identity, records}; },
+    async check() { throw Error('must not auto-check'); },
+  }, () => identity);
+  const stop = service.observeRecords(false);
+  records = [row()];
+  t.mock.timers.tick(1000);
+  assert.equal(service.getSnapshot().records[0]?.state, 'unknown');
+  available = false;
+  t.mock.timers.tick(1000);
+  assert.deepEqual(service.getSnapshot().records, []);
+  t.mock.timers.tick(60_000);
+  assert.equal(lists, 3);
+  service.background();
+  available = true;
+  service.foreground();
+  assert.equal(service.getSnapshot().records[0]?.state, 'unknown');
+  available = false;
+  t.mock.timers.tick(1000);
+  assert.equal(service.getSnapshot().available, false);
+  stop();
+});

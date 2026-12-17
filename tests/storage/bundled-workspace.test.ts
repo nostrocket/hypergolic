@@ -78,6 +78,7 @@ test('published workspace descriptors reject changed pins, identity fields and u
 });
 
 for (const version of [
+  'c3a7144af9459c516f07ef1732913d7edc3d059fc6a2e489f3e3bb33c2350337',
   'd580bdedb19857d66a4b5f2928016c3f756960f42e56f7d98f8fb98df90f1653',
   'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',
 ]) test(`NAP Support at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
@@ -119,6 +120,8 @@ for (const version of [
   'ec8f1cb8dddca04865f59105f86e6b9741e4e2d6c1f3cab586bcaf48645fae0a',
   '54f25dd032cb8916b526f0a55888fdfd0fc9e685d622a112cd760424dc32c6ce',
   '22db52917f948a8f7285c51bb4ed93fd926449536a260d42752b3a076db187b2',
+  'acabf035e0e8609208511343376865f8cb1c19fc4fa5a29dfd280b1e83fe8c0d',
+  '0c78c333bc9f5f1b5537958688a7a0e692dc784efd5d07799be94bf1a2b9f522',
 ]) test(`the bundled Discover card at ${version.slice(0, 8)} restores under the current packaged authority`, async t => {
   const {database} = await setup(t);
   const instance = '58274370-ec8f-4058-a4cc-b63e7e75ca4b';
