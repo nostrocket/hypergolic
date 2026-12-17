@@ -17,7 +17,7 @@ export interface IdentityCache {
   close(): Promise<void>;
 }
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-function cacheKey(key: IdentityCacheKey): string {
+function cacheKey(key: IdentityCacheKey): IdentityCacheKey {
   if (!IDENTITY_CACHE_KEYS.includes(key)) return fail('INVALID_INPUT');
   return key;
 }

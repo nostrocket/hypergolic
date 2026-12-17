@@ -13,8 +13,11 @@ export const VERSION_4_TABLES = Object.freeze({
 export const VERSION_5_TABLES = Object.freeze({...VERSION_4_TABLES,
   documents: `CREATE TABLE documents (${owner}, name TEXT NOT NULL, bytes BLOB NOT NULL, revision INTEGER NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY (user, publisher, app, name)) WITHOUT ROWID`,
 });
-export const TABLES = Object.freeze({...VERSION_5_TABLES,
+export const VERSION_6_TABLES = Object.freeze({...VERSION_5_TABLES,
   document_directories: `CREATE TABLE document_directories (${owner}, name TEXT NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY (user, publisher, app, name)) WITHOUT ROWID`,
+});
+export const TABLES = Object.freeze({...VERSION_6_TABLES,
+  saved_strings: VERSION_6_TABLES.saved_strings.replace('<= 262144', '<= 524288'),
 });
 const VERSION_3_TABLES = Object.freeze({...VERSION_4_TABLES, access_grants: TABLES.access_grants.replace(', support_review TEXT NOT NULL CHECK (length(CAST(support_review AS BLOB)) <= 16384)', '')});
 const VERSION_2_TABLES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(Object.entries(VERSION_4_TABLES).filter(([name]) => name !== 'access_grants')));
@@ -47,12 +50,13 @@ export async function configure(db: SQLiteConnection, platform: 'android' | 'ios
 }
 export async function schema(db: SQLiteConnection): Promise<void> {
   const version = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
-  if (version.length !== 1 || ![0, 1, 2, 3, 4, 5, 6].includes(version[0]!.user_version)) fail('CORRUPT_STORAGE');
+  if (version.length !== 1 || ![0, 1, 2, 3, 4, 5, 6, 7].includes(version[0]!.user_version)) fail('CORRUPT_STORAGE');
   let objects = await db.getAllAsync<{ type: string; name: string; sql: string }>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
   if (version[0]!.user_version === 0 && objects.length === 0) {
     // All definitions are fixed source constants, created on this same transaction/connection.
-    await db.execAsync(Object.values(VERSION_4_TABLES).join(';'));
-    await db.execAsync('PRAGMA user_version = 4');
+    await db.execAsync(Object.values(TABLES).join(';'));
+    await db.execAsync('PRAGMA user_version = 7');
+    return;
   } else if (version[0]!.user_version === 1) {
     if (!matches(objects, VERSION_1_TABLES)) fail('CORRUPT_STORAGE');
     // v1 receipts lack the selected manifest pin. Keep them explicitly unknown so replay
@@ -84,7 +88,10 @@ export async function schema(db: SQLiteConnection): Promise<void> {
     await db.execAsync('PRAGMA user_version = 4');
     objects = await db.getAllAsync<{ type: string; name: string; sql: string }>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
     if (!matches(objects, VERSION_4_TABLES)) fail('CORRUPT_STORAGE');
-  } else if (![4,5,6].includes(version[0]!.user_version) || !matches(objects, version[0]!.user_version === 6 ? TABLES : version[0]!.user_version === 5 ? VERSION_5_TABLES : VERSION_4_TABLES)) fail('CORRUPT_STORAGE');
+  } else {
+    const expected = [VERSION_4_TABLES, VERSION_5_TABLES, VERSION_6_TABLES, TABLES][version[0]!.user_version - 4];
+    if (!expected || !matches(objects, expected)) fail('CORRUPT_STORAGE');
+  }
   if (version[0]!.user_version < 5) {
     await db.execAsync(TABLES.documents);
     await db.execAsync('PRAGMA user_version = 5');
@@ -92,6 +99,13 @@ export async function schema(db: SQLiteConnection): Promise<void> {
   if (version[0]!.user_version < 6) {
     await db.execAsync(TABLES.document_directories);
     await db.execAsync('PRAGMA user_version = 6');
+  }
+  if (version[0]!.user_version < 7) {
+    await db.execAsync('ALTER TABLE saved_strings RENAME TO saved_strings_v6');
+    await db.execAsync(TABLES.saved_strings);
+    await db.execAsync('INSERT INTO saved_strings SELECT * FROM saved_strings_v6');
+    await db.execAsync('DROP TABLE saved_strings_v6');
+    await db.execAsync('PRAGMA user_version = 7');
   }
   const failures = await db.getAllAsync('PRAGMA foreign_key_check');
   if (failures.length !== 0) fail('CORRUPT_STORAGE');

@@ -203,6 +203,9 @@ function bindStorage(connection: StorageConnection, registration: TrustedRegistr
     set: (key: string, value: string, scope?: Scope, options?: RequestOptions) => {
       const selectedKey = text(key, LIMITS.keyBytes, true), selectedValue = text(value, LIMITS.valueBytes, true);
       return request(scope, options, async (io, params, rows) => {
+        // A value must still fit when the JSON reply is embedded in the native envelope.
+        if (selectedValue.length > 256 * 1024 &&
+            utf8Bytes(JSON.stringify(JSON.stringify(selectedValue))) > 2 * 1024 * 1024 - 16 * 1024) fail('QUOTA_EXCEEDED');
         const others = rows.filter(row => row.key !== selectedKey);
         const bytes = others.reduce((total, row) => total + utf8Bytes(row.key) + utf8Bytes(row.value), 0) + utf8Bytes(selectedKey) + utf8Bytes(selectedValue);
         if (others.length + 1 > LIMITS.keys || bytes > LIMITS.namespaceBytes) fail('QUOTA_EXCEEDED');

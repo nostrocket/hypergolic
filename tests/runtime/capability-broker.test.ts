@@ -188,14 +188,14 @@ for (const scope of ['invalid', '', null]) test(`invalid storage scope ${String(
 test('snapshot payload stays immutable across asynchronous SQL and quota failure leaves earlier data intact', async t => {
   const { database, sqlite } = await setup(t), native = new NativeLeases(), config = registration();
   const broker = createCapabilityBroker(database, native, { registration: config, assertActive() {} });
-  const request = { type: 'storage.set', id: 'original', key: 'first', value: 'x'.repeat(200_000) };
+  const request = { type: 'storage.set', id: 'original', key: 'first', value: 'x'.repeat(400_000) };
   const token = native.add(config, request); request.value = 'mutated';
   await broker.dispatch(token);
-  const next = native.add(config, { ...request, id: 'second', key: 'second', value: 'y'.repeat(200_000) }); await broker.dispatch(next);
-  const full = native.add(config, { ...request, id: 'quota', key: 'third', value: 'z'.repeat(200_000) }); await broker.dispatch(full);
+  const next = native.add(config, { ...request, id: 'second', key: 'second', value: 'y'.repeat(400_000) }); await broker.dispatch(next);
+  const full = native.add(config, { ...request, id: 'quota', key: 'third', value: 'z'.repeat(400_000) }); await broker.dispatch(full);
   assert.deepEqual(native.results.get(full), { type: 'storage.set.result', id: 'quota', error: 'storage quota exceeded' });
   const rows = sqlite.raw().prepare('SELECT key, length(value) AS size FROM saved_strings ORDER BY key').all();
-  assert.deepEqual(rows.map(row => ({ ...row })), [{ key: 'first', size: 200_000 }, { key: 'second', size: 200_000 }]);
+  assert.deepEqual(rows.map(row => ({ ...row })), [{ key: 'first', size: 400_000 }, { key: 'second', size: 400_000 }]);
 });
 
 for (const revoke of ['native', 'identity', 'broker'] as const) test(`${revoke} revocation while SQL awaits rolls back and suppresses success`, async t => {

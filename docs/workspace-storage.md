@@ -41,8 +41,10 @@ compatible.
 
 The native [broker](native-capabilities.md) binds operations to current epoch,
 immutable descriptor, generation and live membership. Get/set/remove/keys use
-prepared SQL and transactional quotas: 256 keys, 1 KiB/key, 256 KiB/value and
-512 KiB/namespace including keys/values. Internal storage work is also bounded
+prepared SQL and transactional quotas: 256 keys, 1 KiB/key, 512 KiB/value and
+1 MiB/namespace including keys/values. A value must fit the native JSON
+reply after escaping. Schema 7 widens only the saved value constraint and
+copies existing rows inside the upgrade transaction. Internal storage work is also bounded
 to 16 requests/binding and 128 total; workspace encoding is at most 512 KiB.
 Separate guest requests can reuse a completed namespace validation on the same SQLite connection.
 The cache stores only namespace identifiers and SQLite change counters. Writes on the connection
