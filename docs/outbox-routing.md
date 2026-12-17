@@ -132,6 +132,25 @@ and per-relay booleans. An acknowledged public copy alone cannot confirm a
 required inbox. A lost initial acknowledgement can leave the guest’s delivery
 status uncertain while the shell continues its internal retry.
 
+### Checking a pending reply
+
+A guest can retain the event ID returned with an uncertain publish result and
+check it again on reopen, reconnect or a user request. The optional Hypergolic
+extension `window.hypergolicOutboxReceipt?.status(eventId)` returns a promise
+for `confirmed` or `unconfirmed`. It is outside NAP-OUTBOX. It uses the
+private channel for verified NIP-5D guests with reviewed Outbox access.
+Standard publish options and responses stay unchanged.
+
+Confirmation requires one matching journal entry for the same account,
+publisher, app identifier, verified version, vault and current grant. At least
+one relay and every required inbox must have acknowledged the signed event.
+This local lookup cannot send, sign, cancel, list entries or return destinations.
+An unknown, ambiguous, cancelled or reclaimed entry cannot confirm a reply.
+
+Only a confirmed result can clear the matching pending draft. With no extension,
+an error, a missing ID or an unconfirmed result, keep the warning and prevent a
+duplicate submission. A public echo alone cannot establish inbox acceptance.
+
 ## Testing
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.

@@ -1455,7 +1455,7 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
   expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
 });
 
-test('modern Outbox accepts the standard publish result and exposes no delivery extension',async({page})=>{
+test('modern Outbox accepts the standard publish result and rejects obsolete delivery controls',async({page})=>{
   await openPublished(page,'modern-services');
   await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Services');
   const guest=(await (await page.locator('#napplet').elementHandle())?.contentFrame())!;

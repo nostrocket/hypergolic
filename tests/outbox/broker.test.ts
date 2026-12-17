@@ -65,3 +65,36 @@ for(const operation of ['outbox.getEvent','outbox.resolveRelays'] as const) test
   assert.equal(calls,1);assert.deepEqual(native.results.get(b),{type:operation+'.result',id:'new-read',error:'policy denied'});
   assert.equal((native.results.get(a) as {type:string}).type,operation+'.result');
 });
+
+test('the private delivery lookup exposes only a reviewed owner’s confirmation and fences stale calls', async t => {
+  const {database} = await setup(t), native = new NativeLeases();
+  const owner = registration({fixture:'published',domains:['outbox'],dataAccessProfile:'reviewed-data-v1'});
+  const request = {type:'outbox.delivery',id:'lookup',eventId:hex(6)};
+  let calls = 0;
+  const service: OutboxReadService = {async query(){return assert.fail('unexpected network read');},
+    async confirmed(scope,id,active) {
+      calls++;
+      assert.equal(scope.user,owner.user); assert.equal(scope.version,owner.version);
+      assert.equal(scope.appId,owner.appId); assert.equal(scope.publisher,owner.publisher);
+      assert.equal(id,request.eventId); active(); return true;
+    }};
+  for (const invalid of [registration(),registration({fixture:'published'}),registration({domains:['relay']})]) {
+    const token = native.add(invalid,request);
+    await bind(database,native,invalid,service).dispatch(token);
+    assert.equal(native.results.get(token),null);
+  }
+  const broker = bind(database,native,owner,service);
+  for (const invalid of [{...request,user:hex(7)},{...request,eventId:'bad'}]) {
+    const token = native.add(owner,invalid);
+    await broker.dispatch(token); assert.equal(native.results.get(token),null);
+  }
+  const token = native.add(owner,request);
+  await broker.dispatch(token);
+  assert.deepEqual(native.results.get(token),{type:'outbox.delivery.result',id:request.id,status:'confirmed'});
+  const replay = native.add(owner,request);
+  await broker.dispatch(replay); assert.equal(native.results.get(replay),null);
+  assert.equal(calls,1);
+  const late = native.add(owner,{...request,id:'late'});
+  const stale = bind(database,native,owner,{...service,async confirmed(){native.revoke(late); return true;}});
+  await stale.dispatch(late); assert.equal(native.results.get(late),null);
+});

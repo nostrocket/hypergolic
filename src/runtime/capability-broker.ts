@@ -336,6 +336,16 @@ export function createCapabilityBroker(database: ShellDatabase, native: NativeCa
     const trace = owner.diagnostics;
     const row = payload as Record<string, unknown>;
     const type = payload && typeof payload === 'object' && 'type' in payload ? payload.type : null;
+    if (type === 'outbox.delivery') {
+      const {id, eventId} = row;
+      if (!allowsReviewedData(registration, 'outbox') || registration.legacyReadOnly || !outbox?.confirmed ||
+          typeof id !== 'string' || !id || utf8Bytes(id) > 128 || Object.keys(row).length !== 3 ||
+          typeof eventId !== 'string' || !/^[0-9a-f]{64}$/u.test(eventId) || seen.claim(id, type)) return null;
+      const lookup = outbox.confirmed;
+      const confirmed = await pending.schedule(active, () => lookup(registration, eventId, active)).catch(() => false);
+      active();
+      return JSON.stringify({type:'outbox.delivery.result', id, status:confirmed ? 'confirmed' : 'unconfirmed'});
+    }
     if (type === CVM_DIRECTORY_READ) {
       return registration.fixture === 'published' && registration.cvmProfile === CVM_DIRECTORY_PROFILE &&
         !registration.legacyReadOnly && queries ? cvmDirectoryReply(payload, queries, seen, pending, active) : null;

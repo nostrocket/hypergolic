@@ -62,6 +62,7 @@ test('cold retry keeps approved signed bytes, sends only the unconfirmed inbox, 
   assert.equal((await h.rows())[0]?.owner.deliveryId,'internal-journal-1');
   await h.delivery.recordInitial(persisted,[outcome(own,'accepted'),outcome(inbox,'unknown')]);
   started.release();
+  assert.equal(await h.delivery.confirmed(owner, verified.id, authorized), false);
   await h.delivery.close();
   h.clock.now += 31_000;
   const cold = await h.open();
@@ -70,6 +71,18 @@ test('cold retry keeps approved signed bytes, sends only the unconfirmed inbox, 
     const result = await observed(h.rows, row => row.next === null);
     assert.equal(result.event.id,verified.id);
     assert.deepEqual(result.outcomes,{[own]:'accepted',[inbox]:'accepted'});
+    assert.equal(await cold.confirmed(owner, verified.id, authorized), true);
+    assert.equal(await cold.confirmed(owner, '0'.repeat(64), authorized), false);
+    for (const change of [{appId:'other'}, {version:'c'.repeat(64)}, {publisher:'d'.repeat(64)}, {user:'e'.repeat(64)}]) {
+      assert.equal(await cold.confirmed({...owner,...change}, verified.id, authorized), false);
+    }
+    h.selected.revision++;
+    assert.equal(await cold.confirmed(owner, verified.id, authorized), false);
+    h.selected.revision--;
+    h.selected.grant = 1;
+    assert.equal(await cold.confirmed(owner, verified.id, authorized), false);
+    h.selected.grant = null;
+    assert.equal(await cold.confirmed(owner, verified.id, authorized), false);
     assert.deepEqual(resent,[[JSON.stringify(verified),[inbox]]]);
   } finally {await cold.close();}
 });
@@ -95,6 +108,7 @@ test('a rejected required inbox cannot be replaced with another destination or r
   const row = (await h.rows())[0];
   assert.equal(row?.next,null);
   assert.equal(row?.outcomes[inbox],'rejected');
+  assert.equal(await h.delivery.confirmed(owner,verified.id,authorized),false);
   await h.delivery.close();
 });
 
@@ -181,5 +195,18 @@ test('a full journal reclaims a completed row and keeps rows awaiting retry', as
     assert.equal(rows.length,128);
     assert.deepEqual(rows.filter(row=>row.next!==null),[saved,newRecord]);
     assert.equal(rows.some(row=>row.owner.deliveryId==='terminal-journal-0'),false);
+  } finally {await h.delivery.close();}
+});
+
+test('delivery reads cannot conflate two reviews of the same signed event', async t => {
+  const h = await setup(t,async()=>assert.fail('read-only lookup never sends'));
+  try {
+    for (const requiredInboxes of [[], [inbox]]) {
+      const started = await h.delivery.reserve(request, owner, authorized, ()=>{});
+      const row = await started.persist({...plan,requiredInboxes},verified,effect());
+      await h.delivery.recordInitial(row,[outcome(own,'accepted'),outcome(inbox,'unknown')]);
+      started.release();
+      assert.equal(await h.delivery.confirmed(owner,verified.id,authorized),!requiredInboxes.length);
+    }
   } finally {await h.delivery.close();}
 });

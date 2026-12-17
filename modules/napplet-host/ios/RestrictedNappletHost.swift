@@ -996,7 +996,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     case "common.follows": return configuration.domains.contains("common") && request.count == 2
     case "count.query": return configuration.domains.contains("count")
     case "relay.query": return configuration.domains.contains("relay")
-    case "outbox.query", "outbox.getEvent", "outbox.resolveRelays": return configuration.domains.contains("outbox")
+    case "outbox.query", "outbox.getEvent", "outbox.resolveRelays", "outbox.delivery": return configuration.domains.contains("outbox")
     case "storage.get", "storage.keys", "storage.set", "storage.remove": return configuration.domains.contains("storage")
     default: return false
     }

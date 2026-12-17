@@ -107,6 +107,18 @@ export async function openDeliveryStore(sqlite: SQLiteModule, platform: 'android
       const captured = deliveryScope(scope);
       return access(active, io => read(io, captured));
     },
+    findPublication(owner: DeliveryOwner, eventId: string, active: Active) {
+      const params = [publicKey(owner.user), publicKey(owner.publisher), text(owner.appId, 1024),
+        publicKey(owner.version), publicKey(eventId)];
+      return access(active, async io => {
+        // A second review could have selected different required inboxes for identical signed bytes.
+        const rows = await io.all<Stored>(`SELECT ${FIELDS} FROM deliveries WHERE ${APPLICATION}
+          AND json_extract(payload, '$.owner.version') = ? AND json_extract(payload, '$.event.id') = ? LIMIT 2`, ...params);
+        if (rows.length !== 1) return null;
+        const row = decode(rows[0]!);
+        return row.owner.version === owner.version && row.event.id === eventId ? row : null;
+      });
+    },
     forAccount(account: string, active: Active) {
       const user = publicKey(account);
       return access(active, async io => {
