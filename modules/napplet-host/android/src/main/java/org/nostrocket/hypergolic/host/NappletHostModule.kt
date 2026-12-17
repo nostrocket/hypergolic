@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
+  private val homeFrameRequest = HomeFrameRequest()
   private val relayNetwork = RelayNetworkMonitor()
   private val neighbor = NeighborLinks
   private var workspaceFullscreen = false
@@ -103,6 +104,9 @@ class NappletHostModule : Module() {
     AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
       DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
     }
+    AsyncFunction("setHomeIdleEligible") { eligible: Boolean ->
+      homeFrameRequest.set(eligible)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
@@ -238,6 +242,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      homeFrameRequest.close()
       relayNetwork.stop()
       RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null

@@ -31,13 +31,16 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
   const {snapshot:cvmSnapshot,shown:cvmShown}=useCvmPresentation(cvm,reviewSlot);
   const uploadSnapshot = useUploadPresentation(uploads, epoch);
   const presentation = useApprovalPresentation(service, epoch, reviewSlot);
-  const {shown, held, showReceipt} = useReviewVisibility(reviewSlot, snapshot, presentation);
+  const {shown, held, showReceipt, slot} = useReviewVisibility(reviewSlot, snapshot, presentation);
   const mayApprove = (id: string) => !reviewSlot || reviewSlot.owns('approval', id);
   useApprovalLifecycle(service, epoch, reviewSlot, snapshot.pending);
+  const homeIdleBlocked = [shell.homeIdleBlocked, slot, shown, snapshot.pending, presentation.busy,
+    presentation.receipt, presentation.outcome, uploadSnapshot.current, uploadSnapshot.pending,
+    uploadSnapshot.active.length, uploadSnapshot.outcomes.length].some(Boolean);
   const showWorkspaceActions = !shown && !uploadSnapshot.current && !shell.blocked;
   const title = workspace?.sessions.find(session => session.id === shown?.origin.sessionId)?.title ?? 'Napplet';
   return <ApprovalProvider value={service}><UploadProvider value={uploads ?? null}>
-    <Shell {...shell} blocked={Boolean(shell.blocked||cvmShown)} hostActivityBlocked={Boolean(shell.blocked)} workspace={workspace} pendingApprovals={new Set([...snapshot.pendingSessionIds, ...uploadSnapshot.pendingSessionIds,...cvmSnapshot.pendingSessionIds])}
+    <Shell {...shell} homeIdleBlocked={homeIdleBlocked} blocked={Boolean(shell.blocked||cvmShown)} hostActivityBlocked={Boolean(shell.blocked)} workspace={workspace} pendingApprovals={new Set([...snapshot.pendingSessionIds, ...uploadSnapshot.pendingSessionIds,...cvmSnapshot.pendingSessionIds])}
       reviewBanner={showWorkspaceActions && !held && !cvmShown && <ApprovalResume snapshot={snapshot} service={service} />}
       footer={<>{showWorkspaceActions && footer}<UploadWorkspace service={uploads} snapshot={uploadSnapshot} workspace={workspace} blocked={Boolean(shown || shell.blocked)} mayReview={id => !reviewSlot || reviewSlot.owns('upload', id)} /></>}
       canCloseWithoutWarning={workspaceCloseGuard({service,presentation,showReceipt,uploads,cvmPending:cvmSnapshot.pendingSessionIds,workspace})}
@@ -84,7 +87,7 @@ function useReviewVisibility(reviewSlot: ReviewSlot | undefined, snapshot: Appro
   const candidate = held && !snapshot.reviewPaused ? presentation.held : snapshot.current;
   const shown = candidate && (!reviewSlot || slot?.lane === 'approval' && slot.item.id === candidate.id) ? candidate : null;
   const showReceipt = !shown && (!reviewSlot || slot?.lane === 'approval' && slot.item.id === presentation.id);
-  return {shown, held, showReceipt};
+  return {shown, held, showReceipt, slot};
 }
 
 function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlot: ReviewSlot | undefined, pending: number) {

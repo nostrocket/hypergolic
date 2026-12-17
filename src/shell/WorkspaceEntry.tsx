@@ -17,10 +17,11 @@ interface Props { identity: ShellIdentity; controller: WorkspaceController; bloc
 export function WorkspaceEntry({ identity, controller, blocked, settingsComponent, approvals, uploads, cvm, reviewSlot, epoch, footer }: Props) {
   const { styles } = useShellStyles(createStyles);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const homeIdleBlocked = state.saving || state.error !== null;
   const getWorkspace = () => controller.getSnapshot().workspace;
   return <View style={styles.screen} collapsable={false} testID={state.saving ? 'workspace-saving' : 'workspace-saved'}>
-    {approvals ? <ApprovalWorkspace views={controller.views} service={approvals} uploads={uploads} cvm={cvm} reviewSlot={reviewSlot} epoch={epoch} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />
-      : <Shell views={controller.views} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />}
+    {approvals ? <ApprovalWorkspace homeIdleBlocked={homeIdleBlocked} views={controller.views} service={approvals} uploads={uploads} cvm={cvm} reviewSlot={reviewSlot} epoch={epoch} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />
+      : <Shell homeIdleBlocked={homeIdleBlocked} views={controller.views} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />}
     <Modal visible={state.error !== null} animationType="none" onRequestClose={() => undefined}>
       <SafeAreaProvider><RecoveryScreen heading="Workspace changes could not be saved"
         detail="Your open napplets are still loaded. Restart the app to reopen your workspace from saved data." /></SafeAreaProvider>

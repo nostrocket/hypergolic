@@ -4,6 +4,7 @@ import type { WorkspaceViews } from './workspace-views';
 import { useOverviewSwipe } from './useOverviewSwipe';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { Home } from './Home';
+import { idleHomeViews } from './AndroidHomeIdle';
 import { usePinUpdates } from './usePinUpdates';
 import { ShellAudioContext } from './ShellAudioContext';
 import { ShellAudio } from './shell-audio';
@@ -75,6 +76,7 @@ export interface ShellProps {
   blocked?: boolean;
   /** Trusted review occlusion blocks input without changing the committed focused source. */
   hostActivityBlocked?: boolean;
+  homeIdleBlocked?: boolean;
   initialWorkspace?: Workspace;
   workspace?: Workspace;
   getWorkspace?: () => Workspace;
@@ -129,7 +131,7 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
-export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
+export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
   const owner = useContext(OwnerContext);
@@ -252,6 +254,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const obscured = [panel, settings, menuVisible, closingId, discovery.review].some(Boolean);
   const inputBlocked = useStageInputBlocked(blocked || closeCheck !== null || obscured);
   const stageBlocked = busy || inputBlocked;
+  const idleViews = idleHomeViews(views, pendingApprovals, stageBlocked, hostActivityBlocked,
+    homeIdleBlocked, handleDragging, fullscreen, updates.busy);
   const {swipeId, swipeY, onDragEnd} = useOverviewSwipe(workspace, inputBlocked, scrollY, runAnimation, closeSession);
   useWorkspaceBack({ workspace, blocked: inputBlocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
     closeChecks, dismissMenu, openOverview, openHome, focusSession, returnToCaller });
@@ -271,7 +275,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <FeedNotice workspace={workspace} hidden={stageBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
+        <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
