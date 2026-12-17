@@ -73,11 +73,25 @@ HYPERGOLIC_VARIANT=development pnpm run runtime:build
 python3 -B tests/native/android-boundary/build.py --output /tmp/android-boundary-build-01
 ```
 
-`expected-inputs.json` pins the reviewed 91 native/build/runtime inputs. A changed
+`expected-inputs.json` pins 93 native/build/runtime inputs. A changed
 input requires review before an explicit rebaseline. The helper seals the full
 source snapshot, unchanged generated packaging, signed app/test APKs, exact runtime
 bytes, JavaScript bundle and Gradle log. It refuses an existing output directory
 and reports `compiled-not-executed`. Preserve every failed build and its log.
+
+**v0.7.1 scope review.** Compared the 11 changed Android host sources with the
+v0.7.0 release at `8cf905f9`. Checked the scoped follow frame limits, list
+publication approvals, NIP-05 redirect refusal, feed-directory lifetime and native
+chapter timer. The inventory now covers `AudioChapters.java` and
+`ProgressiveAudioSource.kt`. The two packaged runtime pins follow the
+development variant in `config/runtime-assets.json`.
+
+The separate sealed instrumentation build remains blocked by 33 earlier
+mismatches, including build configuration, permissions, signing, and transport
+sources. Those pins retain their prior values pending independent review. The
+host JVM, TLS, parser and browser checks cover their own paths only. No new
+seven-case instrumentation result was recorded for this review.
+
 The Media player, file handoff and parser are reviewed host inputs. The seven
 transport cases do not exercise native playback or protected Outbox/Common signing.
 The current inventory includes the Common plan/npub helpers and exact native
