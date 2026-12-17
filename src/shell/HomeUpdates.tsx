@@ -44,7 +44,7 @@ function UpdateList({model, review}: {model: HomeUpdateModel; review(entry: Disp
       </View>
       <Text style={styles.label}>Checks send pinned napplet addresses to your Lookup relays. Only signed release details are checked.</Text>
       <Text style={styles.label}>{model.manualOnly ? 'Manual checks only.' : 'Checks run while the shell is open. You decide what to install.'}</Text>
-      <ShellPressable testID="updates-now" accessibilityRole="button" style={styles.primary} disabled={model.busy || !model.entries.length}
+      <ShellPressable testID="updates-now" accessibilityLabel={model.busy ? 'Checking…' : 'Check now'} accessibilityRole="button" style={styles.primary} disabled={model.busy || !model.entries.length}
         accessibilityState={{busy:model.busy}} onPress={() => model.checkNow()}>
         <Text style={styles.primaryText}>{model.busy ? 'Checking…' : 'Check now'}</Text>
       </ShellPressable>
