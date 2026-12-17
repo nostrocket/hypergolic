@@ -28,7 +28,7 @@ public final class FeedRedirectTlsProof {
       dns.shutdownNow();
       require(dns.awaitTermination(2, TimeUnit.SECONDS));
     }
-    System.out.println("FeedRedirectTlsProof: exact feed and public directory verified through two TLS requests");
+    System.out.println("FeedRedirectTlsProof: exact feed with declared XML base verified through two TLS requests");
   }
 
   private static final InetAddress LOOPBACK;
@@ -42,7 +42,8 @@ public final class FeedRedirectTlsProof {
     final String origin = "https://napplets.example.org";
     final String source = origin + "/feed.xml";
     final String destination = origin + "/shows/new/feed.xml";
-    final String xml = "<rss><channel><title>Moved</title><item xml:base=\"audio/\"><title>First</title>"
+    final String xml = "<rss xml:base=\"https://napplets.example.org/shows/new/\"><channel><title>Moved</title>"
+        + "<item xml:base=\"audio/\"><title>First</title>"
         + "<guid>one</guid><enclosure url=\"ep.mp3\" type=\"audio/mpeg\"/></item></channel></rss>";
     final var connectionCount = new AtomicInteger();
     try (PublishedHttpsTlsProof.LocalServer first = new PublishedHttpsTlsProof.LocalServer(context, redirect(destination), false);
@@ -63,23 +64,14 @@ public final class FeedRedirectTlsProof {
           };
         }
       };
-      final String[] directory = new String[1];
-      final byte[] body = PublishedHttpsTransport.fetchWithTransport(
-          source, policy, () -> false, route, dns, trusted, PublishedHttpsTlsProof.PROOF_HOSTNAME_VERIFIER,
-          PublishedHttpsTransport.ReadProfile.RESOURCE, PublishedHttpsTransport.Deadline.afterMillis(5_000),
-          3_000, null, "", (input, abort, target) -> {
-            byte[] value = PublishedHttpsResponseReader.readGet(input, () -> false, PublishedHttpsTransport.ReadProfile.RESOURCE);
-            directory[0] = ResourceHttpsRequestOwner.publicDirectory(target);
-            return value;
-          });
+      final byte[] body = PublishedHttpsTransport.getResourceWithTransport(
+          source, policy, () -> false, route, dns, trusted, PublishedHttpsTlsProof.PROOF_HOSTNAME_VERIFIER);
       require(first.request.startsWith("GET /feed.xml "));
       require(last.request.startsWith("GET /shows/new/feed.xml "));
       require(2 == connectionCount.get());
-      require((origin + "/shows/new/").equals(directory[0]));
       require(xml.equals(new String(body, StandardCharsets.US_ASCII)));
       if (output != null) {
         Files.writeString(output.resolve("feed-source.txt"), source);
-        Files.writeString(output.resolve("feed-directory.txt"), directory[0]);
         Files.write(output.resolve("feed-bytes.xml"), body);
       }
     }

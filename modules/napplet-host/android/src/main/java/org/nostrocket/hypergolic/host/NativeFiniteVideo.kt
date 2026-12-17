@@ -495,16 +495,6 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   fun hasSession() = session != null
   fun receive(request: JSONObject, push: (JSONObject) -> Unit) {
-    if (request.opt("type") == "media.experimental.feedBase") {
-      val id = request.opt("id") as? String ?: return
-      val url = request.opt("url") as? String ?: return
-      if (ListeningHost.supports(host.context.packageName) && request.length() == 3 &&
-          requestId.matches(id) && allowed() && permit() != null && config()?.grantedDomains?.contains("resource") == true) {
-        val base = ResourceHttpsRequestOwner.INSTANCE.takeFeedBase(generation, url)
-        push(JSONObject().put("type", "media.experimental.feedDirectory").put("id", id).put("directory", base ?: ""))
-      }
-      return
-    }
     when (request.opt("type")) {
       "media.experimental.recover" -> { recover(request, push); return }
       "media.experimental.saveStatus" -> { saveStatus(request, false, push); return }

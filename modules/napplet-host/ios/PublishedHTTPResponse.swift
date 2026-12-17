@@ -25,7 +25,6 @@ struct PublishedHTTPResponse {
   let status: Int
   let headers: [String: String]
   let body: Data
-  var resourceSource: String?
 
   static func validLimit(_ bytes: Int, resource: Bool, upload: Bool, recovery: Bool, artifact: Bool) -> Bool {
     guard [resource, upload, recovery, artifact].filter({ $0 }).count <= 1 else { return false }
@@ -338,34 +337,5 @@ struct MediaHTTPRange: Sendable {
 
     func resetResponse() throws { head.removeAll(); payload.removeAll(); expected = nil; modified = nil }
     func cancel() { head.removeAll(); payload.removeAll(); response = nil }
-  }
-}
-
-/// Owned under the Resource bridge lock. Receipts are consumed once per feed and renderer.
-struct ResourceFeedDirectories {
-  private var receipts: [(generation: String, url: String, base: String, time: DispatchTime)] = []
-
-  static func directory(_ url: String) -> String? {
-    guard url.utf8.count <= 1024, url.range(of: #"^https://[A-Za-z0-9.-]+(?::443)?/[A-Za-z0-9._/-]*$"#, options:.regularExpression) != nil,
-      url.range(of: #"(?i)token|secret|private|member|patreon|premium|signed|auth|passkey|access.key|[a-f0-9]{24}|[a-z0-9_-]{35}|/[.]{1,2}(/|$)"#, options:.regularExpression) == nil,
-      let slash = url.lastIndex(of: "/") else { return nil }
-    return String(url[...slash])
-  }
-
-  mutating func store(_ generation: String, url: String, base: String?, now: DispatchTime = .now()) {
-    receipts.removeAll { $0.generation == generation && $0.url == url }
-    guard let base else { return }
-    if receipts.count == 4 { receipts.removeFirst() }
-    receipts.append((generation, url, base, now))
-  }
-
-  mutating func take(_ generation: String, url: String, now: DispatchTime = .now()) -> String? {
-    receipts.removeAll { now >= $0.time + .seconds(10) }
-    guard let index = receipts.firstIndex(where: { $0.generation == generation && $0.url == url }) else { return nil }
-    return receipts.remove(at: index).base
-  }
-
-  mutating func revoke(_ generation: String) {
-    receipts.removeAll { $0.generation == generation }
   }
 }

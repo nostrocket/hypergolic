@@ -402,14 +402,6 @@ final class NativeFiniteVideo {
     if let type = request["type"] as? String, ["media.experimental.saveStatus", "media.experimental.cancelSave"].contains(type) {
       saveStatus(request, cancel: type == "media.experimental.cancelSave", push: push); return
     }
-    if request["type"] as? String == "media.experimental.feedBase" {
-      guard ListeningHost.supported, allowed(), permit() != nil,
-        config()?.domains.contains("resource") == true, request.count == 3, let id = request["id"] as? String,
-        id.utf8.count <= 128, let url = request["url"] as? String else { return }
-      let directory = ResourceHTTPSBridgeOwner.shared.takeFeedBase(generation, url: url)
-      push(["type":"media.experimental.feedDirectory", "id":id, "directory":directory ?? ""])
-      return
-    }
     if request["type"] as? String == "media.session.create" { create(request, push: push); return }
     guard let row = session, request["sessionId"] as? String == row.id else { return }
     if request["type"] as? String == "media.session.update", permit() != nil {

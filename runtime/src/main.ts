@@ -270,8 +270,6 @@ function mount(artifact: RuntimeMetadata) {
     privatePort && (artifact.domains.includes('keys') || artifact.journalCheckpoint) ? sendGuest : undefined);
   const gamepad = artifact.legacyReadOnly ? undefined : createGamepadSession(sessionId, artifact.domains.includes('gamepad'), sendGuest, live, isRuntimeGamepadFocused);
   const hasMedia = artifact.published && artifact.domains.includes('media');
-  const sendMedia: typeof native.sendMedia | null = hasMedia ? message =>
-    (message.type !== 'media.experimental.feedBase' || artifact.domains.includes('resource')) && native.sendMedia(message) : null;
   const startup = guestStartup();
   const legacyMount = createLegacyMount(artifact.legacyReadOnly, artifact.appId, frame, source, native, live,
     () => fail('frame-navigation'), startup.complete);
@@ -306,9 +304,9 @@ function mount(artifact: RuntimeMetadata) {
   const incLimit = createIncLimitReceiver(native, artifact.domains.includes('inc'), live);
   const guestPort = privatePort ? createGuestPort(frame, source, bridge, artifact.domains, account.current, routing.consume,
     {enforcePrivateChannel, incLimit, closeReply:closeCheck.portReply, direct: artifact.published && artifact.domains.includes('relay') ?
-      value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, sendMedia, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
+      value => live() && routeDirectRelay(value, native, sendGuest, live) : undefined, snapshots, intentAddress, neighbor:neighbor.receive, gamepad:gamepad?.receive, keys, cvm, files, checkpoint:artifact.journalCheckpoint ? closeCheck.checkpointResult : undefined, mesh:mesh?.receiveValue, media:value => handleMediaRequest(value, hasMedia ? native.sendMedia : null, sendGuest)}, markReady, () => fail('runtime-bootstrap')) : null;
   const receiveGuest = guestMessageReceiver(frame, source, {
-    domains: artifact.domains, routing, keys, intentAddress, incLimit, account: account.current, sendMedia,
+    domains: artifact.domains, routing, keys, intentAddress, incLimit, account: account.current, sendMedia: hasMedia ? native.sendMedia : null,
     cvm, files, snapshots, neighbor:neighbor.receive, gamepad:gamepad?.receive,
     closed: () => stopped, live,
     ...runtimeDispatch(artifact, bridge, source, startup, mesh, markReady),

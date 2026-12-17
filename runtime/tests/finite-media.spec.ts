@@ -538,40 +538,19 @@ test('extensionless finite audio reaches native detection without autoplay or an
 });
 
 const manifest = JSON.parse(readFileSync(new URL('../assets-manifest.json', import.meta.url), 'utf8'));
-if (manifest.variant === 'production') {
-  for (const modern of [true,false]) test('production refuses feed lookups without Resource access, modern=' + modern, async ({page}) => {
+for (const modern of [true,false]) test('Media has no feed lookup even with Resource access, modern=' + modern, async ({page}) => {
+  if (manifest.variant === 'production')
     expect(Object.keys(manifest.fixtures).sort()).toEqual(['nap-support','napplet-discovery']);
-    const guest = await open(page, true, false, false, modern);
-    const result = await guest.evaluate(async modern => {
-      const api = (window as any).napplet.media;
-      // Only the legacy transport accepts window messages after bootstrap.
-      if (!modern) window.parent.postMessage({type:'media.experimental.feedBase', id:'raw', url:'https://audio.example.org/feed.xml'}, '*');
-      const base = await api.experimentalListening.feedBase('https://audio.example.org/feed.xml');
-      const session = await api.createSession({owner:'shell',source:{url:'https://audio.example.org/show.mp3'}});
-      return [api.experimentalListening.planVersion, typeof api.experimentalListening.feedBase, base, session.owner];
-    }, modern);
-    expect(result).toEqual([1, 'function', null, 'shell']);
-    expect(await page.evaluate(() => (window as any).__mediaProof.acceptedWire)).toEqual(['media.session.create']);
-  });
-}
-for (const modern of [true,false]) test('feed directories exclude queries and response fields, modern=' + modern, async ({page}) => {
   const guest = await open(page, true, false, false, modern, false, false, true);
-  await guest.evaluate(() => {
-    const api = (window as any).napplet.media.experimentalListening;
-    (window as any).directory = api.feedBase('https://podcast.example/feed.xml');
-  });
-  await expect.poll(() => page.evaluate(() => (window as any).__mediaProof.requests.length)).toBe(1);
-  await page.evaluate(() => {
-    const {requests,push} = (window as any).__mediaProof;
-    const event = {id:requests[0].id, type:'media.experimental.feedDirectory', directory:'https://cdn.example/feed/'};
-    push({...event, directory:'https://cdn.example/feed/?secret=x'});
-    push({...event, token:'unexpected'});
-    push({...event, directory:'https://cdn.example/private/episodes/'});
-    push({...event, directory:'https://cdn.example/show/../episodes/'});
-    push({...event, directory:'https://cdn.example/show/feed.xml'});
-    push(event);
-  });
-  expect(await guest.evaluate(() => (window as any).directory)).toEqual('https://cdn.example/feed/');
+  const result = await guest.evaluate(async modern => {
+    const api = (window as any).napplet.media;
+    // Only the legacy transport accepts window messages after bootstrap.
+    if (!modern) window.parent.postMessage({type:'media.experimental.feedBase', id:'raw', url:'https://audio.example.org/feed.xml'}, '*');
+    const session = await api.createSession({owner:'shell',source:{url:'https://audio.example.org/show.mp3'}});
+    return [api.experimentalListening.planVersion, 'feedBase' in api.experimentalListening, session.owner];
+  }, modern);
+  expect(result).toEqual([1, false, 'shell']);
+  expect(await page.evaluate(() => (window as any).__mediaProof.acceptedWire)).toEqual(['media.session.create']);
 });
 
 for (const modern of [true,false]) test('recovery requires the requested plan and a bounded native position, modern=' + modern, async ({page}) => {

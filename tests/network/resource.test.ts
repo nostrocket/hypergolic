@@ -421,6 +421,24 @@ test('only public HTTPS delivery admits bounded inert RSS and Atom envelopes', a
   h.service.revokeAll();
 });
 
+test('feed bytes preserve publisher bases and batch results keep the requested URL', async () => {
+  const url = 'https://feeds.example.com/feed.xml';
+  const rss = '<rss xml:base="https://cdn.example.org/shows/new/"><channel>' +
+    '<item xml:base="audio/"><enclosure url="ep.mp3" type="audio/mpeg"/></item></channel></rss>';
+  const value = {mime: 'application/rss+xml', bytes: text(rss)};
+  const reads: string[] = [];
+  const {service, bind} = setup({https: async source => { reads.push(source); return text(rss); }});
+  const session = bind();
+  try {
+    assert.deepEqual(await session.execute(bytes('one', url)), {type: 'resource.bytes.result', id: 'one', value});
+    const batch = parseResourceRequest({type: 'resource.bytesMany', id: 'batch', requests: [{url}]});
+    assert.deepEqual(await session.execute(batch), {
+      type: 'resource.bytesMany.result', id: 'batch', items: [{url, ok: true, value}],
+    });
+    assert.deepEqual(reads, [url, url]);
+  } finally { service.revokeAll(); }
+});
+
 test('explicit RSS and Atom refreshes read new bytes from the same URL', async () => {
   let revision = 0;
   const rss = (n: number) => `<rss><channel><title>Revision ${n}</title></channel></rss>`;

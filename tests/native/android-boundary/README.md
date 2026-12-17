@@ -81,8 +81,11 @@ and reports `compiled-not-executed`. Preserve every failed build and its log.
 
 **v0.7.1 scope review.** Compared the 11 changed Android host sources with the
 v0.7.0 release at `8cf905f9`. Checked the scoped follow frame limits, list
-publication approvals, NIP-05 redirect refusal, feed-directory lifetime and native
-chapter timer. The inventory now covers `AudioChapters.java` and
+publication approvals, NIP-05 redirect refusal, standard Resource transport and
+native chapter timer. After RC1, rechecked the four affected Android sources
+and packaged host after removing the optional feed directory lookup.
+Redirected RSS remains byte-for-byte intact, including publisher-supplied XML
+base declarations. The guest receives no redirect metadata. The inventory now covers `AudioChapters.java` and
 `ProgressiveAudioSource.kt`. The two packaged runtime pins follow the
 development variant in `config/runtime-assets.json`.
 

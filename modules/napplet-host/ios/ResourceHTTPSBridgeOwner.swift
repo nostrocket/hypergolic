@@ -12,20 +12,10 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
     var operation: PublishedPinnedHTTPS.Operation?
     var body: Data?
     var cursor = 0
-    var source: String?
-    var directory: String?
   }
   private let lock = NSLock()
   private var pending: [String: Pending] = [:]
   private var foreground = true
-  private var feeds = ResourceFeedDirectories()
-
-  func takeFeedBase(_ generation: String, url: String) -> String? {
-    lock.withLock {
-      guard foreground else { return nil }
-      return feeds.take(generation, url: url)
-    }
-  }
   private var observers: [NSObjectProtocol] = []
   private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "org.nostrocket.hypergolic.resource-lifetime"))
 
@@ -65,10 +55,6 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
         lock.unlock(); continuation.resume(throwing: Failure.quota); return
       }
       pending[id] = Pending(token: token, generation: generation, continuation: continuation)
-      if ResourceFeedDirectories.directory(url) != nil {
-        feeds.store(generation, url: url, base: nil)
-        pending[id]?.source = url
-      }
       lock.unlock()
       Task { [weak self] in
         guard let self else { return }
@@ -98,10 +84,6 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
     }
     switch result {
     case .success(let response):
-      if current.source != nil, response.body.count <= 2 * 1024 * 1024,
-         String(decoding: response.body.prefix(4096), as: UTF8.self).range(of: #"<(rss|feed)[ >\t\r\n]"#, options:.regularExpression) != nil {
-        current.directory = response.resourceSource.flatMap(ResourceFeedDirectories.directory)
-      } else { current.source = nil }
       current.body = response.body; current.operation = nil; pending[id] = current
       lock.unlock(); continuation.resume(returning: response.body.count)
     case .failure(let error):
@@ -116,10 +98,7 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
       let end = min(offset + 256 * 1024, body.count)
       let encoded = body.subdata(in: offset..<end).base64EncodedString()
       current.cursor = end
-      if end == body.count {
-        if let url = current.source { feeds.store(current.generation, url: url, base: current.directory) }
-        pending.removeValue(forKey: id)
-      } else { pending[id] = current }
+      if end == body.count { pending.removeValue(forKey: id) } else { pending[id] = current }
       return encoded
     }
   }
@@ -132,10 +111,8 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
     current?.operation?.cancel(); current?.continuation?.resume(throwing: Failure.timeout)
   }
   func revoke(_ generation: String) {
-    // Detach pending reads under the same lock as their receipts so a final
-    // chunk cannot repopulate a revoked renderer's directory.
+    // Remove all reads for this renderer before cancelling outside the lock.
     let detached = lock.withLock { () -> [Pending] in
-      feeds.revoke(generation)
       let ids = pending.filter { $0.value.generation == generation }.map { $0.key }
       return ids.compactMap { pending.removeValue(forKey: $0) }
     }
@@ -145,7 +122,7 @@ final class ResourceHTTPSBridgeOwner: @unchecked Sendable {
     }
   }
   func revokeAll() {
-    let all = lock.withLock { let all = Array(pending.values); feeds = ResourceFeedDirectories(); pending.removeAll(); return all }
+    let all = lock.withLock { let all = Array(pending.values); pending.removeAll(); return all }
     for current in all { current.operation?.cancel(); current.continuation?.resume(throwing: Failure.timeout) }
   }
   private func prune() {

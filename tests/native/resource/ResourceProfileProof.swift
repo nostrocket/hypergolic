@@ -1,33 +1,7 @@
 import Foundation
 
 @main struct ResourceProfileProof {
-  static func feedDirectories() {
-    var feeds = ResourceFeedDirectories()
-    let now = DispatchTime.now(), url = "https://cdn.example/show/rss", other = "https://cdn.example/show/atom"
-    let base = "https://cdn.example/show/"
-    precondition(ResourceFeedDirectories.directory(url) == base)
-    for blocked in ["private/rss", "abcdef0123456789abcdef012345/rss", "feed?query", "show/../rss", "feed#hash"] {
-      precondition(ResourceFeedDirectories.directory(base + blocked) == nil)
-    }
-    feeds.store("a", url: url, base: base, now: now)
-    feeds.store("a", url: other, base: base, now: now)
-    feeds.store("b", url: url, base: base, now: now)
-    precondition(feeds.take("c", url: url) == nil)
-    precondition(feeds.take("a", url: url) == base)
-    precondition(feeds.take("a", url: url) == nil)
-    feeds.revoke("b")
-    precondition(feeds.take("b", url: url) == nil)
-    precondition(feeds.take("a", url: other, now: now + .seconds(9)) == base)
-    feeds.store("a", url: url, base: base, now: now)
-    precondition(feeds.take("a", url: url, now: now + .seconds(10)) == nil)
-    for n in 0..<5 { feeds.store("a", url: url + String(n), base: base) }
-    precondition(feeds.take("a", url: url + "0") == nil)
-    feeds.store("a", url: url + "1", base: nil)
-    precondition(feeds.take("a", url: url + "1") == nil)
-  }
-
   static func main() throws {
-    feedDirectories()
     var checks = 0
     func check(_ value: Bool) throws { checks += 1; if !value { throw NSError(domain: "Resource profile", code: checks) } }
     let leases = CapabilityLeaseRegistry()

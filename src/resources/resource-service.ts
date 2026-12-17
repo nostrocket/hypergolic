@@ -329,7 +329,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           }, prepared => {
           const value = Object.freeze({bytes:new Uint8Array(prepared.bytes), mime:prepared.mime});
           const result = charge(value);
-          // Feed refreshes need fresh XML and a directory from the same native read.
+          // Explicit feed refreshes must pick up newly published episodes.
           if (key === null || prepared.mime === 'application/rss+xml' || prepared.mime === 'application/atom+xml') return result;
           const previous = cache.get(key);
           if (previous) { cacheBytes -= previous.value.bytes.length; process.cacheBytes -= previous.value.bytes.length; cache.delete(key); }
