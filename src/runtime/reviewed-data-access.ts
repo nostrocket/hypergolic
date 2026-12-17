@@ -2,7 +2,7 @@ export const REVIEWED_DATA_ACCESS = 'reviewed-data-v1';
 
 export const REVIEWED_DATA_FINGERPRINTS = Object.freeze({
   identity: 'scoped-identity-data-v1',
-  lists: 'public-private-list-mutations-v1',
+  lists: 'public-private-list-mutations-v2',
   outbox: 'durable-outbox-v1',
   relay: 'encrypted-relay-v1',
 });

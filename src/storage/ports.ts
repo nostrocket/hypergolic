@@ -9,8 +9,8 @@ export function fail(code: StorageCode): never { throw new ShellStorageError(cod
 export function sanitize(error: unknown): ShellStorageError {
   return error instanceof ShellStorageError ? error : new ShellStorageError('STORAGE_FAILURE');
 }
-export const LIMITS = Object.freeze({ namespaceBytes: 512 * 1024, keys: 256, keyBytes: 1024,
-  valueBytes: 256 * 1024, bindingRequests: 16, totalRequests: 128, workspaceBytes: 512 * 1024 });
+export const LIMITS = Object.freeze({ namespaceBytes: 1024 * 1024, keys: 256, keyBytes: 1024,
+  valueBytes: 512 * 1024, bindingRequests: 16, totalRequests: 128, workspaceBytes: 512 * 1024 });
 export type Scope = 'shared' | 'instance';
 export interface RequestOptions { readonly signal?: AbortSignal }
 /** Native registry checks generation, identity epoch, expiry, current source and capability here. */

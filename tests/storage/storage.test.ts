@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openShellDatabase } from '../../src/storage/database.ts';
 import { LIMITS, type Scope, type TrustedRegistration } from '../../src/storage/ports.ts';
-import { assertCode, deferred, hex, registration, setup } from './harness.ts';
+import { VERSION_6_TABLES } from '../../src/storage/schema.ts';
+import { assertCode, DiskSQLite, deferred, hex, registration, setup } from './harness.ts';
 
 test('one private fixed connection, durable platform pragmas and prepared opaque keys survive reopening', async t => {
   const { sqlite, database } = await setup(t);
@@ -89,18 +90,27 @@ test('missing, empty string and removed values stay distinct, including restart 
   assert.equal(await port.get('empty'), null);
 });
 
-test('UTF-8 quota includes keys and replacement values; exact512KiB succeeds, next byte fails atomically', async t => {
+test('UTF-8 quota includes keys and replacement values; exactly 1 MiB succeeds, next byte fails atomically', async t => {
   const { database } = await setup(t);
   const store = database.bindStorage(registration()).port;
-  await store.set('a', 'é'.repeat(131071) + 'x'); // value262143 + key1
-  await store.set('b', '😀'.repeat(65535) + 'xyz'); // value262143 + key1
-  assert.equal(await store.get('a'), 'é'.repeat(131071) + 'x');
+  await store.set('a', 'é'.repeat(262143) + 'x'); // value524287 + key1
+  await store.set('b', '😀'.repeat(131071) + 'xyz'); // value524287 + key1
+  assert.equal(await store.get('a'), 'é'.repeat(262143) + 'x');
   await assert.rejects(store.set('c', ''), assertCode('QUOTA_EXCEEDED'));
   await assert.rejects(store.set('a', 'a'.repeat(LIMITS.valueBytes)), assertCode('QUOTA_EXCEEDED'));
   assert.equal((await store.keys()).length, 2);
   await store.set('a', 'small'); await store.set('c', 'fits after replacement');
   await store.remove('b'); assert.deepEqual(await store.keys(), ['a', 'c']);
   await database.bindStorage(registration({ instanceId: 'two' })).port.set('b', 'x'.repeat(LIMITS.valueBytes), 'instance');
+});
+
+test('large history survives normal reads but cannot be overwritten by data too large for a native reply', async t => {
+  const {database} = await setup(t);
+  const store = database.bindStorage(registration()).port;
+  const history = 'a'.repeat(471189);
+  await store.set('history',history);
+  await assert.rejects(store.set('history','\0'.repeat(LIMITS.valueBytes)),assertCode('QUOTA_EXCEEDED'));
+  assert.equal(await store.get('history'),history);
 });
 
 test('256-key bound applies transactionally and permits overwrite at capacity', async t => {
@@ -117,7 +127,7 @@ test('bounded well-formed strings reject lone surrogates and oversize keys/value
   const { sqlite, database } = await setup(t);
   const store = database.bindStorage(registration()).port, before = sqlite.calls.length;
   for (const key of ['é'.repeat(513), '\ud800', '\udc00']) assert.throws(() => store.get(key), assertCode('INVALID_INPUT'));
-  for (const value of ['💫'.repeat(65537), '\ud800x']) assert.throws(() => store.set('key', value), assertCode('INVALID_INPUT'));
+  for (const value of ['💫'.repeat(131073), '\ud800x']) assert.throws(() => store.set('key', value), assertCode('INVALID_INPUT'));
   assert.equal(sqlite.calls.length, before);
   assert.throws(() => database.bindStorage(registration({ publisher: 'unverified-fixture' })), assertCode('INVALID_INPUT'));
 });
@@ -125,7 +135,7 @@ test('bounded well-formed strings reject lone surrogates and oversize keys/value
 test('concurrent same-namespace writes serialize quota calculation across bindings', async t => {
   const { database } = await setup(t);
   const first = database.bindStorage(registration()).port, second = database.bindStorage(registration({ instanceId: 'two' })).port;
-  const results = await Promise.allSettled([first.set('one', 'x'.repeat(262140)), second.set('two', 'y'.repeat(262140)), first.set('three', 'z')]);
+  const results = await Promise.allSettled([first.set('one', 'x'.repeat(524284)), second.set('two', 'y'.repeat(524284)), first.set('three', 'z')]);
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 2);
   const failure = results.find(result => result.status === 'rejected'); assert(failure?.status === 'rejected'); assertCode('QUOTA_EXCEEDED')(failure.reason);
   assert.deepEqual(await first.keys(), ['one', 'two']);
@@ -219,4 +229,29 @@ test('close invalidates active and queued bindings without erasing data', async 
   const restored = await openShellDatabase(sqlite, 'android');
   assert.equal(await restored.bindStorage(registration()).port.get('saved'), 'retained');
   assert.equal(await restored.bindStorage(registration()).port.get('pending'), null);
+});
+
+test('v6 upgrade rolls back a failed copy and preserves each account on retry', async t => {
+  const sqlite = new DiskSQLite();
+  t.after(() => sqlite.cleanup());
+  const raw = sqlite.raw();
+  raw.exec(Object.values(VERSION_6_TABLES).join(';') + '; PRAGMA user_version = 6');
+  for (const user of [hex(1), hex(4)]) {
+    raw.prepare('INSERT INTO app_versions VALUES (?, ?, ?, ?)').run(user, hex(2), 'test-app', hex(3));
+    raw.prepare("INSERT INTO saved_strings VALUES (?, ?, ?, ?, 'shared', '', 'history', ?)").run(
+      user, hex(2), 'test-app', hex(3), user.repeat(4096));
+  }
+  sqlite.faults.push({prefix:'INSERT INTO saved_strings SELECT', mode:'after'});
+  await assert.rejects(openShellDatabase(sqlite, 'android'));
+  assert.equal(raw.prepare('PRAGMA user_version').get()!['user_version'], 6);
+  assert.equal(raw.prepare('SELECT count(*) AS n FROM saved_strings').get()!['n'], 2);
+  const database = await openShellDatabase(sqlite, 'ios');
+  assert.equal(raw.prepare('PRAGMA user_version').get()!['user_version'], 7);
+  for (const user of [hex(1), hex(4)]) {
+    const port = database.bindStorage(registration({user})).port;
+    assert.equal(await port.get('history'), user.repeat(4096));
+    await port.set('history', user.repeat(8192));
+    assert.equal(await port.get('history'), user.repeat(8192));
+  }
+  await database.close();
 });

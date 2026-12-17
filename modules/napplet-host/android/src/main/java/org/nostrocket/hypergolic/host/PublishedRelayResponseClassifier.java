@@ -14,7 +14,8 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
   private static final int MAX_NOTICE_BYTES = 256;
   private static final int MAX_DEPTH = 32;
   enum ResponseProfile {
-    STANDARD(PublishedRelayWssQuery.MAX_EVENTS, PublishedRelayWssQuery.MAX_TEXT_MESSAGES), OUTBOX(200, 256), COUNT(0, 4);
+    STANDARD(PublishedRelayWssQuery.MAX_EVENTS, PublishedRelayWssQuery.MAX_TEXT_MESSAGES), OUTBOX(200, 256), COUNT(0, 4), FOLLOW(32, 64);
+    int frameBytes() { return this == FOLLOW ? 1536 * 1024 + 1024 : MAX_TEXT_BYTES; }
     final int events, frames;
     ResponseProfile(int events, int frames) { this.events = events; this.frames = frames; }
   }
@@ -61,7 +62,7 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
   TextKind classifyStream(String text) throws IOException { return classify(text, true); }
 
   private TextKind classify(String text, boolean stream) throws IOException {
-    if (text == null || text.length() > MAX_TEXT_BYTES || text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) throw invalid();
+    if (text == null || text.length() > profile.frameBytes() || text.getBytes(StandardCharsets.UTF_8).length > profile.frameBytes()) throw invalid();
     Parser parser = new Parser(text);
     parser.expect('[');
     String kind = parser.string();
@@ -304,7 +305,7 @@ public final class PublishedRelayResponseClassifier implements PublishedRelayWss
         throw new IOException("Relay query exceeded response bounds");
       }
       int length = text.getBytes(StandardCharsets.UTF_8).length;
-      if (length > PublishedRelayWebSocketFrames.MAX_BYTES || length > PublishedRelayWssQuery.MAX_TEXT_BYTES - totalBytes) {
+      if (length > profile.frameBytes() || length > PublishedRelayWssQuery.MAX_TEXT_BYTES - totalBytes) {
         throw new IOException("Relay query exceeded response bounds");
       }
       totalBytes += length;

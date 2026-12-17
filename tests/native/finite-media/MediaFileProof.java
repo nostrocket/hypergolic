@@ -208,10 +208,31 @@ final class MediaFileProof {
     Files.delete(path);
   }
 
+  private static void proveChapterSelection(Path root) throws IOException {
+    for (int version : new int[]{3, 4}) {
+      var file = root.resolve("valid-chapters-" + version);
+      byte[] tag = Files.readAllBytes(file);
+      var chapters = AudioChapters.parse(tag);
+      require(chapters.endAt(0, 3000) == 1500, "first chapter");
+      require(chapters.endAt(1499, 3000) == 1500, "before transition");
+      require(chapters.endAt(1500, 3000) == 3000, "second chapter");
+      require(chapters.endAt(1500, 2999) == 0 && chapters.endAt(3000, 3000) == 0, "past duration");
+      require(AudioChapters.read(file.toFile()).endAt(1000, 3000) == 1500, "offline chapter");
+      for (int i = 0; i < tag.length; i++)
+        require(AudioChapters.parse(java.util.Arrays.copyOf(tag, i)).endAt(0, 3000) == 0, "truncated ID3");
+    }
+    try (var files = Files.newDirectoryStream(root, "invalid-chapters-*")) {
+      for (var file : files) require(AudioChapters.read(file.toFile()).endAt(0, 43_200_000) == 0,
+          "unsafe chapter " + file);
+    }
+    System.out.println("Android ID3 chapter selection, duration, truncation and malformed cases passed.");
+  }
+
   public static void main(String[] args) throws Exception {
     require(ListeningHost.supports("space.hypergolic"), "production listening");
     require(ListeningHost.supports("org.nostrocket.hypergolic.dev"), "development listening");
     require(!ListeningHost.supports("space.hypergolic.other") && !ListeningHost.supports(null), "untrusted listening host");
+    proveChapterSelection(Path.of(args[0]));
     M4aStartupProof.run();
     proveCheckpoint(new File(args[0]));
     byte[] sample = new byte[16];

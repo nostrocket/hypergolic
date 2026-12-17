@@ -50,12 +50,6 @@ public final class ResourceOwnerProof {
     check(leases.borrowedSnapshot(token) == null); check("immutable".equals(leases.take(token)));
     check("immutable".equals(leases.borrowedSnapshot(token))); check(leases.take(token) == null);
     byte[] body = new byte[3 * 1024 * 1024]; body[body.length-1]=73;
-    check("https://cdn.example.org/show/".equals(ResourceHttpsRequestOwner.publicDirectory("https://cdn.example.org/show/feed.xml")));
-    for (String url : new String[]{"http://bad.example/x","https://user:password@cdn.example/rss","https://cdn.example/private/rss",
-        "https://cdn.example/secret/rss","https://cdn.example/a?query","https://cdn.example/show/0123456789abcdef0123456789abcdef/rss",
-        "https://cdn.example/show/%3F/","https://cdn.example/show/feed#id"}) {
-      check(ResourceHttpsRequestOwner.publicDirectory(url) == null);
-    }
     ResourceHttpsRequestOwner owner = new ResourceHttpsRequestOwner((url,cancel)->body.clone());
     String id = NativeTransportTickets.issue();
     denied(()->owner.fetch(id,token,"generation","https://cdn.example.com/a",()->leases.isActive(token),()->true),"blocked-by-policy");

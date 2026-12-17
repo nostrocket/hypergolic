@@ -223,7 +223,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
         networkRelays: () => relaySettings?.getSettings().networkRelays ?? [] },
       queries,
       loadNativeRelaySubscriptions(() => relaySettings?.getSettings().networkRelays ?? [], feedNotices),
-      loadNativeResourceHost(() => resourceSettings?.servers() ?? [], queries), uploads, identityData, routing, notifyBroker, configBroker, outbox, loadNativeOutboxSubscriptions(outbox, feedNotices), nappletLinks,cvm);
+      loadNativeResourceHost(() => resourceSettings?.servers() ?? [], queries), uploads, identityData, routing, notifyBroker, configBroker, delivery ? {...outbox, confirmed:delivery.confirmed} : outbox, loadNativeOutboxSubscriptions(outbox, feedNotices), nappletLinks,cvm);
     const fixturePublisher = developerToolsEnabled ? createNativeFixturePublisher(vault,transition) : undefined;
     offlineSaves = bindOfflineSaves(database, requireNativeModule<OfflineSavePort>('HypergolicNappletHost'));
     return { feedNotices, offlineSaves, cvm, profileAvatar, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };

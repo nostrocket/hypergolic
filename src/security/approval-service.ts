@@ -2,6 +2,7 @@ import {DIRECT_PUBLISH} from '../relay/direct-contract.ts';
 import type {DirectReview} from '../relay/direct-publication.ts';
 import type {DeliveryRecord} from '../outbox/delivery-contract.ts';
 import {DurableDeliveryError, type DurableDelivery, type DeliveryReservation} from '../outbox/durable-delivery.ts';
+import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
 import {LIST_PUBLICATION_PREFIX} from '../lists/napplet-recommendations.ts';
@@ -183,8 +184,9 @@ export class ApprovalService {
       const direct = taken.direct ? bindDirect?.(taken.direct, taken.requestId, taken.event) ?? denied() : undefined;
       let event = direct?.event ?? captureEventSnapshot(taken.event, taken.origin.user, destinationsFromTrustedConfig);
       if (taken.privateBookmarks) {
-        if (event.event.kind !== 10003 || !this.native.publishOutbox || !this.native.failOutbox) denied();
+        if ((event.event.kind !== 10003 && !MEMBER_LISTS.some(list => list.kind === event.event.kind)) || !this.native.publishOutbox || !this.native.failOutbox) denied();
         bookmarks = bindBookmarks?.(taken.requestId, event) ?? denied();
+        if (event.event.kind !== (bookmarks.members?.kind ?? 10003)) denied();
       } else if (!direct && deniedNappletPublication(event.event.kind, event.event.content)) denied();
       if (nextPresentationId >= Number.MAX_SAFE_INTEGER) denied();
       let recommendation: string | undefined;
@@ -357,6 +359,11 @@ export class ApprovalService {
       }
       if(entry.common){
         if(!entry.common.publication||!this.native.publishOutbox)denied();
+        // Another client can edit the list while a signer has the foreground.
+        if (entry.common.request.type === 'common.follow' || entry.common.request.type === 'common.unfollow') {
+          await this.commonPlanner!.revalidate(entry.common, execution.signal, execution.assertActive);
+          execution.assertActive();
+        }
         publicationStarted=true;entry.publicationStarted=true;
         const destinations=entry.event.destinations;
         let raw:readonly RelayOutcome[];

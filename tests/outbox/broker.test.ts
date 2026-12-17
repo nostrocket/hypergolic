@@ -65,3 +65,32 @@ for(const operation of ['outbox.getEvent','outbox.resolveRelays'] as const) test
   assert.equal(calls,1);assert.deepEqual(native.results.get(b),{type:operation+'.result',id:'new-read',error:'policy denied'});
   assert.equal((native.results.get(a) as {type:string}).type,operation+'.result');
 });
+
+test('self-reply readback needs every real inbox source and matching reviewed acknowledgements', async t => {
+  const {database} = await setup(t), native = new NativeLeases();
+  const owner = registration({fixture:'published',domains:['outbox'],dataAccessProfile:'reviewed-data-v1'});
+  const relays = ['wss://a.example.org', 'wss://b.example.org'];
+  const event = {id:hex(6),pubkey:owner.user,kind:1111,content:'reply',tags:[],created_at:1,sig:'ab'.repeat(64)};
+  for (const mode of ['all','no journal','no receipt','missing relay','incomplete','revoked']) {
+    let token:string;
+    const broker = bind(database,native,owner,{async query(){return assert.fail('unexpected');},
+      async getEvent() {
+        const relayHints = mode==='missing relay' ? relays.slice(1) : [...relays,'wss://other.example/'];
+        return {result:{event,sidecar:{relayHints}},...(mode==='incomplete'?{incomplete:true as const}:{})};
+      },
+      async confirmed(scope,id,inboxes,active) {
+        active();assert.equal(scope.user,owner.user);assert.equal(scope.version,owner.version);
+        assert.equal(scope.publisher,owner.publisher);assert.equal(scope.appId,owner.appId);
+        assert.equal(id,event.id);assert.deepEqual(inboxes,relays);
+        if(mode==='revoked')native.revoke(token);
+        return mode==='no journal' ? null : mode!=='no receipt';
+      }});
+    token=native.add(owner,{type:'outbox.getEvent',id:'read',eventId:event.id,options:{author:owner.user,relays}});
+    await broker.dispatch(token);
+    if(mode==='revoked')assert.equal(native.results.get(token),null);
+    else if(mode==='no journal')assert.deepEqual(native.results.get(token),{type:'outbox.getEvent.result',id:'read',
+      result:{event,sidecar:{relayHints:[...relays,'wss://other.example/']}}});
+    else assert.deepEqual(native.results.get(token),{type:'outbox.getEvent.result',id:'read',
+      result:mode==='all'?{event,sidecar:{relayHints:relays}}:{event},...(mode==='incomplete'?{incomplete:true}:{})});
+  }
+});

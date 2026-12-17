@@ -98,6 +98,24 @@ actual delivered native/JS/transitive dependency attribution and original
 license/NOTICE bytes on both packages using
 [native dependency notices](native-dependency-notices.md).
 
+## Android Home idle regression
+
+Run `python3 -B tests/native/home-frame-scheduler/run.py` with the project JDK
+for callback timing, promotion, cancellation and re-entry. The shell suite
+checks the mounted-view, media and notification conditions.
+
+On a standalone build, cold-open saved Home with no loaded guests. Measure
+outside the app with Diagnostics closed. Use process CPU time divided by
+elapsed uptime (100% is one core), main-thread scheduling counts and rendered
+frame deltas over matched windows. Keep the same phone, pins, screen state
+and connectivity. Let startup work finish before sampling.
+
+After idle, tap Settings once, return Home, long-press a pin, finish editing
+and repeat after background and resume. Check normal cadence during editing
+and when a mounted guest is covered. Confirm quiet cadence resumes after a
+cold return to Home with no mounted guests. Compare saved cards separately
+from live views.
+
 ## Record results
 
 For each platform and case, record the matrix's `evidenceRecord.requiredFields`,

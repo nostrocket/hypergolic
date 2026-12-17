@@ -68,10 +68,8 @@ const bundle = await build({
   root: root.pathname,
   define: {
     __BUNDLED_FIXTURES__: JSON.stringify(fixtures),
-    // Both packaged runtimes expose the optional listening extension. The
-    // Resource redirect lookup remains isolated to development builds.
+    // Both packaged runtimes expose the optional listening extension.
     __MEDIA_PREVIEW__: 'true',
-    __FEED_BASE_PREVIEW__: JSON.stringify(variant === 'development'),
   },
   build: {
     outDir: 'dist', emptyOutDir: true, target: 'es2022', sourcemap: false,

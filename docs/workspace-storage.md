@@ -41,8 +41,10 @@ compatible.
 
 The native [broker](native-capabilities.md) binds operations to current epoch,
 immutable descriptor, generation and live membership. Get/set/remove/keys use
-prepared SQL and transactional quotas: 256 keys, 1 KiB/key, 256 KiB/value and
-512 KiB/namespace including keys/values. Internal storage work is also bounded
+prepared SQL and transactional quotas: 256 keys, 1 KiB/key, 512 KiB/value and
+1 MiB/namespace including keys/values. A value must fit the native JSON
+reply after escaping. Schema 7 widens only the saved value constraint and
+copies existing rows inside the upgrade transaction. Internal storage work is also bounded
 to 16 requests/binding and 128 total; workspace encoding is at most 512 KiB.
 Separate guest requests can reuse a completed namespace validation on the same SQLite connection.
 The cache stores only namespace identifiers and SQLite change counters. Writes on the connection
@@ -135,6 +137,21 @@ separately gates media and privileged work. Activity background pauses rendering
 and playback. Account changes flush/revoke/remount; cancelled confirmation
 preserves the existing routing/configuration registrations. See
 [identity transitions](identity-switching.md) and [close checks](close-check.md).
+
+## Android Home idle scheduling
+
+After two quiet seconds on a focused, unobscured Home screen without mounted
+napplets, the Android shell delays React Native frame requests by 180 ms.
+This keeps timers moving while the screen is still. A timer or non-input
+update can wait that extra interval plus the next display frame. Window
+input promotes a pending request to the next frame before dispatch. Draws
+restart the quiet period.
+
+Saved cards alone allow this mode. A loaded view, even behind Home, keeps
+normal timing. So do editing, reviews, playback, downloads and accessibility
+services. Leaving Home or losing foreground focus restores normal scheduling.
+The Expo package installs the provider before React Native initializes its
+shared choreographer. Recheck this ordering on framework upgrades.
 
 ## Verification
 

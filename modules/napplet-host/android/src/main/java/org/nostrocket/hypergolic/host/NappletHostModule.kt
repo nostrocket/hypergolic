@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
 class NappletHostModule : Module() {
+  private val homeFrameRequest = HomeFrameRequest()
   private val relayNetwork = RelayNetworkMonitor()
   private val neighbor = NeighborLinks
   private var workspaceFullscreen = false
@@ -103,6 +104,9 @@ class NappletHostModule : Module() {
     AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
       DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
     }
+    AsyncFunction("setHomeIdleEligible") { eligible: Boolean ->
+      homeFrameRequest.set(eligible)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("copyDiagnostics") { text: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
@@ -238,6 +242,7 @@ class NappletHostModule : Module() {
       PublishedRelayWssRequestOwner.INSTANCE.setForeground(false)
     }
     OnDestroy {
+      homeFrameRequest.close()
       relayNetwork.stop()
       RoutingTransport.setOfflineSaveControls(false)
       OutboxPublicationOwner.onNeighborPublished = null
@@ -303,10 +308,8 @@ class NappletHostModule : Module() {
         val result = org.json.JSONObject()
         if (generation == null) result.put("ok", false).put("error", "blocked-by-policy")
         else try {
-          val authority = ResourceHttpsRequestOwner.ReadAuthority(
-            { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true })
           val length = ResourceHttpsRequestOwner.INSTANCE.fetch(operationId, token, generation, url,
-            authority, appContext.reactContext?.packageName == "org.nostrocket.hypergolic.dev")
+            { CapabilityTransport.leases.isActive(token) }, { job?.isActive == true })
           result.put("ok", true).put("length", length)
         } catch (error: ResourceHttpsRequestOwner.Failure) { result.put("ok", false).put("error", error.code) }
         catch (_: Exception) { result.put("ok", false).put("error", "network-error") }

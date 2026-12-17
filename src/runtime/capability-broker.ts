@@ -92,6 +92,24 @@ async function readOutboxQuery(request: OutboxReadRequest, service: OutboxReadSe
       if (result.result && !allowAuthor(result.result.event.pubkey)) {
         return outboxReadFailure(request, 'not found')!;
       }
+      const event = result.result?.event;
+      const {author, relays} = request.options;
+      // A public echo alone cannot prove delivery. For a self-authored reply
+      // requested from specific inboxes, disclose only actual read sources and
+      // only after the same reviewed delivery has all required acknowledgements.
+      const confirmed = service.confirmed;
+      if (confirmed && allowsReviewedData(registration, 'outbox') && !registration.legacyReadOnly &&
+          event && event.id === request.eventId && (event.kind === 1 || event.kind === 1111) &&
+          event.pubkey === registration.user && author === registration.user && relays.length && result.result?.sidecar) {
+        const delivered = await pending.schedule(active, () => confirmed(registration, event.id, relays, active)).catch(() => false);
+        active();
+        if (delivered !== null) {
+          const sources = new Set(result.result.sidecar.relayHints);
+          const verified = delivered && !result.incomplete && !result.error && relays.every(relay => sources.has(relay));
+          return {type:'outbox.getEvent.result',id:request.id,...result,
+            result:verified ? {event,sidecar:{relayHints:relays}} : {event}};
+        }
+      }
       return {type:'outbox.getEvent.result',id:request.id,...result};
     }
     if (request.type === 'outbox.resolveRelays') {

@@ -44,6 +44,7 @@ enum PublishedPinnedHTTPS {
     let host: String
     let port: UInt16
     let target: String
+    var allowsRedirect: Bool { URLComponents(string: source)?.path != "/.well-known/nostr.json" }
     let resourceProfile: Bool
     let recoveryProfile: Bool
     let artifactProfile: Bool
@@ -457,8 +458,7 @@ enum PublishedPinnedHTTPS {
           guard let accumulator = self.accumulator else { throw Failure.connection }
           if let data { try accumulator.append(data) }
           if complete {
-            var response = try accumulator.finish()
-            if self.request.resourceProfile { response.resourceSource = self.request.source }
+            let response = try accumulator.finish()
             // An alternate origin cannot prove absence at the saved provider.
             guard !self.request.recoveryProfile || response.status != 404 ||
               self.request.host == self.originalRequest.host && self.request.port == self.originalRequest.port else { throw Failure.invalidURL }
@@ -475,7 +475,7 @@ enum PublishedPinnedHTTPS {
     }
 
     private func followRedirect(_ location: String) {
-      guard active(), request.resourceProfile || request.recoveryProfile || request.artifactProfile || request.liveMP3Profile,
+      guard active(), request.allowsRedirect, request.resourceProfile || request.recoveryProfile || request.artifactProfile || request.liveMP3Profile,
         redirects < (request.artifactProfile || request.liveMP3Profile ? 3 : 2),
         let base = URL(string: request.source), let url = URL(string: location, relativeTo: base)?.absoluteURL,
         !visited.contains(url.absoluteString) else { finish(.failure(PublishedHTTPResponse.Failure.resourcePolicy)); return }

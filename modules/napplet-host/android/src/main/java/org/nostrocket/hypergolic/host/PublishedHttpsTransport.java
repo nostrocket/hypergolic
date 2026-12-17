@@ -99,16 +99,6 @@ public final class PublishedHttpsTransport {
     return getBoundedWithTransport(rawUrl, policy, cancellation, InetAddress::getAllByName, DNS,
         defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE, 15_000);
   }
-  static byte[] getResource(String url, AddressPolicy policy, Cancellation cancellation,
-      java.util.function.Consumer<String> completed) throws IOException {
-    return fetchWithTransport(url, policy, cancellation, InetAddress::getAllByName, DNS,
-        defaultSocketFactory(), HttpsURLConnection.getDefaultHostnameVerifier(), ReadProfile.RESOURCE,
-        Deadline.afterMillis(15_000), READ_TIMEOUT_MS, null, "", (input, abort, effective) -> {
-          byte[] bytes = PublishedHttpsResponseReader.readGet(input, cancellation, ReadProfile.RESOURCE);
-          completed.accept(effective);
-          return bytes;
-        });
-  }
   static byte[] getResourceWithTransport(String rawUrl, AddressPolicy policy, Cancellation cancellation,
       HostResolver resolver, ThreadPoolExecutor executor, SSLSocketFactory socketFactory,
       HostnameVerifier hostnameVerifier) throws IOException {
@@ -170,6 +160,7 @@ public final class PublishedHttpsTransport {
           abort.check();
           return result;
         } catch (PublishedHttpsResponseReader.ResourceRedirect redirect) {
+          if (!allowsRedirect(uri)) throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "NIP-05 redirects are forbidden");
           if (hop == wireProfile.redirects) throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "Resource redirect limit");
           try { current = uri.resolve(redirect.location).toString(); validateRequest(current, policy); }
           catch (IOException | IllegalArgumentException invalid) {
@@ -179,6 +170,10 @@ public final class PublishedHttpsTransport {
       }
       throw new PublishedHttpsResponseReader.ResourceFailure("blocked-by-policy", "Resource redirect limit");
     } finally { abort.close(); }
+  }
+
+  static boolean allowsRedirect(URI uri) {
+    return !"/.well-known/nostr.json".equals(uri.getPath());
   }
 
   static URL parseUrl(String rawUrl) throws IOException {

@@ -132,6 +132,26 @@ and per-relay booleans. An acknowledged public copy alone cannot confirm a
 required inbox. A lost initial acknowledgement can leave the guest’s delivery
 status uncertain while the shell continues its internal retry.
 
+For a public reply, Activity remembers the recipient's write plan obtained
+through `outbox.resolveRelays` before publication. On reopen or reconnect it
+checks that plan again and calls standard `outbox.getEvent` with the original
+signed ID, the account's public key as author and the same inbox relay hints.
+
+Hypergolic still queries the approved routes and verifies the signed event.
+For a self-authored kind 1 or 1111 read with those options, it includes the
+requested relay hints only when each relay actually returned that event, the
+read completed and the initiating guest's journal confirms every required
+inbox. A unique entry must match the current user, publisher, app identifier,
+version, vault, grant and exact inbox set. Neither a public echo from another
+relay nor a write acknowledgement alone can supply missing read evidence.
+
+Activity checks the reply ID, author, kind, timestamp, content, tags and every
+inbox before retiring the matching draft. Missing or changed plans, absent
+sources and incomplete reads leave it locked. Relay hints are advisory across
+shells. The pinned protocol provides no portable final delivery callback and
+this approach assumes a shell that reports actual verified sources. No API
+or additional guest global is introduced.
+
 ## Testing
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.

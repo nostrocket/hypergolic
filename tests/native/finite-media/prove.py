@@ -22,6 +22,45 @@ def media(ref, codec=b"avc1", extra=b"", misplaced=False, dims=(1920, 1080), tic
     return box(b"ftyp", b"isom\0\0\0\0isom") + box(b"moov", movie, track, extra) + box(b"mdat", b"sample")
 
 
+
+def chapter_fixtures(target: Path):
+    """Feed identical ID3 timing cases into the two native players."""
+    def size(n):
+        return bytes((n >> shift) & 127 for shift in (21, 14, 7, 0))
+
+    def tag(payload, version=3, flags=0):
+        return b"ID3" + bytes([version, 0, flags]) + size(len(payload)) + payload
+
+    def frame(name, payload, version=3, flags=0):
+        length = size(len(payload)) if version == 4 else struct.pack(">I", len(payload))
+        return name + length + struct.pack(">H", flags) + payload
+
+    def chapter(start, end, offsets=bytes([255]) * 8, flags=0):
+        timing = str(start).encode() + b"\0" + struct.pack(">II", start, end) + offsets
+        return frame(b"CHAP", timing + frame(b"TIT2", b"\0untrusted"), flags=flags)
+
+    first = chapter(0, 1500)
+    second = chapter(1500, 3000)
+    for version in (3, 4):
+        title = frame(b"TIT2", b"\0" + b"A" * 200, version)
+        (target / f"valid-chapters-{version}").write_bytes(tag(title + first + second + bytes(3), version))
+    rejected = [
+        tag(first + second)[:-1], tag(first, 2), tag(first, flags=128),
+        tag(chapter(0, 1500, flags=1)), tag(chapter(0, 1500, bytes(8))),
+        tag(chapter(0, 0)), tag(chapter(0, 0xffffffff)),
+        tag(first + chapter(1499, 3000)), tag(first + second + first),
+        tag(first + bytes(10) + second), tag(first + bytes(32768)),
+        tag(first + b"CHAP" + bytes([255]) * 6),
+        tag(frame(b"CHAP", b"X" * 256) + first), tag(frame(b"CHAP", b"X\0") + first),
+        tag(frame(b"CHAP", b"X" * 129 + b"\0" + bytes(16)) + first),
+        tag(first + b"".join(chapter(k, k + 1) for k in range(1500, 1628))),
+        tag(first + frame(b"TIT2", b"x") * 512),
+        tag(first, 4)[:6] + b"\x80" + tag(first, 4)[7:],
+    ]
+    for index, data in enumerate(rejected):
+        (target / f"invalid-chapters-{index}").write_bytes(data)
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--platform", choices=["android", "ios"])
 platform = parser.parse_args().platform
@@ -84,6 +123,7 @@ cases = {
 }
 with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
     target = Path(path)
+    chapter_fixtures(target)
     for name, value in cases.items():
         (target / name).write_bytes(value)
     large = target / "ok-mdat-before-moov"
@@ -106,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
                 or "MediaHttpsFile.TOTAL_MS" in attempt):
             raise AssertionError("Independent saves must use the remaining reviewed job lifetime.")
         subprocess.run([java_bin / "javac", "-Xlint:all", "-Werror", "-d", target, *[
-            android / name for name in ["ListeningHost.java", "ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
+            android / name for name in ["AudioChapters.java", "ListeningHost.java", "ListeningCheckpoint.java", "OfflineSaveReceipt.java", "GrowingAudioFile.java", "MediaPlaybackPosition.java", "MediaViewport.java", "MediaApprovalFocus.java", "FiniteMp4.java", "FiniteVideoSize.java", "MediaHttpsFile.java", "PublishedHttpsResponseReader.java",
                 "PublishedHttpsMediaReader.java", "M4aStartupRanges.java", "ProgressiveAudioWindows.java",
                 "PublishedHttpsTransport.java", "PublicAddressPolicy.java"]
         ], Path(__file__).with_name("MediaFileProof.java"), Path(__file__).with_name("M4aStartupProof.java")], check=True)
@@ -120,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="finite-media-") as path:
         viewport = target / "Viewport.swift"
         viewport.write_text("import CoreGraphics\nenum Viewport {\n" + host[start:end] + "\n}\n")
         subprocess.run(["swiftc", "-swift-version", "6", "-module-cache-path", target / "swiftcache",
-            viewport, ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
+            viewport, ios / "AudioChapters.swift", ios / "FiniteMP4.swift", ios / "MediaHTTPSFile.swift", ios / "PublishedHTTPResponse.swift",
             ios / "ListeningHost.swift", ios / "ListeningCheckpoint.swift", ios / "OfflineAudioSaveRecords.swift",
             Path(__file__).with_name("MediaFileProof.swift"), "-o", target / "proof"], check=True)
         subprocess.run([target / "proof", target, *inputs], check=True)

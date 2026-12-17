@@ -2,7 +2,6 @@ import type {GuestBindingTransport} from './guest-transport.ts';
 import type {MediaAction, MediaCommand, MediaEvent, MediaMetadata, MediaOwner, MediaState, SaveStatus} from './media-wire.ts';
 
 declare const __MEDIA_PREVIEW__: boolean;
-declare const __FEED_BASE_PREVIEW__: boolean;
 
 type Handler = (message: unknown) => void;
 type Topic = Exclude<MediaEvent['type'], 'media.session.create.result'>;
@@ -15,11 +14,6 @@ export function deliverMediaEvent(raw: object, pending: Map<string, Request>, se
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.unavailable') {
     const request = pending.get(message.id);
     if (request?.revision) request.settle({});
-    return;
-  }
-  if (typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && message.type === 'media.experimental.feedDirectory') {
-    const request = pending.get(message.id);
-    if (request?.revision === 'feed') request.settle({directory:message.directory});
     return;
   }
   if (typeof __MEDIA_PREVIEW__ !== 'undefined' && __MEDIA_PREVIEW__ && message.type === 'media.experimental.recovered') {
@@ -100,10 +94,9 @@ export function createListeningPreview({pending, post, send, subscribe, isClosed
   subscribe(sessionId: string, topic: 'media.experimental.snapshot', handler: Handler): {close():void};
   isClosed(): boolean;
 }) {
-  const lookup = <T>(prefix: 'feed'|'resume'|'save', message: object, revision: string,
-      select: (result: object) => T | null, timeout: number, failure?: string) => {
-    const pattern = prefix === 'feed' ? /^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/[a-zA-Z0-9._/-]*$/ : /^[a-f0-9]{32}$/;
-    if (isClosed() || pending.size >= 4 || typeof revision !== 'string' || revision.length > 1024 || !pattern.test(revision))
+  const lookup = <T>(prefix: 'resume'|'save', message: object, revision: string,
+      select: (result: object) => T | null, failure?: string) => {
+    if (isClosed() || pending.size >= 4 || typeof revision !== 'string' || !/^[a-f0-9]{32}$/.test(revision))
       return failure ? Promise.reject(new Error(failure)) : Promise.resolve(null);
     const id = prefix + '-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2,'0')).join('');
     return new Promise<T | null>((resolve, reject) => {
@@ -112,8 +105,8 @@ export function createListeningPreview({pending, post, send, subscribe, isClosed
         if (failure && 'error' in result) { reject(new Error(failure)); return; }
         resolve(select(result));
       };
-      const timer = setTimeout(() => settle({error:true}), timeout);
-      pending.set(id, {owner:'shell', revision: prefix === 'feed' ? 'feed' : revision, ...(prefix === 'save' && {save:true}), settle});
+      const timer = setTimeout(() => settle({error:true}), 900);
+      pending.set(id, {owner:'shell', revision, ...(prefix === 'save' && {save:true}), settle});
       try { post({...message, id}); } catch { settle({error:true}); }
     });
   };
@@ -121,20 +114,16 @@ export function createListeningPreview({pending, post, send, subscribe, isClosed
     const failure = type === 'media.experimental.cancelSave'
       ? 'Could not confirm cancellation. See Offline audio on Hypergolic Home.'
       : 'Could not check offline audio status.';
-    return lookup('save', {type, revision}, revision, result => 'state' in result ? result as SaveStatus : null, 900, failure);
+    return lookup('save', {type, revision}, revision, result => 'state' in result ? result as SaveStatus : null, failure);
   };
   return Object.freeze({
     planVersion: 1,
     independentSaveVersion: 1,
     saveStatus: (revision: string) => querySave('media.experimental.saveStatus', revision),
     cancelSave: (revision: string) => querySave('media.experimental.cancelSave', revision),
-    ...(typeof __FEED_BASE_PREVIEW__ !== 'undefined' && __FEED_BASE_PREVIEW__ && {feedBase(url: string) {
-      return lookup('feed', {type:'media.experimental.feedBase', url}, url,
-        value => 'directory' in value && value.directory || null, 600);
-    }}),
     recover(revision: string) {
       return lookup('resume', {type:'media.experimental.recover', revision}, revision,
-        result => 'position' in result ? result : null, 900);
+        result => 'position' in result ? result : null);
     },
     cancelNext: (sessionId: string) => send(sessionId, 'shell', {type:'media.experimental.listening', action:'cancel-next'}),
     watch(sessionId: string, handler: Handler) {

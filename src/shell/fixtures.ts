@@ -7,6 +7,7 @@ const variants: readonly BundledVariant[] = ['napplet-discovery', 'keyboard-lab'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Retained bundled descriptors may load only the explicitly reviewed packaged replacement.
 const previousSupportVersions = [
+  '4287dd0cd25f4e6bfcf5ccb042e2dbd3694cf6cc52fe22bcd33016879f6fc246',
   'c3a7144af9459c516f07ef1732913d7edc3d059fc6a2e489f3e3bb33c2350337',
   'cca70f94ddf8229db82ea57947fcd7ccef8941f0134ccaed61dabc19c34c0b01',
   'b2e82836a27baa8c5556408a1d4e0c23b8d0d14e748e1f0113ce0a5959fe0e5e',

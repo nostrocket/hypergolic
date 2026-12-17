@@ -9,6 +9,7 @@ import java.util.concurrent.Executor
 internal class ProgressiveAudioSource private constructor(
   private val windows: ProgressiveAudioWindows,
   private val length: Long,
+  val chapters: AudioChapters,
 ) : MediaDataSource() {
   override fun getSize(): Long = length
 
@@ -61,7 +62,8 @@ internal class ProgressiveAudioSource private constructor(
         windows.close()
         throw IOException("M4A requires self-contained audio")
       }
-      return ProgressiveAudioSource(windows, initial.total())
+      val chapters = if (kind == "mp3") AudioChapters.parse(initial.bytes()) else AudioChapters.EMPTY
+      return ProgressiveAudioSource(windows, initial.total(), chapters)
     }
   }
 }

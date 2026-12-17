@@ -212,3 +212,30 @@ test('unavailable saved viewer offers a separate review without replacing the de
   assert.equal(h.sent.length, 1);
   assert.equal((await h.catalog.list(owner)).defaults[0]?.publisher, preferred.publisher);
 });
+
+test('either signed default receives only the exact selected public reply after cold launch', async t => {
+  const readers = await Promise.all([reader('target', 21), reader('target', 22)]);
+  const payload = {target:{type:'event',id:'ab'.repeat(32)}};
+  for (const selected of readers) {
+    const h = await setup(t, selected, ['intent']);
+    const alternate = readers.find(other => other !== selected)!;
+    await h.catalog.remember(owner, alternate);
+    await h.catalog.prefer(owner, 'note', h.target);
+    const pending = h.dispatch(h.source, {type:'intent.invoke', id:'reply', request:{...note,payload}});
+    const review = await reviewReady(h.reviews);
+    assert.ok(review.request.kind === 'intent');
+    assert.equal(review.request.candidates.length,2);
+    assert.equal(review.request.selected?.publisher,selected.manifest.pubkey);
+    h.reviews.decide(review.id,{allow:true});
+    for (let i=0; i<50 && !h.activated.length; i++) await tick();
+    assert.deepEqual(h.activated,[selected.manifest.pubkey]);
+    assert.equal(h.sent.length,0);
+    await h.register(h.target);
+    await pending.promise;
+    assert.equal(pending.reply().result.ok,true);
+    assert.equal(h.sent.length,1);
+    assert.equal(h.sent[0]!.generation,h.target.generation);
+    assert.deepEqual(h.sent[0]!.message.delivery,{...note,payload,
+      sender:namedIntentId(h.source.publisher,h.source.appId)});
+  }
+});

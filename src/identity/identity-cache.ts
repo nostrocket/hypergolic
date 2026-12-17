@@ -3,10 +3,12 @@ import { createConnection } from '../storage/connection.ts';
 import { publicKey, utf8Bytes } from '../storage/codec.ts';
 import { configure } from '../storage/schema.ts';
 import { fail, type SQLiteModule } from '../storage/ports.ts';
-import { IDENTITY_CACHE_KEYS, IDENTITY_LIMITS, type IdentityCacheKey } from './identity-contract.ts';
+import { FOLLOW_BUNDLE_BYTES, IDENTITY_CACHE_KEYS, IDENTITY_LIMITS, type IdentityCacheKey } from './identity-contract.ts';
 
 export const IDENTITY_DATA_DATABASE = 'hypergolic-public-identity-v1.db';
-const TABLE = 'CREATE TABLE identity_cache (user TEXT NOT NULL, cache_key TEXT NOT NULL, fetched_at INTEGER NOT NULL CHECK (fetched_at >= 0), payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 262144), PRIMARY KEY (user, cache_key)) WITHOUT ROWID';
+const V1_TABLE = 'CREATE TABLE identity_cache (user TEXT NOT NULL, cache_key TEXT NOT NULL, fetched_at INTEGER NOT NULL CHECK (fetched_at >= 0), payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 262144), PRIMARY KEY (user, cache_key)) WITHOUT ROWID';
+const TABLE = V1_TABLE.replace('<= 262144', `<= CASE WHEN cache_key = 'follows' THEN ${FOLLOW_BUNDLE_BYTES} ELSE 262144 END`);
+const budget = (key: IdentityCacheKey) => key === 'follows' ? FOLLOW_BUNDLE_BYTES : IDENTITY_LIMITS.bundleBytes;
 export type IdentityCacheRecord = Readonly<{ fetchedAt: number; events: readonly NostrEvent[] }>;
 export interface IdentityCache {
   profileUsage?(user:string, assertActive:() => void):Promise<number>;
@@ -15,7 +17,7 @@ export interface IdentityCache {
   close(): Promise<void>;
 }
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-function cacheKey(key: IdentityCacheKey): string {
+function cacheKey(key: IdentityCacheKey): IdentityCacheKey {
   if (!IDENTITY_CACHE_KEYS.includes(key)) return fail('INVALID_INPUT');
   return key;
 }
@@ -32,9 +34,20 @@ export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android
         io.all<{ type: string; name: string; sql: string }>("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"),
       ]);
       if (versions.length !== 1) return fail('CORRUPT_STORAGE');
-      if (versions[0]!.user_version === 0 && objects.length === 0) {
-        await db.execAsync(TABLE); await db.execAsync('PRAGMA user_version = 1');
-      } else if (versions[0]!.user_version !== 1 || objects.length !== 1 || objects[0]!.type !== 'table' || objects[0]!.name !== 'identity_cache' || objects[0]!.sql !== TABLE) return fail('CORRUPT_STORAGE');
+      const version = versions[0]!.user_version;
+      if (version === 0 && objects.length === 0) {
+        await db.execAsync(TABLE);
+      } else {
+        const expected = version === 1 ? V1_TABLE : TABLE;
+        if ((version !== 1 && version !== 2) || objects.length !== 1 || objects[0]!.type !== 'table' ||
+            objects[0]!.name !== 'identity_cache' || objects[0]!.sql !== expected) return fail('CORRUPT_STORAGE');
+        if (version === 2) return;
+        await db.execAsync('ALTER TABLE identity_cache RENAME TO identity_cache_v1');
+        await db.execAsync(TABLE);
+        await db.execAsync('INSERT INTO identity_cache SELECT * FROM identity_cache_v1');
+        await db.execAsync('DROP TABLE identity_cache_v1');
+      }
+      await db.execAsync('PRAGMA user_version = 2');
     });
   } catch (error) { await connection.abort(); throw error; }
   return Object.freeze({
@@ -55,7 +68,7 @@ export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android
       try { return await lease.submit({ signal }, async check => {
         const rows = await connection.access(check).all<{ fetched_at: number; payload: string }>('SELECT fetched_at, payload FROM identity_cache WHERE user = ? AND cache_key = ?', user, key);
         if (rows.length === 0) return null;
-        if (rows.length !== 1 || !integer(rows[0]!.fetched_at) || typeof rows[0]!.payload !== 'string' || utf8Bytes(rows[0]!.payload) > IDENTITY_LIMITS.bundleBytes) return fail('CORRUPT_STORAGE');
+        if (rows.length !== 1 || !integer(rows[0]!.fetched_at) || typeof rows[0]!.payload !== 'string' || utf8Bytes(rows[0]!.payload) > budget(key)) return fail('CORRUPT_STORAGE');
         let events: unknown;
         try { events = JSON.parse(rows[0]!.payload); } catch { return fail('CORRUPT_STORAGE'); }
         if (!Array.isArray(events) || events.length > 32) return fail('CORRUPT_STORAGE');
@@ -66,7 +79,7 @@ export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android
       const user = publicKey(input), key = cacheKey(inputKey);
       if (!integer(record.fetchedAt) || !Array.isArray(record.events) || record.events.length > 32) return fail('INVALID_INPUT');
       const payload = JSON.stringify(record.events), size = utf8Bytes(payload);
-      if (size > IDENTITY_LIMITS.bundleBytes) return fail('QUOTA_EXCEEDED');
+      if (size > budget(key)) return fail('QUOTA_EXCEEDED');
       const lease = connection.lease(assertActive);
       try { await lease.submit({ signal }, check => connection.transaction(check, async io => {
         const rows = await io.all<{ user: string; cache_key: string; bytes: number; fetched_at: number }>('SELECT user, cache_key, length(CAST(payload AS BLOB)) AS bytes, fetched_at FROM identity_cache ORDER BY fetched_at, user, cache_key');

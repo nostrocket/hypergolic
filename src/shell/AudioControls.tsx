@@ -101,7 +101,11 @@ function ListeningControls({track}: {track: ShellTrack}) {
     <View style={styles.wrap}>{rates.map(rate => choice(`rate-${rate}`, `${rate}×`, track.speed === rate))}</View>
     {track.status !== 'stopped' && <>
       <Text accessibilityRole="header" style={styles.title}>Sleep timer</Text>
-      <View style={styles.wrap}>{timers.map(([key, label]) => choice(`sleep-${key}`, label, track.sleep === key))}</View>
+      <View style={styles.wrap}>
+        {timers.map(([key, label]) => choice(`sleep-${key}`, label, track.sleep === key))}
+        {(track.chapterAvailable || track.sleep === 'chapter') &&
+          choice('sleep-chapter', 'End of chapter', track.sleep === 'chapter')}
+      </View>
     </>}
   </>;
 }

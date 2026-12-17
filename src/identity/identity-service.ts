@@ -31,7 +31,7 @@ async function readCachedProjection(cache: IdentityCache, user: string, projecti
     const stored = await cache.read(user, projection.key, live, signal);
     live();
     if (!stored) return null;
-    const events = verifiedIdentityEvents(stored.events, projection.filters);
+    const events = verifiedIdentityEvents(stored.events, projection.filters, projection.key === 'follows' ? user : undefined);
     projection.project(events);
     return {events, fetchedAt: stored.fetchedAt};
   } catch (error) {
@@ -66,19 +66,25 @@ async function projectIdentityRead(cache: IdentityCache, queries: RelayQueryServ
     let observed = true;
     try {
       if (projection.key === 'badges') {const bundle = await fetchAcceptedBadges(user, cached, queries, signal, live); fetched = bundle.events; observed = bundle.observedRoot;}
-      else {const rows = await queries.query(projection.filters, signal, live); fetched = verifiedIdentityEvents(rows.map(value => value.event), projection.filters);}
+      else if (projection.key === 'follows' && queries.queryDetailed) {
+        const result = await queries.queryDetailed(projection.filters, signal, live, {followOwner: user});
+        if (result.incomplete) throw new RelayQueryError();
+        fetched = result.events.map(row => row.event);
+      } else {
+        fetched = (await queries.query(projection.filters, signal, live)).map(row => row.event);
+      }
     }
     catch (error) { live(); if (error instanceof IdentityDataError) throw error; if (!cached || error instanceof RelayQueryDataError || !(error instanceof RelayQueryError)) throw new IdentityDataError(); }
     live();
     if (preview && !fetched) return null;
     if (fetched) {
-      const events = verifiedIdentityEvents(fetched, projection.filters);
+      const events = verifiedIdentityEvents(fetched, projection.filters, projection.key === 'follows' ? user : undefined);
       projection.project(events);
       const latest = latestIdentityEvent([...(cached ?? []), ...events]);
       selected = projection.key === 'badges' ? events : latest ? Object.freeze([latest]) : Object.freeze([]);
       // Only a relay that observed the selected profile can refresh its picture or age.
       const confirmed = !latest || events.some(event => event.id === latest.id);
-      if (projection.key === 'profile' && !confirmed) return preview ? null : projection.project(selected);
+      if ((projection.key === 'profile' || projection.key === 'follows') && !confirmed) return preview ? null : projection.project(selected);
       // An empty EOSE cannot revoke a previously observed signed replaceable event.
       if (observed && (events.length > 0 || !cached || cached.length === 0)) {
         await cache.write(user, projection.key, { fetchedAt: timestamp, events: selected }, live, signal);

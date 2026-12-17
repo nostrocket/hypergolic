@@ -1,3 +1,5 @@
+import {AndroidHomeIdle} from './AndroidHomeIdle';
+import type {WorkspaceViews} from './workspace-views';
 import { OwnerContext } from './IdentityOwnerContext';
 import {HomeUpdates, UpdateBadge, type HomeUpdateModel} from './HomeUpdates';
 import {forInstalledPin, type DisplayUpdate} from './update-presentation';
@@ -59,7 +61,7 @@ function useHomeArtwork() {
     const app = AppState.addEventListener('change', state => setActive(state === 'active'));
     return () => { app.remove(); grid.dispose(); };
   }, [grid]);
-  return {grid, active: active && (phase === 'ready' || phase === 'confirming')};
+  return {grid, ready: active && phase === 'ready', active: active && (phase === 'ready' || phase === 'confirming')};
 }
 
 const wobble = {
@@ -109,7 +111,8 @@ function GridMark() {
   </View>;
 }
 
-export function Home({updates, workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover, onAudioOpen}: {
+export function Home({updates, idleViews, workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover, onAudioOpen}: {
+  idleViews?: WorkspaceViews;
   onAudioOpen(id: string): void;
   updates: HomeUpdateModel; workspace: Workspace; disabled: boolean; onOpen(pin: NappletDescriptor): void;
   onUnpin(pin: NappletDescriptor): RemovedHomePin | undefined; onUndo(removed: RemovedHomePin): boolean;
@@ -124,7 +127,7 @@ export function Home({updates, workspace, disabled, onOpen, onUnpin, onUndo, onO
   const initialCells = Math.ceil(height / 85) * (fontScale > 1.35 ? 2 : 3);
   const reduced = useReducedMotion();
   const pins = pinnedNapplets(workspace);
-  const {grid,active} = useHomeArtwork();
+  const {grid, active, ready} = useHomeArtwork();
 
   function remove(pin: NappletDescriptor) {
     const entry = onUnpin(pin);
@@ -159,7 +162,9 @@ export function Home({updates, workspace, disabled, onOpen, onUnpin, onUndo, onO
         </ShellPressable>
       </View>}
     </ScrollView>
-    {!editing && <OfflineSaveControls disabled={disabled} />}
+    {!editing && <OfflineSaveControls disabled={disabled}>
+      {idleViews && <AndroidHomeIdle views={idleViews} ready={ready} covered={Boolean(page || removed)} />}
+    </OfflineSaveControls>}
     {!editing && <HomePlayer disabled={disabled} onOpen={onAudioOpen} />}
     {removed && <View style={styles.notice}>
       <Text style={styles.noticeText}>{removed.pin.title} unpinned</Text>

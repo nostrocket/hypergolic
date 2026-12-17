@@ -213,6 +213,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
     var lastMillis = -1
     var shellTimer = false
     var speed = 1f
+    var chapters = AudioChapters.EMPTY
+    var chapterEndMs = 0
     var sleepAt = 0L
     var sleepMode = "off"
     var timer: Runnable? = null
@@ -493,16 +495,6 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   fun hasSession() = session != null
   fun receive(request: JSONObject, push: (JSONObject) -> Unit) {
-    if (request.opt("type") == "media.experimental.feedBase") {
-      val id = request.opt("id") as? String ?: return
-      val url = request.opt("url") as? String ?: return
-      if (host.context.packageName == "org.nostrocket.hypergolic.dev" && request.length() == 3 &&
-          requestId.matches(id) && allowed() && permit() != null && config()?.grantedDomains?.contains("resource") == true) {
-        val base = ResourceHttpsRequestOwner.INSTANCE.takeFeedBase(generation, url)
-        push(JSONObject().put("type", "media.experimental.feedDirectory").put("id", id).put("directory", base ?: ""))
-      }
-      return
-    }
     when (request.opt("type")) {
       "media.experimental.recover" -> { recover(request, push); return }
       "media.experimental.saveStatus" -> { saveStatus(request, false, push); return }
@@ -870,6 +862,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           }
           return@post
         }
+        row.chapters = source?.chapters ?: AudioChapters.EMPTY
         row.progressive = source; row.file = staged; label?.text = row.hostName
         prepare(row, null, staged)
       }
@@ -909,10 +902,12 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
             preRoll = Long.MAX_VALUE
             return@download
           }
+          val chapters = AudioChapters.read(destination)
           val file = GrowingAudioFile(destination, total, cancelled)
           streaming = file
           main.post {
             if (session === row && row.fetching === fetch && canOutput(row)) {
+              row.chapters = chapters
               row.growing = file
               prepare(row, null, null)
             } else runCatching { file.close() }
@@ -989,6 +984,17 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       // The platform decoder only sees private bytes, never the network URL.
       if (file != null) file.inputStream().use { player.setDataSource(it.fd) }
       else player.setDataSource(row.growing?.let(::StreamingMp3) ?: checkNotNull(row.progressive))
+      if (file != null && row.systemAudio != null && (row.format == "mp3" || row.format == "detect")) {
+        disk.execute {
+          val chapters = AudioChapters.read(file)
+          main.post {
+            if (session === row && row.player === player) {
+              row.chapters = chapters
+              if (row.prepared) state(row, status(row))
+            }
+          }
+        }
+      }
       player.setOnPreparedListener {
         if (session === row && row.player === player) {
           row.decoderReady = true
@@ -1029,7 +1035,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
           row.started = false; row.finished = true; row.resumeMs = 0
           abandonAudioFocus(row)
           playButton?.text = "Play ${row.kind}"
-          val sleeping = row.sleepMode == "end" || sleepDue(row)
+          val sleeping = row.sleepMode == "end" || row.chapterEndMs > 0 || sleepDue(row)
           if (wasPlaying && !sleeping && continuePlan(row)) return@setOnCompletionListener
           cancelTimer(row)
           state(row, "stopped", if (sleeping) "user" else "ended")
@@ -1186,7 +1192,9 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       onAudio?.invoke(mapOf("mediaId" to row.id, "host" to row.hostName, "title" to row.metadata.title,
         "artist" to row.metadata.artist, "status" to status,
         "saved" to row.saved, "download" to row.downloadPercent,
-        "speed" to row.speed.toDouble(), "sleep" to row.sleepMode, "seekable" to (row.prepared && canSeek(row)), "position" to value.optDouble("position", 0.0),
+        "speed" to row.speed.toDouble(), "sleep" to (if (row.chapterEndMs > 0) "chapter" else row.sleepMode),
+        "chapterAvailable" to (sample != null && row.chapters.endAt(sample, duration) > 0),
+        "seekable" to (row.prepared && canSeek(row)), "position" to value.optDouble("position", 0.0),
         "duration" to value.optDouble("duration", 0.0)))
       val title = row.metadata.displayText.ifEmpty { row.hostName }
       system.update(NativeSystemAudio.State(title, status, (value.optDouble("position", 0.0) * 1000).toLong(),
@@ -1218,10 +1226,13 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
 
   private fun cancelTimer(row: Session) {
     row.timer?.let { main.removeCallbacks(it) }
+    row.chapterEndMs = 0
     row.timer = null; row.sleepAt = 0; row.sleepMode = "off"; row.shellTimer = false
   }
 
-  private fun sleepDue(row: Session) = row.sleepAt != 0L && SystemClock.elapsedRealtime() >= row.sleepAt
+  private fun sleepDue(row: Session) =
+    (row.sleepAt != 0L && SystemClock.elapsedRealtime() >= row.sleepAt) ||
+      (row.chapterEndMs > 0 && row.prepared && (row.player?.currentPosition ?: 0) >= row.chapterEndMs)
 
   private fun expireSleep(row: Session): Boolean {
     if (session !== row || !sleepDue(row)) return false
@@ -1269,6 +1280,15 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
         applySpeed(row, action.substringAfter('-').toFloat())
         state(row, status(row))
       }
+      "sleep-chapter" -> if (row.prepared && !row.finished) row.player?.let {
+        val end = row.chapters.endAt(it.currentPosition, it.duration)
+        if (end > 0) {
+          cancelTimer(row)
+          row.chapterEndMs = end
+          row.shellTimer = true
+          state(row, status(row))
+        }
+      }
       "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end" -> if (row.prepared && !row.finished) {
         setTimer(row, action.substringAfter('-'))
         state(row, status(row))
@@ -1299,6 +1319,8 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
   private fun canOutput(row: Session) = authorized(row) && (row.systemAudio != null || allowed())
   private fun failed(row: Session) { state(row, "stopped", "error"); retire("error") }
   private fun releasePlayer(row: Session) {
+    row.chapters = AudioChapters.EMPTY
+    if (row.chapterEndMs > 0) cancelTimer(row)
     runCatching { row.growing?.close() }
     row.growing = null
     val source = row.progressive
@@ -1359,7 +1381,7 @@ internal class NativeFiniteVideo(private val host: LinearLayout, private val gen
       val owner = active?.takeIf { it.generation == generation } ?: return
       val row = owner.session?.takeIf { it.id == mediaId && it.systemAudio != null } ?: return
       when (action) {
-        "play", "pause", "stop", "remove-offline", "rewind", "forward", "rate-1", "rate-1.25", "rate-1.5", "rate-2" ->
+        "play", "pause", "stop", "remove-offline", "rewind", "forward", "sleep-chapter", "rate-1", "rate-1.25", "rate-1.5", "rate-2" ->
           owner.systemCommand(row, action, 0)
         "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end" -> {
           owner.systemCommand(row, action, 0)

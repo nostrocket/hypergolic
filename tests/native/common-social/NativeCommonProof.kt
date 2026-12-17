@@ -29,6 +29,17 @@ private fun snapshotRequester(registration: JSONObject) {
 }
 
 fun main(args:Array<String>){
+  for(length in listOf(65_535,65_536,960 * 1024)){
+    val body="x".repeat(length)
+    val bytes=PublishedRelayWebSocketClientFrames.publication(body)
+    val header=if(length>65_535) 10 else 4
+    checkThat(bytes.size==header+4+length && bytes[0]==0x81.toByte())
+    checkThat(bytes[1]==(if(header==10) 0xff else 0xfe).toByte())
+    checkThat((2 until header).fold(0L){acc,i->acc*256+(bytes[i].toInt() and 255)}==length.toLong())
+    checkThat((bytes.last().toInt() xor bytes[header+(length-1)%4].toInt())==120)
+    denied{PublishedRelayWebSocketClientFrames.textReq(body)}
+  }
+  denied{PublishedRelayWebSocketClientFrames.publication("x".repeat(960*1024+1))}
   val cases=JSONArray(File(args[0]).readText())
   for(index in 0 until cases.length()){
     val item=cases.getJSONObject(index);val source=item.getString("snapshot");val raw=item.getString("plan")

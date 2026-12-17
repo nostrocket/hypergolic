@@ -20,6 +20,7 @@ export type NativeOutboxQueryPort = Pick<NativePublishedRelayPort, 'newInstanceI
 };
 type OutboxReadOptions = Readonly<{appData?: AppDataContext | undefined; partialAuthorRoutes?: true}>;
 export interface OutboxReadService {
+  confirmed?(owner: Readonly<{user:string; publisher:string; appId:string; version:string}>, eventId:string, inboxes:readonly string[], active:()=>void): Promise<boolean | null>;
   query(input: unknown, user: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, options?: OutboxReadOptions): Promise<OutboxReadResult>;
   getEvent?(input: unknown, user: string, signal: AbortSignal, assertActive: () => void, nativeToken: string, options?: OutboxReadOptions): Promise<OutboxEventResult>;
   resolveRelays?(input: unknown, user: string, signal: AbortSignal, assertActive: () => void): Promise<OutboxReadPlan>;
@@ -104,7 +105,7 @@ export function createOutboxReadService(resolver: OutboxAuthorResolver,
         cancelPublishedRelay: id => native.cancelPublishedRelay(id),
       },() => plan.relays,remaining(true),{allowPartialOnLimit:true,outbox:true,admitPeer:dataPeers.acquire,...(queue ? {queue} : {}),...(verifyBatch ? {verifyBatch} : {})});
       const result = await transport.queryDetailed(capOutboxFilters(request.filters,OUTBOX_QUERY_COUNTS.events),leased,current,
-        {maximumFilters:wide ? OUTBOX_QUERY_FILTERS : QUERY_LIMITS.filters, allowSearch:true}); current();
+        {followOwner:user, maximumFilters:wide ? OUTBOX_QUERY_FILTERS : QUERY_LIMITS.filters, allowSearch:true}); current();
       const maximum = OUTBOX_QUERY_COUNTS.events;
       const capped = result.events.length === maximum &&
         (request.options.limit > maximum ||

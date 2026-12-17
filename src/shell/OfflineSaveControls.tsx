@@ -1,14 +1,14 @@
-import {useContext, useEffect, useState} from 'react';
-import {Alert, AppState, StyleSheet, Text, View} from 'react-native';
+import {type ReactNode, useContext, useEffect, useState} from 'react';
+import {Alert, AppState, Platform, StyleSheet, Text, View} from 'react-native';
 import {watchOfflineSave, type OfflineSave} from '../runtime/offline-saves';
 import {OwnerContext} from './IdentityOwnerContext';
 import {ShellPressable} from './ShellPressable';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
-export function OfflineSaveControls({disabled}: {disabled: boolean}) {
+export function OfflineSaveControls({disabled, children}: {disabled: boolean; children?: ReactNode}) {
   const service = useContext(OwnerContext)?.offlineSaves;
   const {styles} = useShellStyles(createStyles);
-  const [job, setJob] = useState<OfflineSave | null>(null);
+  const [job, setJob] = useState<OfflineSave | null | undefined>(Platform.OS === 'android' ? undefined : null);
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
     if (!service) return;
@@ -21,7 +21,9 @@ export function OfflineSaveControls({disabled}: {disabled: boolean}) {
     update(AppState.currentState);
     return () => { subscription.remove(); stop?.(); };
   }, [service]);
-  if (!job || !service) return null;
+  // Only a completed native status read can confirm that Home has no download.
+  if (!service || job === null) return children ?? null;
+  if (!job) return null;
   const cancel = async () => {
     setCancelling(true);
     try { await service.cancel(job.id); }

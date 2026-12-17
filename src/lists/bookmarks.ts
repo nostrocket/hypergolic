@@ -1,3 +1,4 @@
+import {assertMemberTags, type MemberList} from './public-members.ts';
 import type {NostrEvent} from 'nostr-tools/pure';
 import {IdentityDataError, latestIdentityEvent, verifiedIdentityEvents} from '../identity/identity-contract.ts';
 import {identityAddress} from '../identity/identity-projection.ts';
@@ -42,14 +43,23 @@ export function validateBookmarkReferences(tags: Tags): void {
 
 /** One bounded, authoritative read of the selected owner's verified replaceable list. */
 export function createBookmarkSource(queries: RelayQueryService, cryptography: BookmarkCryptography) {
-  async function latest(user: string, signal: AbortSignal, active: () => void): Promise<NostrEvent | null> {
-    const filters = parseQueryFilters([{kinds: [BOOKMARK_KIND], authors: [user], limit: 4}]);
+  async function latest(user: string, signal: AbortSignal, active: () => void, members?: MemberList): Promise<NostrEvent | null> {
+    const filters = parseQueryFilters([{kinds: [members?.kind ?? BOOKMARK_KIND], authors: [user], limit: 4,
+      ...(members?.identifier ? {'#d':[members.identifier]} : {})}]);
     active();
     if (!queries.queryDetailed) throw new IdentityDataError('private bookmarks unavailable');
     const result = await queries.queryDetailed(filters, signal, active, {completeRelays: true});
     active();
     if (result.incomplete) throw new IdentityDataError('private bookmarks unavailable');
-    return latestIdentityEvent(verifiedIdentityEvents(result.events.map(row => row.event), filters));
+    const events = verifiedIdentityEvents(result.events.map(row => row.event), filters);
+    const latest = latestIdentityEvent(events);
+    if (members && latest) {
+      assertMemberTags(latest.tags, members);
+      if (events.some(event => event.created_at === latest.created_at && event.id !== latest.id)) {
+        throw new IdentityDataError('conflicting public list revisions');
+      }
+    }
+    return latest;
   }
   async function open(user: string, event: NostrEvent | null, active: () => void): Promise<Tags> {
     if (!event?.content) return [];

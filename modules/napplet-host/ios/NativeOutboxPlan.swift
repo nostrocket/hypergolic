@@ -114,7 +114,9 @@ final class NativeOutboxPlan: @unchecked Sendable {
     let skipped = (request["options"] as? [String: Any])?["toOutbox"] as? Bool == false
     guard !skipped || plan["ownSource"] as? String == "skipped" else { throw Failure.invalid }
     var dummy = captured; dummy["id"] = hash; dummy["pubkey"] = identity; dummy["sig"] = String(repeating: "0", count: 128)
-    guard try ("[\"EVENT\"," + signed(dummy, identity: identity) + "]").utf8.count <= PublishedRelayWebSocketClientFrames.maxTextBytes else { throw Failure.invalid }
+    let follow = derived != nil && kind == 3 && ["common.follow", "common.unfollow"].contains(request["type"] as? String ?? "")
+    let maximum = follow ? PublishedRelayWebSocketClientFrames.maxFollowBytes : PublishedRelayWebSocketClientFrames.maxTextBytes
+    guard try ("[\"EVENT\"," + signed(dummy, identity: identity) + "]").utf8.count <= maximum else { throw Failure.invalid }
     return NativeOutboxPlan(id, destinations, template, identity, hash, neighbor:neighbor, bookmarks:bookmarks, direct:direct)
   }
   private static func validateDestinations(_ registration:[String:Any],_ request:[String:Any],_ destinations:[String],template:String) throws -> NativeNeighborRoutes.Binding? {
@@ -178,7 +180,8 @@ final class NativeOutboxPlan: @unchecked Sendable {
         let rows = value["tags"] as? [[String]], rows.count == 1,
         let recipient = rows.first, recipient.count == 2, recipient[0] == "p", hex(recipient[1], 64) else { throw Failure.invalid }
     } else if bookmarks {
-      guard kind == 10003, encrypted else { throw Failure.invalid }
+      guard (kind == 10003 && encrypted) ||
+        ([10000, 30000, 39089].contains(kind) && (content.isEmpty || encrypted)) else { throw Failure.invalid }
     } else {
       guard ![4, 13, 1059].contains(kind), !encrypted, !legacy else { throw Failure.invalid }
     }

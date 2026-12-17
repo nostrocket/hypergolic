@@ -4,8 +4,8 @@ import Foundation
 /// Structural classifier for one relay text envelope. Subscription ids are compared
 /// exactly; no substring matching is used to detect EOSE.
 enum PublishedRelayEnvelope {
-  static func classify(_ text: String, subscriptionId: String, count: Bool = false, stream: Bool = false) -> PublishedRelayWebSocketQuery.TextKind {
-    guard text.utf8.count <= PublishedRelayWebSocketFrames.maxBytes,
+  static func classify(_ text: String, subscriptionId: String, count: Bool = false, stream: Bool = false, follows: Bool = false) -> PublishedRelayWebSocketQuery.TextKind {
+    guard text.utf8.count <= (follows ? 1536 * 1024 + 1024 : PublishedRelayWebSocketFrames.maxBytes),
           subscriptionId.utf8.count > 0, subscriptionId.utf8.count <= 64,
           let data = text.data(using: .utf8),
           let value = try? JSONSerialization.jsonObject(with: data),

@@ -38,11 +38,11 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   count: 'Count matching public events on your first network relay. Some relays cannot report an exact count.',
   gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
   fs: 'Read, create, move, delete and watch files and folders private to this napplet and account. Browse device files imports a copy of one file you select.',
-  storage: 'Scoped get, set, remove and keys; version and instance isolation apply.',
+  storage: 'Each account and napplet gets isolated storage by version and scope. Each namespace holds up to 1 MiB, with at most 512 KiB per value.',
   relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Reading decrypted messages through a query or subscription requires separate approval and a verified private guest channel.',
   resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
-  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Private event bookmarks also need Identity access, a compatible signer and approval for each change.',
+  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Public membership changes for mute lists, follow sets and starter packs require Identity access. Private event bookmarks also need Identity access. Both require a compatible signer and approval for each change.',
   link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
   intent: 'Reviewed dispatch to installed napplets, including NIP-5D intent delivery. Uninstalled handler discovery is unavailable.',
   inc: 'Selected session-bound messages and channels; no background delivery.',
@@ -52,7 +52,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   keys: 'Hardware keyboard actions for the focused napplet. Ordinary suggested shortcuts can work outside text entry.',
   media: 'Foreground napplet-owned playback and shell-owned HTTPS MP4, progressive MP3 and AAC, and bounded MP3 radio. Shell-owned sources require native Play for their first fetch. Finite audio supports system media controls and playback while locked. Radio is limited to 15 minutes and 32 MiB.',
   cvm: 'Discover public providers and tool schemas through your configured relays. Each encrypted request to a free tool needs foreground review of the provider and arguments. Requests can run for up to 2 minutes.',
-  common: 'Public NIP-19 helpers. Profile lookup needs a Relay or Outbox grant; follows needs Identity. Social writes need renewed Common access, Identity and Relay or Outbox, a selected signing method and exact event approval. Follow replacements are bounded by the existing 8 KiB publication frame.',
+  common: 'Public NIP-19 helpers. Profile lookup needs a Relay or Outbox grant; follows needs Identity. Social writes need renewed Common access, Identity and Relay or Outbox, a selected signing method and exact event approval. A reviewed follow replacement can use a 960 KiB publication frame. Other publications keep their own limits.',
 });
 
 export function supportForDomain(domain: string): Readonly<{status: SupportAvailability; detail: string}> {

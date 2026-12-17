@@ -5,6 +5,16 @@ import Security
 final class PublishedRelayWebSocketClientFrames {
     static let maxRawBytes = 66_560
     static let maxTextBytes = 8_192
+    static let maxFollowBytes = 960 * 1024
+
+    static func publication(_ text: String) throws -> Data {
+        try publication(text, mask: secureMask())
+    }
+
+    static func publication(_ text: String, mask: Data) throws -> Data {
+        guard text.utf8.count <= maxFollowBytes else { throw invalid() }
+        return try encode(opcode: 1, payload: Data(text.utf8), mask: mask, publication: true)
+    }
     private static let maxControlBytes = 125
 
     /// Encodes one final UTF-8 text frame for the bounded relay lookup path.
@@ -47,14 +57,18 @@ final class PublishedRelayWebSocketClientFrames {
         return try encode(opcode: 0x8, payload: payload, mask: mask)
     }
 
-    private static func encode(opcode: UInt8, payload: Data, mask: Data) throws -> Data {
-        let lengthBytes = payload.count <= 125 ? 0 : 2
+    private static func encode(opcode: UInt8, payload: Data, mask: Data, publication: Bool = false) throws -> Data {
+        let lengthBytes = payload.count <= 125 ? 0 : payload.count <= 65_535 ? 2 : 8
         let payloadOffset = 2 + lengthBytes + 4
-        guard mask.count == 4, payload.count + payloadOffset <= maxRawBytes,
-              payload.count <= maxTextBytes,
+        guard mask.count == 4, payload.count + payloadOffset <= (publication ? maxFollowBytes + 14 : maxRawBytes),
+              payload.count <= (publication ? maxFollowBytes : maxTextBytes),
               opcode < 8 || payload.count <= maxControlBytes else { throw invalid() }
-        var output = Data([0x80 | opcode, 0x80 | UInt8(lengthBytes == 0 ? payload.count : 126)])
-        if lengthBytes != 0 {
+        var output = Data([0x80 | opcode, 0x80 | UInt8(lengthBytes == 0 ? payload.count : lengthBytes == 2 ? 126 : 127)])
+        output.reserveCapacity(payloadOffset + payload.count)
+        if lengthBytes == 8 {
+            var length = UInt64(payload.count).bigEndian
+            withUnsafeBytes(of: &length) { output.append(contentsOf: $0) }
+        } else if lengthBytes == 2 {
             output.append(UInt8((payload.count >> 8) & 0xff))
             output.append(UInt8(payload.count & 0xff))
         }

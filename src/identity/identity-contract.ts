@@ -1,10 +1,13 @@
 import type { NostrEvent } from 'nostr-tools/pure';
-import { parseQueryFilters, verifyQueryEvent, type QueryFilter } from '../network/relay-query-contract.ts';
+import { FOLLOW_EVENT_BYTES } from '../common/follow-bounds.ts';
+import { followQueryOwner, parseQueryFilters, verifyQueryEvent, type QueryFilter } from '../network/relay-query-contract.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 import type { CapabilityRequest, IdentityOperation } from '../runtime/capability-protocol.ts';
 
 export const IDENTITY_LIMITS = Object.freeze({ freshMs: 5 * 60_000, timeoutMs: 20_000,
   cacheRows: 64, cacheBytes: 4 * 1024 * 1024, bundleBytes: 256 * 1024, concurrent: 2 });
+// One signed replacement plus the JSON array brackets. All other projections keep their original limit.
+export const FOLLOW_BUNDLE_BYTES = FOLLOW_EVENT_BYTES + 2;
 export const IDENTITY_CACHE_KEYS = ['profile', 'relays', 'follows', 'mutes', 'bookmarks', 'pins', 'interests', 'badges'] as const;
 export type IdentityCacheKey = typeof IDENTITY_CACHE_KEYS[number];
 export type IdentityRequest = Extract<CapabilityRequest, Readonly<{ type: IdentityOperation }>>;
@@ -16,9 +19,11 @@ export function profileFilters(user: string): readonly QueryFilter[] {
   return parseQueryFilters([{ authors: [user], kinds: [0], limit: 4 }]);
 }
 /** Reconstruct exact NIP-01 fields to avoid accepting an upstream verification cache. */
-export function verifiedIdentityEvents(events: unknown, filters: readonly QueryFilter[]): readonly NostrEvent[] {
-  if (!Array.isArray(events) || Object.getPrototypeOf(events) !== Array.prototype || Reflect.ownKeys(events).length !== events.length + 1 || events.length > 32 || utf8Bytes(JSON.stringify(events)) > IDENTITY_LIMITS.bundleBytes) throw new IdentityDataError('invalid identity data');
-  try { return Object.freeze(events.map(event => verifyQueryEvent(event, filters))); }
+export function verifiedIdentityEvents(events: unknown, filters: readonly QueryFilter[], owner?: string): readonly NostrEvent[] {
+  const follows = followQueryOwner(filters, owner);
+  const budget = follows ? FOLLOW_BUNDLE_BYTES : IDENTITY_LIMITS.bundleBytes;
+  if (!Array.isArray(events) || Object.getPrototypeOf(events) !== Array.prototype || Reflect.ownKeys(events).length !== events.length + 1 || events.length > 32 || utf8Bytes(JSON.stringify(events)) > budget) throw new IdentityDataError('invalid identity data');
+  try { return Object.freeze(events.map(event => verifyQueryEvent(event, filters, 'stored', follows))); }
   catch { throw new IdentityDataError('invalid identity data'); }
 }
 export function verifiedProfileEvents(events: unknown, user: string): readonly NostrEvent[] {

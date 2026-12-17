@@ -22,7 +22,7 @@ Some podcast hosts split the `Connection` options `close` and `Transfer-Encoding
 
 | Scheme | Behavior |
 | --- | --- |
-| `https:` | Native bounded HTTPS GET, at most two public HTTPS redirects under the original deadline. Every hop repeats URL, DNS/address and TLS checks. Loop, private destination, mixed DNS, downgrade, credentials and hop overflow fail closed. |
+| `https:` | Native bounded HTTPS GET, at most two public HTTPS redirects under the original deadline. [NIP-05 name records](people.md#public-discovery) at `/.well-known/nostr.json` allow no redirect and bypass the Resource cache. Every hop repeats URL, DNS/address and TLS checks. Loop, private destination, mixed DNS, downgrade, credentials and hop overflow fail closed. |
 | `blossom:sha256:<hash>`, `blossom:<hash>[.<extension>]` | Fetch by lowercase SHA-256 from configured HTTPS origins and verify the complete bytes. Advisory `servers` and URI `xs` hints move exact matching configured origins earlier in the search. Unmatched hints confer no destination authority. The extension has no effect on the verified MIME type. |
 | `nostr:note…`, `nostr:nevent…`, `nostr:naddr…` | One query through the configured shell relays; strictly verify the signed event/filter and return UTF-8 JSON. Do not follow content URLs, relay hints, decrypt or recursively resolve. Kinds 4 and 1059 are denied. This is a selected public-event representation, not generic encrypted-resource support. |
 | `data:` | Decode through the trusted broker, then apply the same byte/MIME limits. MIME labels are untrusted. |
@@ -90,7 +90,7 @@ Resource requests and private chunks share the [runtime read queue](capability-c
 
 MIME comes from bytes. The profile admits bounded PNG/GIF/JPEG/WebP headers, WAV/MPEG audio, selected MP4/M4A brands, PDF, fatal UTF-8 text, valid JSON, [GLB v2](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#binary-gltf-layout) and [gzip](https://www.rfc-editor.org/rfc/rfc1952.html). GLB uses at most 16 chunks and a valid UTF-8 JSON asset declaration of at most 2 MiB. Gzip headers are bounded to 64 KiB. The runtime delivers both formats as opaque bytes. Guest code owns model decoding and decompression. Active HTML/XML/raw SVG and unknown/malformed bytes fail. Header parsing is not full codec validation. JPEG dimensions follow [T.81 frame headers](https://www.w3.org/Graphics/JPEG/itu-t81.pdf); WebP canvas dimensions follow [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html). Codec support and malformed-media behavior require target-platform evidence. Resource SVG conversion runs before delivery. Raw SVG is never returned.
 
-Bounded public HTTPS RSS and Atom reads accept inert feed XML. Each explicit read checks the current network response, so a refresh can see a changed feed and the development preview can return the directory for those same bytes. The Resource cache still applies to other supported formats.
+Each public HTTPS RSS or Atom read checks the current network response so a refresh can see changed episodes. The shell returns the original feed bytes, preserving any publisher-supplied `xml:base`. A batch result identifies the requested URL. Neither form returns redirect destinations. The Resource cache still applies to other supported formats.
 
 ## Map PBF resources
 

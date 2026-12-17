@@ -36,7 +36,7 @@ test('exact selected global list mappings keep public references literal and do 
   assert.throws(() => project('identity.getList',10003,[['a','1:'+issuer+':bad']],'bookmarks'));
 });
 test('list resource limits reject excess rather than silently truncate, and unsupported blocks/zaps stay explicit', () => {
-  assert.throws(() => project('identity.getFollows',3,Array.from({length:IDENTITY_COLLECTION_LIMIT+1},()=>['p',issuer])), /limits|invalid identity data/);
+  assert.throws(() => project('identity.getMutes',10000,Array.from({length:IDENTITY_COLLECTION_LIMIT+1},()=>['p',issuer])), /limits|invalid identity data/);
   assert.throws(() => identityProjection({type:'identity.getBlocked',id:'b'},user), /unsupported/);
   assert.throws(() => identityProjection({type:'identity.getZaps',id:'z'},user), /deferred/);
 });

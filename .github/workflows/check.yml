@@ -147,6 +147,8 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
       - name: Install the pinned Rust Android target and library notices
         run: rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-linux-android
+      - name: Check Android Home frame timing and input wake-up
+        run: python3 -B tests/native/home-frame-scheduler/run.py
       - name: Verify Android signed mirror reservations
         run: python3 tests/native/android-published-https-bridge/runner.py
       - name: Build unsigned native runtime proof

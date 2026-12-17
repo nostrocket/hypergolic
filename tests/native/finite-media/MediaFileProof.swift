@@ -382,7 +382,29 @@ struct MediaFileProof {
     precondition(OfflineAudioSaveRecord.read(at: path, now: now) == nil)
   }
 
+  static func proveChapterSelection(_ root: URL) throws {
+    for version in [3, 4] {
+      let file = root.appendingPathComponent("valid-chapters-\(version)")
+      let tag = try Data(contentsOf: file)
+      let chapters = AudioChapters.parse(tag)
+      precondition(chapters.endAt(position: 0, duration: 3) == 1.5)
+      precondition(chapters.endAt(position: 1.499, duration: 3) == 1.5)
+      precondition(chapters.endAt(position: 1.5, duration: 3) == 3)
+      precondition(chapters.endAt(position: 1.5, duration: 2.999) == nil)
+      precondition(chapters.endAt(position: 3, duration: 3) == nil)
+      precondition(AudioChapters.read(file).endAt(position: 1, duration: 3) == 1.5)
+      for i in 0..<tag.count {
+        precondition(AudioChapters.parse(tag.prefix(i)).endAt(position: 0, duration: 3) == nil)
+      }
+    }
+    for name in try FileManager.default.contentsOfDirectory(atPath: root.path) where name.hasPrefix("invalid-chapters-") {
+      precondition(AudioChapters.read(root.appendingPathComponent(name)).endAt(position: 0, duration: 43_200) == nil, name)
+    }
+    print("iOS ID3 chapter selection, duration, truncation and malformed cases passed.")
+  }
+
   static func main() throws {
+    try proveChapterSelection(URL(fileURLWithPath: CommandLine.arguments[1]))
     precondition(ListeningHost.supports("space.hypergolic"))
     precondition(ListeningHost.supports("org.nostrocket.hypergolic.dev"))
     precondition(!ListeningHost.supports("space.hypergolic.other") && !ListeningHost.supports(nil))

@@ -42,8 +42,8 @@ export function createOutboxPublicationPlanner(resolver:OutboxAuthorResolver,set
   timeoutMs:number=QUERY_LIMITS.timeoutMs) {
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>QUERY_LIMITS.timeoutMs)throw new OutboxPublicationError();
   let pending=0;
-  return Object.freeze({async plan(input:unknown,userInput:string,signal:AbortSignal,assertActive:()=>void):Promise<OutboxPublicationPlan>{
-    const user=publicKey(userInput),request=parseOutboxPublish(input,user);
+  return Object.freeze({async plan(input:unknown,userInput:string,signal:AbortSignal,assertActive:()=>void,profile?:'common-follow'):Promise<OutboxPublicationPlan>{
+    const user=publicKey(userInput),request=parseOutboxPublish(input,user,false,profile);
     if(pending>=QUERY_LIMITS.concurrent)throw new OutboxPublicationError('publication resolution busy');
     const controller=new AbortController(),stop=()=>controller.abort();
     const active=()=>{assertActive();if(signal.aborted||controller.signal.aborted)throw new OutboxPublicationError('publication resolution cancelled');};

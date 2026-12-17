@@ -1,3 +1,4 @@
+import { FOLLOW_EVENT_BYTES } from '../common/follow-bounds.ts';
 import { MAX_RELAY_FRAME_BYTES } from './published-source.ts';
 
 export class PublishedRelayWireError extends Error {
@@ -16,9 +17,10 @@ const SUBSCRIPTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const fail = (): never => { throw new PublishedRelayWireError(); };
 
 /** Parses one bounded NIP-01 relay message after the native raw-frame gate. */
-export function parsePublishedRelayMessage(text: unknown, subscriptionId: string): PublishedRelayMessage {
-  if (typeof text !== 'string' || text.length > MAX_RELAY_FRAME_BYTES || !SUBSCRIPTION_ID.test(subscriptionId) ||
-      new TextEncoder().encode(text).byteLength > MAX_RELAY_FRAME_BYTES) return fail();
+export function parsePublishedRelayMessage(text: unknown, subscriptionId: string, follows = false): PublishedRelayMessage {
+  const maxBytes = follows ? FOLLOW_EVENT_BYTES + 1024 : MAX_RELAY_FRAME_BYTES;
+  if (typeof text !== 'string' || text.length > maxBytes || !SUBSCRIPTION_ID.test(subscriptionId) ||
+      new TextEncoder().encode(text).byteLength > maxBytes) return fail();
   let message: unknown;
   try { message = JSON.parse(text); } catch { return fail(); }
   if (!Array.isArray(message) || message.length < 2 || typeof message[0] !== 'string') return fail();

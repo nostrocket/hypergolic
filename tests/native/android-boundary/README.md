@@ -73,11 +73,33 @@ HYPERGOLIC_VARIANT=development pnpm run runtime:build
 python3 -B tests/native/android-boundary/build.py --output /tmp/android-boundary-build-01
 ```
 
-`expected-inputs.json` pins the reviewed 91 native/build/runtime inputs. A changed
+`expected-inputs.json` pins 95 native/build/runtime inputs. A changed
 input requires review before an explicit rebaseline. The helper seals the full
 source snapshot, unchanged generated packaging, signed app/test APKs, exact runtime
 bytes, JavaScript bundle and Gradle log. It refuses an existing output directory
 and reports `compiled-not-executed`. Preserve every failed build and its log.
+
+**v0.7.1 scope review.** Compared the 11 changed Android host sources with the
+v0.7.0 release at `8cf905f9`. Checked the scoped follow frame limits, list
+publication approvals, NIP-05 redirect refusal, standard Resource transport and
+native chapter timer. After RC1, rechecked the four affected Android sources
+and packaged host after removing the optional feed directory lookup.
+Redirected RSS remains byte-for-byte intact, including publisher-supplied XML
+base declarations. The guest receives no redirect metadata. The inventory now covers `AudioChapters.java` and
+`ProgressiveAudioSource.kt`. The two packaged runtime pins follow the
+development variant in `config/runtime-assets.json`.
+
+The Home idle change adds the Android lifecycle package and frame scheduler
+to the inventory. The host module accepts an internal eligibility flag from
+the shell and clears it on teardown. Guest messages, authority and WebView
+lifecycle are unchanged. The scheduler has a separate [JVM test](../home-frame-scheduler/run.py).
+
+The separate sealed instrumentation build remains blocked by 33 earlier
+mismatches, including build configuration, permissions, signing, and transport
+sources. Those pins retain their prior values pending independent review. The
+host JVM, TLS, parser and browser checks cover their own paths only. No new
+seven-case instrumentation result was recorded for this review.
+
 The Media player, file handoff and parser are reviewed host inputs. The seven
 transport cases do not exercise native playback or protected Outbox/Common signing.
 The current inventory includes the Common plan/npub helpers and exact native

@@ -9,11 +9,11 @@
     [
       "path",
       "/index.html",
-      "e05d0c2359972fac79e420be86d22ff01c2bd0ed5ad2ac6e51dfe3f02a3fd640"
+      "6fb3072105dd0e8dabe76cde045a799525b426b43925f0855b2c62d12aea897f"
     ],
     [
       "x",
-      "4287dd0cd25f4e6bfcf5ccb042e2dbd3694cf6cc52fe22bcd33016879f6fc246",
+      "dba41e56bfa97e169abb4a056c242e925bf4048f3d83e567ab11149650632677",
       "aggregate"
     ],
     [
@@ -22,5 +22,5 @@
     ]
   ],
   "content": "",
-  "aggregateHash": "4287dd0cd25f4e6bfcf5ccb042e2dbd3694cf6cc52fe22bcd33016879f6fc246"
+  "aggregateHash": "dba41e56bfa97e169abb4a056c242e925bf4048f3d83e567ab11149650632677"
 }

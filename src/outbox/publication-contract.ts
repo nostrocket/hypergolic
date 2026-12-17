@@ -1,3 +1,4 @@
+import {FOLLOW_FRAME_BYTES, FOLLOW_TAGS} from '../common/follow-bounds.ts';
 import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import {deniedNappletPublication} from '../security/publication-policy.ts';
 import {captureUnsignedEventTemplate, type UnsignedEventTemplate} from '../security/event-snapshot.ts';
@@ -11,9 +12,11 @@ export class OutboxPublicationError extends Error {
 }
 // Native WSS frame limit.
 export const OUTBOX_EVENT_FRAME_BYTES=8192;
-export function assertOutboxEventFrameFits(event:UnsignedEventTemplate,user:string):void{
+export function assertOutboxEventFrameFits(event:UnsignedEventTemplate,user:string,profile?:'common-follow'):void{
+  const follow = profile === 'common-follow' && event.kind === 3;
+  if (follow && event.tags.length > FOLLOW_TAGS) throw new OutboxPublicationError('too many follow tags');
   const signed={kind:event.kind,content:event.content,tags:event.tags,created_at:event.created_at,id:'0'.repeat(64),pubkey:user,sig:'0'.repeat(128)};
-  if(utf8Bytes(JSON.stringify(['EVENT',signed]))>OUTBOX_EVENT_FRAME_BYTES)throw new OutboxPublicationError('publication frame too large');
+  if(utf8Bytes(JSON.stringify(['EVENT',signed]))>(follow ? FOLLOW_FRAME_BYTES : OUTBOX_EVENT_FRAME_BYTES))throw new OutboxPublicationError('publication frame too large');
 }
 export type OutboxPublishRequest = Readonly<{type:'outbox.publish'; id:string; event:UnsignedEventTemplate;
   options:Readonly<{toOutbox:boolean; toInboxes:readonly string[]; relays:readonly string[]}>}>;
@@ -28,11 +31,11 @@ export function captureOutboxPublishOptions(value: Record<string, unknown>): Rec
 }
 
 /** The selected identity is an app-owned input, never a guest option. */
-export function parseOutboxPublish(input:unknown, user:string, allowNeighbor = false):OutboxPublishRequest {
+export function parseOutboxPublish(input:unknown, user:string, allowNeighbor = false, profile?:'common-follow'):OutboxPublishRequest {
   try {
     const value=outboxRecord(input);
     const options = captureOutboxPublishOptions(value);
-    const event=captureUnsignedEventTemplate(value.event,user);assertOutboxEventFrameFits(event,user);
+    const event=captureUnsignedEventTemplate(value.event,user);assertOutboxEventFrameFits(event,user,profile);
     if(deniedNappletPublication(event.kind, event.content))throw new OutboxPublicationError('policy denied');
     const relays = options.relays;
     const privateOnly = allowNeighbor && options.toOutbox === false && Array.isArray(relays) && relays.length === 1 &&

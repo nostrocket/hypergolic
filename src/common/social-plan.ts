@@ -43,7 +43,12 @@ export function createCommonSocialPlanner(port:CommonPlanningPort,now:()=>number
   const owners=new Set<string>(),plans=new WeakMap<CommonSocialPlan,Readonly<{user:string;registration:NativeRegistration}>>();
   async function observed(filters:readonly QueryFilter[],registration:NativeRegistration,signal:AbortSignal,active:()=>void){
     active();const result=await port.query(filters,registration,signal,active);active();
-    const event=latestIdentityEvent(result.events.map(row=>verifyQueryEvent(row.event,filters)));
+    const rows=result.events.map(row=>verifyQueryEvent(row.event,filters,'stored',registration.user));
+    const event=latestIdentityEvent(rows);
+    if (event?.kind === 3 && (result.followConflict ||
+        rows.some(row => row.created_at === event.created_at && row.id !== event.id))) throw new CommonError('follow-list-changed');
+    if (event?.kind === 3 && event.tags.some(tag => !tag.length ||
+        tag[0] === 'p' && !/^[0-9a-f]{64}$/.test(tag[1] ?? ''))) throw new CommonError('follow-list-changed');
     const ids=filters.length===1?filters[0]?.ids:undefined;
     if(result.incomplete && !(event && Array.isArray(ids) && ids.length===1 && ids[0]===event.id)) {
       throw new CommonError('relay-timeout');
@@ -71,7 +76,7 @@ export function createCommonSocialPlanner(port:CommonPlanningPort,now:()=>number
         }
         active();const candidate=deriveCommonSocial(request,basis,target,0);
         const template=candidate?{...candidate,created_at:await createdAfter(basis,now,signal,active)}:null;
-        if(template)try{assertOutboxEventFrameFits(template,user);}catch{throw new CommonError(request.type==='common.follow'||request.type==='common.unfollow'?'follow-list-too-large':'publication-too-large');}
+        if(template)try{assertOutboxEventFrameFits(template,user,'common-follow');}catch{throw new CommonError(request.type==='common.follow'||request.type==='common.unfollow'?'follow-list-too-large':'publication-too-large');}
         const publication=template===null?null:await port.publication(template,request.id,registration,signal,active);active();
         if(publication){const captured=captureEventSnapshot(template,user,publication.event.destinations);
           if(captured.hash!==publication.event.hash)throw new CommonError('invalid-target');}

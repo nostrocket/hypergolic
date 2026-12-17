@@ -40,6 +40,11 @@ type DeliveryLocks = Readonly<{
   changing: Map<string, number>;
 }>;
 
+function eligible(record: DeliveryRecord, account: Current, grant: Grant | null) {
+  return grant !== null && grant.grantRevision === record.grantRevision && record.vaultId === account.vaultId &&
+    record.vaultRevision === account.vaultRevision;
+}
+
 function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority, send: RedeliverySender, now: () => number,
   {reserved, changing}: DeliveryLocks) {
   let foreground = false;
@@ -57,10 +62,6 @@ function createDeliveryWorker(store: DeliveryStore, authority: DeliveryAuthority
     assertOpen(); expected.assertActive();
     if (signal.aborted || !foreground) throw new DurableDeliveryError('delivery paused');
   };
-  function eligible(record: DeliveryRecord, account: Current, grant: Grant | null) {
-    return grant !== null && grant.grantRevision === record.grantRevision && record.vaultId === account.vaultId &&
-      record.vaultRevision === account.vaultRevision;
-  }
   async function retryRow(record: DeliveryRecord, account: Current, active: () => void, signal: AbortSignal) {
     const grant = await authority.grant(record.owner, account, active);
     active();
@@ -189,6 +190,27 @@ export function createDurableDelivery(store: DeliveryStore, authority: DeliveryA
     },
     reserve(request: OutboxPublishRequest, origin: DeliveryOwner, active: () => void, cancel: () => void) {
       return reserveDelivery(reservation, request, origin, active, cancel);
+    },
+    async confirmed(owner: DeliveryOwner, eventId: string, inboxes: readonly string[], active: () => void): Promise<boolean | null> {
+      const account = authority.current();
+      if (!account || account.user !== owner.user) return false;
+      const check = () => {
+        worker.assertOpen();
+        active();
+        account.assertActive();
+        if (changing.has(appKey(owner))) throw new DurableDeliveryError('delivery cancelled');
+      };
+      check();
+      const row = await store.findPublication(owner, eventId, check);
+      check();
+      if (row === undefined) return null; // No journal for this read. Preserve ordinary Outbox behavior.
+      const grant = await authority.grant(owner, account, check);
+      check();
+      if (!row || row.cancelled || !eligible(row, account, grant)) return false;
+      if (!row.required.length || inboxes.length !== row.required.length ||
+          !row.required.every(relay => inboxes.some(inbox => new URL(inbox).href === relay))) return false;
+      const accepted = (relay: string) => row.outcomes[relay] === 'accepted';
+      return row.destinations.some(accepted) && row.required.every(accepted);
     },
     async recordInitial(record: DeliveryRecord, results: unknown) {
       try {await store.save(assess(record,record.destinations,results,now()),record.revision,worker.assertOpen);}

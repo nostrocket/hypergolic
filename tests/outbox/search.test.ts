@@ -128,3 +128,27 @@ test('search distinguishes matched empty EOSE from relay failure and revokes a p
   assert.equal(pending.cancelled.length,1);
   assert.deepEqual(pending.destinations,[relay]);
 });
+
+test('People public profile search sends its query to one selected NIP-50 relay only', async () => {
+  for (const selected of ['wss://search.nos.today','wss://relay.ditto.pub']) {
+    const filter = {kinds:[0],search:'Mira Vale',limit:48};
+    const profile = finalizeEvent({kind:0,content:JSON.stringify({name:'Mira Vale'}),tags:[],created_at:1},key);
+    const h=harness(async (_id,_url,wire,sub)=>{
+      assert.deepEqual(JSON.parse(wire),['REQ',sub,filter]);
+      return frames(sub,[profile]);
+    });
+    const data = await h.query({...request,filters:[filter],options:{relays:[selected],limit:200}});
+    assert.equal(data.events[0]?.event.id,profile.id);
+    assert.deepEqual(h.destinations,[selected]);
+    assert.equal(h.discovery(),0);
+  }
+});
+
+test('People can request 32 discovery winners at a time, without relaxing filter bounds', () => {
+  const authors = Array.from({length:33},(_,i)=>i.toString(16).padStart(64,'0'));
+  const discovery = (size:number) => ({type:'outbox.query',id:'discover',
+    filters:authors.slice(0,size).map(author=>({authors:[author],kinds:[3],limit:1})),
+    options:{authors:authors.slice(0,size),limit:200}});
+  assert.equal(parseOutboxQuery(discovery(32)).filters.length,32);
+  assert.throws(()=>parseOutboxQuery(discovery(33)));
+});

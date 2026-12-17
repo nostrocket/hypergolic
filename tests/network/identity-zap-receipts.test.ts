@@ -20,8 +20,9 @@ const registration: NativeRegistration = {
   epoch: 1, fixture: 'published', domains: ['identity'], dataAccessProfile:'reviewed-data-v1',
 };
 
-function receipt(options: {amount?: string; anonymous?: boolean; other?: boolean; invalidHash?: boolean} = {}) {
+function receipt(options: {amount?: string; anonymous?: boolean; target?: string; receiptTarget?: string; other?: boolean; invalidHash?: boolean} = {}) {
   const tags = [['p', user], ['amount', options.amount ?? '1000']];
+  if (options.target) tags.push(['e', options.target]);
   if (options.anonymous) tags.push(['anon', '']);
   const zap = finalizeEvent({kind: 9734, tags, created_at: 4, content: 'A public message'}, sender);
   const description = JSON.stringify(zap);
@@ -29,7 +30,7 @@ function receipt(options: {amount?: string; anonymous?: boolean; other?: boolean
   const fields = ['qpzry9x8gf2tvdw0s3jn54khce6mua7l'.indexOf('h'), 1, 20, ...hashWords];
   // This synthetic BOLT11 fixture exercises checksum, tagged fields and exact amount binding.
   const bolt11 = bech32.encode('lnbc10n', [...Array<number>(7).fill(0), ...fields, ...Array<number>(104).fill(0)], 4096);
-  return finalizeEvent({kind: 9735, tags: [['p', user], ['P', senderKey], ['description', description], ['bolt11', bolt11]],
+  return finalizeEvent({kind: 9735, tags: [['p', user], ['P', senderKey], ...(options.receiptTarget ? [['e',options.receiptTarget]] : []), ['description', description], ['bolt11', bolt11]],
     created_at: 5, content: ''}, options.other ? sender : wallet);
 }
 
@@ -59,13 +60,22 @@ function ports(rows: NostrEvent[], incomplete = false) {
 
 test('projects a wallet-authored receipt after verifying its sender, target, invoice and amount', async () => {
   const valid = receipt();
-  const {zaps, calls} = ports([valid, receipt({amount: '1001'}), receipt({anonymous: true}), receipt({invalidHash: true})]);
+  const {zaps, calls} = ports([valid, receipt({amount: '1001'}), receipt({invalidHash: true})]);
   assert.deepEqual(await zaps(user, signal, () => {}), [
     {eventId: valid.id, sender: senderKey, amount: 1000, content: 'A public message'},
   ]);
   assert.deepEqual(calls, ['profile', 'wallet', 'receipts']);
   await assert.rejects(ports([receipt({other: true})]).zaps(user, signal, () => {}), /invalid identity data/);
   await assert.rejects(ports([], true).zaps(user, signal, () => {}), /incomplete/);
+});
+
+test('anonymous receipts hide sender and message, verify the exact event and reject mismatched targets', async () => {
+  const target = '1'.repeat(64);
+  const note = receipt({anonymous: true, target, receiptTarget: target}), profileZap = receipt({anonymous: true});
+  const result = await ports([note, profileZap, receipt({anonymous:true, target}),
+    receipt({anonymous:true, invalidHash:true}), receipt({target:'bad',receiptTarget:'bad'}),
+    receipt({target,receiptTarget:'2'.repeat(64)})]).zaps(user, signal, () => {});
+  assert.deepEqual(result, [note, profileZap].map(row => ({eventId:row.id, sender:'anonymous', amount:1000})));
 });
 
 test('requires separate zap consent before any lookup and checks consent again before delivery', async () => {

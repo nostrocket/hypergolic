@@ -5,7 +5,7 @@ export const LEGACY_MANIFEST_NOTICE = 'This release uses an older publication fo
 
 const capabilityCopy = new Map<string, readonly [string, string]>([
   ['shell', ['Shell connection', 'Connect to Hypergolic and check which capabilities are available.']],
-  ['lists', ['List changes', 'With Relay access, add or remove public app recommendations in batches. Private event bookmarks also need Identity access and a compatible signer. You review each change before publishing.']],
+  ['lists', ['List changes', 'With Relay access, add or remove public app recommendations in batches. Public membership changes for mute lists, follow sets and starter packs require Identity access. Private event bookmarks also need Identity access. Both require a compatible signer. You review each change before publishing.']],
   ['identity', ['Identity data', 'Read your public account information. Some public lists, hard blocks and received zap receipts each need separate approval.']],
   ['neighbor', ['Nearby phones', 'Use the nearby channel shared with your paired phone. You review each outgoing event.']],
   ['catalog', ['Local app catalog', 'See verified named apps available on this device for your account, their supported actions, and your selected handlers.']],
