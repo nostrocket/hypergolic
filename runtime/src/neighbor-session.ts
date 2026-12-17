@@ -11,7 +11,7 @@ type Request = ReturnType<typeof createNativeClient>['request'];
 const privateAddress = (value:unknown): value is string => typeof value === 'string' && /^neighborhood:/i.test(value);
 
 function createNeighborRelay(domains:readonly string[], request:Request, publish:(message:object)=>void,
-  live:()=>boolean, localRequest:(type:string,fields:Record<string,unknown>)=>Promise<NappletMessage>) {
+  live:()=>boolean, localRequest:(type:string,fields:Record<string,unknown>,current?:()=>boolean)=>Promise<NappletMessage>) {
   const subscriptions = new Map<string,{timer:number}>();
   function retire(subId:string, reason?:string) {
     const row = subscriptions.get(subId);
@@ -31,7 +31,7 @@ function createNeighborRelay(domains:readonly string[], request:Request, publish
     async function poll() {
       if (!current()) return;
       try {
-        const batch = await localRequest('neighbor.poll',{subId}) as NappletMessage & {error?:unknown;events?:unknown};
+        const batch = await localRequest('neighbor.poll',{subId},current) as NappletMessage & {error?:unknown;events?:unknown};
         if (!current()) return;
         if (batch.error === 'revoked') { retire(subId, 'revoked'); return; }
         if (batch.error || !Array.isArray(batch.events) || batch.events.length > 128) throw Error('unavailable');
@@ -77,11 +77,13 @@ function createNeighborRelay(domains:readonly string[], request:Request, publish
 /** Local subscriptions are claimed before public relay validation or dispatch. */
 export function createNeighborSession(domains:readonly string[], request:Request, send:(message:object)=>void, live:()=>boolean) {
   let closed = false;
-  const publish = (message:object) => { if (!closed && live()) send(message); };
-  const outbox = createNeighborOutbox(domains, request, send, () => !closed && live());
-  const localRequest = (type:string, fields:Record<string,unknown>) => request({type,id:secureUuidV4(),...fields} as NappletMessage);
-  const relay = createNeighborRelay(domains, request, publish, () => !closed && live(), localRequest);
-  const changes = observeNeighborChanges((type, listener) => localRequest(type, {listener}), secureUuidV4, publish, () => !closed && live());
+  const currentSession = () => !closed && live();
+  const publish = (message:object) => { if (currentSession()) send(message); };
+  const outbox = createNeighborOutbox(domains, request, send, currentSession);
+  const localRequest = (type:string, fields:Record<string,unknown>, current?:()=>boolean) =>
+    request({type,id:secureUuidV4(),...fields} as NappletMessage, undefined, undefined, current);
+  const relay = createNeighborRelay(domains, request, publish, currentSession, localRequest);
+  const changes = observeNeighborChanges((type, listener, current) => localRequest(type, {listener}, current), secureUuidV4, publish, currentSession);
   return {
     receive(raw:unknown):boolean {
       if (!raw || typeof raw !== 'object') return false;
@@ -112,7 +114,7 @@ export function createNeighborSession(domains:readonly string[], request:Request
       }
       try {
         const operation = parseNeighborRequest(row);
-        void request(operation as NappletMessage).then(publish, () => publish({type:type+'.result',id,error:'denied'}));
+        void request(operation as NappletMessage, undefined, undefined, currentSession).then(publish, () => publish({type:type+'.result',id,error:'denied'}));
       } catch { publish({type:type+'.result',id,error:'invalid'}); }
       return true;
     },

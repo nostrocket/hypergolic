@@ -319,6 +319,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
           }
           if (text.toByteArray(Charsets.UTF_8).size > 2048) return@addWebMessageListener
           when (data.optString("type")) {
+            "neighbor-busy" -> if (ready && data.length() == 2 && published != null &&
+              configuration?.grantedDomains?.contains("neighbor") == true) emit("neighbor-busy")
             "close-check.result" -> receiveCloseCheck(data)
             "ready" -> if (data.length() == 2 && !ready) {
               ready = true
@@ -962,7 +964,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
 
   private fun emit(type: String, code: String? = null, rendererExit: String? = null) {
     val payload = mutableMapOf<String, Any>("type" to type, "sessionId" to (sessionId ?: ""))
-    if (type == "ready" || rendererExit != null) payload["generation"] = generation
+    if (type == "ready" || type == "neighbor-busy" || rendererExit != null) payload["generation"] = generation
     if (rendererExit != null) payload["rendererExit"] = rendererExit
     if (code != null) payload["code"] = code
     onHostEvent(payload)

@@ -142,6 +142,22 @@ Identity and Relay reads can wait behind the two active broker reads using their
 existing native leases. Public writes, review requests, protected Identity
 lists, uploads and subscriptions keep their existing immediate admission paths.
 
+## Runtime read admission
+
+When all four ordinary request slots are occupied, each document has one
+first-in, first-out queue for Resource work, `neighbor.info`, `neighbor.list`,
+`neighbor.peers` and ongoing neighborhood change, Relay and Outbox polls.
+It holds at most 16 requests and 256 KiB of captured payloads in total.
+Queued work takes no native lease or sequence number. Neighborhood reads wait
+up to four seconds within their original request deadline. The runtime checks
+the deadline and session or subscription lifetime again when a slot opens,
+including after a suspended WebView resumes.
+
+A full queue or expired wait can produce a local busy diagnostic without
+changing the guest protocol or the document’s grants. The runtime never
+replays a posted request. Neighborhood mutations, subscription starts and
+close requests keep their existing immediate admission paths.
+
 ## Native ownership and storage continuity
 
 Bind each view to immutable session ID, fresh native generation, identity epoch,

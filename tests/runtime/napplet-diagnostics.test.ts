@@ -4,6 +4,17 @@ import {createNappletDiagnostics, redactedSummary} from '../../src/runtime/nappl
 import {createSessionDiagnostics} from '../../src/runtime/session-diagnostics.ts';
 import {parseRelaySubscribe} from '../../src/network/relay-subscription-contract.ts';
 
+test('neighborhood queue pressure is distinct from a rejected read', () => {
+  const trace = createNappletDiagnostics();
+  trace.neighborBusy();
+  trace.requestFailed('neighbor.list', false, 'denied');
+  const [, busy, denial] = trace.snapshot();
+  assert.equal(busy?.title, 'Neighborhood request queue busy');
+  assert.doesNotMatch(busy!.detail, /denied/);
+  assert.equal(denial?.detail, 'neighbor.list · denied');
+  assert.match(redactedSummary(trace.snapshot()), /Neighborhood request queue busy/);
+});
+
 const raw = {type:'relay.subscribe', id:'private-id', subId:'private-sub', relay:'wss://relay.example.org/private-path',
   filters:[{kinds:[31237],limit:500,authors:['a'.repeat(64)]}]};
 test('relay observations distinguish refusal, empty history and timeout without exporting destinations or filters', () => {

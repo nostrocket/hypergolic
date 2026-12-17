@@ -37,7 +37,9 @@ export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; 
 export interface RuntimeBinding { readonly configuration: string; receive(event: NativeCapabilityEvent): void; revoke(): void }
 type PinnedStartup = ReturnType<NappletDiagnostics['pinnedStartup']>;
 type PublishedCapabilities = Readonly<{requiredDomains: readonly string[]; optionalDomains: readonly string[]}>;
-export interface PublishedRuntimeBinding { describeAccess?(trace: NappletDiagnostics): void; hostFailed?(code: string, exit?: 'crashed' | 'terminated'): void; readonly publishedArtifact: string; readonly requestedDomains: PublishedCapabilities; readonly checkpoint: SessionCheckpoint | null;
+export interface PublishedRuntimeBinding {
+  neighborBusy?(generation: string): void;
+  describeAccess?(trace: NappletDiagnostics): void; hostFailed?(code: string, exit?: 'crashed' | 'terminated'): void; readonly publishedArtifact: string; readonly requestedDomains: PublishedCapabilities; readonly checkpoint: SessionCheckpoint | null;
   ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void; revoke(): void }
 export interface RuntimeNativePort extends NativeCapabilityPort { checkpointAvailable?(generation: string, id: string, consume: boolean): boolean; newInstanceId(): string; subscriptions?: NativeRelaySubscriptionPort }
 export interface RuntimeOwner {
@@ -164,6 +166,11 @@ export function createRuntimeOwner(database: ShellDatabase,
       resume, () => { if (suspended.get(selected.id) === previous) suspended.delete(selected.id); }, previous?.editing) : null;
     const binding: PublishedRuntimeBinding = Object.freeze({
       describeAccess,
+      neighborBusy(generation: string) {
+        if (!mounted || mounted !== generation || !configuration.domains.includes('neighbor')) return;
+        try { assertActive(); } catch { return; }
+        diagnostics()?.neighborBusy();
+      },
       hostFailed(code: string, exit?: 'crashed' | 'terminated') {
         assertActive();
         startup?.finish('failed');

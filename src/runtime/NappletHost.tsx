@@ -31,7 +31,7 @@ interface Props extends ViewProps {
   covered?: boolean;
   onHostEvent: (event: NativeSyntheticEvent<HostEvent>) => void;
 }
-type NativeEvent = HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
+type NativeEvent = {type: 'neighbor-busy'; sessionId: string; generation: string} | HostEvent | NativeCapabilityEvent | NativeZoomReply | ShellAudioEvent;
 interface NativeProps extends ViewProps {
   ref?: Ref<object>;
   zoomReset?: string;
@@ -125,7 +125,7 @@ function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Pr
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id) return;
-    if (message.type === 'shell-audio') return;
+    if (message.type === 'shell-audio' || message.type === 'neighbor-busy') return;
     if (zoomReply(message)) return;
     if (message.type === 'capability') { liveBinding?.receive(message); return; }
     if (message.type === 'ready' && message.generation) zoomReady(message.generation);
@@ -243,6 +243,10 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   const receive = useCallback((event: NativeSyntheticEvent<NativeEvent>) => {
     const message = event.nativeEvent;
     if (message.sessionId !== session.id || !binding) return;
+    if (message.type === 'neighbor-busy') {
+      binding.neighborBusy?.(message.generation);
+      return;
+    }
     if (message.type === 'shell-audio') { audio?.receive(binding, message); return; }
     if (zoomReply(message)) return;
     if (message.type === 'capability') { binding.receive(message); return; }

@@ -137,6 +137,8 @@ export function createNappletDiagnostics(now = Date.now) {
       const detail = [label, ...safeReasons(domain ?? '', [reason])].join(' · ');
       add(unavailable ? 'Unsupported or invalid operation' : 'Capability request failed', detail);
     },
+    neighborBusy: () => add('Neighborhood request queue busy',
+      'A read could not start before the queue filled or the wait expired. Access was not revoked.'),
     ready: () => add('Host ready', 'The native host reported the document ready.'),
     // No address, title, peer or identity is passed to the timing recorder.
     link: () => recordLink(add('Opening napplet', 'Checking availability.'), now),

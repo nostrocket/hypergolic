@@ -121,6 +121,45 @@ for (const revoke of [false, true]) {
   });
 }
 
+test('a published guest can refresh its rooms while a change listener and three subscriptions hold all slots', async ({page}) => {
+  await tracePort(page, ['neighbor.list', 'neighbor.list.result', 'relay.closed']);
+  const calls: string[] = [];
+  const first = Promise.withResolvers<void>(), rest = Promise.withResolvers<void>();
+  const rooms = ['a', 'b', 'c'].map(id => ({id, address: 'neighborhood://' + id.repeat(64), name: id}));
+  const guest = await open(page, async row => {
+    calls.push(row.type);
+    if (row.type === 'neighbor.list') return {neighborhoods: rooms};
+    if (row.type === 'neighbor.subscribe') return {events: []};
+    if (row.type === 'neighbor.poll' || row.type === 'neighbor.changes') {
+      const firstPoll = row.type === 'neighbor.poll' && calls.filter(type => type === row.type).length === 1;
+      await (firstPoll ? first : rest).promise;
+      return {events: []};
+    }
+    return {};
+  });
+  try {
+    await guest.evaluate(rooms => {
+      const {neighbor, relay} = (window as any).napplet;
+      neighbor.onEvent(() => {});
+      for (const room of rooms) relay.subscribe({kinds: [1]}, () => {}, () => {}, {relay: room.address});
+    }, rooms);
+    await expect.poll(() => calls.filter(type => type === 'neighbor.poll')).toHaveLength(3);
+    expect(calls).toContain('neighbor.changes');
+    const result = call<Room[]>(guest, 'list').catch(error => error.message);
+    await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests.length)).toBe(1);
+    expect(calls).not.toContain('neighbor.list');
+    expect(await page.evaluate(() => (window as any).portTrace.replies)).toEqual([]);
+    first.resolve();
+    expect(await result).toEqual(rooms);
+    expect(calls.filter(type => type === 'neighbor.list')).toHaveLength(1);
+    expect(await page.evaluate(() => (window as any).portTrace.replies.map((reply: Row) => reply.type)))
+      .toEqual(['neighbor.list.result']);
+  } finally {
+    first.resolve();
+    rest.resolve();
+  }
+});
+
 test('path manifest without Neighbor permission keeps the namespace unavailable',async({page})=>{
   const calls:string[]=[];
   const guest=await open(page,async row=>{calls.push(row.type);return {};},'path',['relay']);

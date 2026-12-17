@@ -7,7 +7,7 @@ import {encryptedEvent} from '../../src/security/encrypted-event';
 import {RequestHistory} from '../../src/runtime/request-history';
 import {createMeshNative, type NativeMeshContext} from './mesh-native.ts';
 import {createCvmNative} from './cvm-native';
-import {createResourceAdmission} from './native-resource-admission';
+import {createReadAdmission} from './native-resource-admission';
 import {createKeysAuthority} from './keys-native';
 import {mediaEvent, type MediaEvent, type MediaRequest} from './media-wire';
 import {canDeferCapability, parseCapabilityRequest} from '../../src/runtime/capability-protocol';
@@ -30,6 +30,10 @@ export interface NativeHost {
 }
 const maxBytes = 2 * 1024 * 1024;
 const ordinaryTimeoutMs = 27_000;
+// Only read operations and live subscription polls may wait. Never queue a
+// write, approval, subscription start or close behind an unrelated receipt.
+const neighborReads = new Set(['neighbor.info', 'neighbor.list', 'neighbor.peers',
+  'neighbor.changes', 'neighbor.poll', 'neighbor.outboxPoll']);
 const scopedStartTimeoutMs = 4_000;
 function deferredRequest(message: NappletMessage): boolean {
   if (!canDeferCapability(message.type)) return false;
@@ -39,7 +43,7 @@ type StreamState={legacy?:true;direct?:true;domain:'relay'|'outbox';subId:string
 type StreamRequest = ReturnType<typeof parseRelaySubscribe> | ReturnType<typeof parseOutboxSubscribe>;
 type WaitingStream = Readonly<{request:StreamRequest;deliver:StreamState['deliver'];expiresAt:number;timer:number}>;
 type StreamEnvelope={sequence:number;delivery:number;response:unknown};
-type NativeClientOptions = Readonly<{ requestTimeoutsMs?: Readonly<Record<string, number>>; onIdentity?: (pubkey: string) => void; onIdentityRetired?: (pubkey:string,ack:()=>void)=>void; onRouting?: (message: NappletMessage, acknowledge: () => void) => void; onMedia?: (message: MediaEvent) => void; onCvm?: (message:unknown)=>void; mesh?: NativeMeshContext }>;
+type NativeClientOptions = Readonly<{ onNeighborBusy?: () => void; requestTimeoutsMs?: Readonly<Record<string, number>>; onIdentity?: (pubkey: string) => void; onIdentityRetired?: (pubkey:string,ack:()=>void)=>void; onRouting?: (message: NappletMessage, acknowledge: () => void) => void; onMedia?: (message: MediaEvent) => void; onCvm?: (message:unknown)=>void; mesh?: NativeMeshContext }>;
 function receiveStream(envelope:StreamEnvelope,streams:Map<number,StreamState>,stopStream:(counter:number,notify:boolean)=>void,acknowledge:(envelope:StreamEnvelope)=>void, released:()=>void):void {
   const stream=streams.get(envelope.sequence);if(!stream)return;
   try {
@@ -304,6 +308,24 @@ function createMediaSender(native: NativeHost, generation: string, active: () =>
     try {native.postMessage(encoded); return true;} catch {return false;}
   };
 }
+function routeCapabilityReads(reads: ReturnType<typeof createReadAdmission>,
+  postRequest: ReturnType<typeof createCapabilityRequester>, timeouts: NativeClientOptions['requestTimeoutsMs']) {
+  const deadlineFor = (message: NappletMessage) => timeouts?.[message.type] ?? ordinaryTimeoutMs;
+  const resourceRequest = (message: NappletMessage, owner: string, assertActive?: () => void, timeoutMs = deadlineFor(message)): Promise<NappletMessage> => {
+    if (message.type === 'resource.cancel' && reads.cancel(owner)) return Promise.resolve({type: 'resource.cancel.result', id: owner} as NappletMessage);
+    return reads.request(message, owner, timeoutMs, assertActive);
+  };
+  const request = (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number, current: () => boolean = () => true): Promise<NappletMessage> => {
+    if (!upload && 'id' in message && typeof message.id === 'string') {
+      if (neighborReads.has(message.type)) return reads.request(message, current, timeoutMs ?? deadlineFor(message));
+      if (['resource.bytes', 'resource.bytesMany', 'resource.info', 'resource.__chunk', 'resource.cancel'].includes(message.type))
+        return resourceRequest(message, message.id, undefined, timeoutMs);
+    }
+    return postRequest(message, upload, timeoutMs);
+  };
+  return {request, resourceRequest};
+}
+
 export function createNativeClient(native: NativeHost, generation: string, options: NativeClientOptions = {}) {
   let sequence = 0, disposed = false;
   const pending = new Map<number, PendingRequest>();
@@ -329,16 +351,10 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const startStream=createStreamStarter(native,generation,streams,()=>{if(disposed||sequence>=Number.MAX_SAFE_INTEGER)throw new Error('Native subscription unavailable');return ++sequence;},stopStream);
   const admission = createStreamAdmission(streams, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, startStream);
   const postRequest = createCapabilityRequester(native, generation, pending, uploads, {active: () => !disposed && sequence < Number.MAX_SAFE_INTEGER,
-    next: () => sequence + 1, reserve: () => { sequence++; }, released: () => resources.released(), timeouts: options.requestTimeoutsMs});
-  const resources = createResourceAdmission(() => !disposed && ordinaryReceiptCount(pending) < 4 && sequence < Number.MAX_SAFE_INTEGER,
-    (message, remaining) => postRequest(message, undefined, remaining));
-  const resourceRequest = (message: NappletMessage, owner: string, assertActive?: () => void, timeoutMs = options.requestTimeoutsMs?.[message.type] ?? ordinaryTimeoutMs): Promise<NappletMessage> => {
-    if (message.type === 'resource.cancel' && resources.cancel(owner)) return Promise.resolve({type: 'resource.cancel.result', id: owner} as NappletMessage);
-    return resources.request(message, owner, timeoutMs, assertActive);
-  };
-  const request = (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> =>
-    !upload && ['resource.bytes', 'resource.bytesMany', 'resource.info', 'resource.__chunk', 'resource.cancel'].includes(message.type) && 'id' in message && typeof message.id === 'string'
-      ? resourceRequest(message, message.id, undefined, timeoutMs) : postRequest(message, upload, timeoutMs);
+    next: () => sequence + 1, reserve: () => { sequence++; }, released: () => reads.released(), timeouts: options.requestTimeoutsMs});
+  const reads = createReadAdmission(() => !disposed && ordinaryReceiptCount(pending) < 4 && sequence < Number.MAX_SAFE_INTEGER,
+    (message, remaining) => postRequest(message, undefined, remaining), options.onNeighborBusy);
+  const {request, resourceRequest} = routeCapabilityReads(reads, postRequest, options.requestTimeoutsMs);
   const keys = createKeysAuthority(native, generation, pending, () => {
     if (disposed || sequence >= Number.MAX_SAFE_INTEGER) throw new Error('Native session closed');
     return ++sequence;
@@ -350,7 +366,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const retireIdentity = (pubkey:string) => options.onIdentityRetired?.(pubkey,() => {
     if (!disposed) native.postMessage(JSON.stringify({type:'identity.retired',sessionId:generation}));
   });
-  const receiving: NativeReceiveState = {generation, pending, streams, uploads, stopStream, acknowledge, released:admission.released, requestReleased: resources.released, routing, media:options.onMedia, identity:options.onIdentity, retireIdentity};
+  const receiving: NativeReceiveState = {generation, pending, streams, uploads, stopStream, acknowledge, released:admission.released, requestReleased: reads.released, routing, media:options.onMedia, identity:options.onIdentity, retireIdentity};
   const receive = (raw: unknown): void => {if (!disposed) receiveNative(raw, receiving);};
   const android = (event: { data: unknown }): void => receive(event.data);
   const ios = (event: MessageEvent): void => {
@@ -374,7 +390,7 @@ export function createNativeClient(native: NativeHost, generation: string, optio
     ...createPresentationRequests(request),
     destroy(): void {
       disposed = true;
-      resources.destroy();
+      reads.destroy();
       mesh.destroy();
       cvm.destroy();
       native.removeEventListener?.('message', android);

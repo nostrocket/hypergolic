@@ -55,7 +55,7 @@ import { ensureSecureRandomUuid, secureUuidV4 } from './secure-random-compat';
 
 type FailureCode = 'invalid-session' | 'bridge-unavailable' | 'fixture-integrity'
   | 'artifact-integrity' | 'gamepad-isolation' | 'runtime-bootstrap' | 'runtime-timeout' | 'frame-navigation';
-type HostDiagnostic = { type: 'ready'; sessionId: string }
+type HostDiagnostic = { type: 'ready' | 'neighbor-busy'; sessionId: string }
   | { type: 'error'; sessionId: string; code: FailureCode };
 declare const __MEDIA_PREVIEW__: boolean;
 
@@ -187,7 +187,14 @@ function guestStartup() {
 
 function nativeGuestServices(artifact: RuntimeMetadata, live: () => boolean, send: (message: unknown) => void,
   account: ReturnType<typeof createSessionAccount>, routing: ReturnType<typeof createGuestRouting>, afterDelivery:(ack:()=>void)=>void) {
+  let nextBusyReport = 0;
   return createNativeClient(hostWindow.HypergolicHost!, sessionId, {
+    onNeighborBusy() {
+      const now = performance.now();
+      if (!live() || !artifact.published || !artifact.domains.includes('neighbor') || now < nextBusyReport) return;
+      nextBusyReport = now + 5_000;
+      diagnostic({type: 'neighbor-busy', sessionId});
+    },
     ...(artifact.domains.includes('identity') && {onIdentity:account.update,onIdentityRetired:(key:string,ack:()=>void)=>{
       account.update(key,true);
       afterDelivery(ack);

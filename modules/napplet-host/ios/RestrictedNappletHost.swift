@@ -828,6 +828,9 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     }
     guard text.utf8.count <= 2048 else { reply(nil, "Diagnostic rejected"); return }
     switch value["type"] as? String {
+    case "neighbor-busy" where value.count == 2:
+      if ready, publishedSource != nil, configuration?.domains.contains("neighbor") == true { emit("neighbor-busy") }
+      reply(nil, nil)
     case "close-check.result":
       receiveCloseCheck(value)
       reply(nil, nil)
@@ -1153,7 +1156,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
 
   private func emit(_ type: String, code: String? = nil, rendererExited: Bool = false) {
     var event: [String: Any] = ["type": type, "sessionId": sessionId ?? ""]
-    if type == "ready" || rendererExited { event["generation"] = generation }
+    if type == "ready" || type == "neighbor-busy" || rendererExited { event["generation"] = generation }
     if rendererExited { event["rendererExit"] = "terminated" }
     if let code { event["code"] = code }
     onEvent?(event)

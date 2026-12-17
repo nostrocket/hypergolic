@@ -9,8 +9,8 @@ type Request = ReturnType<typeof createNativeClient>['request'];
 export function createNeighborOutbox(domains: readonly string[], request: Request, deliver: (value: object) => void, live: () => boolean) {
   const subscriptions = new Map<string, {timer: number; token: string}>();
   const post = (value: object) => { if (live()) deliver(value); };
-  async function call(type: string, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const result = await request({type, id: secureUuidV4(), ...fields} as NappletMessage);
+  async function call(type: string, fields: Record<string, unknown>, current?: () => boolean): Promise<Record<string, unknown>> {
+    const result = await request({type, id: secureUuidV4(), ...fields} as NappletMessage, undefined, undefined, current);
     return {...result};
   }
 
@@ -37,7 +37,7 @@ export function createNeighborOutbox(domains: readonly string[], request: Reques
     async function poll() {
       if (!current()) return;
       try {
-        const result = await call('neighbor.outboxPoll', {token:sub.token});
+        const result = await call('neighbor.outboxPoll', {token:sub.token}, current);
         if (!current()) return;
         if (result.error === 'revoked') { retire(subId, 'revoked'); return; }
         events(result);
