@@ -80,6 +80,16 @@ remove.
 
 ## Protocol and security changes
 
+**Prefer existing NAPs. Do not extend a NAP without prior discussion and
+explicit approval from the project owner.** Before implementing an extension,
+explain what the existing NAPs support, where they fall short, and how the
+proposed change would affect napplets running on other shells. Obtain approval
+for the specific extension. Approval of a feature alone does not cover a
+protocol extension.
+
+This applies to new methods, fields, messages and custom meanings for existing
+fields, including optional, experimental and development-only extensions.
+
 Check the owning NAP/NIP specification and immutable revision before changing its
 surface. Compare fields, direction, errors, lifecycle and caller trust; library
 exports and tests are implementation evidence, not protocol authority. Resolve
