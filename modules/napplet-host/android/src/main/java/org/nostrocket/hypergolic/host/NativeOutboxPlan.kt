@@ -154,7 +154,8 @@ internal class NativeOutboxPlan private constructor(
           kind == 4L && content.length <= 23_000 && (encrypted || legacy) &&
             recipient.size == 2 && recipient[0] == "p" && recipient[1].matches(Regex("[0-9a-f]{64}"))
         }
-        bookmarks -> kind == 10003L && encrypted
+        bookmarks -> (kind == 10003L && encrypted) ||
+          (kind in setOf(10000L, 30000L, 39089L) && (content.isEmpty() || encrypted))
         else -> kind !in setOf(4L, 13L, 1059L) && !encrypted && !legacy
       })
       return "{\"kind\":$kind,\"content\":${quote(content)},\"tags\":${tags(value.getJSONArray("tags"))},\"created_at\":$created}"

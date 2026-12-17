@@ -42,7 +42,7 @@ const notes: Readonly<Record<string, string>> = Object.freeze({
   relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Reading decrypted messages through a query or subscription requires separate approval and a verified private guest channel.',
   resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
   upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
-  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Private event bookmarks also need Identity access, a compatible signer and approval for each change.',
+  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Changes to public members of mute lists, follow sets and starter packs and private event bookmarks also need Identity access, a compatible signer and approval for each change.',
   link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
   intent: 'Reviewed dispatch to installed napplets, including NIP-5D intent delivery. Uninstalled handler discovery is unavailable.',
   inc: 'Selected session-bound messages and channels; no background delivery.',

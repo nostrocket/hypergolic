@@ -180,7 +180,8 @@ final class NativeOutboxPlan: @unchecked Sendable {
         let rows = value["tags"] as? [[String]], rows.count == 1,
         let recipient = rows.first, recipient.count == 2, recipient[0] == "p", hex(recipient[1], 64) else { throw Failure.invalid }
     } else if bookmarks {
-      guard kind == 10003, encrypted else { throw Failure.invalid }
+      guard (kind == 10003 && encrypted) ||
+        ([10000, 30000, 39089].contains(kind) && (content.isEmpty || encrypted)) else { throw Failure.invalid }
     } else {
       guard ![4, 13, 1059].contains(kind), !encrypted, !legacy else { throw Failure.invalid }
     }

@@ -53,6 +53,21 @@ latest signed kind 10003 event. Encrypted bookmark content stays in the
 signed event and outside the guest result. Address references are returned
 without expanding named collections.
 
+## Public list membership
+
+Use `lists.supported()` to check the selected account. With Lists, Relay and
+Identity access and a compatible signer, `lists.add` and `lists.remove` accept
+up to 16 public keys. Use kind 10000 for mutes. Specify the exact identifier
+for a follow set (30000) or starter pack (39089). Set `itemType` to `pubkey`
+and `visibility` to `public`. An omitted visibility on removal could also
+target encrypted members, so the shell refuses it.
+
+The shell reviews changed keys for each publication. It retains unrelated
+tags and existing encrypted content byte for byte. An ambiguous address,
+a stale revision, unsupported content or an oversized replacement stops
+publication. A relay acknowledgement alone does not confirm the change.
+The shell checks the signed replacement against the latest list.
+
 ## Private bookmark changes
 
 Use the standard NAP-LISTS `add` and `remove` methods with list kind 10003

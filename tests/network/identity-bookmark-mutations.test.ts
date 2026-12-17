@@ -17,14 +17,14 @@ const active = () => {};
 const add: BookmarkMutation = {action:'add',create:true,items:[target]};
 const remove: BookmarkMutation = {action:'remove',create:false,items:[target]};
 function setup() {
-  const relayState = {latest: null as NostrEvent | null, incomplete: false, supported: true, encryptions: 0};
+  const relayState = {also: null as NostrEvent | null, latest: null as NostrEvent | null, incomplete: false, supported: true, encryptions: 0};
   const queries: RelayQueryService = {
     destinations: () => [relay],
     async query() { throw Error('Unexpected unbounded query'); },
     async queryDetailed(_filters, _signal, active, settings) {
       active();
       assert.equal(settings?.completeRelays, true);
-      return {events: relayState.latest ? [{event: relayState.latest}] : [], incomplete: relayState.incomplete};
+      return {events: [relayState.latest, relayState.also].flatMap(event => event ? [{event}] : []), incomplete: relayState.incomplete};
     },
   };
   const mutations = createBookmarkMutations(queries, {
@@ -115,4 +115,55 @@ test('only explicitly private event bookmarks and bounded exact references are a
   assert.deepEqual(parseBookmarkMutation({...message,list:{...message.list,type:'bookmarks'}}), {error:'invalid-list-ref'});
   assert.deepEqual(parseBookmarkMutation({...message,items:[{itemType:'event',value:target}]}), {error:'unsupported-item'});
   assert.deepEqual(parseBookmarkMutation({...message,items:[{...message.items[0],value:'invalid'}]}), {error:'invalid-item'});
+});
+
+test('LISTS member operations bind the exact address and never infer permission to remove private data', () => {
+  const item = {itemType:'pubkey',value:target};
+  const raw = {type:'lists.add',id:'pub',list:{type:'follow-sets',identifier:'team'},items:[item]};
+  assert.deepEqual(parseBookmarkMutation(raw), {action:'add',create:false,items:[target],members:{kind:30000,identifier:'team'}});
+  assert.deepEqual(parseBookmarkMutation({...raw,type:'lists.remove'}), {error:'unsupported-item'});
+  for (const list of [{kind:39089},{kind:10000,identifier:'team'},{kind:30000,type:'follow-sets',identifier:'team'}]) {
+    assert.deepEqual(parseBookmarkMutation({...raw,list}),{error:'invalid-list-ref'});
+  }
+  assert.deepEqual(parseBookmarkMutation({...raw,items:[{...item,visibility:'private'}]}),{error:'unsupported-item'});
+});
+for (const kind of [10000,30000,39089]) test('verified member changes preserve unrelated and encrypted data for '+kind,async () => {
+  const h=setup();
+  const members=kind===10000 ? {kind} : {kind,identifier:'team'};
+  const content=nip44.encrypt(JSON.stringify([['p',other]]),conversation);
+  const tags=[...(kind===10000 ? [] : [['d','team']]),['p',other,'wss://relay.example/','petname'],['client','keep']];
+  const original=h.sign({kind,content,tags,created_at:clock-3});
+  h.relayState.latest=original;
+  const plan=await h.prepare({...add,members});
+  assert.equal(plan.status,'prepared');
+  if (plan.status!=='prepared') return;
+  assert.deepEqual(plan.event.tags,[...tags,['p',target]]);
+  assert.equal(plan.event.content,content);
+  assert.equal(h.relayState.encryptions,0);
+  const guard=h.mutations.bind(user,'generation','request',captureEventSnapshot(plan.event,user,[relay]))!;
+  assert.deepEqual(guard.members,members);
+  await guard.revalidate(signal(),active);
+  h.relayState.latest=h.sign({...plan.event,created_at:clock-1});
+  await assert.rejects(guard.revalidate(signal(),active),/list-conflict/);
+  await guard.confirm(h.relayState.latest.id,signal(),active);
+  guard.release();
+  const removed=await h.prepare({...remove,members});
+  assert.equal(removed.status,'prepared');
+  if (removed.status!=='prepared') return;
+  assert.deepEqual(removed.event.tags,tags);
+  assert.equal(removed.event.content,content);
+});
+test('refuse incomplete reads, ambiguous addresses and opaque unrecognized contents',async () => {
+  const h=setup(), members={kind:30000,identifier:'team'};
+  h.relayState.incomplete=true;
+  await assert.rejects(h.prepare({...add,members}),/list-unavailable/);
+  h.relayState.incomplete=false;
+  h.relayState.also=h.sign({kind:30000,content:'',created_at:clock-1,tags:[['d','team'],['p',other]]});
+  h.relayState.latest=h.sign({kind:30000,content:'',created_at:clock-1,tags:[['d','team']]});
+  await assert.rejects(h.prepare({...add,members}),/list-unavailable/);
+  h.relayState.also=null;
+  h.relayState.latest=h.sign({kind:30000,content:'',created_at:clock-1,tags:[['d','team'],['d','other']]});
+  await assert.rejects(h.prepare({...add,members}),/list-unavailable/);
+  h.relayState.latest=h.sign({kind:30000,content:'unknown',created_at:clock-1,tags:[['d','team']]});
+  await assert.rejects(h.prepare({...add,members}),/private-items-unsupported/);
 });

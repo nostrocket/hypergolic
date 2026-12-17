@@ -61,7 +61,7 @@ The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional 
 | Domain | Current operation | Deferred change and reason |
 | --- | --- | --- |
 | FS | Reviewed private document trees with revision-checked writes, atomic moves and removal, file and directory pickers, and advisory watches. [Documents](documents.md) | Saved v0.5 grants retain their flat directory. A fresh review enables the tree for the same account, publisher and napplet. Watches expire when the guest closes. |
-| Lists | Add or remove up to 16 addresses in the user's public napplet curation set after review, or add and remove private kind 10003 event bookmarks. [Recommendations](discovery.md#details-and-public-recommendations) · [Private bookmarks](public-identity-data.md#private-bookmark-changes) | Private bookmark operations require the active local signer. Both mutation profiles preserve unrelated entries. |
+| Lists | Add or remove up to 16 addresses in the user's public napplet curation set after review, or review private event bookmarks and public members of mute lists, follow sets and starter packs with Identity and a compatible signer. [Recommendations](discovery.md#details-and-public-recommendations) · [Private bookmarks](public-identity-data.md#private-bookmark-changes) | Private bookmark operations require the active local signer. Both mutation profiles preserve unrelated entries. |
 | Config | Register a bounded runtime schema, edit values in the shell and subscribe within the owning scope. [Configuration](notifications-configuration.md#interoperability-gaps) | The current draft defines runtime registration and a verified manifest/artifact scope. The profile bounds schema and value payloads and accepts four object levels. |
 | Media | Native Play authorizes shell playback. Finite MP3 and AAC/M4A can continue while locked. A napplet-owned player reports its state and accepts controls through its session. [Playback](media-playback.md) | Playlist and segmented sources require per-child URL admission, byte budgets, cancellation and native playback evidence. No playlist fetch is authorized by the current source review. |
 
@@ -179,7 +179,7 @@ target replaced content.
 SQLite namespaces use user, publisher, stable app, version, scope, persisted
 instance (or empty) and opaque key as composite columns. Keys are data, not path
 delimiters. Prepared queries and serialized transactions enforce 1 KiB keys,
-256 keys, 256 KiB values and a 512 KiB UTF-8 namespace quota including keys and values.
+256 keys, 512 KiB values and a 1 MiB UTF-8 namespace quota including keys and values.
 Private keys and signer secrets do not enter this database.
 
 An explicitly accepted update revokes/freezes old generations and atomically

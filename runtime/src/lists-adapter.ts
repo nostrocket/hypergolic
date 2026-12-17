@@ -1,5 +1,6 @@
 import type {NappletMessage, ServiceHandler} from '@kehto/runtime';
 import {verifyEvent} from 'nostr-tools/pure';
+import {memberList, MEMBER_LISTS} from '../../src/lists/public-members';
 import {BOOKMARK_PREPARE, BOOKMARK_PUBLISH, BOOKMARK_SUPPORT, BOOKMARK_SUPPORT_REQUEST, isBookmarkMutation, parseBookmarkMutation} from '../../src/lists/bookmarks-contract';
 import {APP_CURATION_LIST, isRecord, LIST_PREPARE, LIST_PUBLICATION_PREFIX, listHeader, recommendationMutation} from '../../src/lists/napplet-recommendations';
 import type {createNativeClient} from './native-client';
@@ -52,7 +53,7 @@ async function mutateBookmarks(native: ReturnType<typeof createNativeClient>, me
       reply({ok:true,...mutationCounts(result.counts, mutation.action, mutation.items.length)});
       return;
     }
-    if (result.status !== 'prepared' || !isRecord(result.event) || result.event.kind !== 10003) throw Error('Invalid bookmark preparation');
+    if (result.status !== 'prepared' || !isRecord(result.event) || result.event.kind !== (mutation.members?.kind ?? 10003)) throw Error('Invalid bookmark preparation');
     const event = result.event;
     publishing = true;
     const receipt = await native.request({type:BOOKMARK_PUBLISH,id,event} as NappletMessage,undefined,660_000);
@@ -85,12 +86,12 @@ export function createListsAdapter(native: ReturnType<typeof createNativeClient>
       if (!identity) {reply({lists:[APP_CURATION_LIST]});return;}
       void native.request({type:BOOKMARK_SUPPORT_REQUEST,id:crypto.randomUUID()} as NappletMessage)
         .then(response => reply({lists:isRecord(response) && response.supported === true
-          ? [APP_CURATION_LIST, BOOKMARK_SUPPORT] : [APP_CURATION_LIST]}))
+          ? [APP_CURATION_LIST, BOOKMARK_SUPPORT, ...MEMBER_LISTS] : [APP_CURATION_LIST]}))
         .catch(() => reply({lists:[APP_CURATION_LIST]}));
       return;
     }
     if (isBookmarkMutation(message)) {
-      if (!identity) {reply({ok:false,error:'private-items-unsupported'});return;}
+      if (!identity) {reply({ok:false,error:memberList(message.list) ? 'unsupported-list' : 'private-items-unsupported'});return;}
       if (pending) {reply({ok:false,error:'list-unavailable'});return;}
       pending = true;
       void mutateBookmarks(native, message, live, reply).finally(() => {pending = false;});
@@ -98,7 +99,7 @@ export function createListsAdapter(native: ReturnType<typeof createNativeClient>
     }
     const request = recommendationMutation(message);
     if ('error' in request) {
-      reply({ok:false, error:request.error, ...(request.error === 'unsupported-list' ? {supported:[APP_CURATION_LIST],reason:'Only the napplets app curation set is available.'} : {})});
+      reply({ok:false, error:request.error, ...(request.error === 'unsupported-list' ? {supported:[APP_CURATION_LIST],reason:'Check lists.supported() for available lists.'} : {})});
       return;
     }
     if (pending) { reply({ok:false,error:'list-unavailable'}); return; }

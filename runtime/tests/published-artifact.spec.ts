@@ -405,9 +405,14 @@ test('published bookmarks expose public reads and standard private writes', asyn
     const formerCategoryError = await identity.getList('bookmarks.private.v1').then(
       () => null, (error: Error) => error.message);
     (window as any).sendListRequest({type:'identity.getList', id:'obsolete-visibility', listType:'bookmarks', visibility:'private'});
-    return {bookmarks:supported.find((list: {kind: number}) => list.kind === 10003), publicEntries, formerCategoryError};
+    return {members:supported.filter((list: {kind:number}) => [10000,30000,39089].includes(list.kind)), bookmarks:supported.find((list: {kind: number}) => list.kind === 10003), publicEntries, formerCategoryError};
   });
   expect(result).toEqual({
+    members:[
+      {kind:10000, type:'mute-list', addressable:false, supportedItemTypes:['pubkey'], privateItems:false},
+      {kind:30000, type:'follow-sets', addressable:true, supportedItemTypes:['pubkey'], privateItems:false},
+      {kind:39089, type:'starter-packs', addressable:true, supportedItemTypes:['pubkey'], privateItems:false},
+    ],
     bookmarks:{kind:10003, type:'bookmarks', addressable:false, supportedItemTypes:['event'], privateItems:true},
     publicEntries:['a'.repeat(64)], formerCategoryError:'identity list type unsupported',
   });
@@ -1455,7 +1460,7 @@ test('only a scoped signed version transits the SDK as inert bytes past the ordi
   expect((await calls()).filter(call=>call.message.type==='resource.__chunk')).toHaveLength(4);
 });
 
-test('modern Outbox accepts the standard publish result and rejects obsolete delivery controls',async({page})=>{
+test('modern Outbox accepts the standard publish result and exposes no delivery extension',async({page})=>{
   await openPublished(page,'modern-services');
   await expect(page.frameLocator('#napplet').locator('body')).toHaveText('Services');
   const guest=(await (await page.locator('#napplet').elementHandle())?.contentFrame())!;

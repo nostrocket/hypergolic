@@ -1,3 +1,4 @@
+import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
 import { MAX_IDENTITIES, VaultError, type VaultErrorCode, type VaultSnapshot } from './identity-vault-model.ts';
 import { validateSignedEvent, type VerifiedSignedEvent } from './signed-event.ts';
@@ -363,7 +364,7 @@ export class NativeIdentityVault implements IdentityVaultPort {
     return this.sign(snapshot, authority, ['approval', 'fixture-manifest']);
   }
   signApprovedBookmarks(snapshot: EventSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {
-    if (snapshot.event.kind !== 10003 || authority.nativeSource?.kind !== 'approval') return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
+    if ((snapshot.event.kind !== 10003 && !MEMBER_LISTS.some(list => list.kind === snapshot.event.kind)) || authority.nativeSource?.kind !== 'approval') return Promise.reject(new VaultError('AUTHORIZATION_DENIED'));
     return this.sign(snapshot, authority, ['approval']);
   }
   signApprovedUpload(snapshot: UploadSnapshot, authority: EffectAuthority): Promise<VerifiedSignedEvent> {

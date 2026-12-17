@@ -50,6 +50,10 @@ function commonTargets(common:NonNullable<ApprovalItem['common']>):string{
 }
 
 function requestedAction(item: ApprovalItem): string {
+  if (item.bookmarks?.members) {
+    const list = item.bookmarks.members.kind === 10000 ? 'mute list' : item.bookmarks.members.kind === 30000 ? 'follow set' : 'starter pack';
+    return item.bookmarks.action === 'add' ? 'Add public keys to ' + list : 'Remove public keys from ' + list;
+  }
   if (item.bookmarks) return item.bookmarks.action === 'add' ? 'Save private bookmarks' : 'Remove private bookmarks';
   if (item.recommendation) return item.recommendationAction==='remove' ? 'Remove recommendations' : 'Recommend publicly';
   if (item.appData) {
@@ -179,7 +183,13 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
       <Text selectable style={styles.mono}>{item.direct.recipient}</Text>
       <Text style={styles.value}>{item.direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
     </View>}
-    {item.bookmarks && <View>
+    {item.bookmarks?.members && <View>
+      <Text style={styles.value}>Your selected relays receive the updated list. Membership is public.</Text>
+      {item.bookmarks.members.identifier && <Text selectable style={styles.mono}>{signingReviewText(item.bookmarks.members.identifier)}</Text>}
+      <Text style={styles.label}>Changed public keys</Text>
+      <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>
+    </View>}
+    {item.bookmarks && !item.bookmarks.members && <View>
       <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
       <Text style={styles.label}>Event references</Text>
       <Text selectable style={styles.mono}>{item.bookmarks.items.join('\n')}</Text>

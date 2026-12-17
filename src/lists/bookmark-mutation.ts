@@ -1,3 +1,4 @@
+import {encryptedEvent} from '../security/encrypted-event.ts';
 import {normalizeRelayUrl, MAX_RELAYS_PER_ROLE} from '../network/relay-settings.ts';
 import type {RelayQueryService} from '../network/native-relay-query.ts';
 import {captureEventSnapshot, type EventSnapshot} from '../security/event-snapshot.ts';
@@ -9,6 +10,7 @@ type Counts = Readonly<{added: number; removed: number; skipped: number}>;
 type Revision = Readonly<{id: string | null; profile: string}>;
 export type BookmarkGuard = Readonly<{
   action: BookmarkMutation['action'];
+  members?: BookmarkMutation['members'];
   items: readonly string[];
   counts: Counts;
   revalidate(signal: AbortSignal, active: () => void): Promise<void>;
@@ -20,17 +22,18 @@ type Prepared = Readonly<{id: string; generation: string; expires: number; event
 export class BookmarkMutationError extends Error {}
 
 export function editPrivateBookmarks(tags: readonly (readonly string[])[], mutation: BookmarkMutation) {
-  validateBookmarkReferences(tags); // Reject a partially malformed bookmark set before mutating it.
+  if (!mutation.members) validateBookmarkReferences(tags);
+  const field = mutation.members ? 'p' : 'e';
   const present = new Set<string>();
-  for (const tag of tags) if (tag[0] === 'e') present.add(tag[1]!);
+  for (const tag of tags) if (tag[0] === field) present.add(tag[1]!);
   const requested = [...new Set(mutation.items)];
   const changed = Object.freeze(requested.filter(id => mutation.action === 'add' ? !present.has(id) : present.has(id)));
   const selected = new Set(changed);
   const added = mutation.action === 'add' ? changed.length : 0;
   const removed = mutation.action === 'remove' ? changed.length : 0;
   const output = mutation.action === 'add'
-    ? [...tags, ...changed.map(id => ['e', id])]
-    : tags.filter(tag => tag[0] !== 'e' || !selected.has(tag[1]!));
+    ? [...tags, ...changed.map(id => [field, id])]
+    : tags.filter(tag => tag[0] !== field || !selected.has(tag[1]!));
   if (output.length > 256) throw new BookmarkMutationError('list-unavailable');
   return {tags: output, changed, counts: Object.freeze({added, removed, skipped: mutation.items.length - changed.length})};
 }
@@ -44,14 +47,14 @@ function createTicket(fields: Omit<Prepared,'guard'>, user: string, mutation: Bo
       checkRelayProfile(revision, assertActive);
     };
     active();
-    const latest = await source.latest(user, signal, active);
+    const latest = await source.latest(user, signal, active, mutation.members);
     active();
     if ((latest?.id ?? null) !== expected) throw new BookmarkMutationError('list-conflict');
   };
   const ticket: Prepared = {
     ...fields,
     guard: Object.freeze({
-      action: mutation.action, items: changed, counts,
+      ...(mutation.members ? {members: mutation.members} : {}), action: mutation.action, items: changed, counts,
       revalidate: (signal: AbortSignal, check: () => void) => verifyRevision(revision.id, signal, check),
       confirm: verifyRevision,
       release() { if (prepared.get(user) === ticket) prepared.delete(user); },
@@ -93,16 +96,24 @@ export function createBookmarkMutations(queries: RelayQueryService, cryptography
         if (!await cryptography.supported(user)) throw new BookmarkMutationError('private-items-unsupported');
         active();
         const relays = destinations();
-        const current = await source.latest(user, signal, active);
+        const current = await source.latest(user, signal, active, mutation.members);
         const revision: Revision = {id: current?.id ?? null, profile: JSON.stringify(relays)};
         checkRelayProfile(revision, active);
         if (!current && mutation.action === 'add' && !mutation.create) throw new BookmarkMutationError('list-not-found');
-        const existing = await source.open(user, current, active);
+        // Public member changes never decrypt, replace or expose private entries.
+        const members = mutation.members;
+        if (members && current?.content && (!encryptedEvent(members.kind, current.content) || current.content.includes('?iv='))) {
+          throw new BookmarkMutationError('private-items-unsupported');
+        }
+        const existing = members ? current?.tags ?? (members.identifier ? [['d',members.identifier]] : [])
+          : await source.open(user, current, active);
         const {tags, changed, counts} = editPrivateBookmarks(existing, mutation);
         if (!changed.length) return Object.freeze({status: 'unchanged' as const, counts});
         const timestamp = Math.floor(now() / 1000);
         if (current && current.created_at >= timestamp) throw new BookmarkMutationError('list-conflict');
-        const template = {kind: BOOKMARK_KIND, content: await cryptography.encrypt(user, tags, active),
+        const template = members
+          ? {kind: members.kind, content: current?.content ?? '', tags, created_at: timestamp}
+          : {kind: BOOKMARK_KIND, content: await cryptography.encrypt(user, tags, active),
           tags: current?.tags ?? [], created_at: timestamp};
         checkRelayProfile(revision, active);
         const event = captureEventSnapshot(template, user, relays);
