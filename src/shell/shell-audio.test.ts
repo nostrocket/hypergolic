@@ -97,7 +97,11 @@ test('native rate, seekability and sleep are scoped to the current track', () =>
   audio.receive(host, state({...track, speed:1.5, sleep:'end', seekable:true}));
   assert.equal(audio.getSnapshot()?.speed, 1.5);
   assert.equal(audio.getSnapshot()?.sleep, 'end');
+  audio.receive(host, state({...track, sleep:'chapter', chapterAvailable:true}));
+  assert.equal(audio.getSnapshot()?.chapterAvailable, true);
+  assert.equal(audio.getSnapshot()?.sleep, 'chapter');
   audio.receive(host, state({...track, mediaId:'second', speed:1, sleep:'off', seekable:false}));
+  assert.equal(audio.getSnapshot()?.chapterAvailable, undefined);
   assert.equal(audio.getSnapshot()?.speed, 1);
   assert.equal(audio.getSnapshot()?.sleep, 'off');
   assert.equal(audio.getSnapshot()?.seekable, false);

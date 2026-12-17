@@ -1,10 +1,10 @@
 export type AudioAction = 'play' | 'pause' | 'stop' | 'remove-offline' | 'rewind' | 'forward'
   | 'rate-1' | 'rate-1.25' | 'rate-1.5' | 'rate-2'
-  | 'sleep-off' | 'sleep-15' | 'sleep-30' | 'sleep-60' | 'sleep-end';
+  | 'sleep-off' | 'sleep-15' | 'sleep-30' | 'sleep-60' | 'sleep-end' | 'sleep-chapter';
 type Track = Readonly<{
   mediaId: string; title: string; artist: string; host: string;
   status: 'playing' | 'paused' | 'buffering' | 'stopped';
-  position: number; duration: number; saved?: boolean; download?: number; speed?: number; sleep?: string; seekable?: boolean;
+  position: number; duration: number; saved?: boolean; download?: number; speed?: number; sleep?: string; chapterAvailable?: boolean; seekable?: boolean;
 }>;
 export type ShellAudioEvent = Readonly<{
   type: 'shell-audio'; sessionId: string; generation: string;

@@ -151,6 +151,8 @@ final class NativeFiniteVideo {
     var observing = false
     var shellTimer = false
     var speed: Float = 1
+    var chapters = AudioChapters()
+    var chapterEnd: Double?
     var sleepMode = "off"
     var sleepDeadline: ContinuousClock.Instant?
     var sleepTask: Task<Void, Never>?
@@ -498,6 +500,13 @@ final class NativeFiniteVideo {
     case "forward", "rewind": owner.systemCommand(row, action: .skip(action == "forward" ? 15 : -15))
     case "rate-1", "rate-1.25", "rate-1.5", "rate-2":
       if let rate = Float(action.dropFirst(5)) { owner.systemCommand(row, action: .rate(rate)) }
+    case "sleep-chapter":
+      guard owner.backgroundPermit(), row.prepared, !row.finished,
+        let end = owner.currentChapterEnd(row) else { return }
+      owner.cancelTimer(row)
+      row.chapterEnd = end
+      row.shellTimer = true
+      owner.publishState(row)
     case "sleep-off", "sleep-15", "sleep-30", "sleep-60", "sleep-end":
       owner.systemCommand(row, action: .sleep(String(action.dropFirst(6))))
       row.shellTimer = row.sleepMode != "off"
@@ -775,6 +784,7 @@ final class NativeFiniteVideo {
               guard let format = format == "detect" ? MediaHTTPSFile.detectAudio(first.bytes) : format,
                     MediaHTTPSFile.validAudioPrefix(first.bytes, format: format) else { self.fail(row); return }
               let source = ProgressiveAudioSource(url: row.url, format: format, initial: first, permitted: active)
+              if format == "mp3" { row.chapters = AudioChapters.parse(first.bytes) }
               row.progressive = source
               self.heading?.text = row.host
               self.attach(row, asset: source.asset())
@@ -795,6 +805,14 @@ final class NativeFiniteVideo {
     // AVPlayer sees an app-private local file and never receives the publisher URL.
     let asset = AVURLAsset(url: staged, options: [AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)])
     attach(row, asset: asset)
+    if row.systemAudio != nil, row.format == "mp3" || row.format == "detect" {
+      Task { @MainActor [weak self, weak row, weak player = row.player] in
+        let chapters = await Task.detached { AudioChapters.read(staged) }.value
+        guard let self, let row, let player, self.session === row, row.player === player else { return }
+        row.chapters = chapters
+        if row.prepared { self.publishState(row) }
+      }
+    }
   }
 
   private func attach(_ row: Session, asset: AVURLAsset) {
@@ -831,14 +849,18 @@ final class NativeFiniteVideo {
       self.fail(row)
     }
     row.clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds:0.5, preferredTimescale:600), queue:.main) { [weak self, weak row] _ in
-      MainActor.assumeIsolated { if let self, let row, self.session === row, self.checkItem(row) { self.publishState(row) } }
+      MainActor.assumeIsolated {
+        guard let self, let row, self.session === row, self.checkItem(row) else { return }
+        if row.chapterEnd != nil, self.expireSleep(row) { return }
+        self.publishState(row)
+      }
     }
     row.ended = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object:item, queue:.main) { [weak self, weak row] _ in
       MainActor.assumeIsolated {
         if let self, let row, self.session === row, row.player?.currentItem === item {
           row.pendingSeek = nil
           self.clearCheckpoint(row)
-          let sleeping = row.sleepMode == "end" || self.sleepDue(row)
+          let sleeping = row.sleepMode == "end" || row.chapterEnd != nil || self.sleepDue(row)
           if !sleeping && row.playWhenReady && self.nextItem(row) { return }
           self.cancelTimer(row)
           row.finished = true; row.resumeTime = 0; row.playWhenReady = false
@@ -956,7 +978,8 @@ final class NativeFiniteVideo {
       onAudio?(["mediaId": row.id, "host": row.host, "title": row.metadata.title,
                 "artist": row.metadata.artist, "status": status,
                 "saved": row.saved != nil, "download": row.downloadPercent,
-                "speed": row.speed, "sleep": row.sleepMode, "seekable": row.prepared && seekable(row),
+                "speed": row.speed, "sleep": row.chapterEnd == nil ? row.sleepMode : "chapter",
+                "chapterAvailable": currentChapterEnd(row) != nil, "seekable": row.prepared && seekable(row),
                 "position": state["position"] ?? 0, "duration": state["duration"] ?? 0])
       let title = row.metadata.displayText.isEmpty ? row.host : row.metadata.displayText
       system.update(title: title, status: status, duration: duration(row), position: state["position"] as? Double,
@@ -997,11 +1020,18 @@ final class NativeFiniteVideo {
 
   private func cancelTimer(_ row: Session) {
     row.sleepTask?.cancel(); row.sleepTask = nil
+    row.chapterEnd = nil
     row.sleepDeadline = nil; row.sleepMode = "off"; row.shellTimer = false
   }
 
+  private func currentChapterEnd(_ row: Session) -> Double? {
+    guard row.prepared, let duration = duration(row), let position = row.player?.currentTime().seconds else { return nil }
+    return row.chapters.endAt(position: position, duration: duration)
+  }
+
   private func sleepDue(_ row: Session) -> Bool {
-    row.sleepDeadline.map { ContinuousClock.now >= $0 } ?? false
+    if let end = row.chapterEnd, let position = row.player?.currentTime().seconds { return position >= end }
+    return row.sleepDeadline.map { ContinuousClock.now >= $0 } ?? false
   }
 
   @discardableResult
@@ -1104,6 +1134,8 @@ final class NativeFiniteVideo {
     if let reason { row.push(["type":"media.session.ended", "sessionId":row.id, "reason":reason]) }
   }
   private func releasePlayer(_ row: Session) {
+    row.chapters = AudioChapters()
+    if row.chapterEnd != nil { cancelTimer(row) }
     row.pendingSeek = nil
     row.progressive?.close(); row.progressive = nil
     row.prepareDeadline?.cancel(); row.prepareDeadline = nil
