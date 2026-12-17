@@ -171,7 +171,7 @@ function createRoutingReceiver(generation: string, deliver: NativeClientOptions[
 }
 
 function createCapabilityRequester(native: NativeHost, generation: string, pending: Map<number, PendingRequest>, uploads: Map<number, UploadState>,
-  state: {active(): boolean; next(): number; reserve(): void; released(): void; timeouts: NativeClientOptions['requestTimeoutsMs']}) {
+  state: {active(): boolean; next(): number; reserve(): void; admit(message: NappletMessage): boolean; released(): void; timeouts: NativeClientOptions['requestTimeoutsMs']}) {
   return (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number): Promise<NappletMessage> => {
     const deferred = deferredRequest(message);
     const ordinary = ordinaryReceiptCount(pending);
@@ -184,6 +184,7 @@ function createCapabilityRequester(native: NativeHost, generation: string, pendi
     const encoded = JSON.stringify({type: 'capability', sessionId: generation, sequence: counter,
       message: JSON.stringify(message), ...(deferred ? {deferred: true} : {})});
     if (new TextEncoder().encode(encoded).length > maxBytes) return Promise.reject(new Error('Native request too large'));
+    if (!state.admit(message)) return Promise.reject(new Error('Native capability unavailable'));
     state.reserve();
     return enqueueRequest(native, pending, uploads, state.released, {counter, encoded, id, type: message.type,
       timeoutMs: timeoutMs ?? state.timeouts?.[message.type] ?? ordinaryTimeoutMs, ...(upload ? {upload} : {})});
@@ -317,6 +318,8 @@ function routeCapabilityReads(reads: ReturnType<typeof createReadAdmission>,
   };
   const request = (message: NappletMessage, upload?: NativeUploadRequest, timeoutMs?: number, current: () => boolean = () => true): Promise<NappletMessage> => {
     if (!upload && 'id' in message && typeof message.id === 'string') {
+      const cleanup = reads.retire(message);
+      if (cleanup) return cleanup;
       if (neighborReads.has(message.type)) return reads.request(message, current, timeoutMs ?? deadlineFor(message));
       if (['resource.bytes', 'resource.bytesMany', 'resource.info', 'resource.__chunk', 'resource.cancel'].includes(message.type))
         return resourceRequest(message, message.id, undefined, timeoutMs);
@@ -351,7 +354,8 @@ export function createNativeClient(native: NativeHost, generation: string, optio
   const startStream=createStreamStarter(native,generation,streams,()=>{if(disposed||sequence>=Number.MAX_SAFE_INTEGER)throw new Error('Native subscription unavailable');return ++sequence;},stopStream);
   const admission = createStreamAdmission(streams, () => !disposed && sequence < Number.MAX_SAFE_INTEGER, startStream);
   const postRequest = createCapabilityRequester(native, generation, pending, uploads, {active: () => !disposed && sequence < Number.MAX_SAFE_INTEGER,
-    next: () => sequence + 1, reserve: () => { sequence++; }, released: () => reads.released(), timeouts: options.requestTimeoutsMs});
+    next: () => sequence + 1, reserve: () => { sequence++; }, admit: message => reads.admit(message),
+    released: () => reads.released(), timeouts: options.requestTimeoutsMs});
   const reads = createReadAdmission(() => !disposed && ordinaryReceiptCount(pending) < 4 && sequence < Number.MAX_SAFE_INTEGER,
     (message, remaining) => postRequest(message, undefined, remaining), options.onNeighborBusy);
   const {request, resourceRequest} = routeCapabilityReads(reads, postRequest, options.requestTimeoutsMs);

@@ -155,8 +155,18 @@ including after a suspended WebView resumes.
 
 A full queue or expired wait can produce a local busy diagnostic without
 changing the guest protocol or the document’s grants. The runtime never
-replays a posted request. Neighborhood mutations, subscription starts and
-close requests keep their existing immediate admission paths.
+replays a posted request. Neighborhood mutations and subscription starts
+still require immediate admission.
+
+A document tracks at most seven private neighborhood handles (three Relay
+subscriptions, three Outbox subscriptions and one change listener). Each
+admitted handle reserves room for one cleanup request, independent of the
+read queue. Closing a handle stops local delivery immediately. Its cleanup
+uses the next free ordinary slot ahead of waiting reads, even after the
+four-second read budget expires. The normal native receipt timeout starts
+at dispatch. Reusing a guest subscription ID creates a fresh private handle,
+so an old poll or close cannot target its replacement. Teardown discards
+unsent controls and the native document owner releases its registrations.
 
 ## Native ownership and storage continuity
 

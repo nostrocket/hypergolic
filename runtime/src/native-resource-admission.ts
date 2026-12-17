@@ -1,4 +1,5 @@
 import type { NappletMessage } from '@kehto/runtime';
+import {createNeighborCleanup} from './neighbor-cleanup';
 
 // Resource cancellation uses guest-supplied strings. A neighborhood read never
 // shares that namespace, even when both operations happen to have the same id.
@@ -7,8 +8,9 @@ type Waiting = { message: NappletMessage; owner: Owner; bytes: number; deadline:
   resolve(value: NappletMessage): void; reject(error: Error): void };
 const unavailable = () => new Error('Native capability unavailable');
 /** One bounded FIFO shares ordinary slots without reserving a lease or sequence while waiting. */
-export function createReadAdmission(available: () => boolean, post: (message: NappletMessage, remainingMs: number) => Promise<NappletMessage>,
+export function createReadAdmission(available: () => boolean, post: (message: NappletMessage, remainingMs?: number) => Promise<NappletMessage>,
   onNeighborBusy?: () => void) {
+  const cleanup = createNeighborCleanup();
   const waiting: Waiting[] = [], active = new Set<Waiting>();
   let stopped = false, draining = false, bytes = 0;
   const busy = (owner: Owner) => {
@@ -24,7 +26,15 @@ export function createReadAdmission(available: () => boolean, post: (message: Na
     if (stopped || draining) return;
     draining = true;
     try {
-      while (waiting.length && available()) {
+      // Cleanup needs no new slot while waiting. The next ordinary slot goes
+      // to a retired registration before reads, even when their FIFO is full.
+      while (available()) {
+        const control = cleanup.take();
+        if (control) {
+          void post(control.message).then(control.resolve, control.reject);
+          continue;
+        }
+        if (!waiting.length) break;
         const work = waiting[0]!; remove(work);
         // A suspended document can receive a release before its overdue timer runs.
         const now = performance.now();
@@ -40,6 +50,8 @@ export function createReadAdmission(available: () => boolean, post: (message: Na
   };
   return {
     released: drain,
+    admit: cleanup.admit,
+    retire: (message: NappletMessage) => cleanup.retire(message, drain),
     request(message: NappletMessage, owner: Owner, timeoutMs: number, assertActive: () => void = () => {}): Promise<NappletMessage> {
       if (stopped) return Promise.reject(unavailable());
       // Polls are frequent. Keep the uncontended path free of copies and extra timers.
@@ -69,6 +81,7 @@ export function createReadAdmission(available: () => boolean, post: (message: Na
     },
     destroy(): void {
       stopped = true;
+      cleanup.destroy();
       for (const work of waiting.slice()) { remove(work); work.reject(unavailable()); }
     },
   };

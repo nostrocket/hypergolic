@@ -12,26 +12,26 @@ const privateAddress = (value:unknown): value is string => typeof value === 'str
 
 function createNeighborRelay(domains:readonly string[], request:Request, publish:(message:object)=>void,
   live:()=>boolean, localRequest:(type:string,fields:Record<string,unknown>,current?:()=>boolean)=>Promise<NappletMessage>) {
-  const subscriptions = new Map<string,{timer:number}>();
+  const subscriptions = new Map<string,{timer:number;token:string}>();
   function retire(subId:string, reason?:string) {
     const row = subscriptions.get(subId);
     if (!row) return;
     clearTimeout(row.timer);
     subscriptions.delete(subId);
-    void localRequest('neighbor.close',{subId}).catch(() => {});
+    void localRequest('neighbor.close',{subId:row.token}).catch(() => {});
     if (reason) publish({type:'relay.closed',subId,reason});
   }
   async function start(row:Record<string,unknown>) {
     const {relay:address,...source} = row;
     const {id,subId,filters} = parseRelaySubscribe(source);
     if (!domains.includes('neighbor') || !domains.includes('relay') || subscriptions.has(subId) || subscriptions.size >= 3 || !privateAddress(address) || address.length > 512) throw Error('denied');
-    const subscription = {timer:0};
+    const subscription = {timer:0,token:secureUuidV4()};
     subscriptions.set(subId,subscription);
     const current = () => live() && subscriptions.get(subId) === subscription;
     async function poll() {
       if (!current()) return;
       try {
-        const batch = await localRequest('neighbor.poll',{subId},current) as NappletMessage & {error?:unknown;events?:unknown};
+        const batch = await localRequest('neighbor.poll',{subId:subscription.token},current) as NappletMessage & {error?:unknown;events?:unknown};
         if (!current()) return;
         if (batch.error === 'revoked') { retire(subId, 'revoked'); return; }
         if (batch.error || !Array.isArray(batch.events) || batch.events.length > 128) throw Error('unavailable');
@@ -43,7 +43,7 @@ function createNeighborRelay(domains:readonly string[], request:Request, publish
       } catch { if (current()) retire(subId,'nearby subscription closed'); }
     }
     try {
-      const result = await request({type:'neighbor.subscribe',id,subId,filters,address} as NappletMessage);
+      const result = await request({type:'neighbor.subscribe',id,subId:subscription.token,filters,address} as NappletMessage);
       if (!current()) return;
       if ('error' in result) {
         if (result.error === 'revoked') { retire(subId, 'revoked'); return; }

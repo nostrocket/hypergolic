@@ -328,3 +328,40 @@ test('leaving during the initial peer replay closes both owning SDK domains befo
     await expect.poll(observed).toEqual([['outbox.closed','revoked'],['relay.closed','revoked']]);
   }finally{complete();relay.close();outbox.close();await catalog.close();disk.cleanup();}
 });
+
+test('a published guest releases all neighborhood handles after closing under full load', async ({page}) => {
+  const controls = ['relay.close','outbox.close','hypergolic.neighbor.unlisten'];
+  await tracePort(page, controls);
+  const gate = Promise.withResolvers<void>();
+  let held = 0;
+  const opened: unknown[] = [], closed: unknown[] = [];
+  const guest = await open(page, async row => {
+    const handle = row.subId ?? row.token ?? row.listener;
+    if (['neighbor.subscribe','neighbor.outboxStart','neighbor.changes'].includes(row.type)) opened.push(handle);
+    if (['neighbor.poll','neighbor.outboxPoll','neighbor.changes'].includes(row.type)) {
+      held++;
+      await gate.promise;
+    }
+    if (['neighbor.close','neighbor.outboxClose','neighbor.unwatch'].includes(row.type)) closed.push(handle);
+    return {events:[]};
+  });
+  try {
+    await guest.evaluate(address => {
+      const {neighbor, relay, outbox} = (window as any).napplet;
+      (window as any).handles = [
+        neighbor.onEvent(() => {}),
+        relay.subscribe({kinds:[1]}, () => {}, () => {}, {relay:address}),
+        relay.subscribe({kinds:[2]}, () => {}, () => {}, {relay:address}),
+        outbox.subscribe({kinds:[1]}, {relays:[address]}),
+      ];
+    }, 'neighborhood://' + 'c'.repeat(64));
+    await expect.poll(() => held).toBe(4);
+    await guest.evaluate(() => { for (const handle of (window as any).handles) handle.close(); });
+    await expect.poll(() => page.evaluate(() => (window as any).portTrace.requests.length)).toBe(4);
+    expect(closed).toHaveLength(0);
+    gate.resolve();
+    await expect.poll(() => closed.length).toBe(4);
+    expect(new Set(opened).size).toBe(4);
+    expect(closed.sort()).toEqual(opened.sort());
+  } finally {gate.resolve();}
+});

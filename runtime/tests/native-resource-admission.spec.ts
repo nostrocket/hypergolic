@@ -316,3 +316,131 @@ test('missing grants and a closed neighbor session never post a waiting read', a
     expect(h.busy()).toBe(0);
   } finally { h.restore(); }
 });
+
+const room = 'neighborhood://' + 'c'.repeat(64);
+const relayStart = (id: string) => ({type: 'relay.subscribe', id, subId: 'same', filters: [{kinds: [1]}], relay: room});
+const relayEnd = {type: 'relay.close', id: 'end', subId: 'same'};
+
+test('a full read queue cannot strand the three kinds of neighborhood cleanup', async () => {
+  const h = harness();
+  const session = createNeighborSession(['neighbor','relay','outbox'], h.client.request, () => {}, () => true);
+  try {
+    session.receive({type:'hypergolic.neighbor.listen'});
+    session.receive(relayStart('begin'));
+    session.receive({type:'outbox.subscribe',id:'sub',subId:'same',filters:[{kinds:[1]}],options:{relays:[room]}});
+    const [watch, relay, outbox] = h.calls();
+    h.reply(relay.id, {events:[]});
+    h.reply(outbox.id, {events:[]});
+    await flush();
+    expect(h.calls().slice(3).map(r => r.type).sort()).toEqual(['neighbor.outboxPoll','neighbor.poll']);
+    h.hold(1);
+    const waiting = Array.from({length:16}, (_,i) => h.client.request(message('read-'+i)).catch(() => {}));
+    session.receive(relayEnd);
+    session.receive({type:'outbox.close',id:'stop',subId:'same'});
+    session.receive({type:'hypergolic.neighbor.unlisten'});
+    expect(h.calls()).toHaveLength(6);
+    h.reply('query-0');
+    const close = h.calls().at(-1);
+    expect(close).toMatchObject({type:'neighbor.close',subId:relay.subId});
+    h.reply(close.id);
+    const stop = h.calls().at(-1);
+    expect(stop).toMatchObject({type:'neighbor.outboxClose',token:outbox.token});
+    h.reply(stop.id);
+    const unwatch = h.calls().at(-1);
+    expect(unwatch).toMatchObject({type:'neighbor.unwatch',listener:watch.listener});
+    h.reply(unwatch.id);
+    expect(h.calls().at(-1).id).toBe('read-0');
+    expect(h.calls().map(r => r.sequence)).toEqual([1,2,3,4,5,6,7,8,9,10]);
+    h.client.destroy();
+    await Promise.all(waiting);
+    expect(h.timers.size).toBe(0);
+  } finally {session.close(); h.restore();}
+});
+
+test('a late close or poll cannot affect a replacement using the same guest id', async () => {
+  const h = harness(), delivered: object[] = [];
+  const session = createNeighborSession(['neighbor','relay'], h.client.request, row => delivered.push(row), () => true);
+  try {
+    session.receive(relayStart('first'));
+    h.reply('first', {events:[]});
+    await flush();
+    const [first, poll] = h.calls();
+    session.receive(relayEnd);
+    const oldClose = h.calls().at(-1);
+    session.receive(relayStart('second'));
+    const second = h.calls().at(-1);
+    expect(second.subId).not.toBe(first.subId);
+    expect(oldClose.subId).toBe(first.subId);
+    expect(poll.subId).toBe(first.subId);
+    h.reply('second', {events:[]});
+    await flush();
+    h.reply(oldClose.id);
+    h.reply(poll.id, {error:'revoked'});
+    await flush();
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.poll',subId:second.subId});
+    expect(delivered).toEqual(Array(2).fill({type:'relay.eose',subId:'same'}));
+    session.receive(relayEnd);
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.close',subId:second.subId});
+  } finally {session.close(); h.restore();}
+});
+
+test('failed starts cannot crowd out cleanup, and destruction cancels undelivered controls', async () => {
+  const h = harness();
+  const session = createNeighborSession(['neighbor','relay'], h.client.request, () => {}, () => true);
+  try {
+    session.receive(relayStart('first'));
+    const first = h.calls()[0];
+    h.hold(3);
+    for (let n = 0; n < 32; n++) {
+      session.receive({...relayStart('blocked-'+n),subId:'other'});
+      await flush();
+    }
+    session.receive(relayEnd);
+    h.elapse(4_001);
+    h.reply('query-0');
+    expect(h.calls().at(-1)).toMatchObject({type:'neighbor.close',subId:first.subId});
+    h.reply('first',{events:[]});
+    await flush();
+    expect(h.calls()).toHaveLength(5);
+    session.receive(relayStart('next'));
+    session.receive(relayEnd);
+    expect(h.calls()).toHaveLength(6);
+    h.client.destroy();
+    h.reply('query-1');
+    await flush();
+    expect(h.calls()).toHaveLength(6);
+    expect(h.timers.size).toBe(0);
+  } finally {session.close(); h.restore();}
+});
+
+test('all seven owners can retire during a burst and a receipt timeout releases cleanup capacity', async () => {
+  const h = harness();
+  const request = (type:string, id:string, fields:object) =>
+    h.client.request({type,id,...fields} as NappletMessage);
+  const handles: [string,string,object][] = [['neighbor.changes','neighbor.unwatch',{listener:'watch'}]];
+  for (let n = 0; n < 3; n++) {
+    handles.push(['neighbor.subscribe','neighbor.close',{subId:'relay-'+n}],
+      ['neighbor.outboxStart','neighbor.outboxClose',{token:'outbox-'+n}]);
+  }
+  try {
+    for (const [type,,fields] of handles) {
+      const start = request(type,'open',fields);
+      h.reply('open',{events:[]});
+      await start;
+    }
+    h.hold();
+    const pending = handles.map(([,type,fields],i) => request(type,'close-'+i,fields));
+    expect(h.calls()).toHaveLength(11);
+    h.advance(27_000);
+    expect(h.calls()).toHaveLength(15);
+    for (const [i,[,type,fields]] of handles.entries()) {
+      const id = 'close-'+i;
+      expect(h.calls()[11+i]).toMatchObject({id,type,...fields});
+      h.reply(id);
+    }
+    await Promise.all(pending);
+    expect(h.calls()).toHaveLength(18);
+    expect(h.client.idleForCheckpoint()).toBe(true);
+    expect(h.timers.size).toBe(0);
+  } finally {h.restore();}
+});
