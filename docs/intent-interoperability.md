@@ -36,6 +36,21 @@ A read-only kind 5129, 15129 and 35129 role query reached end-of-stored-events o
 
 The same query found no signed matching `note/open(target)` alternative, and no video, podcast or zap role. No first-party dispatch currently opens an article, video, episode, DM or payment. A zap receipt is public activity data. Initiating a zap requires a separate user action and verified payment convention.
 
+## v0.7.1 reader checks
+
+Routing tests exercised two signed fixture publishers advertising
+`note/open(target)`. Each was selected as the default in turn, and each
+received the exact event reference once after its cold instance registered.
+The Activity browser suite separately passed the caller's actual payload to
+the built Notes reader and an offline alternative fixture in Chromium and
+WebKit. Both displayed the selected answer with a parent and a newer sibling
+present. Denial and a busy reader returned focus to the existing draft.
+
+This checks the contract in controlled hosts. A separately published
+replacement reader and native device verification remain outstanding.
+The note role still cannot advertise kinds for article and video comments,
+which stay in Activity's inline exchange.
+
 ## Evidence and remaining acceptance
 
 The Chromium and WebKit suites passed on the built artifacts, with 112 Notes, 52 Activity and 52 People tests. They cover exact profile-call arguments, Notes cold and warm receipt with parent and root context, a matching Activity reader alongside a differently declared candidate, and the inline fallback. People passed without an intent code change. All three passed their guidance and type checks and builds. Each guest conformance run passed eight checks and skipped six, covering five signed-manifest checks and one lifecycle teardown check.
