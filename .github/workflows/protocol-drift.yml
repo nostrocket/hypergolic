@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version-file: .nvmrc
+          # The drift check only needs Node built-ins, so skip the automatic
+          # pnpm cache (setup-node enables it from packageManager, before pnpm exists).
+          package-manager-cache: false
       - name: Compare upstream documents and maintain one review issue
         env:
           GH_TOKEN: ${{ github.token }}
