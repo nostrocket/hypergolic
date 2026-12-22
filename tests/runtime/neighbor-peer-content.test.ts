@@ -235,3 +235,66 @@ test('a signed version above the ordinary 10 MiB limit opens on the peer and ser
   await server.receive(b.catalog,b.peer,{...open,mode:'uploadBlob',id:'c'.repeat(32),size:html.length});
   assert.equal(replies[2]?.ok,false);
 });
+
+test('Own file revocation covers an opened download, an overlapping lookup and other rooms only by their own choices',async t=>{
+  const ordinary={...defaultOffer(),blobRead:true}, shared={...ordinary,relayOwn:true,blobOwn:true};
+  const ownEvent=JSON.parse(JSON.stringify(finalizeEvent({kind:1,created_at:124,content:'retained publication',tags:[]},new Uint8Array(32).fill(4))));
+  const file=new Uint8Array(2*chunkBytes+1).fill(7), digest=sha(file);
+  let duringReply:(p:Message)=>Promise<void>=async()=>{};
+  let duringLookup:()=>void=()=>{};
+  const {a,b,left}=await pair(t,p=>duringReply(p),{
+    events:async()=>[ownEvent],blob:async()=>{duringLookup();return file;},
+  });
+  async function room(name:string) {
+    await a.catalog.create(a.peer.owner,{name,autoAccept:true});
+    const remote=await b.catalog.create(b.peer.owner,{name,autoAccept:true});
+    await b.catalog.setOffer(b.peer.owner,remote.id,shared);
+    const channel=await b.catalog.resolve(b.peer.owner,remote.address);
+    return {id:remote.id,wireKey:channel.wireKey,channel};
+  }
+  const first=await room('Reading group'), other=await room('Garden club');
+  const announced=[first,other].map(r=>({wireKey:r.wireKey,offer:shared}));
+  for(const side of [a,b])await side.catalog.receiveChannels(side.peer.owner,side.peer.peerKey,side.peer.session,announced);
+  const offer=(target:{id:string},flags:typeof ordinary)=>b.catalog.setOffer(b.peer.owner,target.id,flags);
+  const download=(target:{wireKey:string})=>left.fetchBlob(a.catalog,a.peer,target.wireKey,'neighborhood',digest);
+  const query=(target:{wireKey:string})=>left.fetchEvents(a.catalog,a.peer,target.wireKey,'neighborhood',[{}]);
+  assert.deepEqual(await download(first),file);
+
+  // Opened, size and digest sent, but no chunk returned yet.
+  duringReply=async p=>{if(p.op==='reply' && p.step===0)await offer(first,{...shared,blobOwn:false});};
+  await assert.rejects(download(first),/denied/);
+  duringReply=async()=>{};
+  await offer(first,shared);
+
+  // Revocation partway through a multi-chunk download.
+  duringReply=async p=>{if(p.op==='reply' && p.step===2)await offer(first,{...shared,blobOwn:false});};
+  await assert.rejects(download(first),/denied/);
+  duringReply=async()=>{};
+  await offer(first,shared);
+
+  // The Own file lookup is still running when revocation commits.
+  // Even the size and digest of the retired Own file stay unsent.
+  let committed:Promise<unknown>|undefined, opened:unknown;
+  duringReply=async p=>{if(p.op==='reply' && p.step===0)opened=p.ok;};
+  duringLookup=()=>{committed??=offer(first,ordinary);};
+  await assert.rejects(download(first),/denied/);await committed;
+  assert.equal(opened,false);
+  duringLookup=()=>{};duringReply=async()=>{};
+  await assert.rejects(download(first),/not found/);
+
+  // Turning off Own files leaves an open Own event query in the same room alone.
+  await offer(first,{...shared,blobOwn:true});
+  duringReply=async p=>{if(p.op==='reply' && p.step===0)await offer(first,{...shared,blobOwn:false});};
+  assert.deepEqual((await query(first)).map(e=>e.id),[ownEvent.id]);
+
+  // Revoking Own in one room leaves transfers and fresh reads in another room unchanged.
+  duringReply=async p=>{if(p.op==='reply' && p.step===1)await offer(first,ordinary);};
+  assert.deepEqual(await download(other),file);
+  duringReply=async()=>{};
+  assert.deepEqual((await query(other)).map(e=>e.id),[ownEvent.id]);
+  assert.deepEqual(await query(first),[]);
+
+  // Ordinary room files remain readable under the remaining Read permission.
+  await b.catalog.content.putBlob(b.peer.owner,first.channel,digest,file);
+  assert.deepEqual(await download(first),file);
+});
