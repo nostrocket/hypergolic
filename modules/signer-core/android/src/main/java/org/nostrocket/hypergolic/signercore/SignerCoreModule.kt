@@ -375,6 +375,15 @@ class SignerCoreModule : Module() {
       }
     } }
 
+    AsyncFunction("recoverNativeVaultAsync") Coroutine { -> vaultAction {
+      val records = synchronized(session.lock) { vaultOwned() }
+      mutationAction(records) {
+        withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
+          vaultData(current) { records.recover(appContext) }
+        } }
+      }
+    } }
+
     AsyncFunction("createNativeIdentityAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
       val records = synchronized(session.lock) { vaultOwned() }
       mutationAction(records) {

@@ -13,6 +13,7 @@ import { publishedOpenFailureText } from '../../src/shell/published-settings-act
 import { registration, setup } from '../storage/harness.ts';
 import { descriptorForPublishedArtifact } from '../../src/napplets/published-host-input.ts';
 import { verifyArtifact, verifyManifest } from '../../src/napplets/verified-artifact.ts';
+import { openConfigStore } from '../../src/presentation/config-store.ts';
 import { openWorkspaceController } from '../../src/storage/workspace-controller.ts';
 import { createRuntimeOwner } from '../../src/runtime/runtime-owner.ts';
 import { emptyWorkspace, openNapplet, closeNapplet, restoreWorkspace, snapshotWorkspace } from '../../src/shell/workspace.ts';
@@ -1056,12 +1057,12 @@ test('packaged audio opens offline with ordinary consent and updates without cro
   assert.equal(await database.bindStorage(updated).port.get(key),state);
 });
 
-test('saved data follows a napplet across a link open and a rollback, and only after a review', async t => {
+test('saved data and settings follow a napplet across a link open and a rollback, and only after a review', async t => {
   const { database, sqlite } = await setup(t);
   const appId = 'saved-data-test', key = new Uint8Array(32).fill(29);
   const firstHtml = getEmbeddedTestHtmlBytes();
   const secondHtml = new TextEncoder().encode(new TextDecoder().decode(firstHtml).replace('fixture-loaded', 'second-loaded'));
-  const event = (order: number, html: Uint8Array) => signedFixture(1_800_000_100 + order, appId, html, ['storage'], key);
+  const event = (order: number, html: Uint8Array) => signedFixture(1_800_000_100 + order, appId, html, ['storage', 'config'], key);
   const events = [event(0, firstHtml), event(1, secondHtml), event(2, firstHtml)] as const;
   let latest = events[0]!, nextId = 0;
   const controller = await openWorkspaceController(database.bindWorkspace({user: USER, assertActive() {}}), emptyWorkspace, () => {});
@@ -1070,17 +1071,25 @@ test('saved data follows a napplet across a link open and a rollback, and only a
     getSnapshot: () => ({ session: { epoch: 1, workspace: controller } }),
   } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
   const leases = Object.assign(new NativeLeases(), native([]), {newInstanceId: () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, '0')}`});
-  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, native: leases,
+  const records = new Map<string, string>();
+  const settings = await openConfigStore({isAvailableAsync: async () => true, getItemAsync: async name => records.get(name) ?? null,
+    setItemAsync: async (name, value) => { records.set(name, value); }, deleteItemAsync: async name => { records.delete(name); }},
+  async text => createHash('sha256').update(text).digest('hex'), 6);
+  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, settings, native: leases,
     lookupRelays: () => ['wss://relay.example.org'],
     source: { query: async (_coordinate, _relays, pinned) => [events.find(item => item.id === pinned) ?? latest],
       readHtml: async hash => new Uint8Array(hash === events[0]!.tags[1]![2] ? firstHtml : secondHtml) },
   });
   const link = naddrEncode({ kind: 35129, pubkey: events[0]!.pubkey, identifier: appId });
   const signal = new AbortController().signal;
-  const notes = (version: string) => database.bindStorage({user: USER, publisher: events[0]!.pubkey, appId, version, instanceId: 'any', assertActive() {}}).port;
+  const scope = (version: string) => ({user: USER, publisher: events[0]!.pubkey, appId, version, instanceId: 'any', assertActive() {}});
+  const notes = (version: string) => database.bindStorage(scope(version)).port;
+  const save = (version: string, theme: string) => settings.change(scope(version),
+    () => ({format: 1, ordinary: {theme}, secrets: {'["token"]': theme + '-token', '["other"]': theme + '-other'}}));
 
   const first = await owner.openPublishedLink(link, signal, async request => { assert.equal(request.savedData, undefined); return true; });
   await notes(first.version).set('note', 'mine');
+  await save(first.version, 'dark');
   owner.discardPublished(first.id);
 
   latest = events[1]!;
@@ -1098,15 +1107,22 @@ test('saved data follows a napplet across a link open and a rollback, and only a
   controller.change(openNapplet(controller.getSnapshot().workspace, second));
   await controller.flush();
   await notes(second.version).set('note', 'latest');
+  // Opening another version is not an update. Each version keeps its own settings.
+  assert.deepEqual((await settings.read(scope(second.version))).ordinary, {});
+  assert.deepEqual((await settings.read(scope(first.version))).ordinary, {theme: 'dark'});
+  await save(second.version, 'light');
 
   latest = events[2]!;
   const rollback = await owner.preparePublishedUpdate(second, signal, async request => {
     assert.equal(request.nextVersion, first.version);
     assert.deepEqual(request.savedData, {from: second.version, bytes: 10, ownBytes: 8});
-    return {ownData: true};
+    assert.deepEqual(request.settings, {secrets: ['["token"]', '["other"]']});
+    return {ownData: true, keepSecrets: true};
   }, async () => assert.fail('unchanged access needs no review'));
   assert(rollback);
   await owner.commitPublishedUpdate(second, rollback, () => {});
   assert.equal(await notes(first.version).get('note'), 'mine');
   assert.equal(await notes(second.version).get('note'), 'latest');
+  assert.deepEqual(await settings.read(scope(first.version)), {format: 1, ordinary: {theme: 'light'}, secrets: {'["token"]': 'light-token', '["other"]': 'light-other'}});
+  assert.equal(records.size, 1);
 });

@@ -19,6 +19,8 @@ export interface NativeVaultModule {
   /** A new installation has no identities and no selection. Nothing is stored until one of the first-run calls succeeds. */
   openNativeVaultAsync(): Promise<string>;
   /** Refused once any identity exists. */
+  /** After a failed open only: an empty vault whose first import keeps the damaged record beside it. */
+  recoverNativeVaultAsync(): Promise<string>;
   createNativeIdentityAsync(vaultId: string, revision: number): Promise<string>;
   prepareNativeImportAsync(vaultId: string, revision: number): Promise<string | null>;
   cancelNativeImport(handle: string): void;

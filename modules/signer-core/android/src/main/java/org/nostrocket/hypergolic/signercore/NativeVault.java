@@ -43,6 +43,8 @@ final class NativeVault implements AutoCloseable {
   private boolean poisoned, initialized;
   /** Names an installation that has no identity yet. Nothing is stored until the person chooses one. */
   private String freshId;
+  /** The first open found a record it could not use. Restoring an identity keeps that record and stores a new one. */
+  private boolean damaged, replacing;
   private long committedWrites;
   private final List<NativeLocalVaultLease> localLeases = new ArrayList<>();
   private Object localLeaseIncarnation = new Object();
@@ -69,14 +71,25 @@ final class NativeVault implements AutoCloseable {
     return state;
   }
   private State load() {
+    if (replacing) return empty();
     byte[] encoded = file.read();
     try {
       if (encoded != null) return decode(encoded);
       if (freshId == null) throw new Error("RECOVERY_REQUIRED");
-      State empty = new State();
-      empty.id = freshId; empty.selected = ""; empty.revision = 1; empty.fresh = true;
-      return empty;
+      return empty();
     } finally { if (encoded != null) Arrays.fill(encoded,(byte)0); }
+  }
+  private State empty() {
+    State empty = new State();
+    empty.id = freshId; empty.selected = ""; empty.revision = 1; empty.fresh = true;
+    return empty;
+  }
+  /** Starts restoring after a failed open. Nothing is moved or stored until an identity is committed. */
+  synchronized String recover(Object context) {
+    if (owner != context || !damaged || initialized) throw new Error("AUTHORIZATION_DENIED");
+    NativeVaultDamage.require(file);
+    freshId = id(); replacing = true; initialized = true; poisoned = false;
+    try { return snapshot(opened(context)); } finally { releaseState(); }
   }
   static long timestamp() {
     long value = System.currentTimeMillis();
@@ -93,7 +106,12 @@ final class NativeVault implements AutoCloseable {
   void persist(State value) {
     retireLocalLeases();
     byte[] clear = null;
-    try { clear=encode(value); file.write(clear, value.fresh); value.fresh=false; freshId=null; value.persistedHash=hash(clear); committedWrites++; }
+    try {
+      clear=encode(value);
+      if (replacing) { NativeVaultDamage.require(file); file.setAside(); }
+      file.write(clear, value.fresh); value.fresh=false; replacing=false; freshId=null; 
+      value.persistedHash=hash(clear); committedWrites++;
+    }
     catch (RuntimeException failure) { poisoned = true; close(); throw failure; }
     finally { if (clear!=null) Arrays.fill(clear,(byte)0); }
   }
@@ -105,13 +123,13 @@ final class NativeVault implements AutoCloseable {
       state = load();
       if (!state.fresh) freshId = null;
       initialized=true; return snapshot(state);
-    } catch (RuntimeException failure) { readFailed(failure); throw failure; }
+    } catch (RuntimeException failure) { damaged = !initialized && NativeVaultDamage.is(failure); readFailed(failure); throw failure; }
   }
   /** Creates the first identity. An installation that already has one is refused. */
   synchronized String create(Object context, String vault, long revision) { retireLocalLeases();
     try {
       State current = expected(context, vault, revision);
-      if (!current.fresh || hasCandidate()) throw new Error("AUTHORIZATION_DENIED");
+      if (!current.fresh || replacing || hasCandidate()) throw new Error("AUTHORIZATION_DENIED");
       Record first = new Record(new NativeSigningKey(), timestamp(), 0);
       current.records.add(first); current.selected = first.pubkey;
       persist(current); return snapshot(current);
@@ -122,6 +140,7 @@ final class NativeVault implements AutoCloseable {
   }
   private void verifyCurrent() {
     if (state == null) throw new Error("NOT_READY");
+    if (replacing) return;
     byte[] actual = null, expected = null;
     try {
       actual = file.read();

@@ -15,7 +15,7 @@ import { descriptorForPublishedArtifact } from '../../src/napplets/published-hos
 import { resolveNappletLink } from '../../src/napplets/resolve-link.ts';
 import { verifyArtifact, verifyManifest, type VerifiedNappletArtifact } from '../../src/napplets/verified-artifact.ts';
 import type { RoutingNativePort } from '../../src/routing/routing-port.ts';
-import { RoutingReviewService } from '../../src/routing/routing-review.ts';
+import { RoutingReviewService, type RoutingDecision } from '../../src/routing/routing-review.ts';
 import { ReviewSlot } from '../../src/shell/review-slot.ts';
 import type { TransitionSnapshot } from '../../src/security/identity-transition.ts';
 import { bundledDescriptor, resolveBundledSession } from '../../src/shell/fixtures.ts';
@@ -101,6 +101,7 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     reviewRevision: generation => generation === registration.generation ? focusRevision : null,
     send: () => false, newChannelId: () => '33333333-3333-4333-8333-333333333333', subscribe: lifecycle.subscribe,
   };
+  const answers: unknown[] = [];
   const held = new Map<string, string>(), responses = new Map<string, unknown>();
   const broker = createNappletLinkBroker({
     beforeClose: id => closed.push(id),
@@ -145,8 +146,10 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
         active();
         assert.equal(network,true);
         assert.equal(exact.manifest.eventId,target.eventId);
-        if (!await ask({publisher, appId, previousEventId:previous.eventId!, previousVersion:previous.version,
-          nextEventId:signed.id,nextVersion:target.version,domains:['relay'],optionalDomains:['keys','pow']})) return null;
+        const answer = await ask({publisher, appId, previousEventId:previous.eventId!, previousVersion:previous.version,
+          nextEventId:signed.id,nextVersion:target.version,domains:['relay'],optionalDomains:['keys','pow']});
+        answers.push(answer);
+        if (!answer) return null;
         active();
         return swapApproved ? {...target, eventId:'e'.repeat(64)} : target;
       },
@@ -169,9 +172,9 @@ function setup(initial = openNapplet(emptyWorkspace(), source), reviews = new Ro
     await until(() => reviews.getSnapshot() !== null);
     return reviews.getSnapshot()!;
   };
-  const decide = (id: string, allow: boolean) => reviews.decide(id, { allow });
+  const decide = (id: string, allow: boolean, choices: Partial<RoutingDecision> = {}) => reviews.decide(id, { allow, ...choices });
   return {
-    diagnostics, run, review, decide, reviews, responses, discarded, controller, transition, closed,
+    answers, diagnostics, run, review, decide, reviews, responses, discarded, controller, transition, closed,
     allowUpdate(swap=false) {allowUpdate=true; swapApproved=swap;},
     state: () => controller.getSnapshot().workspace, staged: () => staged, lookups,
     capacity, chooseOverview: () => openOverview?.(), fillViews: () => { hasRoom = false; }, refuseAdmission: () => { admit = false; },
@@ -742,9 +745,10 @@ for (const scenario of ['closed','other-card-id','decline','changed','blur']) {
     assert.equal(item.request.kind,'published-update');
     assert.equal(env.state().pins?.[0],saved);
     if (scenario === 'blur') env.unfocus();
-    else env.decide(item.id,scenario !== 'decline');
+    else env.decide(item.id,scenario !== 'decline',scenario === 'closed' ? {keepSecrets:true} : {});
     env.ready(); env.focusTarget();
     await pending;
+    if (scenario === 'closed') assert.deepEqual(env.answers,[{keepSecrets:true}]);
     const accepted = scenario === 'closed' || scenario === 'other-card-id';
     assert.equal(env.state().pins?.[0]?.eventId,accepted ? signed.id : saved.eventId);
     assert.equal(env.state().focusedId,accepted ? target.id : source.id);
