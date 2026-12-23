@@ -287,6 +287,22 @@ The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 an
 SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
 
+A separate workflow, `android-emulator.yml`, installs the standalone development
+app on a disposable offline Android 15 emulator and runs one short journey: cold
+launch with a new identity, typing in UX Lab, saved napplet data, one declined and
+one approved signature, then a restart that must keep the identity and the data.
+It reports only, and `main` does not require it until it has proved stable. The
+`android-emulator-journey` artifact holds the screenshots and device log. To run
+the same journey on your own disposable emulator, turn on airplane mode, install
+the app and run:
+
+```sh
+python3 -B tests/native/launch_journey.py --output "$(mktemp -d)"
+```
+
+An emulator pass does not cover protected hardware keys, screen-capture blocking
+or anything else that needs a phone.
+
 ## Test a pre-release napplet in the installed development shell
 
 Use one Hypergolic installation per device (`org.nostrocket.hypergolic.dev`).
