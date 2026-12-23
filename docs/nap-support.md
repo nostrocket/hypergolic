@@ -118,7 +118,8 @@ neighborhood and **Join with a code** scans one. An NFC-capable Android phone ca
 the same invite as a tag for a supported reader. Both paths work locally and
 require the same Bluetooth peer check and a Join or Decline review. If the sender uses an
 older build, or already has a pending invitation for that neighborhood, open
-**Invitations** in Nearby to review and join the pending invitation. The inviting
+**Invitations** in Nearby to review and join the pending invitation. Closing that
+review leaves the invitation waiting. Only **Decline** refuses it. The inviting
 phone then follows the other phone's decision. Closing the
 invite invalidates it. A newly issued code can be redeemed once and expires after three minutes, the Bluetooth pairing window. Earlier codes keep their original expiry.
 Camera and NFC access belong to the shell. Napplets keep their existing Neighbor API.

@@ -319,8 +319,10 @@ function WaitingBody({ticket, directory, act, busy, problem, close, fix}: {
 }) {
   const [done, setDone] = useState(false);
   const join = () => void act((catalog, owner) => catalog.acceptInvite(owner, ticket.peerKey, ticket.token)).then(setDone);
+  // Android Back and a tap outside only put the invitation away. Refusing it takes the Decline button.
+  const leave = () => { if (!busy) close(); };
   const decline = () => done ? close() : void act((catalog, owner) => catalog.declineInvite(owner, ticket.peerKey, ticket.token)).then(ok => { if (ok) close(); });
-  return <Sheet visible onClose={decline} label="invitation">
+  return <Sheet visible onClose={leave} label="invitation">
     <JoinContent inviter={otherPhone(directory, ticket.peerKey)} name={ticket.name} busy={busy} done={done} problem={problem} fix={fix}
       onJoin={join} onDecline={decline} />
   </Sheet>;
