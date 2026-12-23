@@ -66,6 +66,7 @@
         }
       ],
       "./plugins/withNativeCodecPatches.cjs",
+      "./plugins/withPinnedPods.cjs",
       "./plugins/withSceneLifecycle.cjs",
       "./plugins/withLaunchAppearance.cjs"
     ],
