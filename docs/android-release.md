@@ -5,10 +5,12 @@ release candidates target ARM64. `app.json` supplies the version and Android
 version code, which also sets the iOS build number. The Android release command
 uses GitHub Actions and Gradle and requires no Expo or EAS account.
 
-Expo configuration defaults to production. The `start`, `android`, `ios` and
-`build:tester` scripts explicitly use the development variant and the separate
-`org.nostrocket.hypergolic.dev` application ID. For a direct development
-prebuild or export, set `HYPERGOLIC_VARIANT=development` in the environment.
+Expo configuration defaults to production. The `start`, `android`, `ios`,
+`prebuild:android`, `prebuild:ios` and `build:tester` scripts use the development
+variant and the separate `org.nostrocket.hypergolic.dev` application ID.
+`prebuild:android:production` and `prebuild:ios:production` generate the production
+project; the release command uses the first. For a direct development Expo or Gradle
+command, set `HYPERGOLIC_VARIANT=development` in the environment.
 
 New production identities start with an empty workspace and Discover. The
 production runtime includes Discover and NAP Support. Development builds also
@@ -67,7 +69,7 @@ before approving access to that environment.
    without signing secrets. The protected signing job runs on a separate runner,
    installs no application dependencies, verifies the source receipt and signs.
 4. The final job gets repository-write access and creates a **draft** release
-   `v0.1.0` containing the signed APK, `SHA256SUMS` and `build.json`. It cannot
+   named for the version, such as `v0.7.1`, containing the signed APK, `SHA256SUMS` and `build.json`. It cannot
    replace an existing release or reuse an existing tag. A draft is not an anonymous download channel.
 5. Test those exact bytes without Metro using the Android-applicable
    [acceptance matrix](../tests/acceptance-matrix.json). Record the SHA-256,
@@ -124,17 +126,15 @@ repository tokens and inherited Node/Expo overrides. Do not run concurrent
 Android prebuild/Gradle jobs; release and tester packaging share a build lock.
 Existing `build:tester` remains for interactive development previews.
 
-## Distribution setup still needed
+## Distribution
 
-Before launch, make `https://hypergolic.space` serve download/support and privacy
-information, and verify every About link after the new documents reach `main`.
-The site can link to the GitHub APK; a separate binary host is unnecessary.
-GitHub Releases also supplies the upstream source for Obtainium.
+Signed Android releases are published on
+[GitHub Releases](https://github.com/nostrocket/hypergolic/releases), and the
+[website](https://hypergolic.sh) links to them. GitHub Releases can also serve as
+the source for Obtainium. There is no separate binary host.
 
-Choose the project's Nostr publisher identity, then use the current
-[Zapstore publisher flow](https://zapstore.dev/docs/publish) to prepare metadata,
-screenshots and certificate linkage. Publish its listing only after the accepted
-GitHub APK is public. APK signing and Nostr catalog signing are separate keys.
-Website deployment, Zapstore publishing, Obtainium import validation and full
-Android device acceptance are follow-up launch work. iOS App Store packaging
-and full iOS acceptance remain separate.
+Zapstore listings use the [Zapstore publisher flow](https://zapstore.dev/docs/publish)
+and the project's Nostr publisher identity. APK signing and Nostr catalog signing
+are separate keys. Publish a listing only after the accepted GitHub APK is public.
+
+iOS App Store packaging and full iOS acceptance remain open.
