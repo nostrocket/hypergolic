@@ -1,5 +1,5 @@
 {
-  "comment": "Every script under tests/native that uses a compiler or a device tool. ci runs through scripts/run-native-proofs.mjs; workflow is called by its own check.yml step.",
+  "comment": "Every script under tests/native that uses a compiler or a device tool. ci runs through scripts/run-native-proofs.mjs; workflow is called by its own step in check.yml or android-emulator.yml.",
   "ci": {
     "android-approval-authority/runner.py": {
       "linux": ["--output", "{output}"]
@@ -88,6 +88,7 @@
     "codecs/cpp-notices.cjs",
     "finite-media/prove.py",
     "home-frame-scheduler/run.py",
+    "launch_journey.py",
     "outbox/publication/android_neighbor_receipt.py",
     "outbox/publication/neighbor_receipt_run.py",
     "published-body/run.py",
