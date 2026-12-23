@@ -19,6 +19,7 @@ SOURCES = [
     'modules/signer-core/ios/NativeSignerReviewPanel.swift',
     'modules/signer-core/shared/hypergolic_signer.c',
     'modules/signer-core/shared/hypergolic_nip44.c',
+    'modules/signer-core/shared/hypergolic_nip49.c',
     'modules/signer-core/vendor/monocypher/src/monocypher.c',
     'modules/signer-core/vendor/secp256k1/src/secp256k1.c',
     'modules/signer-core/vendor/secp256k1/src/precomputed_ecmult.c',
@@ -84,7 +85,7 @@ def project(output, bridge=False):
             'productType': 'com.apple.product-type.' + kind, 'buildConfigurationList': cfg,
             'buildPhases': [phase, frameworks, resource_phase], 'dependencies': [], 'buildRules': []})
     bridging_header = output / 'NativeSignerBridge.h'
-    bridging_header.write_text('#include "hypergolic_signer.h"\n#include "hypergolic_nip44.h"\n')
+    bridging_header.write_text('#include "hypergolic_signer.h"\n#include "hypergolic_nip44.h"\n#include "hypergolic_nip49.h"\n')
     app = target('SignerProbe', BUNDLE, 'application', [HERE / 'App/AppDelegate.swift'] + [REPO / p for p in SOURCES],
         {'INFOPLIST_KEY_UILaunchScreen_Generation': 'YES', 'INFOPLIST_KEY_UIApplicationSceneManifest_Generation': 'YES', 'SWIFT_OBJC_BRIDGING_HEADER': str(bridging_header)})
     unit = target('SignerCoreTests', BUNDLE + '.unit', 'bundle.unit-test', [HERE / 'Tests/SignerCoreTests.swift'],
