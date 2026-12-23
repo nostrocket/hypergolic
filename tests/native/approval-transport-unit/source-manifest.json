@@ -3,7 +3,7 @@
   "productionSources": {
     "modules/napplet-host/ios/NativeCanonicalJSON.swift": "782f7815be69c649958417bcd76c8a32c4780cbc0a930d41c00ef77af0d5ad7d",
     "modules/napplet-host/ios/NativeAppDataPolicy.swift": "95e323bf2b2d145663614fa65bf6722f1a85490243130722d279852ebd35f36f",
-    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "461b90c3c1ccb94fc763fefbce067d3c41c53d0d77de112a43fd12b286f6b419",
+    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "f9ac9dc4e0cb9986b7fb6f51bd8e1758084f76854566773fe6a07bb71e4b863d",
     "modules/napplet-host/ios/NativeOutboxPlan.swift": "474b5c70ddcbd40b83d9fd96a0cdb14ebd977c53f523428479099053f6ee6392",
     "modules/napplet-host/ios/NativeCommonPlan.swift": "25be204953dfeedd5575e5022e005148ce572e3ea4156863ad54cabe4c9eb672",
     "modules/napplet-host/ios/NativeCommonNpub.swift": "d74c599eb1129b560e7ba23e9ab6eadb5c93efa6dc5cfb36660f5ccc608affad",

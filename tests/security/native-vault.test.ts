@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { captureUploadSnapshot } from '../../src/uploads/upload-snapshot.ts';
 import { secret, pubkey, second, first, candidate, harness, event, authority } from './native-vault-harness.ts';
 import { finalizeEvent } from 'nostr-tools/pure';
 import { captureNativeVaultSnapshot } from '../../src/security/native-identity-vault.ts';
@@ -90,6 +92,21 @@ test('ordinary signing rejects missing source, upload source and reserved auth k
   await assert.rejects(vault.signApproved(event, { ...authority(), nativeSource: { kind: 'upload', token: 'wrong-lane' } }), { code: 'AUTHORIZATION_DENIED' });
   for (const kind of [22242, 24242, 27235]) await assert.rejects(vault.signApproved({ ...event, event: { ...event.event, kind } }, authority()), { code: 'AUTHORIZATION_DENIED' });
   assert.equal(calls.length, 0);
+});
+
+test('upload signing sends only a captured upload snapshot from an upload source', async () => {
+  const { vault, calls } = harness(); await vault.open();
+  const upload = await captureUploadSnapshot(new Uint8Array([1, 2, 3]), pubkey, 'https://files.example.org',
+    'application/octet-stream', 1, async bytes => createHash('sha256').update(bytes).digest('hex'));
+  const source = () => ({ ...authority(), nativeSource: { kind: 'upload' as const, token: 'native_upload_token_0001' } });
+  for (const forged of [{ ...upload }, { ...upload, destination: 'https://other.example.org' }]) {
+    await assert.rejects(async () => vault.signApprovedUpload(forged, source()));
+  }
+  await assert.rejects(vault.signApprovedUpload(upload, authority()), { code: 'AUTHORIZATION_DENIED' });
+  assert.deepEqual(calls, []);
+  const signed = await vault.signApprovedUpload(upload, source());
+  assert.equal(signed.pubkey, pubkey); assert.deepEqual(signed.tags, upload.authorization.tags);
+  assert.deepEqual(calls, ['sign:upload:native_upload_token_0001']);
 });
 
 test('mutated native signing result is independently rejected', async () => {
