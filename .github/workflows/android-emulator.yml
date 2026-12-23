@@ -36,7 +36,7 @@ jobs:
       - run: pnpm run prebuild:android
       - name: Build the standalone development app for the emulator
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+        run: for n in 1 2 3; do ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64 && exit 0; sleep 45; done; exit 1
       - name: Sign it with a throwaway key
         run: |
           tools="$ANDROID_HOME/build-tools/37.0.0"
