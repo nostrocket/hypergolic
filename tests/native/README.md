@@ -1,3 +1,20 @@
+# Native tests
+
+## Proofs that CI runs
+
+[`proofs.json`](proofs.json) lists every script here that uses a compiler or a
+device tool. A quality test fails if a script is missing from it.
+
+- `ci`: run by `node scripts/run-native-proofs.mjs linux` or `macos`. A proof that
+  compiles Java and Swift runs each half on its own host with `--platform`.
+- `workflow`: called by its own step in `check.yml`, usually because it needs a
+  built app or library.
+- `manual`: not run in CI, with the reason.
+
+The Linux set needs JDK 17, Node, OpenSSL, CMake and Clang with its sanitizer
+runtime (`libclang-rt-18-dev` on Ubuntu 24.04). Without `--platform`, a combined
+proof runs both halves and also compares their shared formats.
+
 # Native host trace driver
 
 This driver tests the installed Android app. It never starts a desktop browser, installs an APK, clears app data, creates an identity, changes source, or starts/stops Metro or an emulator. Use an authorized disposable test device. It writes private run evidence, including temporary fixture text, so do not use this early fixture driver on personal napplets or secret-entry screens.
