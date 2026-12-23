@@ -1,5 +1,6 @@
 name: iOS Simulator
-# Reports only. Mac runners are scarce, so it runs when the signing review or this test changes.
+# Reports only, and only when the signing review or this test changes. It uses macos-26 because
+# the xcode-27 runners that compile the release build are scarce.
 on:
   pull_request:
     paths:
@@ -17,10 +18,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   signing-review:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 75
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       EXPO_NO_TELEMETRY: '1'
       HYPERGOLIC_VARIANT: development
       HYPERGOLIC_SIMULATOR_IDENTITY: '1'
