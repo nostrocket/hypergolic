@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: android-emulator-${{ github.ref }}
   cancel-in-progress: true
@@ -19,37 +20,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            runtime/pnpm-lock.yaml
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: temurin
-          java-version: '17.0.20+101'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run runtime:install
-      - run: pnpm run prebuild:android
-      - name: Build the standalone development app for the emulator
-        working-directory: android
-        run: for n in 1 2 3; do ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64 && exit 0; sleep 45; done; exit 1
-      - name: Sign it with a throwaway key
-        run: |
-          tools="$ANDROID_HOME/build-tools/37.0.0"
-          key="$RUNNER_TEMP/throwaway.p12"
-          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass throwaway -alias test \
-            -keyalg RSA -keysize 2048 -validity 2 -dname CN=emulator-test
-          "$tools/zipalign" -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" sign --ks "$key" --ks-pass pass:throwaway --out "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/aligned.apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: scratch-app
-          path: ${{ runner.temp }}/app.apk
-          retention-days: 1
+      - name: Reuse the app built by the last run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51413309466 -n scratch-app -D "$RUNNER_TEMP" && ls -l "$RUNNER_TEMP/app.apk"
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules

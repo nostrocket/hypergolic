@@ -43,6 +43,11 @@ class SavedData(Journey):
 
     def show(self, name, rows):
         for user, tables in rows.items():
+            for table, found in tables.items():
+                if table.endswith(':workspaces'):
+                    text = str(found[0].get('payload'))
+                    if re.fullmatch('[0-9a-f]+', text): text = bytes.fromhex(text).decode(errors='replace')
+                    print(f'  cards {user[:8]}: ' + ', '.join(re.findall(r'"id":"([^"]+)"', text)), flush=True)
             print(f'  {name} {user[:8]}: ' + ', '.join(f"{table.split(':')[1]}={len(found)}" for table, found in sorted(tables.items())), flush=True)
 
     def versions(self, rows, user):
@@ -160,7 +165,7 @@ class SavedData(Journey):
         row = PROOF['publisher'] + '-' + PROOF['app']
         self.leave_settings(); self.room('saved-data')
         nodes = self.driver.wait(lambda found: any(identifier(node).startswith('saved-data-remove-') for node in found), 'saved napplets')[1]
-        lab = self.reveal(lambda found: next((node for node in found if visible(node) and node.get('_webview-depth') == 0 and 'open card to remove its data' in label(node)), None), 'open card notice', 'ScrollView')
+        lab = self.reveal(lambda found: next((node for node in found if visible(node) and node.get('_webview-depth') == 0 and re.search(r'open cards? to remove its data', label(node))), None), 'open card notice', 'ScrollView')
         self.expect(lab is not None, 'The open State Lab card should block removal')
         self.press('saved-data-remove-' + row)
         self.driver.wait(lambda found: find(found, 'saved-data-delete-' + row) is not None, 'the confirmation')
