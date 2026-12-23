@@ -250,7 +250,7 @@ import UIKit
     let card = column(views, spacing: 6)
     card.isLayoutMarginsRelativeArrangement = true
     card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
-    card.backgroundColor = .secondarySystemBackground
+    card.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
     card.layer.cornerRadius = 12
     card.layer.borderWidth = 1
     card.layer.borderColor = (UIColor(named: border) ?? .separator).cgColor
@@ -260,7 +260,7 @@ import UIKit
     let label = UILabel()
     label.text = displayReviewText(text, isJSON: false)
     label.font = font(style, exact: exact)
-    label.textColor = muted ? .secondaryLabel : UIColor(named: "ShellText") ?? .label
+    label.textColor = muted ? UIColor(named: "ShellMuted") ?? .secondaryLabel : UIColor(named: "ShellText") ?? .label
     label.adjustsFontForContentSizeCategory = true
     label.numberOfLines = 0
     if exact { label.lineBreakMode = .byCharWrapping }
