@@ -2,7 +2,7 @@
 """Real native Java/Swift fixed-hash TLS GETs; injected metadata store, no disk or app acceptance."""
 import json,socket,ssl,subprocess,tempfile,threading,time
 from pathlib import Path
-from tls_run import certificate,ROOT,HERE,JAVA,SWIFT,HASH
+from tls_run import certificate,selected_languages,ROOT,HERE,JAVA,SWIFT,HASH
 
 def serve(listener,pem,key,mode,observed,errors,checkpoint):
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(str(pem),str(key));listener.settimeout(1.5)
@@ -56,14 +56,17 @@ def serve(listener,pem,key,mode,observed,errors,checkpoint):
     finally:listener.close()
 
 def main():
+    languages=selected_languages()
     with tempfile.TemporaryDirectory(prefix='hg-recovery-tls-') as temporary:
         out=Path(temporary);key,pem,der=certificate(out,'files.example.com,DNS:other.example.com');wrong_key,wrong_pem,wrong_der=certificate(out,'other.example.com')
-        names=['NativeSigningHold','UploadFileProfile','UploadPngProfile','UploadPngMetadata','NativeUploadAuthority','UploadRecoveryLedger','UploadRecoveryReadAuthority','UploadRecoveryHttps','NativeTransportTickets', 'PublishedHttpsRequestOwner','PublishedHttpsTransport','PublishedHttpsResponseReader','PublicAddressPolicy']
-        subprocess.run(['javac','-Xlint:all','-Werror','-d',str(out),*[str(JAVA/(name+'.java')) for name in names],str(HERE/'UploadRecoveryTLSProof.java')],check=True)
-        names=['UploadFileProfile','UploadPngProfile','UploadPngMetadata','NativeUploadAuthority','UploadRecoveryLedger','UploadRecoveryReadAuthority','PublishedHTTPResponse','PublishedPinnedHTTPS','PublicAddressPolicy']
-        subprocess.run(['swiftc','-swift-version','6','-D','HYPERGOLIC_NETWORK_PROOF','-warnings-as-errors','-module-cache-path',str(out/'swift-cache'),*[str(SWIFT/(name+'.swift')) for name in names],str(HERE/'UploadRecoveryTLSProof.swift'),'-o',str(out/'swift-proof')],check=True)
+        if 'Java' in languages:
+            names=['NativeSigningHold','UploadFileProfile','UploadPngProfile','UploadPngMetadata','NativeUploadAuthority','UploadRecoveryLedger','UploadRecoveryReadAuthority','UploadRecoveryHttps','NativeTransportTickets', 'PublishedHttpsRequestOwner','PublishedHttpsTransport','PublishedHttpsResponseReader','PublicAddressPolicy']
+            subprocess.run(['javac','-Xlint:all','-Werror','-d',str(out),*[str(JAVA/(name+'.java')) for name in names],str(HERE/'UploadRecoveryTLSProof.java')],check=True)
+        if 'Swift' in languages:
+            names=['UploadFileProfile','UploadPngProfile','UploadPngMetadata','NativeUploadAuthority','UploadRecoveryLedger','UploadRecoveryReadAuthority','PublishedHTTPResponse','PublishedPinnedHTTPS','PublicAddressPolicy']
+            subprocess.run(['swiftc','-swift-version','6','-D','HYPERGOLIC_NETWORK_PROOF','-warnings-as-errors','-module-cache-path',str(out/'swift-cache'),*[str(SWIFT/(name+'.swift')) for name in names],str(HERE/'UploadRecoveryTLSProof.swift'),'-o',str(out/'swift-proof')],check=True)
         rows=[]
-        for language in ['Java','Swift']:
+        for language in languages:
             for mode in ['redirect-valid','redirect-two','redirect-third','redirect-loop','redirect-changed-hash','redirect-credentials','redirect-query','redirect-private','redirect-http','redirect-alternate404','redirect-original404','redirect-wrong-hash','redirect-truncated','redirect-mixed-dns','redirect-cancel','present','chunked','absent','wrong-hash','wrong-size','truncated','trailing','ambiguous','redirect','quota','encoding','cancel-before','cancel-read','mixed-dns','untrusted','wrong-host']:
                 listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen(1);port=listener.getsockname()[1]
                 observed={'connections':0,'gets':0,'puts':0};errors=[]

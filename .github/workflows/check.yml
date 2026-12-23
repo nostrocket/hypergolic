@@ -118,6 +118,12 @@ jobs:
           pnpm run test:release
       - name: Native harness regressions without device dispatch
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/native -p 'test_*.py'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17.0.20+101'
+      - name: Native proofs that run on Linux
+        run: node scripts/run-native-proofs.mjs linux
   exports:
     runs-on: ubuntu-24.04
     strategy:
@@ -430,6 +436,8 @@ jobs:
         run: |
           python3 tests/native/published-body/run.py
           python3 tests/native/published-https/run.py
+      - name: Native proofs that run on macOS
+        run: node scripts/run-native-proofs.mjs macos
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios:production
       - run: pod install
