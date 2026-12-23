@@ -255,9 +255,15 @@ final class KeyJourneyTests: XCTestCase {
     if close.exists && close.isHittable {
       close.tap()
     } else if outside.exists {
-      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+      // Between the last button and the sheet. A tap at the very top goes to the status bar instead.
+      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.525)).tap()
     } else {
       app.swipeDown(velocity: .fast)
+    }
+    if !sheet.waitForNonExistence(timeout: 10) {
+      print("STEP share-sheet-needs-a-drag")
+      let top = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+      top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 350)))
     }
     try until("the share sheet closed") { !sheet.exists }
     XCTAssertNotEqual(notice, "Backup shared.", "A cancelled share was reported as shared")
