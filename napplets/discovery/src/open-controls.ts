@@ -6,7 +6,7 @@ export function createOpenControls(
   requestOpen: (entry: CatalogEntry, control: HTMLButtonElement, feedback: HTMLElement) => Promise<void>,
 ) {
   function openButton(entry: CatalogEntry, placement: 'row' | 'detail', feedback: HTMLElement): HTMLButtonElement {
-    const control = button('', `primary ${placement}-open open-action`, event =>
+    const control = button('', `${placement === 'detail' ? 'primary' : 'secondary'} ${placement}-open open-action`, event =>
       void requestOpen(entry, event.currentTarget as HTMLButtonElement, feedback));
     control.dataset.openVersion = entry.publication.signed.event.id;
     control.dataset.openTitle = entry.publication.title;

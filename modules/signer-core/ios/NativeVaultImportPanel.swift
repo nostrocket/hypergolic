@@ -17,6 +17,8 @@ import HypergolicIdentityStore
 /// Native entry owns all text, paste and validation. It emits a C key owner, never text or bytes.
 @MainActor final class NativeVaultImportPanel: UIViewController {
   private let input = NativePrivateKeyField()
+  private let password = NativePrivateKeyField()
+  private let proceed = UIButton(type: .system)
   private let status = UILabel()
   private let current: @Sendable () -> Bool
   private let complete: (NativeVaultKey?) -> Void
@@ -26,66 +28,71 @@ import HypergolicIdentityStore
   }
   required init?(coder: NSCoder) { nil }
   override func viewDidLoad() {
-    super.viewDidLoad(); view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
-    view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
-    let title = UILabel(); title.text = "Import an identity"; title.numberOfLines = 0
-    title.font = .preferredFont(forTextStyle: .title2); title.adjustsFontForContentSizeCategory = true
-    let explanation = UILabel(); explanation.text = "Enter your nsec here. Your private key stays in native storage. Import does not switch accounts until you confirm the transition."
-    explanation.font = .preferredFont(forTextStyle: .body); explanation.numberOfLines = 0
-    explanation.adjustsFontForContentSizeCategory = true
-    input.isSecureTextEntry = true; input.placeholder = "nsec1…"
-    input.autocorrectionType = .no; input.autocapitalizationType = .none; input.spellCheckingType = .no
-    input.smartQuotesType = .no; input.smartDashesType = .no; input.smartInsertDeleteType = .no
+    super.viewDidLoad()
+    nativeSecretField(input, name: "Private key or encrypted backup", identifier: "native-vault.import-secret")
     input.keyboardType = .asciiCapable; input.textContentType = nil
-    input.borderStyle = .roundedRect; input.accessibilityLabel = "Private key input"
-    input.accessibilityIdentifier = "native-vault.import-secret"
-    input.font = .preferredFont(forTextStyle: .body); input.adjustsFontForContentSizeCategory = true
-    input.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
-    status.numberOfLines = 0; status.font = .preferredFont(forTextStyle: .body)
+    input.addAction(UIAction { [weak self] _ in self?.inputChanged() }, for: .editingChanged)
+    nativeSecretField(password, name: "Backup password", identifier: "native-vault.import-password")
+    password.isHidden = true
+    status.numberOfLines = 0; status.font = .preferredFont(forTextStyle: .body); status.adjustsFontForContentSizeCategory = true
     status.accessibilityIdentifier = "native-vault.import-status"
     let cancel = UIButton(type: .system); cancel.setTitle("Cancel", for: .normal)
     cancel.accessibilityIdentifier = "native-vault.import-cancel"
     cancel.addAction(UIAction { [weak self] _ in self?.clear(); self?.complete(nil) }, for: .touchUpInside)
-    let prepare = UIButton(type: .system); prepare.setTitle("Continue", for: .normal)
-    prepare.accessibilityIdentifier = "native-vault.import-continue"
-    prepare.addAction(UIAction { [weak self] _ in self?.prepare() }, for: .touchUpInside)
-    for button in [cancel, prepare] { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true }
-    var primary = UIButton.Configuration.filled()
-    primary.title = prepare.currentTitle
-    primary.baseBackgroundColor = view.tintColor
-    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
-    primary.titleLineBreakMode = .byWordWrapping
-    primary.cornerStyle = .medium
-    prepare.configuration = primary
-    let actions = UIStackView(arrangedSubviews: [cancel, prepare]); actions.spacing = 8; actions.axis = .vertical; actions.distribution = .fillEqually
-    let stack = UIStackView(arrangedSubviews: [title, explanation, input, status, actions])
-    stack.axis = .vertical; stack.spacing = 24; stack.translatesAutoresizingMaskIntoConstraints = false
-    let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(scroll); scroll.addSubview(stack)
-    NSLayoutConstraint.activate([
-      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-      scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-      stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-      stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-      stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
-      stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-      stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
-    ])
+    proceed.setTitle("Continue", for: .normal)
+    proceed.accessibilityIdentifier = "native-vault.import-continue"
+    proceed.addAction(UIAction { [weak self] _ in self?.prepare() }, for: .touchUpInside)
+    layoutNativePanel([nativePanelText("Import an identity", style: .title2),
+      nativePanelText("Enter your nsec, or an encrypted backup that starts with ncryptsec. Your private key stays in native storage. Import does not switch accounts until you confirm the transition."),
+      input, password, status], cancel: cancel, primary: proceed)
   }
-  func clear() { input.text = nil; input.resignFirstResponder(); viewIfLoaded?.isHidden = true }
+  func clear() {
+    for field in [input, password] { field.text = nil; field.resignFirstResponder() }
+    viewIfLoaded?.isHidden = true
+  }
+  private var entered: String { (input.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var isEncrypted: Bool { entered.lowercased().hasPrefix("ncryptsec1") }
+  private func inputChanged() { password.isHidden = !isEncrypted }
+  private func say(_ text: String) {
+    status.text = text
+    UIAccessibility.post(notification: .announcement, argument: text)
+  }
+  private func deliver(_ key: NativeVaultKey) {
+    clear()
+    guard current() else { key.destroy(); complete(nil); return }
+    complete(key)
+  }
   private func prepare() {
     guard current(), UIApplication.shared.applicationState == .active else { clear(); complete(nil); return }
+    if isEncrypted { openBackup(); return }
     do {
-      guard let text = input.text, text.utf8.count <= 128 else { throw NativeVaultFailure.invalidInput }
+      let text = entered
+      guard text.utf8.count <= 128 else { throw NativeVaultFailure.invalidInput }
       var secret = try NativeSignerSecretCodec.decodeNsec(text)
       defer { secret.resetBytes(in: 0..<secret.count) }
-      let key = try NativeVaultKey(secret: secret)
-      input.text = nil; input.resignFirstResponder()
-      guard current() else { key.destroy(); clear(); complete(nil); return }
-      complete(key)
-    } catch { input.text = nil; status.text = "Enter a valid nsec private key." }
+      deliver(try NativeVaultKey(secret: secret))
+    } catch { input.text = nil; say("Enter a valid nsec private key or encrypted backup.") }
+  }
+  private func openBackup() {
+    guard let secret = password.text, !secret.isEmpty else { say("Enter the password for this backup."); return }
+    let text = Data(entered.lowercased().utf8), bytes = NativeBackupPassword.bytes(secret)
+    let controls: [UIControl] = [input, password, proceed]
+    for control in controls { control.isEnabled = false }
+    say("Decrypting…")
+    Task { [weak self] in
+      let result = await Task.detached { () -> Result<NativeVaultKey, any Error> in
+        var password = bytes
+        defer { password.resetBytes(in: 0..<password.count) }
+        return Result { try NativeVaultKey.openBackup(text: text, password: password) }
+      }.value
+      guard let self, self.viewIfLoaded?.isHidden == false else { try? result.get().destroy(); return }
+      switch result {
+      case .success(let key): self.deliver(key)
+      case .failure(let error):
+        for control in controls { control.isEnabled = true }
+        self.say((error as? NativeBackupUnreadable)?.explanation ?? "The backup could not be opened. Try again.")
+      }
+    }
   }
 }
 

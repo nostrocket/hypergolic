@@ -3,6 +3,7 @@ import type { ReviewSlot } from './review-slot';
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { RecoveryScreen } from './RecoveryScreen';
+import { SaveNotice } from './SaveNotice';
 import { ShellModal as Modal } from './ShellModal';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { WorkspaceController } from '../storage/workspace-controller';
@@ -19,12 +20,14 @@ export function WorkspaceEntry({ identity, controller, blocked, settingsComponen
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const homeIdleBlocked = state.saving || state.error !== null;
   const getWorkspace = () => controller.getSnapshot().workspace;
-  return <View style={styles.screen} collapsable={false} testID={state.saving ? 'workspace-saving' : 'workspace-saved'}>
-    {approvals ? <ApprovalWorkspace homeIdleBlocked={homeIdleBlocked} views={controller.views} service={approvals} uploads={uploads} cvm={cvm} reviewSlot={reviewSlot} epoch={epoch} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />
-      : <Shell homeIdleBlocked={homeIdleBlocked} views={controller.views} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />}
+  const saveNotice = <SaveNotice reason={state.unsaved} saving={state.saving} onRetry={controller.retry} />;
+  const saved = state.unsaved ? 'workspace-unsaved' : 'workspace-saved';
+  return <View style={styles.screen} collapsable={false} testID={state.saving ? 'workspace-saving' : saved}>
+    {approvals ? <ApprovalWorkspace homeIdleBlocked={homeIdleBlocked} saveNotice={saveNotice} views={controller.views} service={approvals} uploads={uploads} cvm={cvm} reviewSlot={reviewSlot} epoch={epoch} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />
+      : <Shell homeIdleBlocked={homeIdleBlocked} saveNotice={saveNotice} views={controller.views} identity={identity} footer={footer} blocked={blocked} settingsComponent={settingsComponent} workspace={state.workspace} getWorkspace={getWorkspace} onWorkspaceChange={controller.change} />}
     <Modal visible={state.error !== null} animationType="none" onRequestClose={() => undefined}>
-      <SafeAreaProvider><RecoveryScreen heading="Workspace changes could not be saved"
-        detail="Your open napplets are still loaded. Restart the app to reopen your workspace from saved data." /></SafeAreaProvider>
+      <SafeAreaProvider><RecoveryScreen heading="Your workspace has stopped"
+        detail="Restart the app to reopen it from saved data." /></SafeAreaProvider>
     </Modal>
   </View>;
 }

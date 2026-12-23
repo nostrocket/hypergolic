@@ -34,7 +34,8 @@ internal class NativeBackupPanel {
   private class Pending(val valid: () -> Boolean, val close: () -> Unit)
   private var pending: Pending? = null // Main thread only.
 
-  private class SecretView(context: Context, private val secret: CharArray, private val valid: () -> Boolean) : View(context) {
+  private class SecretView(context: Context, private val secret: CharArray, private val valid: () -> Boolean,
+    private val shown: () -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = panelColor(context, android.R.attr.colorForeground, Color.WHITE); typeface = Typeface.MONOSPACE }
     init {
       importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -49,6 +50,7 @@ internal class NativeBackupPanel {
     override fun onDraw(canvas: Canvas) {
       super.onDraw(canvas)
       if (!valid() || !hasWindowFocus()) return
+      shown()
       val scale = resources.displayMetrics.density
       // Fixed 21-character lines keep the exact 63-character nsec legible without selectable text.
       paint.textSize = minOf(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 18f, resources.displayMetrics), (width - 32 * scale) / 13f)
@@ -64,7 +66,7 @@ internal class NativeBackupPanel {
           var failure: Exception? = null
           lateinit var request: Pending
           lateinit var tick: Runnable
-          val view = SecretView(activity, secret) { authority.canReveal(lease) }
+          val view = SecretView(activity, secret, { authority.canReveal(lease) }) { authority.shown(lease) }
           val dialog = object : Dialog(activity) {
             override fun onWindowFocusChanged(hasFocus: Boolean) {
               super.onWindowFocusChanged(hasFocus)
@@ -85,9 +87,16 @@ internal class NativeBackupPanel {
               }
             }
           }
+          val time = TextView(activity)
+          val keep = Button(activity)
           tick = Runnable {
             if (pending === request) {
-              if (!request.valid()) request.close() else main.postDelayed(tick, 200)
+              if (!request.valid()) request.close() else {
+                val seconds = (authority.remaining(lease) + 999) / 1000
+                time.text = if (seconds >= 60) "Hides in %d:%02d".format(seconds / 60, seconds % 60) else "Hides in $seconds seconds"
+                keep.isEnabled = authority.canExtend(lease)
+                main.postDelayed(tick, 200)
+              }
             }
           }
           pending = request
@@ -102,8 +111,14 @@ internal class NativeBackupPanel {
             }
             fun label(value: String, size: Float) = TextView(activity).apply { text = value; textSize = size; setTextColor(panelColor(activity, android.R.attr.colorForeground, Color.WHITE)) }
             layout.addView(label("Write down your private key", 22f))
-            layout.addView(label("Anyone with this key controls your identity. Keep it private. This reveal closes after one minute.", 16f))
+            layout.addView(label("Anyone with this key controls your identity. Keep it private. You can keep it on screen for up to five minutes.", 16f))
             layout.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (112 * scale).toInt()))
+            layout.addView(time.apply { textSize = 16f; setTextColor(panelColor(activity, android.R.attr.colorForeground, Color.WHITE)) })
+            layout.addView(keep.apply {
+              text = "Keep showing"
+              filterTouchesWhenObscured = true
+              setOnClickListener { authority.extend(lease); main.removeCallbacks(tick); tick.run() }
+            })
             layout.addView(Button(activity).apply {
               text = "Hide private key"
               filterTouchesWhenObscured = true

@@ -273,6 +273,11 @@ export class ApprovalService {
   async approve(id: string, review: ApprovalReview = {}): Promise<readonly RelayOutcome[]> {
     this.refresh();
     const item = this.snapshot.current;
+    const outcomes = await this.approveCurrent(item, id, review);
+    if (item && outcomes.some(row => row.status === 'accepted')) this.effects.published?.(item.event.selectedPubkey);
+    return outcomes;
+  }
+  private async approveCurrent(item: ApprovalItem | null, id: string, review: ApprovalReview): Promise<readonly RelayOutcome[]> {
     if (!item || item.id !== id || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && review.confirmedListId !== id && !review.native?.confirmation)) denied();
     const entry = this.entries.find(candidate => candidate.id === id)!;
     let response: string | null = null;

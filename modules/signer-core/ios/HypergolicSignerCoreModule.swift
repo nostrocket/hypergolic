@@ -152,6 +152,15 @@ public final class HypergolicSignerCoreModule: Module {
       guard let revision = try? nativeVaultRevision(revision) else { return nil }
       return try nativeVaultResult { try nativeVault.lease().handoffs.preparationState(vaultID: vaultID, revision: revision, attemptID: attemptID) }
     }
+    AsyncFunction("recoverNativeVaultAsync") { () async throws -> String in
+      try await nativeVaultResult { try await nativeVault.lease().session().recover() }
+    }
+    AsyncFunction("createNativeIdentityAsync") { (vaultID: String, revision: Double) async throws -> String in
+      try await nativeVaultResult {
+        let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID)
+        return try await nativeVault.lease().session().create(vaultID: vaultID, revision: revision)
+      }
+    }
     AsyncFunction("prepareNativeImportAsync") { (vaultID: String, revision: Double) async throws -> String? in
       try await nativeVaultResult {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID)
@@ -211,6 +220,20 @@ public final class HypergolicSignerCoreModule: Module {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)
         try await nativeVault.lease().session().backup(pubkey: pubkey, vaultID: vaultID, revision: revision)
       }
+    }
+    // Android 8 to 10 confirm the screen lock before an action. Here each action authenticates itself.
+    AsyncFunction("confirmNativeDeviceAsync") { (_: String) async -> Bool in true }
+    AsyncFunction("createNativeEncryptedBackupAsync") { (pubkey: String, vaultID: String, revision: Double) async throws -> Bool in
+      try await nativeVaultResult {
+        let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)
+        return try await nativeVault.lease().session().createEncryptedBackup(pubkey: pubkey, vaultID: vaultID, revision: revision)
+      }
+    }
+    AsyncFunction("deliverNativeEncryptedBackupAsync") { (method: String) async throws -> Bool in
+      try await nativeVaultResult { try await nativeVault.lease().session().deliverBackup(method) }
+    }
+    Function("discardNativeEncryptedBackup") { () throws in
+      try nativeVaultResult { try nativeVault.lease().discardBackup() }
     }
     AsyncFunction("listConversationTrustAsync") { (user: String, vaultID: String, value: Double) async throws -> String in
       try await nativeVaultResult {

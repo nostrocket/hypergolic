@@ -1,3 +1,4 @@
+import {accepted, reviewAnswer} from '../napplets/saved-data-offer.ts';
 import {PublishedLoadError} from '../napplets/loader.ts';
 import type {VerifiedNappletArtifact} from '../napplets/verified-artifact.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
@@ -34,16 +35,16 @@ export async function updateFromLink(options: UpdateLink) {
     const answer = await reviews.ask(Object.freeze(request),active,()=>true);
     active();
     attempt.declined = !answer.allow;
-    return answer.allow;
+    return reviewAnswer(answer.allow, answer.ownData, answer.keepSecrets);
   };
   const approved = new Set<string>();
   const next = await runtime.prepareLinkUpdate(session, artifact, signal, active,
     async update => {
       approved.clear();
-      if (update.publisher !== session.publisher || update.appId !== session.appId || update.previousEventId !== session.eventId ||
-        !await ask({kind:'published-update',origin,session,update})) return false;
-      approved.add(update.nextEventId + ':' + update.nextVersion);
-      return true;
+      if (update.publisher !== session.publisher || update.appId !== session.appId || update.previousEventId !== session.eventId) return false;
+      const answer = await ask({kind:'published-update',origin,session,update});
+      if (accepted(answer)) approved.add(update.nextEventId + ':' + update.nextVersion);
+      return answer;
     },
     consent => ask({kind:'permissions',origin,consent}), origin.domains.includes('relay'));
   if (!next) {

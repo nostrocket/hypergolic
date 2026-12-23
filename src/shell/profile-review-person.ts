@@ -4,7 +4,7 @@ import {boundedPublishedTitle} from '../napplets/published-identity.ts';
 
 export type ReviewPerson = Readonly<{name: string; avatar?: string; saved?: true}>;
 
-function profileName(profile: ProfileData): string {
+export function profileName(profile: ProfileData): string {
   return boundedPublishedTitle(profile.displayName ?? '') || boundedPublishedTitle(profile.name ?? '');
 }
 

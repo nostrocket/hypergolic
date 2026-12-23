@@ -115,20 +115,17 @@ See the [architecture](docs/architecture.md),
 ## Development and contributions
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [whole-app test plan](docs/testing.md).
-Useful local checks include:
+Two commands cover most local checks:
 
 ```sh
-pnpm run test:shell
-pnpm run test:security
-pnpm run test:storage
-pnpm run test:capabilities
-pnpm run test:signer
+pnpm run verify
 pnpm run check
 ```
 
-`check` covers types, diagnostics and dependency advisories; it does not run every
-behavioral or native test. Builds and static scores do not establish native
-security or release readiness.
+`verify` runs the typecheck, every shared test suite and the native proofs that run
+on Linux, and lists what it did not run. `check` covers types, diagnostics and
+dependency advisories. Neither replaces a native build or a device test, and static
+scores do not establish native security or release readiness.
 
 ## License
 

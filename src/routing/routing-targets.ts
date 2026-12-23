@@ -1,3 +1,4 @@
+import {reviewAnswer} from '../napplets/saved-data-offer.ts';
 import {isDiscoveryEntry} from '../napplets/discovery-entry.ts';
 import { recordIntentFocus } from '../shell/intent-navigation.ts';
 import type { IdentityTransition } from '../security/identity-transition.ts';
@@ -67,7 +68,7 @@ export function createRoutingTargets(identity: Pick<IdentityTransition, 'getSnap
         active();
         const decision = await reviews.ask(Object.freeze({ kind: 'permissions', origin, consent }), active, () => native.mayReview(origin.generation, revision));
         if (decision.allow) await recheck?.();
-        active(); return decision.allow;
+        active(); return reviewAnswer(decision.allow, decision.ownData);
       });
       try {
         await recheck?.();

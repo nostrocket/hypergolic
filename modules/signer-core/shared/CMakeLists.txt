@@ -5,13 +5,14 @@ set(HYPERGOLIC_MONOCYPHER "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/monocypher")
 add_library(hypergolic_signer STATIC
   hypergolic_signer.c
   hypergolic_nip44.c
+  hypergolic_nip49.c
   ${HYPERGOLIC_MONOCYPHER}/src/monocypher.c
   ${HYPERGOLIC_SECP256K1}/src/secp256k1.c
   ${HYPERGOLIC_SECP256K1}/src/precomputed_ecmult.c
   ${HYPERGOLIC_SECP256K1}/src/precomputed_ecmult_gen.c
 )
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  set_source_files_properties(hypergolic_signer.c hypergolic_nip44.c
+  set_source_files_properties(hypergolic_signer.c hypergolic_nip44.c hypergolic_nip49.c
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-fstack-protector-strong")
 endif()
 target_include_directories(hypergolic_signer PUBLIC include PRIVATE ${HYPERGOLIC_SECP256K1}/include ${HYPERGOLIC_MONOCYPHER}/src)

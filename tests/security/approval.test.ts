@@ -439,3 +439,14 @@ test('Lean relay-publish returns the approved event after the relay acknowledges
   assert.deepEqual(effects, ['sign', 'publish']);
   assert.deepEqual(JSON.parse(native.responses[0]!), {...expected, event: signed, eventId: signed.id});
 });
+
+test('an accepted publication is reported once for its account, and a refused one is not', async () => {
+  for (const [status, expected] of [['accepted', 1], ['rejected', 0]] as const) {
+    const native = new Native(), reported: string[] = []; native.issue('one');
+    const service = make(native, { published: account => { reported.push(account); },
+      publishEvent: async (verified, destinations) => destinations.map(relay => ({ relay, eventId: verified.id, status, reason: '' })) });
+    const id = current(service, 'one'), account = service.getSnapshot().current!.event.selectedPubkey;
+    await service.approve(id);
+    assert.deepEqual(reported, expected ? [account] : []);
+  }
+});

@@ -1,3 +1,4 @@
+import type { CatalogHandler } from '../../src/routing/routing-catalog.ts';
 import type { UploadService } from '../../src/uploads/upload-service.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,6 +13,7 @@ import { publishedOpenFailureText } from '../../src/shell/published-settings-act
 import { registration, setup } from '../storage/harness.ts';
 import { descriptorForPublishedArtifact } from '../../src/napplets/published-host-input.ts';
 import { verifyArtifact, verifyManifest } from '../../src/napplets/verified-artifact.ts';
+import { openConfigStore } from '../../src/presentation/config-store.ts';
 import { openWorkspaceController } from '../../src/storage/workspace-controller.ts';
 import { createRuntimeOwner } from '../../src/runtime/runtime-owner.ts';
 import { emptyWorkspace, openNapplet, closeNapplet, restoreWorkspace, snapshotWorkspace } from '../../src/shell/workspace.ts';
@@ -519,7 +521,10 @@ test('verified update is inert until explicit review and cannot roll back to an 
   const link = naddrEncode({ kind: 35129, pubkey: oldEvent.pubkey, identifier: appId });
   const calls: string[] = [];
   let epoch = 1, latest = oldEvent;
+  let readsMessages = true;
+  const refused: unknown[] = [];
   const service = createPublishedSessionCoordinator({ database, sqlite, native: native(calls),
+    readsMessages: ({user, version}) => readsMessages && user === USER && version === oldEvent.tags[2]![1],
     newInstanceId: (() => { let next = 0; return () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`; })(),
     lookupRelays: () => ['wss://relay.example.org'],
     identity: { sessionAuthority: () => ({ user: USER, epoch, assertActive: () => { if (epoch !== 1) throw new Error('stale'); } }),
@@ -532,7 +537,8 @@ test('verified update is inert until explicit review and cannot roll back to an 
   const oldPin = {...opened.descriptor, title: appId};
   latest = newEvent;
   await assert.rejects(service.prepareUpdate(oldPin, new AbortController().signal,
-    async request => { assert.equal(request.legacyManifest, true); assert.equal(request.nextEventId, newEvent.id); return false; }, async () => true));
+    async request => { refused.push([request.legacyManifest, request.readsMessages, request.nextEventId]); return false; }, async () => true));
+  assert.deepEqual(refused, [[true, true, newEvent.id]]);
   assert.equal(calls.length, count);
   const cancelled = new AbortController();
   await assert.rejects(service.prepareUpdate(opened.descriptor, cancelled.signal,
@@ -541,9 +547,9 @@ test('verified update is inert until explicit review and cannot roll back to an 
   await assert.rejects(service.prepareUpdate(opened.descriptor, new AbortController().signal,
     async () => { epoch = 2; return true; }, async () => true));
   assert.equal(calls.length, count);
-  epoch = 1;
+  epoch = 1; readsMessages = false;
   const updated = await service.prepareUpdate(oldPin, new AbortController().signal,
-    async request => { assert.equal(request.previousEventId, oldEvent.id); return true; }, async () => {
+    async request => { assert.equal('readsMessages' in request, false); assert.equal(request.previousEventId, oldEvent.id); return true; }, async () => {
       assert.fail('unchanged capability grant must not be reviewed again');
     });
   assert(updated);
@@ -1049,4 +1055,74 @@ test('packaged audio opens offline with ordinary consent and updates without cro
   }));
   assert(reviewed);
   assert.equal(await database.bindStorage(updated).port.get(key),state);
+});
+
+test('saved data and settings follow a napplet across a link open and a rollback, and only after a review', async t => {
+  const { database, sqlite } = await setup(t);
+  const appId = 'saved-data-test', key = new Uint8Array(32).fill(29);
+  const firstHtml = getEmbeddedTestHtmlBytes();
+  const secondHtml = new TextEncoder().encode(new TextDecoder().decode(firstHtml).replace('fixture-loaded', 'second-loaded'));
+  const event = (order: number, html: Uint8Array) => signedFixture(1_800_000_100 + order, appId, html, ['storage', 'config'], key);
+  const events = [event(0, firstHtml), event(1, secondHtml), event(2, firstHtml)] as const;
+  let latest = events[0]!, nextId = 0;
+  const controller = await openWorkspaceController(database.bindWorkspace({user: USER, assertActive() {}}), emptyWorkspace, () => {});
+  const identity = {
+    sessionAuthority: () => ({ user: USER, epoch: 1, assertActive: () => undefined }),
+    getSnapshot: () => ({ session: { epoch: 1, workspace: controller } }),
+  } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
+  const leases = Object.assign(new NativeLeases(), native([]), {newInstanceId: () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, '0')}`});
+  const records = new Map<string, string>();
+  const settings = await openConfigStore({isAvailableAsync: async () => true, getItemAsync: async name => records.get(name) ?? null,
+    setItemAsync: async (name, value) => { records.set(name, value); }, deleteItemAsync: async name => { records.delete(name); }},
+  async text => createHash('sha256').update(text).digest('hex'), 6);
+  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, settings, native: leases,
+    lookupRelays: () => ['wss://relay.example.org'],
+    source: { query: async (_coordinate, _relays, pinned) => [events.find(item => item.id === pinned) ?? latest],
+      readHtml: async hash => new Uint8Array(hash === events[0]!.tags[1]![2] ? firstHtml : secondHtml) },
+  });
+  const link = naddrEncode({ kind: 35129, pubkey: events[0]!.pubkey, identifier: appId });
+  const signal = new AbortController().signal;
+  const scope = (version: string) => ({user: USER, publisher: events[0]!.pubkey, appId, version, instanceId: 'any', assertActive() {}});
+  const notes = (version: string) => database.bindStorage(scope(version)).port;
+  const save = (version: string, theme: string) => settings.change(scope(version),
+    () => ({format: 1, ordinary: {theme}, secrets: {'["token"]': theme + '-token', '["other"]': theme + '-other'}}));
+
+  const first = await owner.openPublishedLink(link, signal, async request => { assert.equal(request.savedData, undefined); return true; });
+  await notes(first.version).set('note', 'mine');
+  await save(first.version, 'dark');
+  owner.discardPublished(first.id);
+
+  latest = events[1]!;
+  await assert.rejects(owner.openPublishedLink(link, signal, async request => {
+    assert.equal(request.savedData?.from, first.version);
+    return false;
+  }), {stage: 'review-cancelled'});
+  assert.equal(await notes(events[1]!.tags[2]![1]!).get('note'), null);
+  const reviews: unknown[] = [];
+  // A napplet opened by another one has its access already. Only the data question remains.
+  const handler = {title: 'Notes', publisher: latest.pubkey, appId, version: latest.tags[2]![1]!, eventId: latest.id} as unknown as CatalogHandler;
+  const second = await owner.prepareInstalled(handler, signal, async request => { reviews.push([request.accessGranted, request.savedData]); return true; });
+  assert.deepEqual(reviews, [[true, {from: first.version, bytes: 8, ownBytes: 0}]]);
+  assert.equal(await notes(second.version).get('note'), 'mine');
+  controller.change(openNapplet(controller.getSnapshot().workspace, second));
+  await controller.flush();
+  await notes(second.version).set('note', 'latest');
+  // Opening another version is not an update. Each version keeps its own settings.
+  assert.deepEqual((await settings.read(scope(second.version))).ordinary, {});
+  assert.deepEqual((await settings.read(scope(first.version))).ordinary, {theme: 'dark'});
+  await save(second.version, 'light');
+
+  latest = events[2]!;
+  const rollback = await owner.preparePublishedUpdate(second, signal, async request => {
+    assert.equal(request.nextVersion, first.version);
+    assert.deepEqual(request.savedData, {from: second.version, bytes: 10, ownBytes: 8});
+    assert.deepEqual(request.settings, {secrets: ['["token"]', '["other"]']});
+    return {ownData: true, keepSecrets: true};
+  }, async () => assert.fail('unchanged access needs no review'));
+  assert(rollback);
+  await owner.commitPublishedUpdate(second, rollback, () => {});
+  assert.equal(await notes(first.version).get('note'), 'mine');
+  assert.equal(await notes(second.version).get('note'), 'latest');
+  assert.deepEqual(await settings.read(scope(first.version)), {format: 1, ordinary: {theme: 'light'}, secrets: {'["token"]': 'light-token', '["other"]': 'light-other'}});
+  assert.equal(records.size, 1);
 });

@@ -55,6 +55,8 @@ export interface ApprovalEffects extends SigningHandoffReader {
   reviewsNatively?(user: string): Promise<boolean>;
   /** Reads the follow or relay list that a request would replace. */
   readonly currentLists?: CurrentListReader;
+  /** At least one relay accepted an event signed by this account. */
+  published?(pubkey: string): void;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
 /** `replacement` is present when the event replaces the whole follow or relay list. */

@@ -41,6 +41,10 @@ final class NativeVault implements AutoCloseable {
   private State state;
   private Candidate candidate;
   private boolean poisoned, initialized;
+  /** Names an installation that has no identity yet. Nothing is stored until the person chooses one. */
+  private String freshId;
+  /** The first open found a record it could not use. Restoring an identity keeps that record and stores a new one. */
+  private boolean damaged, replacing;
   private long committedWrites;
   private final List<NativeLocalVaultLease> localLeases = new ArrayList<>();
   private Object localLeaseIncarnation = new Object();
@@ -61,12 +65,31 @@ final class NativeVault implements AutoCloseable {
     owned(context);
     if (!initialized) throw new Error("NOT_READY");
     if (state == null) {
-      byte[] encoded=null;
-      try { encoded=file.read(); if(encoded==null)throw new Error("RECOVERY_REQUIRED");state=decode(encoded); }
+      try { state=load(); }
       catch(RuntimeException failure) { readFailed(failure); throw failure; }
-      finally { if(encoded!=null)Arrays.fill(encoded,(byte)0); }
     }
     return state;
+  }
+  private State load() {
+    if (replacing) return empty();
+    byte[] encoded = file.read();
+    try {
+      if (encoded != null) return decode(encoded);
+      if (freshId == null) throw new Error("RECOVERY_REQUIRED");
+      return empty();
+    } finally { if (encoded != null) Arrays.fill(encoded,(byte)0); }
+  }
+  private State empty() {
+    State empty = new State();
+    empty.id = freshId; empty.selected = ""; empty.revision = 1; empty.fresh = true;
+    return empty;
+  }
+  /** Starts restoring after a failed open. Nothing is moved or stored until an identity is committed. */
+  synchronized String recover(Object context) {
+    if (owner != context || !damaged || initialized) throw new Error("AUTHORIZATION_DENIED");
+    NativeVaultDamage.require(file);
+    freshId = id(); replacing = true; initialized = true; poisoned = false;
+    try { return snapshot(opened(context)); } finally { releaseState(); }
   }
   static long timestamp() {
     long value = System.currentTimeMillis();
@@ -80,34 +103,49 @@ final class NativeVault implements AutoCloseable {
     for (int i=0; i<result.length; i++) result[i] = (byte)((Character.digit(value.charAt(2*i),16)<<4) | Character.digit(value.charAt(2*i+1),16));
     return result;
   }
-  void persist(State value, boolean initialize) {
+  void persist(State value) {
     retireLocalLeases();
     byte[] clear = null;
-    try { clear=encode(value); file.write(clear, initialize); value.persistedHash=hash(clear); committedWrites++; }
+    try {
+      clear=encode(value);
+      if (replacing) { NativeVaultDamage.require(file); file.setAside(); }
+      file.write(clear, value.fresh); value.fresh=false; replacing=false; freshId=null; 
+      value.persistedHash=hash(clear); committedWrites++;
+    }
     catch (RuntimeException failure) { poisoned = true; close(); throw failure; }
     finally { if (clear!=null) Arrays.fill(clear,(byte)0); }
   }
   private String openInternal(Object context) {
     owned(context); if (state != null) { verifyCurrent(); return snapshot(state); }
-    byte[] encoded = null;
     try {
-      encoded = file.read();
-      if (encoded != null) state = decode(encoded);
-      else {
-        if (initialized) throw new Error("RECOVERY_REQUIRED");
-        State next = new State();
-        try { next.id = id(); next.revision=1; Record first = new Record(new NativeSigningKey(), timestamp(), 0); next.records.add(first); next.selected=first.pubkey; persist(next,true); state=next; }
-        catch (RuntimeException failure) { next.close(); throw failure; }
-      }
+      // Only the first open of this process may find nothing stored. Later, a missing record needs recovery.
+      if (!initialized) freshId = id();
+      state = load();
+      if (!state.fresh) freshId = null;
       initialized=true; return snapshot(state);
-    } catch (RuntimeException failure) { readFailed(failure); throw failure; }
-    finally { if (encoded != null) Arrays.fill(encoded,(byte)0); }
+    } catch (RuntimeException failure) { damaged = !initialized && NativeVaultDamage.is(failure); readFailed(failure); throw failure; }
+  }
+  /** Creates the first identity. An installation that already has one is refused. */
+  synchronized String create(Object context, String vault, long revision) { retireLocalLeases();
+    try {
+      State current = expected(context, vault, revision);
+      if (!current.fresh || replacing || hasCandidate()) throw new Error("AUTHORIZATION_DENIED");
+      Record first = new Record(new NativeSigningKey(), timestamp(), 0);
+      current.records.add(first); current.selected = first.pubkey;
+      persist(current); return snapshot(current);
+    } finally { releaseState(); }
+  }
+  synchronized boolean fresh(Object context, String vault, long revision) {
+    try { return expected(context, vault, revision).fresh; } finally { releaseState(); }
   }
   private void verifyCurrent() {
     if (state == null) throw new Error("NOT_READY");
+    if (replacing) return;
     byte[] actual = null, expected = null;
     try {
-      actual = file.read(); expected=actual==null?null:hash(actual);
+      actual = file.read();
+      if (state.fresh) { if (actual != null) throw new Error("READBACK_FAILED"); return; }
+      expected=actual==null?null:hash(actual);
       if (actual == null || !MessageDigest.isEqual(state.persistedHash,expected)) throw new Error("READBACK_FAILED");
     } catch (RuntimeException failure) { readFailed(failure); throw failure; }
     finally { if (actual != null) Arrays.fill(actual,(byte)0); if (expected != null) Arrays.fill(expected,(byte)0); }
@@ -147,12 +185,12 @@ final class NativeVault implements AutoCloseable {
       else next.record.close();
       existing.method = LOCAL;
       current.selected = existing.pubkey;
-      if (changed) { current.revision++; persist(current, false); }
+      if (changed) { current.revision++; persist(current); }
       return snapshot(current);
     }
     if (current.records.size()>=MAX_IDENTITIES) { next.record.key.close(); throw new Error("LIMIT_REACHED"); }
     current.records.add(next.record); current.selected=next.record.pubkey; current.revision++;
-    persist(current,false); return snapshot(current);
+    persist(current); return snapshot(current);
   }
   synchronized String addPublicIdentity(Object context, String pubkey, String vault, long revision) { retireLocalLeases();
     try {
@@ -163,7 +201,7 @@ final class NativeVault implements AutoCloseable {
       advance(current);
       current.records.add(new Record(pubkey, null, null, timestamp(), 3, NO_METHOD));
       current.selected = pubkey;
-      persist(current, false);
+      persist(current);
       return snapshot(current);
     } finally { releaseState(); }
   }
@@ -173,7 +211,7 @@ final class NativeVault implements AutoCloseable {
     if (current.records.stream().noneMatch(value -> value.pubkey.equals(pubkey))) throw new Error("NOT_FOUND");
     if (current.selected.equals(pubkey)) return snapshot(current);
     if (current.revision>=MAX_REVISION) throw new Error("STORAGE_FAILURE");
-    current.selected=pubkey; current.revision++; persist(current,false); return snapshot(current);
+    current.selected=pubkey; current.revision++; persist(current); return snapshot(current);
   }
   private void deleteInternal(Object context,String pubkey,String vault,long revision) {
     State current=expected(context,vault,revision);
@@ -181,7 +219,7 @@ final class NativeVault implements AutoCloseable {
     Record removed=current.records.stream().filter(record -> record.pubkey.equals(pubkey)).findFirst().orElseThrow(() -> new Error("NOT_FOUND"));
     if (current.revision>=MAX_REVISION) throw new Error("STORAGE_FAILURE");
     current.records.remove(removed); current.revision++;
-    try { persist(current,false); } finally { removed.close(); }
+    try { persist(current); } finally { removed.close(); }
   }
   private NativeSigningKey signingInternal(Object context,String pubkey,String vault,long revision) {
     State current=expected(context,vault,revision);
@@ -219,7 +257,7 @@ final class NativeVault implements AutoCloseable {
       if (hasCandidate()) throw new Error("NOT_READY");
       long previous = current.revision;
       NativeVaultMethods.select(current, value, method);
-      if (current.revision != previous) persist(current, false);
+      if (current.revision != previous) persist(current);
       return snapshot(current);
     } finally { releaseState(); }
   }
@@ -228,7 +266,7 @@ final class NativeVault implements AutoCloseable {
       State current = expected(context, vault, revision);
       Record value = selected(current, pubkey);
       NativeVaultMethods.disconnect(current, value, method);
-      persist(current, false);
+      persist(current);
       return snapshot(current);
     } finally { releaseState(); }
   }
@@ -241,7 +279,7 @@ final class NativeVault implements AutoCloseable {
       value.key.close();
       value.key = null;
       if (value.method == LOCAL) value.method = NO_METHOD;
-      persist(current, false);
+      persist(current);
     } finally { releaseState(); }
   }
   synchronized NativeRemoteBinding remoteSigning(Object context, String pubkey, String vault, long revision) {

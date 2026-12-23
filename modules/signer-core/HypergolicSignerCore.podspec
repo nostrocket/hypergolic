@@ -16,10 +16,10 @@ Pod::Spec.new do |s|
   s.dependency 'HypergolicIdentityOwner'
   s.dependency 'HypergolicIdentityStore'
   s.dependency 'HypergolicNappletHost'
-  s.source_files = 'ios/*.swift', 'shared/hypergolic_signer.c', 'shared/hypergolic_nip44.c', 'shared/hypergolic_signer_internal.h',
-    'shared/include/hypergolic_signer.h', 'shared/include/hypergolic_nip44.h', 'vendor/monocypher/src/monocypher.c',
+  s.source_files = 'ios/*.swift', 'shared/hypergolic_signer.c', 'shared/hypergolic_nip44.c', 'shared/hypergolic_nip49.c', 'shared/hypergolic_signer_internal.h',
+    'shared/include/hypergolic_signer.h', 'shared/include/hypergolic_nip44.h', 'shared/include/hypergolic_nip49.h', 'vendor/monocypher/src/monocypher.c',
     'vendor/secp256k1/src/secp256k1.c', 'vendor/secp256k1/src/precomputed_ecmult.c', 'vendor/secp256k1/src/precomputed_ecmult_gen.c'
-  s.public_header_files = 'shared/include/hypergolic_signer.h', 'shared/include/hypergolic_nip44.h'
+  s.public_header_files = 'shared/include/hypergolic_signer.h', 'shared/include/hypergolic_nip44.h', 'shared/include/hypergolic_nip49.h'
   s.private_header_files = 'shared/hypergolic_signer_internal.h'
   s.resources = 'vendor/secp256k1/COPYING', 'vendor/monocypher/LICENCE.md'
   s.pod_target_xcconfig = {

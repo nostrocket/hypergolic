@@ -6,6 +6,7 @@ import { SettingsComposer, SettingsField, SettingsPrimary, SettingsRoomHeader } 
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
+import { reviewAnswer, type ReviewAnswer } from '../napplets/saved-data-offer';
 import { resolvePublishedReference } from '../napplets/resolve-link';
 import { publishedOpenFailureText } from './published-settings-actions';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
@@ -19,16 +20,16 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
   const [review, setReview] = useState<NappletConsentReview | null>(null);
   const [waiting, setWaiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const decision = useRef<{review: NappletConsentReview; resolve(accepted: boolean): void} | null>(null);
+  const decision = useRef<{review: NappletConsentReview; resolve(answer: ReviewAnswer): void} | null>(null);
   useEffect(() => () => { pending.current?.abort(); decision.current?.resolve(false); decision.current = null; }, []);
-  const settle = (accepted: boolean) => {
+  const settle = (answer: ReviewAnswer) => {
     const selected = decision.current;
     decision.current = null;
-    selected?.resolve(accepted);
+    selected?.resolve(answer);
     setReview(null);
   };
-  const decide = (accepted: boolean) => {
-    if (decision.current?.review === review) settle(accepted);
+  const decide = (answer: ReviewAnswer) => {
+    if (decision.current?.review === review) settle(answer);
   };
   const cancel = () => {
     pending.current?.abort(); pending.current = null;
@@ -45,7 +46,7 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
     setWaiting(false);
     setBusy(true);
     setError('');
-    void open(address, controller.signal, request => new Promise<boolean>(resolve => {
+    void open(address, controller.signal, request => new Promise<ReviewAnswer>(resolve => {
       if (controller.signal.aborted) { resolve(false); return; }
       decision.current = {review: request, resolve};
       setReview(request);
@@ -59,7 +60,8 @@ export function OpenPublishedNapplet({ open, onBack }: { open: SettingsActions['
     });
   };
   if (review) return <PublishedLaunchReview target={{ ...review, requiredDomains: review.domains }}
-    title="Allow this napplet?" changesAccess onAccept={() => decide(true)} onCancel={() => decide(false)}
+    {...(!review.accessGranted && {title: 'Allow this napplet?'})} changesAccess={!review.accessGranted} savedData={review.savedData}
+    onAccept={ownData => decide(reviewAnswer(true, ownData))} onCancel={() => decide(false)}
     ids={reviewIds} />;
   return <View style={styles.screen}>
     <SettingsRoomHeader title="Open a napplet" onBack={onBack} />

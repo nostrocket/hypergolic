@@ -25,6 +25,7 @@ final class SigningReviewTests: XCTestCase {
       throw Failure(description: "The Simulator can reach \(host). The approved test note would be published.")
     }
     app.launch()
+    try press("first-run-create", timeout: 90)
     try openApprovalLab()
 
     try send("Send note", creating: 1)
@@ -78,7 +79,7 @@ final class SigningReviewTests: XCTestCase {
     let send = napplet("Send note")
     let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Runtime unavailable:")).firstMatch
     for _ in 0..<3 {
-      try press("shell-settings", timeout: 90)
+      try press("shell-settings", timeout: 60)
       try press("settings-section-developer")
       try press("settings-open-approval-lab")
       try until("Approval Lab", timeout: 60) { send.exists && send.isEnabled || unavailable.exists }

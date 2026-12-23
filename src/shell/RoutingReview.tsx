@@ -1,4 +1,6 @@
 import {UpdateVersionReview} from './UpdateReview';
+import {SavedDataChoice} from './SavedDataChoice';
+import {accepted, wantsOwnData, wantsSecrets} from '../napplets/saved-data-offer';
 import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
@@ -49,7 +51,7 @@ function reviewTitle(request: StandardReviewRequest): string {
     case 'intent': return request.selected ? 'Open with this napplet?' : 'Choose a handler';
     case 'discover': return 'No compatible napplet';
     case 'topic': return 'Allow this topic?';
-    case 'permissions': return 'Allow handler capabilities?';
+    case 'permissions': return request.consent.accessGranted ? `Open ${request.consent.metadata.title}?` : 'Allow handler capabilities?';
     case 'channel': return 'Open this channel?';
   }
 }
@@ -92,7 +94,7 @@ function PermissionReviewDetails({request}: {request: Extract<RoutingReviewReque
     {reviewedAccessDetails(consent.domains, consent.optionalDomains).map(detail => <Text key={detail} style={styles.text}>{detail}</Text>)}
     {consent.unsupportedDomains.length > 0 && <Text style={styles.detail}>Unavailable required capabilities: {consent.unsupportedDomains.join(', ')}.</Text>}
     {consent.unsupportedOptionalDomains.length > 0 && <Text style={styles.detail}>Unavailable optional capabilities: {consent.unsupportedOptionalDomains.join(', ')}.</Text>}
-    <Text style={styles.detail}>Hypergolic saves available access for this identity, publisher and app. Uploads, intent dispatch and new communication permissions still need their own approval.</Text>
+    {!consent.accessGranted && <Text style={styles.detail}>Hypergolic saves available access for this identity, publisher and app. Uploads, intent dispatch and new communication permissions still need their own approval.</Text>}
   </>;
 }
 function DiscoverDetails({convention}: {convention: string}) {
@@ -112,6 +114,8 @@ function ReviewDetails({request, selected, onSelect, remember, onRemember}: {req
   }
 }
 const reviewActions = { discover: 'Open Discover', intent: 'Approve dispatch', channel: 'Open channel once', permissions: 'Allow capabilities', topic: 'Allow this topic'} as const;
+const primaryAction = (request: StandardReviewRequest) =>
+  request.kind === 'permissions' && request.consent.accessGranted ? 'Open' : reviewActions[request.kind];
 function openSummary(request: StandardReviewRequest, selected: CatalogHandler | null) {
   if (request.kind !== 'intent' || !request.selected || !selected) return null;
   const key = singlePublicKeyToOpen(request.request);
@@ -170,9 +174,9 @@ function RoutingActions({primary, simple, disabled, landscape, accept, cancel, c
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
   const {request} = item;
   if (request.kind === 'published-update') return <UpdateVersionReview sessionId={request.session.id} title={request.session.title}
-    request={request.update} decide={allow => service.decide(item.id, {allow})}/>;
+    request={request.update} decide={answer => service.decide(item.id, {allow: accepted(answer), ...(wantsOwnData(answer) && {ownData: true}), ...(wantsSecrets(answer) && {keepSecrets: true})})}/>;
   if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={() => service.decide(item.id, {allow:false})}
-    onAccept={legacyReadOnly => service.decide(item.id, {allow: true, ...(legacyReadOnly ? {legacyReadOnly: true as const} : {})})} />;
+    onAccept={(legacyReadOnly, ownData) => service.decide(item.id, {allow: true, ...(legacyReadOnly && {legacyReadOnly: true}), ...(ownData && {ownData: true})})} />;
   return <StandardRoutingReview request={request} service={service} id={item.id}/>;
 }
 
@@ -192,10 +196,12 @@ function StandardRoutingReview({service, request, id}: {service: RoutingReviewSe
   const landscape = width > height && fontScale <= 1.4;
   const [selected, setSelected] = useState<CatalogHandler | null>(request.kind === 'intent' ? request.selected ?? request.recommendation ?? null : null);
   const [remember, setRemember] = useState(false);
+  const [ownData, setOwnData] = useState(false);
+  const savedData = request.kind === 'permissions' && request.consent.savedData;
   const cancelControl = useRef<ViewInstance>(null);
   const control = useReviewControl(id);
   const cancel = () => service.decide(id, {allow: false});
-  const accept = () => service.decide(id, {allow: true, ...(selected ? {selected} : {}), remember});
+  const accept = () => service.decide(id, {allow: true, ...(selected ? {selected} : {}), remember, ...(ownData && {ownData: true})});
   const disabled = !control.ready || request.kind === 'intent' && selected === null;
   const summary = openSummary(request, selected);
   return <Modal visible onShow={() => {control.onShow(); cancelControl.current?.focus();}} transparent animationType="none" onRequestClose={cancel}>
@@ -214,8 +220,9 @@ function StandardRoutingReview({service, request, id}: {service: RoutingReviewSe
           </>}
           <ReviewDetails request={request} selected={selected} onSelect={value => {setSelected(value); setRemember(false);}} remember={remember} onRemember={() => setRemember(value => !value)}/>
         </RequestDisclosure>
+        {savedData && <SavedDataChoice offer={savedData} updating={false} ownData={ownData} onChange={setOwnData}/>}
       </ScrollView>
-      <RoutingActions primary={summary?.profileKey ? 'View profile' : summary ? `Open ${summary.target}` : reviewActions[request.kind]} simple={summary !== null}
+      <RoutingActions primary={summary?.profileKey ? 'View profile' : summary ? `Open ${summary.target}` : primaryAction(request)} simple={summary !== null}
         disabled={disabled} landscape={landscape} accept={accept} cancel={cancel} cancelControl={cancelControl}/>
     </View></View>
   </Modal>;
@@ -223,7 +230,7 @@ function StandardRoutingReview({service, request, id}: {service: RoutingReviewSe
 const publishedReviewIds = { review: 'routing-review', approve: 'routing-approve', cancel: 'routing-cancel' };
 
 function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
-  request: PublishedOpenRequest; onAccept(legacyReadOnly: boolean): void; onCancel(): void;
+  request: PublishedOpenRequest; onAccept(legacyReadOnly: boolean, ownData: boolean): void; onCancel(): void;
 }) {
   const { styles } = useShellStyles(createStyles);
   const [legacyReadOnly, setLegacyReadOnly] = useState(false);
@@ -232,7 +239,7 @@ function RoutingPublishedLaunchReview({ request, onAccept, onCancel }: {
     ? { label: `Requested by ${source.title} · built into Hypergolic` }
     : { label: `Requested by ${source.title}`, publisher: request.origin.publisher };
   return <PublishedLaunchReview target={request.target} source={origin} origin={request.origin} changesAccess={request.changesAccess}
-    onCancel={onCancel} onAccept={() => onAccept(legacyReadOnly)} ids={publishedReviewIds} readOnly={legacyReadOnly}
+    onCancel={onCancel} savedData={request.savedData} onAccept={ownData => onAccept(legacyReadOnly, ownData)} ids={publishedReviewIds} readOnly={legacyReadOnly}
     {...(legacyReadOnly && { approveLabel: 'Open read-only' })}>
     {request.legacyReadOnlyAvailable && <View style={styles.group}>
       <Pressable testID="routing-legacy-read-only" accessibilityRole="checkbox" accessibilityState={{checked: legacyReadOnly}}

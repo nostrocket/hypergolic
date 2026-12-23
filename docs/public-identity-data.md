@@ -150,6 +150,16 @@ restart may restore the prior saved permission, with an explicit retry control.
 Close, replacement, identity change and background revoke pending delivery.
 Switching among loaded napplets retains their foreground lifetimes.
 
+Message access is separate and names the exact verified napplet version. **Allow
+this time** stays in memory for one card and ends when the card closes, the
+account changes or the app restarts. **Always allow this version** is stored with
+the version. Opening or pinning another version in its place removes the stored
+permission, so an update asks again. The update review says when the current
+version can read messages. Settings shows the version of each remembered message
+permission. Both native hosts receive the version, and the card for temporary
+access, and refuse queued replies for any other. The version 5 migration removes
+earlier message permissions because they name no version, and keeps the others.
+
 ## Cache and bounds
 
 The dedicated app-only `hypergolic-public-identity-v1.db` stores original signed
@@ -174,7 +184,7 @@ refreshed. A freshness extension is a recorded future gap.
 | Event tags | 256 tags; 1024 UTF-8 bytes per tag field |
 | Public list | 256 public tags before deduplication, or 10,000 p tags for the current account’s kind 3 |
 | Badges | 12 accepted pairs, four public sets, one expansion level, eight thumbnails |
-| Remembered permission | 64 exact tuples; no automatic permission eviction |
+| Permissions | 64 exact tuples, remembered and temporary together; no automatic permission eviction |
 
 Shared query/tag bounds apply before projection, including the effective 1024-byte
 limit for badge metadata carried in tag fields. Oversized or incomplete selected
@@ -237,6 +247,13 @@ prefers the local key name, then the public profile name. Settings prefers the
 public name. Each local name belongs to a saved key and its creation time in
 one device vault. The local name is excluded from Nostr events, and deletion
 of the saved identity clears its local name.
+
+Saved identities shows a name, picture and shortened npub for each identity. It
+prefers the local key name, then the public name. Names of identities that are
+not selected come only from the verified cache through `readSavedProfile`, which
+never contacts a relay: asking for every saved identity together would show the
+relay that they share an owner. For the same reason, and because only the selected
+picture is retained, the other rows show the two-character npub fallback.
 
 ## Testing
 

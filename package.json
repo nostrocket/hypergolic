@@ -19,6 +19,7 @@
     "doctor:slop": "node tools/quality/node_modules/aislop/dist/cli.js ci",
     "quality:install": "pnpm --dir tools/quality install --frozen-lockfile",
     "audit": "node scripts/run-audits.mjs",
+    "verify": "node scripts/verify.mjs",
     "check": "pnpm run typecheck && pnpm run doctor:expo && pnpm run doctor:react && pnpm run doctor:slop && pnpm run audit",
     "runtime:install": "pnpm --dir runtime install --frozen-lockfile",
     "runtime:build": "node scripts/build-runtime.mjs",

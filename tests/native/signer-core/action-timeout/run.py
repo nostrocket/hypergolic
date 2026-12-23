@@ -11,7 +11,7 @@ def block(text,marker):
  while depth:depth+=(text[end]=='{')-(text[end]=='}');end+=1
  return text[start:end]
 def generate(text):
- markers=['  private func resignActive()','  private func background()','  private func completeImport(','  private func cancelImport()','  func cancelAll()','  private func authenticate(','  func backup(','  func deleteLocalKey(','  func delete(','  private func current(']
+ markers=['  private func resignActive()','  private func background()','  private func completeImport(','  private func cancelImport()','  func cancelAll()','  private func authenticate(','  func backup(','  private func allowTime(','  func deleteLocalKey(','  func delete(','  private func current(']
  methods='\n'.join(block(text,m) for m in markers)
  auth=block(text,'  private func authenticate(')
  bound='-> (id: UInt64, deadline: ContinuousClock.Instant)' in auth

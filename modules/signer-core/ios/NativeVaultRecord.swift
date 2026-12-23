@@ -78,10 +78,15 @@ struct NativeVaultRecord: Sendable {
       }
     }
   }
+  /// An installation without an identity. It lives in memory only: `validate` refuses to store it.
+  static func empty(vaultID: String) -> NativeVaultRecord {
+    NativeVaultRecord(schema: 2, vaultId: vaultID, revision: 1, selectedPubkey: "", identities: [])
+  }
   func publicSnapshot() throws -> String {
     let publicIdentities: [[String: Any]] = identities.map { ["pubkey": $0.pubkey, "addedAt": $0.addedAt,
       "origin": $0.origin.rawValue, "status": "active"] }
-    return try Self.json(["vaultId": vaultId, "revision": revision, "selectedPubkey": selectedPubkey,
+    let selected: Any = identities.isEmpty ? NSNull() : selectedPubkey
+    return try Self.json(["vaultId": vaultId, "revision": revision, "selectedPubkey": selected,
       "identities": publicIdentities, "pendingDeletion": NSNull()])
   }
   func methodSnapshot(pubkey: String) throws -> String {

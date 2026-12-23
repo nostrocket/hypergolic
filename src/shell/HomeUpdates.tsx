@@ -5,6 +5,7 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import type {NappletConsentReview} from '../napplets/first-open-consent';
 import type {PublishedUpdateReview, PublishedUpdateStage} from '../napplets/published-session';
 import type {LookupMetrics} from '../napplets/interactive-lookup';
+import type {ReviewAnswer} from '../napplets/saved-data-offer';
 import {ShellPressable} from './ShellPressable';
 import {PublishedUpdateContext} from './PublishedUpdateContext';
 import {UpdateAccessReview, UpdateVersionReview} from './UpdateReview';
@@ -95,7 +96,7 @@ function UpdateFromHome({entry, close, cancel}: {
   const [failure, setFailure] = useState<UpdateFailure>();
   const pending = useRef<AbortController | null>(null);
   useImperativeHandle(cancel, () => () => pending.current?.abort(), []);
-  const decision = useRef<{step: Step; resolve(answer: boolean): void} | null>(null);
+  const decision = useRef<{step: Step; resolve(answer: ReviewAnswer): void} | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     pending.current = controller;
@@ -108,7 +109,7 @@ function UpdateFromHome({entry, close, cancel}: {
       if (report) metrics = report;
       setStage(next);
     }
-    const ask = (next: Step) => new Promise<boolean>(resolve => {
+    const ask = (next: Step) => new Promise<ReviewAnswer>(resolve => {
       if (signal.aborted) return resolve(false);
       decision.current = {step:next, resolve};
       setStep(next);
@@ -136,7 +137,7 @@ function UpdateFromHome({entry, close, cancel}: {
     setFailure(undefined);
     start({check, entry});
   }
-  function decide(answer: boolean) {
+  function decide(answer: ReviewAnswer) {
     const selected = decision.current;
     if (!selected || selected.step !== step) return;
     decision.current = null;

@@ -58,6 +58,10 @@
       "linux": ["--platform", "android"],
       "macos": ["--platform", "ios"]
     },
+    "signer-core/encrypted-backup/run.py": {
+      "linux": [],
+      "macos": []
+    },
     "upload-authority/recovery_tls_run.py": {
       "linux": ["--platform", "android"],
       "macos": ["--platform", "ios"]

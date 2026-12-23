@@ -8,6 +8,7 @@ export const device = {
   focused: null,
   accessibilityFocus: null,
   children: [],
+  modules: {},
   setAppState(next) {
     AppState.currentState = next;
     for (const listener of [...appListeners]) listener(next);
@@ -16,20 +17,23 @@ export const device = {
     AppState.currentState = 'active';
     appListeners.clear();
     nodes = new WeakMap();
-    Object.assign(device, {window: {width: 390, height: 844, scale: 3, fontScale: 1}, focused: null, accessibilityFocus: null, children: []});
+    Object.assign(device, {window: {width: 390, height: 844, scale: 3, fontScale: 1}, focused: null, accessibilityFocus: null, children: [], modules: {}});
   },
 };
 
 // The public react-native surface used by the screens.
-export const View = 'View', Text = 'RCTText', Modal = 'Modal', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
+export const View = 'View', Text = 'RCTText', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
 export const ActivityIndicator = 'ActivityIndicator', TextInput = 'AndroidTextInput', Switch = 'Switch';
 export const Image = 'Image', FlatList = 'FlatList', KeyboardAvoidingView = 'KeyboardAvoidingView';
+/** Like React Native, a hidden dialog renders nothing. */
+export const Modal = props => props.visible === false ? null : createElement('Modal', props);
 export const Pressable = forwardRef(function Pressable({children, style, ...props}, ref) {
   const state = {pressed: false};
   return createElement('Pressable', {...props, ref, style: typeof style === 'function' ? style(state) : style},
     typeof children === 'function' ? children(state) : children);
 });
-export const Platform = {OS: 'android', select: options => options.android ?? options.default};
+export const Platform = {OS: 'android', Version: 36, select: options => options[Platform.OS] ?? options.default};
+device.platform = Platform;
 export const StyleSheet = {create: styles => styles, flatten: style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean)), hairlineWidth: 1, absoluteFill: {}};
 export const useWindowDimensions = () => device.window;
 export const useColorScheme = () => 'light';
@@ -95,5 +99,8 @@ export const useSharedValue = value => ({get: () => value, set: next => { value 
 export const useAnimatedStyle = style => style();
 export const withTiming = identity;
 export const requireOptionalNativeModule = () => null;
-export const requireNativeModule = name => { throw Error('TEST: native module ' + name); };
+export const requireNativeModule = name => {
+  if (!device.modules[name]) throw Error('TEST: native module ' + name);
+  return device.modules[name];
+};
 export const requireNativeView = identity;
