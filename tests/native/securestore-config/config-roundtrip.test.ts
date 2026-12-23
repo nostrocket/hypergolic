@@ -17,7 +17,8 @@ test('production config caller round-trips through the compiled Android allowlis
   const native = {
     isAvailableAsync: async () => true,
     getItemAsync: async (key: string, options: ConfigProtectedOptions) => {gate(key, options); return records.get(key) ?? null;},
-    setItemAsync: async (key: string, value: string, options: ConfigProtectedOptions) => {gate(key, options); records.set(key, value);}
+    setItemAsync: async (key: string, value: string, options: ConfigProtectedOptions) => {gate(key, options); records.set(key, value);},
+    deleteItemAsync: async (key: string, options: ConfigProtectedOptions) => {gate(key, options); records.delete(key);},
   };
   const hash = async (value: string) => createHash('sha256').update(value).digest('hex');
   const owner = {user: '01'.repeat(32), publisher: '02'.repeat(32), appId: 'config-test', version: '03'.repeat(32), instanceId: 'one', assertActive() {}};
@@ -32,6 +33,8 @@ test('production config caller round-trips through the compiled Android allowlis
     await assert.rejects(native.setItemAsync(key, 'overwrite', safe));
     assert.equal(records.get(key), original.get(key));
   }
+  await reopened.clear(owner);
+  assert.deepEqual(records, original);
   // Storage here is a double; this checks the production caller against compiled
   // native policy, not OS encryption or a device restart.
 });
@@ -43,6 +46,7 @@ test('native read failure cannot turn established config into an empty record or
       isAvailableAsync: async () => true,
       getItemAsync: async () => {throw new Error(reason);},
       setItemAsync: async () => {writes++;},
+      deleteItemAsync: async () => assert.fail('must not delete'),
     };
     const hash = async (value: string) => createHash('sha256').update(value).digest('hex');
     const owner = {user: '01'.repeat(32), publisher: '02'.repeat(32), appId: 'config-test', version: '03'.repeat(32), instanceId: 'one', assertActive() {}};

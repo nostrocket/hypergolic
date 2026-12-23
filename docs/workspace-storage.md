@@ -83,7 +83,10 @@ empty version gets an offer, from the version that holds the most data.
 
 Nothing is copied between accounts, publishers or apps. Failures preserve the old
 selection and both copies. Native authority runs no guest migration code. Copied
-bytes do not guarantee schema compatibility. Napplet settings are not copied.
+bytes do not guarantee schema compatibility.
+
+An update also carries the napplet's settings, with saved secrets as a separate
+choice. See [napplet settings](notifications-configuration.md#settings-and-updates).
 
 ## Published descriptors and grants
 

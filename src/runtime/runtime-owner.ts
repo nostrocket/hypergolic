@@ -28,6 +28,7 @@ import {createPinUpdates} from '../napplets/pin-updates.ts';
 import {captureUpdateTarget, watchHomeUpdate} from './update-target.ts';
 import { createPublishedSessionCoordinator, type PreparedPublishedSession, type PublishedSessionDependencies, type PublishedUpdateProgress, type PublishedUpdateReview } from '../napplets/published-session.ts';
 import type {ConsentReview, ReviewAnswer} from '../napplets/saved-data-offer.ts';
+import {installWithSettings} from '../napplets/settings-carry.ts';
 import type {SavedDataOffer} from '../storage/version-data.ts';
 import type { NappletLinkBroker } from '../links/napplet-link-broker.ts';
 import type { VerifiedNappletArtifact } from '../napplets/verified-artifact.ts';
@@ -365,8 +366,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       const ready = prepared.get(next.id);
       const target = ready && updateSources.get(ready);
       if (!ready || !target || !ready.updateAccess || !samePublishedPin(target.selected,previous)) throw new ShellStorageError('CONFLICT');
-      const workspace = identity.getSnapshot().session.workspace;
-      const account = identity.sessionAuthority();
+      const workspace = identity.getSnapshot().session.workspace, account = identity.sessionAuthority();
       const check = () => {
         assertActive();
         ready?.assertUpdateSource?.();
@@ -379,11 +379,12 @@ export function createRuntimeOwner(database: ShellDatabase,
       if (updating.has(id)) throw new ShellStorageError('BUSY');
       updating.add(id);
       try {
-        await workspace.acceptUpdate({previous:target.previous, next, access:ready.updateAccess, savedData:ready.savedData, assertActive:check});
+        const {updateAccess:access, savedData, settings:carry} = ready, user = account.user, assertActive = check;
+        await installWithSettings({store:published?.settings, carry, from:previous.version, user, next, assertActive},
+          () => workspace.acceptUpdate({previous:target.previous, next, access, savedData, assertActive}));
         // Sharing follows a successful install. A disconnected peer cannot undo the local commit.
         void published?.neighborUpdates?.installed(account,next,ready?.assertUpdateSource ? 'neighborhood' : 'published').catch(()=>{});
-      }
-      finally { updating.delete(id); }
+      } finally { updating.delete(id); }
     },
     discardPublished(sessionId: string) {
       diagnosticSessions.forget(sessionId);

@@ -6,6 +6,7 @@ import type {PublishedUpdateReview} from '../napplets/published-session';
 import {compactPublisher} from '../security/public-identity';
 import {reviewAnswer, type ReviewAnswer} from '../napplets/saved-data-offer';
 import {SavedDataChoice} from './SavedDataChoice';
+import {SecretsChoice} from './SecretsChoice';
 import {launchAccessCopy, LEGACY_MANIFEST_NOTICE} from './launch-access-copy';
 import {reviewStyles} from './review-styles';
 import {ShellModal} from './ShellModal';
@@ -20,8 +21,8 @@ type Decision = {sessionId: string; decide(answer: ReviewAnswer): void; embedded
 type Update = {request: PublishedUpdateReview};
 type Access = Pick<NappletConsentReview, 'domains' | 'optionalDomains' | 'publisher' | 'appId'>;
 
-function ReviewFrame({sessionId, decide, embedded, children, access = false, ownData = false}: Decision & {
-  children: ReactNode; access?: boolean; ownData?: boolean;
+function ReviewFrame({sessionId, decide, embedded, children, access = false, answer = true}: Decision & {
+  children: ReactNode; access?: boolean; answer?: ReviewAnswer;
 }) {
   const {styles,isDark} = useShellStyles(createStyles);
   const {fontScale, width, height} = useWindowDimensions();
@@ -40,7 +41,7 @@ function ReviewFrame({sessionId, decide, embedded, children, access = false, own
         <Text style={styles.secondaryText}>Later</Text>
       </Pressable>
       <Pressable accessibilityRole="button" testID={prefix + 'accept-' + sessionId} disabled={!control.ready}
-        onPress={() => decide(reviewAnswer(true, ownData))} style={[styles.primary,styles.choice]}>
+        onPress={() => decide(answer)} style={[styles.primary,styles.choice]}>
         <Text style={styles.primaryText}>{access ? 'Allow and update' : 'Update'}</Text>
       </Pressable>
     </View>
@@ -133,12 +134,20 @@ function Versions({request}: Update) {
   </View>;
 }
 
+function carriedOver(data: boolean, settings: boolean) {
+  if (data) return settings ? 'Saved data and napplet settings are copied to the new version. ' : 'Saved data is copied to the new version. ';
+  return settings ? 'Napplet settings are copied to the new version. ' : '';
+}
+
 export function UpdateVersionReview({title, request, ...decision}: Decision & Update & {title:string}) {
   const {styles} = useShellStyles(createStyles);
   const [ownDataFor, chooseOwnData] = useState<string | null>(null);
-  const ownData = ownDataFor === request.nextEventId;
+  const [secretsFor, keepSecretsFor] = useState<string | null>(null);
+  const {savedData, settings, nextEventId} = request;
+  const ownData = ownDataFor === nextEventId, keepSecrets = secretsFor === nextEventId;
+  const secrets = settings && settings !== 'unreadable' ? settings.secrets : [];
   const changes = changedUpdateAccess(request, domain => launchAccessCopy(domain,false).name);
-  return <ReviewFrame key={request.nextEventId} {...decision} ownData={ownData}>
+  return <ReviewFrame key={nextEventId} {...decision} answer={reviewAnswer(true, ownData, keepSecrets)}>
     <TrustedBand label="Napplet update" />
     <View style={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>Update {title}?</Text>
@@ -153,9 +162,12 @@ export function UpdateVersionReview({title, request, ...decision}: Decision & Up
         <Compatibility request={request}/>
       </View>
       <ReleaseNotes notes={request.proposedRelease?.notes}/>
-      {request.savedData && <SavedDataChoice offer={request.savedData} updating ownData={ownData}
-        onChange={own => chooseOwnData(own ? request.nextEventId : null)}/>}
-      <Text style={styles.detail}>{request.savedData ? '' : 'Saved data is copied to the new version. '}Settings you made in this napplet start again. Updating closes open cards for this napplet. Unsaved changes and pending signing requests will be lost.</Text>
+      {savedData && <SavedDataChoice offer={savedData} updating ownData={ownData}
+        onChange={own => chooseOwnData(own ? nextEventId : null)}/>}
+      {!!secrets.length && <SecretsChoice secrets={secrets} keep={keepSecrets}
+        onChange={keep => keepSecretsFor(keep ? nextEventId : null)}/>}
+      {settings === 'unreadable' && <Text style={styles.warning}>Your settings for this napplet can’t be read. The new version starts with its defaults.</Text>}
+      <Text style={styles.detail}>{carriedOver(!savedData, settings !== undefined && settings !== 'unreadable')}Updating closes open cards for this napplet. Unsaved changes and pending signing requests will be lost.</Text>
       <View>
         <Disclosure id="update-permissions" label="Requested permissions"><Permissions request={request}/></Disclosure>
         <TechnicalDetails request={request}/>
