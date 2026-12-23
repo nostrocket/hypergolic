@@ -9,4 +9,5 @@ export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateRev
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
 export {IdentityBackup} from '../../src/shell/IdentityBackup';
+export {IdentityListSettings} from '../../src/shell/IdentityListSettings';
 export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';
