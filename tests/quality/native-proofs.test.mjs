@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { selectProofs } from '../../scripts/run-native-proofs.mjs';
+import { planChecks } from '../../scripts/verify.mjs';
 
 const registry = JSON.parse(readFileSync('tests/native/proofs.json', 'utf8'));
 const workflow = readFileSync('.github/workflows/check.yml', 'utf8');
@@ -20,7 +21,10 @@ test('every native proof is either run in CI or listed as manual with a reason',
 });
 
 test('CI runs each proof it is said to run', () => {
-  for (const host of ['linux', 'macos']) assert.match(workflow, new RegExp(`run-native-proofs\\.mjs ${host}\\b`));
+  // CI reaches the Linux proofs through pnpm run verify.
+  assert.match(workflow, /pnpm run verify\n/);
+  assert.ok(planChecks({}).some(check => check.command.join(' ') === 'node scripts/run-native-proofs.mjs linux'));
+  assert.match(workflow, /run-native-proofs\.mjs macos\b/);
   for (const [script, hosts] of Object.entries(registry.ci)) {
     assert.ok(Object.keys(hosts).length && Object.keys(hosts).every(host => ['linux', 'macos'].includes(host)), script);
   }
