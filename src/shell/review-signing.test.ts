@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {finalizeEvent, getPublicKey} from 'nostr-tools/pure';
 import {ApprovalService, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
-import {formatNpub} from '../security/public-identity.ts';
+import {captureOutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
+import {compactPublisher, formatNpub} from '../security/public-identity.ts';
+import {compareLists, listEntries} from '../lists/list-replacement.ts';
 import {becomesReady, device, hex, open} from '../../tests/review-screens/harness.mts';
 
 const APPROVE = 'Continue to signer', DECLINE = 'Decline', PAUSE = 'Decline and pause reviews';
@@ -25,10 +27,10 @@ function sheet(value: ApprovalItem | null, extra: object = {}) {
 
 test('the signing sheet shows what will be signed, by whom, for whom and where it goes', async t => {
   const request = item({content: 'Meet at noon \u202egnp.exe', tags: [['t', 'plans']]});
-  const screen = await open(t, 'ApprovalSheet', sheet(request).props);
+  const screen = await open(t, 'ApprovalSheet', sheet(request, {accountName: 'Matt'}).props);
   const text = screen.text();
   for (const shown of ['Publish a note', 'Requested by Field notes', formatNpub(user), 'Meet at noon \\u202Egnp.exe',
-    'wss://one.example.org/\nwss://two.example.org/', 'Kind 1 · 1 tags', publisher, formatNpub(publisher)]) assert.ok(text.includes(shown), shown);
+    'wss://one.example.org/\nwss://two.example.org/', 'Signing as\nMatt\n' + formatNpub(user), 'Event kind 1 · 1 tag', publisher, formatNpub(publisher)]) assert.ok(text.includes(shown), shown);
   assert.ok(!text.includes('\u202e'));
 
   assert.ok(!text.includes(request.event.hash));
@@ -106,18 +108,33 @@ test('long content is paged without hiding its end', async t => {
   assert.equal(screen.disabled('Next page'), true);
 });
 
+test('a like says so, names its post and shows no bare plus sign', async t => {
+  const post = hex(0x61), author = hex(0x62);
+  const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 7, content: '+', tags: [['e', hex(0x60)], ['e', post], ['p', author]]})).props);
+  assert.match(screen.text(), /^[\s\S]*Like a post\nRequested by/);
+  assert.ok(screen.text().includes(`Post\n${post}\nAuthor\n${author}`));
+  assert.doesNotMatch(screen.text(), /\n\+\n|Content|Reaction/);
+});
+
+test('an unknown event kind is named as unrecognised and dated in local time', async t => {
+  const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 7777, content: 'x'})).props);
+  assert.match(screen.text(), /Unrecognised action \(kind 7777\)/);
+  const local = new Date(1_700_000_000_000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  assert.ok(screen.text().includes('Dated ' + local));
+});
+
 test('an encrypted message review shows the recipient and readable text, not the ciphertext', async t => {
   const recipient = hex(0x55), event = snapshot({kind: 4, content: 'ciphertext', tags: [['p', recipient]]});
   const screen = await open(t, 'ApprovalSheet', sheet({...item(), event,
     direct: {recipient, encryption: 'nip44', plaintext: 'See you there', event}}).props);
   assert.ok(screen.text().includes('Encrypted for\n' + recipient));
-  assert.match(screen.text(), /NIP-44 kind 4 message\nSee you there/);
+  assert.match(screen.text(), /NIP-44 kind 4 message\nContent\nSee you there/);
   assert.doesNotMatch(screen.text(), /ciphertext/);
 });
 
 test('a profile review lists the public fields and says missing fields are removed', async t => {
   const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 0, content: JSON.stringify({name: 'Ada', about: 'Engines'})})).props);
-  assert.match(screen.text(), /Update your public profile\?/);
+  assert.match(screen.text(), /Update your public profile/);
   assert.match(screen.text(), /Fields left out of the new profile are removed\./);
   assert.match(screen.text(), /Ada/);
   assert.match(screen.text(), /Engines/);
@@ -220,26 +237,126 @@ test('declining signs nothing and moves to the next request', async t => {
   assert.deepEqual(signed, []);
 });
 
-for (const [route, leave] of [['the pause button', 'press'], ['the system back gesture', 'back']] as const) {
-  test(`${route} declines one request and holds the rest until the user resumes`, async t => {
-    const {screen, service, signed} = await workspace(t);
-    await (leave === 'press' ? screen.press(PAUSE) : screen.back());
-    assert.deepEqual(screen.names(), ['Resume approvals']);
-    assert.equal(service.getSnapshot().pending, 1);
-    await screen.press('Resume approvals');
-    assert.match(screen.text(), /Second note/);
-    assert.deepEqual(signed, []);
-  });
-}
+test('the pause button declines one request and holds the rest until the user returns to them', async t => {
+  const {screen, service, signed} = await workspace(t);
+  await screen.press(PAUSE);
+  assert.deepEqual(screen.names(), ['1 request waiting. Review']);
+  assert.equal(service.getSnapshot().pending, 1);
+  await screen.press('1 request waiting. Review');
+  assert.match(screen.text(), /Second note/);
+  assert.deepEqual(signed, []);
+});
 
-test('leaving the app hides an unanswered signing request until the user resumes it', async t => {
+test('the system back gesture declines only the visible request and shows the next one', async t => {
+  const {screen, service, signed} = await workspace(t);
+  await screen.back();
+  assert.match(screen.text(), /Second note/);
+  assert.equal(service.getSnapshot().pending, 1);
+  assert.equal(service.getSnapshot().reviewPaused, false);
+  await screen.back();
+  assert.equal(screen.text(), '');
+  assert.deepEqual(signed, []);
+});
+
+test('leaving the app hides unanswered signing requests until the user returns to them', async t => {
   const {screen, signed} = await workspace(t);
   await screen.act(() => device.setAppState('background'));
   assert.doesNotMatch(screen.text(), /First note/);
   await screen.act(() => device.setAppState('active'));
-  assert.deepEqual(screen.names(), ['Resume approvals']);
-  await screen.press('Resume approvals');
+  assert.deepEqual(screen.names(), ['2 requests waiting. Review']);
+  await screen.press('2 requests waiting. Review');
   assert.match(screen.text(), /First note/);
   assert.equal(screen.disabled(APPROVE), true);
   assert.deepEqual(signed, []);
 });
+
+test('leaving the app with nothing waiting does not hide the next request', async t => {
+  const {screen, service} = await workspace(t);
+  await screen.back();
+  await screen.back();
+  await screen.act(() => device.setAppState('background'));
+  await screen.act(() => device.setAppState('active'));
+  assert.deepEqual(screen.names(), []);
+  await screen.act(() => service.enqueue('Third note', ['wss://one.example.org']));
+  assert.match(screen.text(), /Requested by Field notes[\s\S]*Third note/);
+});
+
+const accounts = (count: number, first = 1) => Array.from({length: count}, (_, index) => (first + index).toString(16).padStart(64, '0'));
+const follows = (keys: readonly string[]) => snapshot({kind: 3, content: '', tags: keys.map(key => ['p', key])});
+const replacing = (event: ApprovalItem['event'], before: readonly string[] | null, names: Record<string, string> = {}): ApprovalItem => {
+  const current = before && finalizeEvent({kind: 3, content: '', created_at: 1, tags: before.map(key => ['p', key])}, new Uint8Array(32).fill(3));
+  return {...item(), event, replacement: {list: 'follows', next: listEntries(event.event), status: 'compared', names,
+    change: compareLists({event: current, partial: false}, event.event)}};
+};
+
+test('replacing a follow list shows the counts and who is removed, and needs its own confirmation', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const before = accounts(30), {calls, props} = sheet(replacing(follows(before.slice(0, 2)), before, {[before[2]!]: 'Ada'}));
+  const screen = await open(t, 'ApprovalSheet', props);
+  await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+  assert.match(screen.text(), /Your follow list has 30 accounts now\. After this it has 2\./);
+  assert.ok(screen.text().includes(`Removed · 28\nAda · ${compactPublisher(before[2]!)}`));
+  assert.ok(!/Content/.test(screen.text()));
+  assert.ok(!screen.text().includes(formatNpub(before[29]!)));
+  await screen.press('Show 8 more');
+  assert.ok(screen.text().includes(formatNpub(before[29]!)));
+
+  const confirm = (mark: string) => mark + ' Remove 28 of my 30 accounts';
+  assert.equal(screen.disabled(APPROVE), true);
+  await screen.press(confirm('□'));
+  await screen.press(APPROVE);
+  assert.deepEqual(calls, [['approve', 'request-1', 'request-1']]);
+
+  // A fresh comparison needs a fresh confirmation.
+  await screen.update({...props, item: replacing(follows(before.slice(0, 2)), before)});
+  assert.equal(screen.state(confirm('□')).checked, false);
+  assert.equal(screen.disabled(APPROVE), true);
+});
+
+test('an ordinary follow edit needs no extra confirmation', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const before = accounts(8), screen = await open(t, 'ApprovalSheet', sheet(replacing(follows([...before.slice(1), hex(0x77)]), before)).props);
+  await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+  assert.match(screen.text(), /Removed · 1[\s\S]*Added · 1/);
+  assert.equal(screen.disabled(APPROVE), false);
+});
+
+for (const [status, shown, confirmable] of [['checking', /Checking what this changes in your follow list…/, false],
+  ['unavailable', /could not be read[\s\S]*New list · 1/, true]] as const) {
+  test(`a follow list whose comparison is ${status} cannot be approved with one tap`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const event = follows(accounts(1));
+    const screen = await open(t, 'ApprovalSheet', sheet({...item(), event, replacement: {list: 'follows', next: listEntries(event.event), status}}).props);
+    await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+    assert.match(screen.text(), shown);
+    assert.equal(screen.disabled(APPROVE), true);
+    const confirm = '□ Replace my follow list with only the accounts in this request';
+    assert.equal(screen.names().includes(confirm), confirmable);
+    if (confirmable) { await screen.press(confirm); assert.equal(screen.disabled(APPROVE), false); }
+  });
+}
+
+for (const [statuses, shown] of [[['accepted', 'accepted'], 'Published to 2 relays.'], [['accepted', 'rejected'], null], [['rejected', 'rejected'], null]] as const) {
+  test(`an Outbox publication that was ${statuses.join(' then ')} shows ${shown ? 'a short status' : 'the full results'}`, async t => {
+    const secret = new Uint8Array(32).fill(3), relays = ['wss://one.example.org/', 'wss://two.example.org/'];
+    const event = captureEventSnapshot({kind: 1, content: 'Hello', tags: [], created_at: 1_700_000_000}, getPublicKey(secret), relays);
+    const signed = JSON.parse(JSON.stringify(finalizeEvent({...event.event, tags: []}, secret)));
+    const plan = {requestId: 'wire', event, ancillary: null, ownSource: 'skipped' as const, requiredInboxes: [],
+      destinations: event.destinations.map(relay => ({relay, sources: [{kind: 'explicit' as const}]}))};
+    const outcomes = event.destinations.map((relay, index) => ({relay, eventId: signed.id, status: statuses[index]!, reason: ''}));
+    const receipt = captureOutboxPublicationReceipt(plan, signed, outcomes), request = {...item(), event, outbox: plan};
+    const state = {focusedSessionId: origin.sessionId, reviewPaused: false, current: request as ApprovalItem | null, pending: 1, waiting: 1, pendingSessionIds: []};
+    let snapshotNow = state;
+    const listeners = new Set<() => void>();
+    const service = {subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); }, getSnapshot: () => snapshotNow,
+      revisionChanged() {}, foreground() {}, background() {}, refresh() {}, outboxReceipt: () => receipt,
+      async approve() { snapshotNow = {...state, current: null, pending: 0, waiting: 0}; for (const listener of listeners) listener(); return outcomes; }};
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, workspace: {sessions: [{id: origin.sessionId, title: 'Field notes'}]}});
+    await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+    await screen.press(APPROVE);
+    await screen.act(() => new Promise(resolve => setImmediate(resolve)));
+    if (shown) assert.deepEqual(screen.names(), [shown + ' Dismiss status']);
+    else assert.match(screen.text(), /Publication results[\s\S]*Rejected/);
+  });
+}

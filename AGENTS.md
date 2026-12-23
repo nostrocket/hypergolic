@@ -52,6 +52,8 @@ Add meaningful regressions for changed behavior. Run focused shared/native check
 and regenerate/compile each platform affected by native or config-plugin changes.
 Documentation-only changes need link, command, whitespace and privacy checks.
 Final React Doctor and aislop reports must both reach 100/100 with findings fixed.
+The aislop score excludes Python files. Dependency advisories are reported
+separately by `pnpm run audit`, and still need fixing.
 Report blocked, skipped and unrun checks explicitly.
 
 Builds, browser fixtures, simulators and physical tests establish different scopes.

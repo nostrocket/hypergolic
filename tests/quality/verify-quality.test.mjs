@@ -4,7 +4,8 @@ import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { POLICY, badgeScore, commands, digest, snapshot, slopTestFiles, verifyBundle } from '../../scripts/verify-quality.mjs';
+import { describeAudit } from '../../scripts/run-audits.mjs';
+import { POLICY, badgeScore, commands, digest, lockfileDirectories, snapshot, slopTestFiles, verifyBundle } from '../../scripts/verify-quality.mjs';
 
 // Deliberately synthetic JSON fixtures exercise validation, never real score evidence.
 function fixture() {
@@ -15,7 +16,6 @@ function fixture() {
       aislop: { version: '0.16.0', entrySha256: digest('aislop') } },
     doctorFiles: ['index.ts', 'src/App.tsx'],
     slopCoverage: { supportedFiles: 2, unsupportedFiles: 4, dominantUnsupported: 'Swift', scoreable: true },
-    auditDirectories: ['.', 'napplets/ux-lab', 'runtime', 'tools/quality'],
   };
   const doctor = {
     schemaVersion: 3, version: '0.9.13', mode: 'full', reactDetected: true,
@@ -34,17 +34,14 @@ function fixture() {
     diagnostics: [], findingAssessment: { rows: [], byKind: { 'confirmed-defect': 0 }, byConfidence: { high: 0 } },
     summary: { errors: 0, warnings: 0, fixable: 0, files: 2 },
   };
-  const audit = { actions: [], advisories: {}, metadata: {
-    vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 },
-  } };
   const now = 1_000_000;
   const bundle = {
     schemaVersion: 1, policy: POLICY, root, inputSha256: inputs.source.sha256,
     outputSha256: inputs.source.sha256, versions: inputs.versions,
     doctorFiles: inputs.doctorFiles, slopCoverage: inputs.slopCoverage,
     startedAt: now - 100, finishedAt: now - 10,
-    runs: commands(root, inputs.auditDirectories).map((command, index) => {
-      const stdout = JSON.stringify(index === 0 ? doctor : index === 1 ? slop : audit);
+    runs: commands(root).map((command, index) => {
+      const stdout = JSON.stringify(index === 0 ? doctor : slop);
       return { command, startedAt: now - 90, finishedAt: now - 20, exitCode: 0, signal: null,
         timedOut: false, stdout, stdoutSha256: digest(stdout), stderr: '' };
     }),
@@ -76,7 +73,7 @@ test('badges withhold incomplete scores and perfect scores with unresolved findi
   const { inputs, bundle } = fixture();
   editReport(bundle, 0, report => { report.diagnostics.push({ severity: 'warning' }); });
   editReport(bundle, 1, report => { report.score = 99; report.engines.security.skipped = true; });
-  for (const run of bundle.runs.slice(0, 2)) assert.equal(badgeScore(run, inputs), 'unavailable');
+  for (const run of bundle.runs) assert.equal(badgeScore(run, inputs), 'unavailable');
 });
 
 const doctorRejections = [
@@ -132,13 +129,13 @@ for (const [name, mutate] of slopRejections) test(`rejects aislop ${name}`, () =
 });
 
 const receiptRejections = [
-  ['missing fixture audit', b => { b.runs.splice(3, 1); }],
+  ['missing scan', b => { b.runs.splice(1, 1); }],
   ['changed command flag', b => { b.runs[0].command.args.push('--no-telemetry'); }],
   ['disabled lint command', b => { b.runs[0].command.args[2] = '--no-lint'; }],
   ['partial aislop command', b => { b.runs[1].command.args.push('--changes'); }],
   ['nonzero process', b => { b.runs[1].exitCode = 1; }],
   ['terminated process', b => { b.runs[0].signal = 'SIGKILL'; }],
-  ['timed-out audit', b => { b.runs[2].timedOut = true; }],
+  ['timed-out scan', b => { b.runs[1].timedOut = true; }],
   ['stale start', b => { b.startedAt = 0; }],
   ['future finish', b => { b.finishedAt = 1_000_001; }],
   ['source changed during scans', b => { b.outputSha256 = digest('new content'); }],
@@ -147,15 +144,37 @@ const receiptRejections = [
   ['tampered JSON bytes', b => { b.runs[0].stdout += ' '; }],
   ['invalid JSON', b => { b.runs[0].stdout = '{'; b.runs[0].stdoutSha256 = digest('{'); }],
   ['different root', b => { b.root = '/synthetic/other'; }],
-  ['missing audit JSON fields', b => { editReport(b, 2, r => { delete r.metadata; }); }],
-  ['audit error object', b => { editReport(b, 2, r => { r.error = { code: 'ERR_PNPM_AUDIT_BAD_RESPONSE' }; }); }],
-  ['audit low vulnerability', b => { editReport(b, 2, r => { r.metadata.vulnerabilities.low = 1; }); }],
-  ['audit advisory with zero counters', b => { editReport(b, 2, r => { r.advisories = { 123: { severity: 'high' } }; }); }],
 ];
 for (const [name, mutate] of receiptRejections) test(`rejects evidence ${name}`, () => {
   const { inputs, bundle, now } = fixture();
   mutate(bundle);
   assert.throws(() => verifyBundle(bundle, inputs, now));
+});
+
+const cleanAudit = () => ({ actions: [], advisories: {}, metadata: {
+  vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } } });
+
+test('the audit covers every lockfile and accepts only a complete clean result', () => {
+  assert.deepEqual(lockfileDirectories(['runtime/pnpm-lock.yaml', 'src/a.ts', 'pnpm-lock.yaml', 'napplets/ux-lab/pnpm-lock.yaml']),
+    ['.', 'napplets/ux-lab', 'runtime']);
+  assert.deepEqual(describeAudit('.', JSON.stringify(cleanAudit())), []);
+  const incomplete = [
+    report => { delete report.metadata; },
+    report => { report.error = { code: 'ERR_PNPM_AUDIT_BAD_RESPONSE' }; },
+    report => { report.metadata.vulnerabilities.low = 1; },
+  ];
+  for (const mutate of incomplete) {
+    const report = cleanAudit();
+    mutate(report);
+    assert.match(describeAudit('.', JSON.stringify(report)).join(), /audit did not complete/);
+  }
+  assert.match(describeAudit('.', '').join(), /audit did not complete/);
+});
+
+test('an advisory is named with its package, severity and fixed version', () => {
+  const report = cleanAudit();
+  report.advisories = { 1: { severity: 'low', module_name: 'example', github_advisory_id: 'GHSA-test', patched_versions: '>=2.0.0' } };
+  assert.deepEqual(describeAudit('runtime', JSON.stringify(report)), ['runtime: low example GHSA-test, fixed in >=2.0.0']);
 });
 
 test('source hash detects edits, new untracked files and tracked deletions; rejects symlinks', async () => {
@@ -183,9 +202,9 @@ test('source hash detects edits, new untracked files and tracked deletions; reje
 
 test('aislop score coverage adds supported tests without counting fixtures, stories or generated native trees', () => {
   assert.deepEqual(slopTestFiles([
-    'src/motion.test.ts', 'runtime/tests/runtime.spec.ts', 'tests/native/test_driver.py',
+    'src/motion.test.ts', 'runtime/tests/runtime.spec.ts', 'tests/native/test_driver.py', 'tests/test_parser.rb',
     'src/thing.ts', 'fixtures/thing.test.ts', 'stories/thing.stories.tsx', 'android/native.test.ts',
-  ]), ['src/motion.test.ts', 'runtime/tests/runtime.spec.ts', 'tests/native/test_driver.py']);
+  ]), ['src/motion.test.ts', 'runtime/tests/runtime.spec.ts', 'tests/test_parser.rb']);
 });
 
 
