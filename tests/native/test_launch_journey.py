@@ -1,6 +1,7 @@
 import unittest
 
-from launch_journey import CheckFailed, dialog_button, find, selected_npub, signed_outcome, summary
+from launch_journey import (CheckFailed, Journey, dialog_button, find, napplet_button, napplet_field, napplet_text,
+                            selected_npub, signed_outcome, summary)
 
 NPUB = 'npub1' + 'q' * 58
 
@@ -13,7 +14,39 @@ class LaunchJourneyTests(unittest.TestCase):
     def test_a_napplet_cannot_stand_in_for_an_app_control(self):
         nodes = [node('approval-sheet-approve', depth=1)]
         self.assertIsNone(find(nodes, 'approval-sheet-approve'))
-        self.assertIsNotNone(find(nodes, 'approval-sheet-approve', web=True))
+
+    def test_an_app_control_cannot_stand_in_for_a_napplet_control(self):
+        button = {'class': 'android.widget.Button'}
+        self.assertIsNone(napplet_button('Write')([node(text='Write', **button)]))
+        self.assertIsNotNone(napplet_button('Write')([node(text='Write', depth=1, **button)]))
+
+    def test_typed_text_is_not_its_own_echo(self):
+        field = node(text='marker', depth=2, **{'class': 'android.widget.EditText'})
+        echo = node(text='marker', depth=2, **{'class': 'android.widget.TextView'})
+        self.assertIsNone(napplet_text(lambda text: text == 'marker')([field]))
+        self.assertIs(napplet_text(lambda text: text == 'marker')([field, echo]), echo)
+
+    def test_the_key_field_is_not_the_value_field(self):
+        key, value = (node(text=text, depth=2, **{'class': 'android.widget.EditText'}) for text in ('sample', ''))
+        self.assertIs(napplet_field('sample')([key, value]), value)
+
+    def test_reveal_turns_back_at_the_end_of_the_page(self):
+        page = node(depth=0, bounds='[0,0][100,1000]', **{'class': 'android.webkit.WebView'})
+        wanted = node(text='Write', depth=1, enabled='true', **{'class': 'android.widget.Button'})
+        swipes = []
+
+        class Driver:
+            args = type('Args', (), {'timeout': 20, 'package': 'app'})
+
+            def nodes(self):
+                turned = any(start < end for start, end in swipes)
+                return b'', [page, wanted] if turned else [page]
+
+            def adb_run(self, *arguments):
+                swipes.append((int(arguments[4]), int(arguments[6])))
+
+        self.assertIs(Journey(Driver()).reveal(napplet_button('Write'), 'Write', 'WebView'), wanted)
+        self.assertGreater(swipes[0][0], swipes[0][1])
 
     def test_hidden_and_duplicate_controls(self):
         self.assertIsNone(find([node('send', bounds='[0,0][0,0]')], 'send'))

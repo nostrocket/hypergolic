@@ -11,8 +11,10 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
+from xml.etree.ElementTree import ParseError
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -36,13 +38,41 @@ def visible(node):
     return True
 
 
-def find(nodes, name, web=False):
-    """Return the one visible control with this ID, or None. App and napplet IDs stay separate."""
-    found = [node for node in nodes if identifier(node) == name and visible(node)
-             and (node.get('_webview-depth', 0) > 0) == web]
+def kind(node):
+    return node.get('class', '').rsplit('.', 1)[-1]
+
+
+def only(found, name):
     if len(found) > 1:
         raise CheckFailed(f'{name}: more than one visible control')
     return found[0] if found else None
+
+
+def find(nodes, name):
+    """Return the one visible app control with this ID, or None. A napplet's controls never count."""
+    return only([node for node in nodes if identifier(node) == name and visible(node)
+                 and node.get('_webview-depth', 0) == 0], name)
+
+
+# Android's WebView does not expose HTML IDs, so napplet controls are found as a screen reader finds them.
+def in_napplet(nodes):
+    return [node for node in nodes if node.get('_webview-depth', 0) > 0 and visible(node)]
+
+
+def napplet_button(name):
+    return lambda nodes: only([node for node in in_napplet(nodes) if kind(node) == 'Button'
+                               and label(node) == name], name)
+
+
+def napplet_field(other=None):
+    """The one text field, leaving out a field that still holds the text in `other`."""
+    return lambda nodes: only([node for node in in_napplet(nodes) if kind(node) == 'EditText'
+                               and (other is None or node.get('text') != other)], 'text field')
+
+
+def napplet_text(accepts):
+    return lambda nodes: next((node for node in in_napplet(nodes) if kind(node) != 'EditText'
+                               and accepts(label(node))), None)
 
 
 def dialog_button(nodes, text):
@@ -68,10 +98,10 @@ def signed_outcome(nodes):
 
 def summary(nodes):
     """One line for each visible node that has text or an ID, so the job log alone explains a failure."""
-    return [f"{'web' if node.get('_webview-depth', 0) else 'app'} {node.get('class', '').rsplit('.', 1)[-1]} "
+    return [f"{'web' if node.get('_webview-depth', 0) else 'app'} {kind(node)} "
             f"#{identifier(node)} {label(node)[:120]!r}"
             for node in nodes if visible(node) and (identifier(node) or label(node)
-                                                    or node.get('class') == 'android.webkit.WebView')]
+                                                    or kind(node) in ('WebView', 'EditText'))]
 
 
 class Journey:
@@ -88,41 +118,48 @@ class Journey:
         self.driver.capture(f"{len(self.driver.result['captures']) + 1:02}-{name}")
         print('PASS ' + name, flush=True)
 
-    def wait(self, name, web=False, enabled=True):
+    def wait(self, name):
         def ready(nodes):
-            node = find(nodes, name, web)
-            return node is not None and (not enabled or node.get('enabled') == 'true')
-        return find(self.driver.wait(ready, name)[1], name, web)
+            node = find(nodes, name)
+            return node is not None and node.get('enabled') == 'true'
+        return find(self.driver.wait(ready, name)[1], name)
 
-    def reveal(self, name, web=False):
-        """Scroll the page that holds this control until the control is on screen."""
+    def reveal(self, select, description, page):
+        """Scroll the page down, then back up, until the wanted node is on screen and enabled."""
         deadline = time.monotonic() + self.driver.args.timeout
+        before, down = None, True
         while time.monotonic() < deadline:
-            nodes = self.driver.nodes()[1]
-            node = find(nodes, name, web)
+            try:
+                nodes = self.driver.nodes()[1]
+            except (CheckFailed, ParseError, subprocess.TimeoutExpired):  # The screen was still changing.
+                continue
+            node = select(nodes)
             if node is not None and node.get('enabled') == 'true':
                 return node
-            pages = [page for page in nodes if visible(page) and page.get('class') ==
-                     ('android.webkit.WebView' if web else 'android.widget.ScrollView')]
+            now = [(label(node), node.get('bounds')) for node in nodes]
+            if now == before:
+                down = not down
+            before = now
+            pages = [node for node in nodes if visible(node) and kind(node) == page]
             if pages:
                 x1, y1, x2, y2 = node_bounds(pages[0])
-                x, height = (x1 + x2) // 2, y2 - y1
-                self.adb('shell', 'input', 'swipe', str(x), str(y1 + height * 3 // 4),
-                         str(x), str(y1 + height * 2 // 5), '400')
+                x, low, high = (x1 + x2) // 2, y1 + (y2 - y1) * 3 // 4, y1 + (y2 - y1) * 2 // 5
+                start, end = (low, high) if down else (high, low)
+                self.adb('shell', 'input', 'swipe', str(x), str(start), str(x), str(end), '400')
             time.sleep(0.5)
-        raise CheckFailed('Control not reached: ' + name)
+        raise CheckFailed('Not reached: ' + description)
 
-    def press(self, name, web=False):
-        self.driver.tap(self.reveal(name, web))
+    def press(self, name):
+        self.driver.tap(self.reveal(lambda nodes: find(nodes, name), name, 'ScrollView'))
 
-    def expect_text(self, name, accepts, description):
-        def ready(nodes):
-            node = find(nodes, name, True)
-            return node is not None and accepts(label(node))
-        return label(find(self.driver.wait(ready, description)[1], name, True))
+    def press_in_napplet(self, name):
+        self.driver.tap(self.reveal(napplet_button(name), name, 'WebView'))
 
-    def type_text(self, name, value):
-        self.press(name, web=True)
+    def expect_text(self, accepts, description):
+        return label(self.reveal(napplet_text(accepts), description, 'WebView'))
+
+    def type_text(self, value, other=None):
+        self.driver.tap(self.reveal(napplet_field(other), 'text field', 'WebView'))
         time.sleep(1)
         self.adb('shell', 'input', 'text', value)
         if re.search(r'mInputShown=true\b', self.adb('shell', 'dumpsys', 'input_method')):
@@ -144,7 +181,7 @@ class Journey:
         self.press('settings-open-' + name)
 
     def request_note(self, number):
-        self.press('send', web=True)
+        self.press_in_napplet('Send note')
         sheet = self.wait('approval-sheet-content')
         if label(sheet) != NOTE:
             raise CheckFailed('The signing sheet shows different content from the request')
@@ -153,22 +190,22 @@ class Journey:
     def run(self):
         npub, seconds = self.launch()
         self.step('cold-launch-with-new-identity', {'seconds': seconds})
-        self.expect_text('ready', lambda text: text.startswith('Ready'), 'UX Lab readiness')
-        self.type_text('draft', self.marker)
-        self.expect_text('draft-mirror', lambda text: text == self.marker, 'typed text in UX Lab')
+        self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
+        self.type_text(self.marker)
+        self.expect_text(lambda text: text == self.marker, 'typed text in UX Lab')
         self.step('ux-lab-accepts-typing', {'text': self.marker})
 
         self.open_lab('state-lab')
-        self.type_text('value', self.marker)
-        self.press('write', web=True)
-        self.expect_text('status', lambda text: text == 'Write confirmed.', 'saved napplet data')
+        self.type_text(self.marker, other='sample')
+        self.press_in_napplet('Write')
+        self.expect_text(lambda text: text == 'Write confirmed.', 'saved napplet data')
         self.step('napplet-data-saved', {'text': self.marker})
 
         self.open_lab('approval-lab')
         request = self.request_note(1)
         self.step('signing-sheet-shows-the-request', {'content': NOTE})
         self.press('approval-sheet-reject')
-        self.expect_text('status', lambda text: text.startswith(request + 'failed'), 'the declined request')
+        self.expect_text(lambda text: text.startswith(request + 'failed'), 'the declined request')
         self.step('declined-request-is-refused', {'request': 1})
 
         self.request_note(2)
@@ -184,8 +221,8 @@ class Journey:
         if restored != npub:
             raise CheckFailed('The restart opened a different identity')
         self.open_lab('state-lab')
-        self.press('read', web=True)
-        self.expect_text('result', lambda text: text == self.marker, 'data saved before the restart')
+        self.press_in_napplet('Read')
+        self.expect_text(lambda text: text == self.marker, 'data saved before the restart')
         self.step('restart-keeps-identity-and-data', {'seconds': seconds, 'text': self.marker})
 
 
