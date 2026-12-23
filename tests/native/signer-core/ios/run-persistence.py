@@ -40,6 +40,7 @@ EXTRA = [
     'modules/signer-core/ios/NativeVaultCore.swift',
     'modules/signer-core/ios/NativeDirectMessage.swift',
     'modules/signer-core/ios/NativeLocalVaultLease.swift',
+    'modules/signer-core/ios/NativeBackupPasswordPanel.swift',
     'modules/signer-core/ios/NativeVaultImportPanel.swift',
     'modules/napplet-host/ios/NativeSignerRelayPolicy.swift',
     'modules/napplet-host/ios/NativeApprovalAuthority.swift',

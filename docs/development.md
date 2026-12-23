@@ -357,14 +357,23 @@ internet, install the app and run:
 python3 -B tests/native/launch_journey.py --output "$(mktemp -d)"
 ```
 
+The workflow then installs the app again and runs `tests/native/key_journey.py`: the
+first-run choices, an encrypted backup with its password, file, share and copy steps,
+the private key panel, recovery from a damaged and a missing vault, a second
+identity, and a backup made by nostr-tools. It sets a screen lock and damages the
+stored vault, so it needs a disposable emulator that allows `adb root` (a Google APIs
+image, not a Google Play one) and a new installation. Backups are checked with
+nostr-tools, which shares no code with the app.
+
 The approved test note is a real signed event. The workflow therefore runs the
 emulator in a network namespace that has no route out, and the script refuses to
 start while the emulator can reach the internet. Airplane mode is not enough: an
 emulator stays connected.
 
-`ios-simulator.yml` runs the same signing review steps in the whole app on an
-iPhone Simulator, with the simulator identity build described above. It runs when
-the review or its test (`SigningReviewTests.swift`) changes, reports only, and
+`ios-simulator.yml` runs the same signing review and key steps in the whole app on an
+iPhone Simulator, with the simulator identity build described above and simulated Face
+ID. It runs when the review, the key screens or their tests (`SigningReviewTests.swift`,
+`KeyJourneyTests.swift`) change, reports only, and
 keeps its screenshots in the `ios-signing-review` artifact. The workflow blocks
 the Mac's network while the test runs, and deletes the Simulator before the
 network returns. The test also refuses to start while the internet is reachable.

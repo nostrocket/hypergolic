@@ -92,6 +92,7 @@
     "codecs/cpp-notices.cjs",
     "finite-media/prove.py",
     "home-frame-scheduler/run.py",
+    "key_journey.py",
     "launch_journey.py",
     "outbox/publication/android_neighbor_receipt.py",
     "outbox/publication/neighbor_receipt_run.py",

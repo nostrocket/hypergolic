@@ -707,7 +707,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
     for resuming in [false, true] {
       let old = make("old"); registry.install(old); try old.challenge(requestID: "old-id", url: "https://auth.example.org/fixture"); if resuming { check(old.arm()) }
       check(registry.permitsPresentation(old, resuming: resuming))
-      let callback = Task { try await Task.sleep(for: .milliseconds(30)); if registry.permitsPresentation(old, resuming: resuming) { uiMutations.withLock { $0 += 1 } } }
+      let callback = Task { @Sendable in try await Task.sleep(for: .milliseconds(30)); if registry.permitsPresentation(old, resuming: resuming) { uiMutations.withLock { $0 += 1 } } }
       registry.cancelAll(); let next = make("new"); registry.install(next); try next.challenge(requestID: "new-id", url: "https://auth.example.org/fixture")
       try await callback.value
       check(uiMutations.withLock { $0 == 0 }); check(registry.permitsPresentation(next)); check(!registry.permitsPresentation(old, resuming: resuming))
