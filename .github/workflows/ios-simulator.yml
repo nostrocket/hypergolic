@@ -38,14 +38,13 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             runtime/pnpm-lock.yaml
-      - name: Start a disposable iPhone Simulator
+      - name: Create a disposable iPhone Simulator
         run: |
           xcrun simctl list runtimes
           runtime=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | .identifier')
           type=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | [.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))] | last | .identifier')
           device=$(xcrun simctl create signing-review "$type" "$runtime")
           echo "DEVICE=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios
@@ -60,8 +59,10 @@ jobs:
         run: >-
           xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
           -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test"
-      - name: Install the app
+      - name: Start the Simulator and install the app
         run: |
+          # Not earlier: a starting Simulator slows the build and its downloads until they time out.
+          xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
       - name: Review, decline, leave, pause and approve with no way out to the internet
