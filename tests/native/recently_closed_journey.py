@@ -75,6 +75,10 @@ class RecentlyClosed(Journey):
     def open_profile(self):
         self.press('shell-settings')
         self.press('settings-section-defaults')
+        ready = lambda nodes: next((node for node in nodes if visible(node) and (identifier(node) == 'routing-packaged-profile-profile' or identifier(node).startswith('routing-remove-'))), None)
+        node = self.reveal(ready, 'the Profile choice', 'ScrollView')
+        if identifier(node).startswith('routing-remove-'):  # A registered napplet has no Open button.
+            self.driver.tap(node)
         self.press('routing-packaged-profile-profile')
         self.opened()
 

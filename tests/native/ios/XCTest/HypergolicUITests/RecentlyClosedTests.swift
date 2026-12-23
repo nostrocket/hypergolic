@@ -120,7 +120,12 @@ final class RecentlyClosedTests: XCTestCase {
 
   private func openProfile() throws {
     try leaveSettings()
-    try tap("shell-settings"); try tap("settings-section-defaults"); try tap("routing-packaged-profile-profile")
+    try tap("shell-settings"); try tap("settings-section-defaults")
+    // A registered napplet has no Open button.
+    let launch = app.buttons["routing-packaged-profile-profile"].firstMatch, remove = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routing-remove-'")).firstMatch
+    try until("the Profile choice", timeout: 30) { launch.exists || remove.exists }
+    if !launch.exists { try tap(remove.identifier) }
+    try tap("routing-packaged-profile-profile")
     _ = try opened()
   }
   /// Waits for the Profile card. Returns whether a review was shown first.
