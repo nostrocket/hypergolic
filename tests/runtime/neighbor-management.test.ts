@@ -5,7 +5,7 @@ import {finalizeEvent} from 'nostr-tools/pure';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
 import {NativeIdentityVault} from '../../src/security/native-identity-vault.ts';
-import type {VaultSnapshot} from '../../src/security/identity-vault-model.ts';
+import {VaultError,type VaultSnapshot} from '../../src/security/identity-vault-model.ts';
 import {first,harness,pubkey,second} from '../security/native-vault-harness.ts';
 import {DiskSQLite,hex,registration} from '../storage/harness.ts';
 
@@ -87,14 +87,17 @@ test('encounter tickets bind the token to one neighborhood even when display nam
 
 test('committed native account deletion cleans only that account and recovers from an interrupted key deletion',async t=>{
   const {catalog,open}=await fixture(t),{module}=harness();
-  let current=catalog, failErase=true;
-  const erased:string[]=[];
+  let current=catalog, failErase=true, failData=true;
+  const erased:string[]=[], dataErased:string[]=[];
   const hooks={
     prepare:(vault:string,account:string)=>current.markIdentityErasure(vault,account),
     reconcile:(snapshot:VaultSnapshot)=>current.reconcileIdentityErasures(snapshot.vaultId,snapshot.identities.map(i=>i.pubkey),
       snapshot.pendingDeletion,async account=>{
         if(failErase)throw Error('Native key store unavailable');
         erased.push(account);
+      },async account=>{
+        if(failData)throw Error('Napplet data unavailable');
+        dataErased.push(account);
       }),
   };
   const vault=new NativeIdentityVault(module,hooks);
@@ -117,8 +120,11 @@ test('committed native account deletion cleans only that account and recovers fr
   await current.close();
   current=await open();
   const restarted=new NativeIdentityVault(module,hooks);
-  failErase=false;await restarted.open();await restarted.open();
-  assert.deepEqual(erased,[second]);
+  // Napplet data is cleared last, and the marker survives until that succeeds too.
+  failErase=false;await assert.rejects(restarted.open(),VaultError);
+  assert.deepEqual([erased,dataErased],[[second],[]]);
+  failData=false;await restarted.open();await restarted.open();
+  assert.deepEqual([erased,dataErased],[[second,second],[second]]);
   await assert.rejects(current.resolve(visitor,theirs.address),/not found/);
   assert.equal((await current.resolve(owner,mine.address)).peers.length,0);
   await current.close();
@@ -128,11 +134,11 @@ test('unrelated vaults, present identities and pending native deletions cannot c
   const {catalog:c}=await fixture(t),target=await c.create(visitor,{name:'Retained'});
   await c.markIdentityErasure(first.vaultId,second);
   const calls:string[]=[],erase=async(user:string)=>{calls.push(user);};
-  await c.reconcileIdentityErasures('another_native_vault',[pubkey],null,erase);
-  await c.reconcileIdentityErasures(first.vaultId,[pubkey],second,erase);
+  await c.reconcileIdentityErasures('another_native_vault',[pubkey],null,erase,erase);
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey],second,erase,erase);
   assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
-  await c.reconcileIdentityErasures(first.vaultId,[pubkey,second],null,erase);
-  await c.reconcileIdentityErasures(first.vaultId,[pubkey],null,erase);
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey,second],null,erase,erase);
+  await c.reconcileIdentityErasures(first.vaultId,[pubkey],null,erase,erase);
   assert.deepEqual(calls,[]);assert.ok(await c.resolve(visitor,target.address));
   await c.close();
 });

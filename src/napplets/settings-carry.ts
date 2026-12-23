@@ -1,4 +1,6 @@
 import type {ConfigRecord, ConfigStore} from '../presentation/config-store.ts';
+import type {ShellDatabase} from '../storage/database.ts';
+import {inTurn} from '../storage/erase.ts';
 import type {NappletDescriptor} from '../shell/workspace.ts';
 import {ShellStorageError, type TrustedApp} from '../storage/ports.ts';
 import type {VerifiedNappletManifest} from './verified-artifact.ts';
@@ -28,19 +30,34 @@ export async function settingsOffer(store: ConfigStore | undefined, owner: Trust
   return secrets.length || Object.keys(record.ordinary).length ? {secrets} : undefined;
 }
 
+/** Deletes settings of versions the update left behind. What cannot be deleted now is tried again after the next update. */
+async function dropOldSettings(store: ConfigStore, database: Pick<ShellDatabase, 'bindSavedData'>, owner: TrustedApp, keep: ReadonlySet<string>) {
+  const {port, revoke} = database.bindSavedData(owner);
+  try {
+    const old = (await port.versions(owner)).filter(item => !keep.has(item.version));
+    await inTurn(old, item => store.clear(at(owner, item.version)));
+    await port.forget(old);
+  } catch { /* The update is already installed. */ } finally { revoke(); }
+}
+
 /** Copies settings before the install commits and deletes the replaced version's copy after it.
  * A failed install puts the new version's own settings back. */
-export async function installWithSettings({store, carry, from, user, next, assertActive}: Readonly<{
-  store: ConfigStore | undefined; carry: SettingsCarry | undefined; from: string; user: string; next: NappletDescriptor; assertActive(): void;
+export async function installWithSettings({store, database, carry, from, user, next, assertActive}: Readonly<{
+  database: Pick<ShellDatabase, 'bindSavedData'>; store: ConfigStore | undefined; carry: SettingsCarry | undefined; from: string; user: string; next: NappletDescriptor; assertActive(): void;
 }>, install: () => Promise<void>): Promise<void> {
   const target = next.version;
-  if (!store || !carry || from === target) return install();
+  if (!store || from === target) return install();
   const owner: TrustedApp = {user, publisher: next.publisher, appId: next.appId, assertActive};
+  // The person's decision is checked before the commit. Cleaning up must still finish if the identity changes after it.
+  const cleanup = {...owner, assertActive() {}};
+  if (!carry) {
+    await install();
+    // The current settings were empty or unreadable. An unreadable record stays until the next update.
+    return dropOldSettings(store, database, cleanup, new Set([from, target]));
+  }
   const current = await store.read(at(owner, from));
   const secrets = Object.fromEntries(carry.secrets.flatMap(path => Object.hasOwn(current.secrets, path) ? [[path, current.secrets[path]!]] : []));
   let before: ConfigRecord | undefined, installing = false;
-  // The person's decision was checked above. Cleaning up must still finish if the identity changes now.
-  const cleanup = {...owner, assertActive() {}};
   try {
     await store.change(at(owner, target), own => {
       before = own;
@@ -55,5 +72,5 @@ export async function installWithSettings({store, carry, from, user, next, asser
     if (own && !unknown) await store.change(at(cleanup, target), () => own).catch(() => undefined);
     throw error;
   }
-  await store.clear(at(cleanup, from)).catch(() => undefined);
+  await dropOldSettings(store, database, cleanup, new Set([target]));
 }

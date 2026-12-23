@@ -41,7 +41,7 @@ export async function openOwnerDelivery(sqlite: SQLiteModule, platform: 'android
   const releaseAuthority = database.observeAppAuthority?.(delivery.grantChanging);
   const foreground = AppState.addEventListener('change', value => delivery.setForeground(value === 'active'));
   delivery.setForeground(AppState.currentState === 'active');
-  return Object.freeze({...delivery, async close() {
+  return Object.freeze({...delivery, eraseUser: store.eraseUser, async close() {
     release(); releaseAuthority?.(); foreground.remove(); await delivery.close();
   }});
 }
