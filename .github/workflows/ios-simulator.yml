@@ -2,8 +2,6 @@ name: iOS Simulator
 # Reports only, and only when the signing review or this test changes. It uses an Intel runner because
 # the Apple silicon runners that compile the release build are scarce.
 on:
-  push:
-    branches: [claude/project-thread-dkli2j-sim]
   workflow_dispatch:
 permissions:
   contents: read

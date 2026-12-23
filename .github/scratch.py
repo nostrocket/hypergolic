@@ -20,7 +20,7 @@ try:
     for _ in range(4):
         n = d.nodes()[1]
         if lj.selected_npub(n): break
-        b = next((lj.dialog_button(n, t) for t in ('Import', 'Import identity', 'Review', 'Continue', 'Use this key', 'Confirm', 'Save') if lj.dialog_button(n, t)), None) \
+        b = next((lj.dialog_button(n, t) for t in ('Prepare import', 'Switch identity', 'Use this identity', 'Use identity', 'Import', 'Import identity', 'Review', 'Continue', 'Use this key', 'Confirm', 'Save') if lj.dialog_button(n, t)), None) \
             or next((x for x in n if lj.identifier(x) in ('identity-import-review', 'identity-change-confirm') and x.get('enabled') == 'true'), None)
         print('tap', b and lj.label(b), flush=True)
         if b: d.tap(b)
