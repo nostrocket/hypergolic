@@ -18,7 +18,7 @@ changes in app configuration, config plugins and modules.
 | iOS | Mac with full Xcode and CocoaPods; deployment target iOS 18.4 |
 
 The manifests, lockfiles and config plugins own package and native dependency
-versions. CI uses Xcode 27.1. Local `.tools/` helpers are optional and absent from
+versions. CI uses Xcode 27.1 on `main` and Xcode 26.6 on pull requests. Local `.tools/` helpers are optional and absent from
 a fresh clone. Configure `JAVA_HOME`, `ANDROID_HOME` and `PATH` for your installed tools.
 
 The `start`, `android`, `ios`, `prebuild:android` and `prebuild:ios` scripts build
@@ -336,8 +336,11 @@ checkout.
 node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 ```
 
-The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 and
-SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
+The iOS compile verifies its Xcode and SDK versions before compiling the unsigned
+iPhoneOS Release build. On `main` it uses the `xcode-27` preview runner with Xcode
+27.1. Those runners are scarce, so pull requests run the same steps on
+`macos-26-intel` with Xcode 26.6. A problem that only Xcode 27.1 reports therefore
+appears on `main`: check that run after merging native iOS changes. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
 
 A separate workflow, `android-emulator.yml`, installs the standalone development
