@@ -291,7 +291,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: macro88/napplets
-          ref: 34a7c447668b4738ac39c16c743120dce4facec1
+          ref: 6fe547f5fa82431193e8ad4bd1dec4f88ac157a8
           path: .canonical-napplets
           persist-credentials: false
       - name: Compare the bundled HTML with the Studio build

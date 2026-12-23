@@ -13,7 +13,7 @@ The selected listing’s Open button shows a spinner until Hypergolic returns a 
 The portable guest is authored in the separate `napplets` repository. This
 checkout includes its build source, tests and scoped lockfile in
 [`napplets/discovery`](../napplets/discovery). The source corresponds to
-`apps/discovery` at authoring commit `8ccebf091111a304390c9dc45ede7048225a5558`.
+`apps/discovery` at authoring commit `6fe547f5fa82431193e8ad4bd1dec4f88ac157a8`.
 Use Node.js 24.20.0 and pnpm 10.34.5 to reproduce the shipped HTML.
 
 ```sh
@@ -22,7 +22,7 @@ pnpm --dir napplets/discovery run build
 node scripts/import-discovery.mjs --check napplets/discovery/dist/index.html
 ```
 
-For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
+For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/6fe547f5fa82431193e8ad4bd1dec4f88ac157a8/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
 dependencies, run the guest tests, then import the new build and regenerate
 the native runtime. The importer records the HTML SHA-256 and aggregate version.
 
