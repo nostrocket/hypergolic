@@ -110,7 +110,6 @@
         "android-identity-atrest/run.py",
         "android-published-transport-device/physical_runner.py",
         "android-published-transport-device/runner.py",
-        "approval_publication.py",
         "approval_review.py",
         "changed_access_driver.py",
         "driver.py",
