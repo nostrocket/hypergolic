@@ -16,10 +16,20 @@ process.
 
 The controller publishes immutable cached snapshots. Only one save runs at once;
 coalescing retains the latest subsequent snapshot. Revision checks prevent stale
-writes from overwriting new state. Failure revokes the binding, preserves the
-mounted shell and displays recovery. A lost commit acknowledgement stays uncertain
-until persisted state is read after restart; do not retry it as a fresh write or
-turn it into an empty workspace.
+writes from overwriting new state.
+
+A failed save leaves the workspace usable. The newest state stays in memory and
+a **Not saved** notice appears above the workspace, with **Retry**. It names a full
+disk when SQLite reports one. The next change also tries to save. The notice clears
+only after the newest state is saved. Until then, updates to napplets and identity
+changes are refused, because both start from the saved workspace.
+
+A lost commit acknowledgement is settled by reading the stored revision and
+snapshot. Never retry it as a fresh write or turn it into an empty workspace.
+Saving stops for the rest of the session when another writer changed the
+workspace, the stored data is damaged or the connection had to be closed. The
+notice then asks the person to copy their work and restart. Only a revoked binding
+or an invalid workspace replaces the shell with the restart screen.
 
 SQLite transactions use the dedicated connection, WAL, FULL synchronization,
 verified foreign keys and required iOS full-fsync settings. These checks do not

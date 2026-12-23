@@ -21,15 +21,18 @@ export const device = {
 };
 
 // The public react-native surface used by the screens.
-export const View = 'View', Text = 'RCTText', Modal = 'Modal', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
+export const View = 'View', Text = 'RCTText', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
 export const ActivityIndicator = 'ActivityIndicator', TextInput = 'AndroidTextInput', Switch = 'Switch';
 export const Image = 'Image', FlatList = 'FlatList', KeyboardAvoidingView = 'KeyboardAvoidingView';
+/** Like React Native, a hidden dialog renders nothing. */
+export const Modal = props => props.visible === false ? null : createElement('Modal', props);
 export const Pressable = forwardRef(function Pressable({children, style, ...props}, ref) {
   const state = {pressed: false};
   return createElement('Pressable', {...props, ref, style: typeof style === 'function' ? style(state) : style},
     typeof children === 'function' ? children(state) : children);
 });
-export const Platform = {OS: 'android', select: options => options.android ?? options.default};
+export const Platform = {OS: 'android', Version: 36, select: options => options[Platform.OS] ?? options.default};
+device.platform = Platform;
 export const StyleSheet = {create: styles => styles, flatten: style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean)), hairlineWidth: 1, absoluteFill: {}};
 export const useWindowDimensions = () => device.window;
 export const useColorScheme = () => 'light';
@@ -47,6 +50,7 @@ export const AccessibilityInfo = {
 };
 export const Keyboard = {dismiss() {}, addListener: () => ({remove() {}})};
 export const BackHandler = {addEventListener: () => ({remove() {}})};
+export const PermissionsAndroid = {requestMultiple: async () => { throw Error('TEST: permission requested'); }};
 export const Linking = {openURL: async () => { throw Error('TEST: link opened'); }};
 
 // react-native/react-private-interface: keep every prop, and let tests read the committed tree.

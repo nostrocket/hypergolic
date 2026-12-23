@@ -46,8 +46,11 @@ preferences and saved napplet data. A new account starts with the Discover
 shortcut. Removing every shortcut keeps Home empty across switches and restarts.
 Same-account method changes also flush/restart sessions. Selection has no automatic signer fallback.
 
-Known precommit denial preserves live state and re-enables edits. Uncertain native
-writes, failed source saves or destination failures require recovery/restart;
+Known precommit denial preserves live state and re-enables edits. A source
+workspace that cannot be saved also refuses the change before any native commit,
+and leaves the current account usable. If only the first save after a completed
+switch fails, the new account opens with a [Not saved](workspace-storage.md#ownership-and-commits)
+notice. Uncertain native writes and other destination failures require recovery/restart;
 the old account cannot remain exposed after durable selection may have changed.
 Vault and workspace have separate commit boundaries, not a cross-store atomic
 transaction. Preserve corrupt destination rows and stop entry; do not reset them

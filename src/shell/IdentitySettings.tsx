@@ -9,6 +9,7 @@ import { backgroundIdentitySettings } from './identity-settings-lifecycle';
 import { DevicePrivacySettings, useDevicePrivacyPreferences } from './DevicePrivacySettings';
 import { SignerSettings } from './SignerSettings';
 import { identityChangeCopy } from './identity-change-copy';
+import { deviceAuthenticationAdvice } from './device-authentication-copy';
 import { NativeSignerCheck } from './NativeSignerCheck';
 import { SettingsSection } from './SettingsSection';
 import { SettingsIndex, ConnectionsIndex } from './SettingsIndex';
@@ -22,7 +23,7 @@ import {IdentityListSettings} from './IdentityListSettings';
 import { UploadSettings } from './UploadSettings';
 import { ResourceSettings } from './ResourceSettings';
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
 import type { IdentityChange, IdentitySession, IdentityTransition } from '../security/identity-transition';
@@ -136,7 +137,7 @@ function DeleteIdentity({ review, transition, actions, npub, busy, onClose }: {
       <Action title="Cancel deletion" testID="identity-delete-cancel-auth" onPress={() => { transition.cancelDeletion(review.session); try { actions.cancelDeletion(); } catch { /* Revoked locally before native cleanup. */ } }} />
     </> : <>
       <Action title="Keep identity" testID="identity-delete-cancel" onPress={onClose} />
-      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : 'Device authentication is unavailable. Enable a device passcode or supported biometric authentication to delete an identity.'}</Text>}
+      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : deviceAuthenticationAdvice(Platform, 'delete an identity')}</Text>}
     </>}
   </SettingsForm>;
 }
@@ -145,6 +146,7 @@ function failureMessage(failure: ReturnType<IdentityTransition['getSnapshot']>['
   if (failure === 'LIMIT_REACHED') return 'The saved identity limit has been reached.';
   if (failure === 'DELETION_REJECTED') return 'Deletion was not approved. Your saved identities and open napplets are unchanged.';
   if (failure === 'DELETION_PENDING') return 'Deletion is paused. Authenticate again to finish removing the identity.';
+  if (failure === 'UNSAVED_WORKSPACE') return 'Your workspace is not saved, so nothing was changed. Close Settings to see why, then try again.';
   return 'The identity change was not accepted. Your current identity and open napplets are unchanged.';
 }
 function SavedIdentities({session, transition, format, canDelete, onDelete}: {

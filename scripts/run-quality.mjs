@@ -54,7 +54,7 @@ try {
     inputSha256: inputs.source.sha256, versions: inputs.versions,
     doctorFiles: inputs.doctorFiles, slopCoverage: inputs.slopCoverage,
     startedAt: Date.now(), runs: [] };
-  for (const command of commands(inputs.source.root, inputs.auditDirectories)) {
+  for (const command of commands(inputs.source.root)) {
     process.stderr.write(`Running ${command.id}\n`);
     bundle.runs.push(await run(command));
   }
@@ -63,7 +63,7 @@ try {
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, `${JSON.stringify(bundle, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   const current = bundle.inputSha256 === bundle.outputSha256 && freshScans(bundle);
-  const scores = bundle.runs.slice(0, 2).map(run => {
+  const scores = bundle.runs.map(run => {
     const measured = current ? badgeScore(run, inputs) : 'unavailable';
     return `${run.command.id}=${measured}\n`;
   }).join('');

@@ -95,7 +95,8 @@ callbacks/cleanup affect only their own attempt.
 
 Android's current action adapter requires API 30+ and a device credential or
 strong biometric; no-lock/unavailable devices cannot enable the action. API
-26–29 action support remains a compatibility gap, not a new app minimum. Android
+26–29 action support remains a compatibility gap, not a new app minimum. Settings
+says that these versions need Android 11, because a screen lock would not help. Android
 authentication and reveal each have a 60-second bound. iOS uses fresh
 `deviceOwnerAuthentication` with passcode fallback and no biometric reuse window;
 missing passcode or Face ID usage description leaves the action unavailable.
@@ -114,6 +115,10 @@ authentication. Native UI alone renders `nsec`; shared code receives completion
 only. No clipboard/share operation or secret bridge return is provided. Nsec
 uses [NIP-19 01e707b](https://github.com/nostr-protocol/nips/blob/01e707bacdc87cf262db80545aecaa8f17ac2a4f/19.md):
 ordinary Bech32, `nsec`, 32-byte nonzero secp256k1 scalar.
+
+The Android key and signer link entry fields are ordinary password fields for
+screen readers, which announce the field and masked characters. They stay excluded
+from autofill and content capture.
 
 Android uses a `FLAG_SECURE` native panel and excludes secret content from
 accessibility, autofill and content capture. Owned mutable buffers clear on hide,

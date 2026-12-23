@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { SettingsForm } from './SettingsForm';
+import { deviceAuthenticationAdvice } from './device-authentication-copy';
 import type { IdentitySettingsActions } from '../security/native-identity-actions';
 import type { IdentitySession } from '../security/identity-transition';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
@@ -63,7 +64,7 @@ export function IdentityBackup({ actions, session, npub, reviewing, onReview, on
     <Text accessibilityRole="header" style={styles.title}>Identity backup</Text>
     <Text style={styles.detail}>Keep a backup under your control. Hypergolic does not send your nsec to cloud storage.</Text>
     {available === true ? <Action title="Back up selected identity" testID="identity-backup-start" onPress={onReview} subdued />
-      : <Text testID="identity-backup-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : 'Device authentication is unavailable. Enable a device passcode or supported biometric authentication to back up an identity.'}</Text>}
+      : <Text testID="identity-backup-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : deviceAuthenticationAdvice(Platform, 'back up an identity')}</Text>}
   </View>;
   return <SettingsForm action={busy ? undefined : {label: "Authenticate and show backup", testID: "identity-backup-confirm", onPress: show}}>
     <Text accessibilityRole="header" style={styles.title}>{busy ? 'Confirm on your device' : 'Back up identity?'}</Text>

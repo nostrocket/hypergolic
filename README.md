@@ -41,6 +41,12 @@ These are implementation claims, with scoped tests rather than complete product
 acceptance. NIP-55 is Android-only. Hypergolic does not currently act as a signer
 provider for other applications. Value transfers and zaps are outside the MVP.
 
+## Install
+
+Signed Android builds are on the
+[releases page](https://github.com/nostrocket/hypergolic/releases). There is no
+published iOS build.
+
 ## Run locally
 
 Use **Node 24.20.0** and **pnpm 10.34.5**. Install the platform toolchain described
@@ -63,12 +69,16 @@ pnpm run android
 For iOS, use a Mac with Xcode, CocoaPods and an iPhone running iOS 18.4 or later:
 
 ```sh
+export HYPERGOLIC_VARIANT=development
 pnpm run prebuild:ios
 cd ios
 pod install
 cd ..
-pnpm exec expo run:ios --device
+pnpm run ios --device
 ```
+
+These commands build the development app, which has its own application ID and
+installs beside a released copy.
 
 Configure your development team in `ios/Hypergolic.xcworkspace` before building
 for an iPhone. Debug builds need Metro running. The normal app requires a physical
@@ -116,7 +126,7 @@ pnpm run test:signer
 pnpm run check
 ```
 
-`check` covers types, diagnostics and dependency audits; it does not run every
+`check` covers types, diagnostics and dependency advisories; it does not run every
 behavioral or native test. Builds and static scores do not establish native
 security or release readiness.
 

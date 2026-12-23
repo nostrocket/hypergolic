@@ -418,7 +418,7 @@ final class OutboxReviewPresentationTests:XCTestCase {
    };XCTFail("Review content unavailable: "+app.debugDescription)
   }
   app.terminate();app.launch();XCTAssertTrue(app.staticTexts["Presentation only · no signing or publication"].waitForExistence(timeout:30));record("presentation-only-launch")
-  tap("Review destinations");XCTAssertTrue(app.staticTexts["Your signing identity"].waitForExistence(timeout:10));record("exact-event-identity")
+  tap("Review destinations");XCTAssertTrue(app.staticTexts["Signing as"].waitForExistence(timeout:10));record("exact-event-identity")
   let destinations=app.staticTexts.matching(NSPredicate(format:"label == %@","Publication destinations")).firstMatch;reveal(destinations);record("exact-destinations-origins")
   let details=app.buttons["Show exact event"];reveal(details);details.tap();app.scrollViews.firstMatch.swipeUp();record("exact-primary-template")
   tap("Reject");tap("Show successful primary");XCTAssertTrue(app.staticTexts["Primary event accepted."].waitForExistence(timeout:10));record("primary-success")

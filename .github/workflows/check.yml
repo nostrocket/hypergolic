@@ -6,6 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Mac runners are scarce. A new push to a pull request replaces its earlier run.
+# On main, a run that has started finishes, and only the newest commit waits behind
+# it. A release needs a passing run for main's latest commit, which nothing replaces.
+concurrency:
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   quality:
     runs-on: ubuntu-24.04
@@ -35,10 +41,24 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         continue-on-error: true
         run: pnpm run doctor:expo:latest
-      - name: Score the full source and audit every lockfile
+      - name: Score the full source
         id: scores
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: node scripts/run-quality.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/quality.json"
+
+  # Not a required check: an advisory can appear without a code change. A failure
+  # still turns the run red, which blocks an Android release build.
+  advisories:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Audit every pnpm lockfile
+        run: pnpm run audit
 
   quality-scores:
     needs: quality
@@ -148,7 +168,7 @@ jobs:
           java-version: '17.0.20+101'
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
-      - run: pnpm run prebuild:android
+      - run: pnpm run prebuild:android:production
         env:
           EXPO_NO_TELEMETRY: '1'
       - name: Install the pinned Rust Android target and library notices
@@ -244,7 +264,6 @@ jobs:
       - if: matrix.browser
         run: pnpm test
       - run: pnpm test:conformance
-      - run: pnpm audit --audit-level=high
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && matrix.browser
         with:
@@ -281,7 +300,6 @@ jobs:
           pnpm run build
           node ../../scripts/import-discovery.mjs --check dist/index.html
           pnpm run test:browser
-          pnpm audit --audit-level=high
       - name: Check out the canonical Discover revision
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -335,7 +353,6 @@ jobs:
           name: shell-conformance
           path: ${{ runner.temp }}/shell-conformance.*
           if-no-files-found: warn
-      - run: pnpm audit --audit-level=high
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -428,9 +445,27 @@ jobs:
       - name: Native proofs that run on macOS
         run: node scripts/run-native-proofs.mjs macos
       - run: pnpm run runtime:install
-      - run: pnpm run prebuild:ios
-      - run: pod install
+      - run: pnpm run prebuild:ios:production
+      - name: Install exactly the pods in the reviewed lockfile
+        id: pods
         working-directory: ios
+        run: |
+          # Deployment mode also compares the CocoaPods version, which the runner image decides.
+          test ! -f Podfile.lock || sed -i '' "s/^COCOAPODS: .*/COCOAPODS: $(pod --version)/" Podfile.lock
+          pod install --deployment
+      - name: Resolve the pods again after a lockfile failure
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        working-directory: ios
+        run: |
+          pod install
+          diff -uN ../native/ios/Podfile.lock Podfile.lock || true
+      - name: Offer the resolved lockfile for review
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resolved-podfile-lock
+          path: ios/Podfile.lock
+          if-no-files-found: warn
       - name: Compile unsigned iPhoneOS Release
         run: >-
           xcodebuild -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic

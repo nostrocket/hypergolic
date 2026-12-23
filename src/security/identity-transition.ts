@@ -21,7 +21,7 @@ export interface TransitionSnapshot {
   readonly phase: 'ready' | 'confirming' | 'switching' | 'deleting' | 'recovery';
   readonly session: IdentitySession;
   readonly pending: IdentityChange | null;
-  readonly failure: 'CHANGE_REJECTED' | 'LIMIT_REACHED' | 'DELETION_REJECTED' | 'DELETION_PENDING' | SignerFailureCode | null;
+  readonly failure: 'CHANGE_REJECTED' | 'LIMIT_REACHED' | 'DELETION_REJECTED' | 'DELETION_PENDING' | 'UNSAVED_WORKSPACE' | SignerFailureCode | null;
 }
 export interface TransitionPorts {
   readonly vault: IdentityVaultPort;
@@ -31,7 +31,7 @@ export interface TransitionPorts {
   readonly synchronizeShellUser?: (vault:VaultSnapshot,epoch:number) => Promise<void>;
 }
 export class IdentityChangeError extends Error {
-  readonly code: 'BUSY' | 'STALE' | 'RECOVERY_REQUIRED';
+  readonly code: 'BUSY' | 'STALE' | 'RECOVERY_REQUIRED' | 'UNSAVED_WORKSPACE';
   constructor(code: IdentityChangeError['code']) { super(code); this.code = code; this.name = 'IdentityChangeError'; }
 }
 
@@ -242,8 +242,7 @@ export class IdentityTransition {
     this.publish('switching');
     let workspace: WorkspaceController | null = null;
     try {
-      await previous.workspace.flush();
-      if (previous.workspace.getSnapshot().error !== null) throw new IdentityChangeError('RECOVERY_REQUIRED');
+      await this.requireSaved(previous.workspace);
       if (operation.cancelled) throw new VaultError('AUTHORIZATION_DENIED');
       const { sessions, focusedId, overview, home } = previous.workspace.getSnapshot().workspace;
       const navigation = { sessions, focusedId, overview, home };
@@ -263,12 +262,31 @@ export class IdentityTransition {
     } catch (error) {
       workspace?.revoke();
       this.failedChange(previous, error);
-      throw error instanceof VaultError ? error : new IdentityChangeError('RECOVERY_REQUIRED');
+      throw this.reported(error);
     } finally {
       if (this.activeChange === operation) this.activeChange = null;
       if (candidate) this.ports.vault.cancelImport(candidate);
       if (remote) this.cancelRemoteCandidate(remote, pending.kind);
     }
+  }
+  private reported(error: unknown): Error {
+    if (error instanceof VaultError || (error instanceof IdentityChangeError && error.code === 'UNSAVED_WORKSPACE')) return error;
+    return new IdentityChangeError('RECOVERY_REQUIRED');
+  }
+  /** Every identity change starts from a saved workspace. Nothing else has changed when this rejects. */
+  private async requireSaved(workspace: WorkspaceController): Promise<void> {
+    workspace.retry();
+    await workspace.flush();
+    const { error, unsaved } = workspace.getSnapshot();
+    if (error !== null) throw new IdentityChangeError('RECOVERY_REQUIRED');
+    if (unsaved !== null) throw new IdentityChangeError('UNSAVED_WORKSPACE');
+  }
+  /** Returns to the untouched session, where the person can still reach the unsaved work. */
+  private keptUnsaved(previous: IdentitySession, error: unknown): boolean {
+    if (!(error instanceof IdentityChangeError) || error.code !== 'UNSAVED_WORKSPACE' || !this.sameVault(previous.vault)) return false;
+    previous.workspace.resume();
+    this.publish('ready', previous, null, error.code);
+    return true;
   }
   cancelDeletion(session: IdentitySession): void {
     if (this.state.phase === 'deleting' && this.activeDeletion?.session === session) this.activeDeletion.cancelled = true;
@@ -288,8 +306,8 @@ export class IdentityTransition {
     expected.workspace.freeze();
     this.publish('deleting');
     try {
-      await expected.workspace.flush();
-      if (expected.workspace.getSnapshot().error !== null || JSON.stringify(this.ports.vault.getSnapshot()) !== JSON.stringify(base)) {
+      await this.requireSaved(expected.workspace);
+      if (JSON.stringify(this.ports.vault.getSnapshot()) !== JSON.stringify(base)) {
         throw new IdentityChangeError('RECOVERY_REQUIRED');
       }
       assertActive();
@@ -301,10 +319,11 @@ export class IdentityTransition {
       expected.workspace.resume();
     } catch (error) {
       this.failedDeletion(expected, pubkey, error);
-      throw error instanceof VaultError ? error : new IdentityChangeError('RECOVERY_REQUIRED');
+      throw this.reported(error);
     } finally { if (this.activeDeletion === operation) this.activeDeletion = null; }
   }
   private failedDeletion(previous: IdentitySession, target: string, error: unknown): void {
+    if (this.keptUnsaved(previous, error)) return;
     if (error instanceof VaultError && error.code === 'AUTHORIZATION_DENIED' && previous.workspace.getSnapshot().error === null) {
       try {
         const vault = this.ports.vault.getSnapshot();
@@ -326,6 +345,7 @@ export class IdentityTransition {
     } catch { return false; }
   }
   private failedChange(previous: IdentitySession, error: unknown): void {
+    if (this.keptUnsaved(previous, error)) return;
     if (this.sameVault(previous.vault) && previous.workspace.getSnapshot().error === null && error instanceof VaultError &&
         ['VAULT_READ_UNAVAILABLE', 'INVALID_NSEC', 'NOT_FOUND', 'LIMIT_REACHED', 'PENDING_DELETION', 'AUTHORIZATION_DENIED', ...SIGNER_FAILURE_CODES].includes(error.code)) {
       previous.workspace.resume();
