@@ -2,13 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {bindLinkOwner} from '../../src/links/link-owner.ts';
 import {IdentityTransition} from '../../src/security/identity-transition.ts';
-import {Integrated, pubkey} from '../security/harness.ts';
+import {NativeAccounts, account as pubkey} from '../security/native-vault-harness.ts';
 import {setup} from '../storage/harness.ts';
 import {initialTestWorkspace, assertBundledWorkspace} from '../../src/shell/fixtures.ts';
 
 test('actual identity transition synchronizes native denial before vault mutation and publishes the new epoch', async t => {
-  const protectedStore = new Integrated(); t.after(() => protectedStore.sqlite.cleanup());
-  const native = await protectedStore.owner(); await native.vault.open();
+  const native = new NativeAccounts(); await native.vault.open();
   const storage = await setup(t), calls: {user: string; epoch: number; available: boolean}[] = [];
   const transition = await IdentityTransition.open({vault: native.vault, database: storage.database, seed: initialTestWorkspace,
     assertAvailable: assertBundledWorkspace});

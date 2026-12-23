@@ -19,7 +19,7 @@ import { initializeNativeRandom } from '../../../src/security/crypto-bootstrap';
 import { createApprovalOwner } from '../../../src/security/approval-owner';
 import { formatNpub } from '../../../src/security/public-identity';
 import { IdentityTransition } from '../../../src/security/identity-transition';
-import { VaultError, type VaultSnapshot } from '../../../src/security/identity-vault';
+import { VaultError, type VaultSnapshot } from '../../../src/security/identity-vault-model';
 import type { TrustedIdentityOwner } from '../../../src/security/trusted-identity-owner';
 import { assertWorkspaceAvailability } from '../../../src/shell/fixtures';
 import { IdentityShell } from '../../../src/shell/IdentityShell';

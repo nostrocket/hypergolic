@@ -9,7 +9,7 @@ import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context';
 import {initializeNativeRandom} from '../../../src/security/crypto-bootstrap';
 import {formatNpub} from '../../../src/security/public-identity';
 import {IdentityTransition} from '../../../src/security/identity-transition';
-import {VaultError,type VaultSnapshot} from '../../../src/security/identity-vault';
+import {VaultError,type VaultSnapshot} from '../../../src/security/identity-vault-model';
 import type {TrustedIdentityOwner} from '../../../src/security/trusted-identity-owner';
 import {loadNativeCapabilityPort} from '../../../src/runtime/native-capability-port';
 import {createRuntimeOwner} from '../../../src/runtime/runtime-owner';

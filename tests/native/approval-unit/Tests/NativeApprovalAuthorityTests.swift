@@ -84,6 +84,36 @@ private func ready(_ owner: NativeApprovalAuthority, generation: String = "gener
   #expect(owner.currentReview()?.request == next)
 }
 
+@Test func leavingPausesOnlyRequestsThatWereWaiting() {
+  let (owner, _) = authority(), session = ready(owner)
+  owner.setForeground(false)
+  #expect(owner.currentReview() == nil)
+  owner.setForeground(true)
+  let fresh = owner.admit(session, snapshot: "after an empty return")!
+  #expect(owner.currentReview()?.request == fresh)
+  owner.setForeground(false)
+  let late = owner.admit(session, snapshot: "admitted while away")!
+  owner.setForeground(true)
+  #expect(owner.currentReview() == nil)
+  #expect(owner.cancel(fresh))
+  #expect(owner.currentReview() == nil)
+  #expect(owner.cancel(late))
+  let next = owner.admit(session, snapshot: "after the waiting ones ended")!
+  #expect(owner.currentReview()?.request == next)
+  #expect(owner.approve(next) != nil)
+  owner.setForeground(false)
+  owner.setForeground(true)
+  let afterRevoked = owner.admit(session, snapshot: "after a revoked approval")!
+  #expect(owner.currentReview()?.request == afterRevoked)
+  #expect(owner.dismiss(afterRevoked))
+  owner.setForeground(false)
+  owner.setForeground(true)
+  let held = owner.admit(session, snapshot: "held by the user")!
+  #expect(owner.currentReview() == nil)
+  #expect(owner.resumeReview())
+  #expect(owner.currentReview()?.request == held)
+}
+
 @Test func exactCancellationCleansOnlyItsHandleWithoutPausing() {
   let (owner, _) = authority(), session = ready(owner)
   let first = owner.admit(session, snapshot: "first")!

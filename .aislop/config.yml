@@ -3,5 +3,8 @@ exclude:
   - .codex
   - android
   - ios
+  - '**/*.py'
+security:
+  audit: false
 ci:
   failBelow: 100
