@@ -69,7 +69,7 @@ test('packaged Discover scopes late and completed row feedback to its search', a
   expect(calls[0]).toEqual({type: 'link.open', id: expect.any(String),
     url: 'nostr:' + naddrEncode({kind: 35129, pubkey: event.pubkey, identifier: 'feedback-control'})});
   await search.fill('A different search');
-  await expect(guest.getByText('No matches in the loaded results.')).toBeVisible();
+  await expect(guest.getByText('No matches in the publications your relays returned.')).toBeVisible();
   await page.evaluate(() => (window as unknown as TestWindow).discoveryOpenTest.finish?.('opened'));
   await expect(feedback).toBeHidden();
   await expect(feedback).toBeEmpty();

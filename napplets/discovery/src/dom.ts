@@ -1,3 +1,4 @@
+import { iconPaths } from '@napplets/family-kit/icons';
 import { accessIconPath } from './access-icon.ts';
 import type { Media, Publication } from './catalog.ts';
 import type { ViewMedia } from './media.ts';
@@ -17,9 +18,9 @@ export function find<T extends HTMLElement = HTMLElement>(id: string): T {
 
 const paths = {
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z',
-  search: 'M21 21l-4.4-4.4m1.4-5.1a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z',
-  back: 'M15 5l-7 7 7 7',
-  close: 'm6 6 12 12M18 6 6 18',
+  search: iconPaths.search,
+  back: iconPaths.back,
+  close: iconPaths.close,
   chevron: 'm9 5 7 7-7 7',
   down: 'm5 9 7 7 7-7',
   key: 'M14.5 3a6.5 6.5 0 0 0-5.7 9.6L3 18.4V22h3.6l1.7-1.7V18h2.3l2-2A6.5 6.5 0 1 0 14.5 3z M17 7.5h.01',
@@ -52,6 +53,7 @@ export function button(label: string, className: string, action: (event: MouseEv
   return result;
 }
 
+// Deterministic publication artwork stays recognizable in both appearances.
 const initialColours = [
   ['#dfb679', '#39280e'], ['#8db9ad', '#173b35'], ['#91b0cc', '#1c324d'], ['#aca1cc', '#35294e'],
   ['#d3a1a8', '#47232b'], ['#b0bf88', '#2b3916'], ['#c8b79c', '#3f3120'], ['#b7a7bf', '#3d2c44'],

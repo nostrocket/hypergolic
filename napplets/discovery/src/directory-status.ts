@@ -7,6 +7,7 @@ interface DisplayState {
   entries: readonly BrowsableEntry[];
   count: number;
   filtered: boolean;
+  searching: boolean;
   loading: boolean;
   checkedAt: number | undefined;
   pager: CatalogPager | undefined;
@@ -22,14 +23,21 @@ export function restoreListFocus(results: HTMLElement, prior: string, wasOpen: b
   (replacement ?? find('feed-heading')).focus({preventScroll: true});
 }
 
+function noMatches(pager: CatalogPager | undefined, stale: boolean): string {
+  if (!pager || stale) return 'No matches in the saved results.';
+  if (!pager.done) return 'Not found yet.';
+  return pager.bounded ? 'No matches. Discover reached its search limit, so older publications were not checked.'
+    : 'No matches in the publications your relays returned.';
+}
+
 export function renderDirectoryStatus(state: DisplayState): void {
-  const {count, filtered, clearFilters, loading, checkedAt, pager, relayAccess, readFailed, stale} = state;
+  const {count, filtered, searching, clearFilters, loading, checkedAt, pager, relayAccess, readFailed, stale} = state;
   const notice = find('notice'), empty = find('empty');
   const more = find<HTMLButtonElement>('more'), refresh = find<HTMLButtonElement>('refresh');
   const resultStatus = find('result-status');
   const resultMessage = `${count} matching publication${count === 1 ? '' : 's'} in loaded results.`;
-  if (!loading && resultStatus.textContent !== resultMessage) resultStatus.textContent = resultMessage;
-  notice.textContent = loading ? checkedAt
+  if (!loading && !searching && resultStatus.textContent !== resultMessage) resultStatus.textContent = resultMessage;
+  const message = searching ? 'Searching…' : loading ? checkedAt
     ? 'Checking the relays… Showing results checked ' + publicationAge(checkedAt) + '.'
     : pager?.entries.length ? 'Checking the relays…' : 'Reading signed publications…'
     : !relayAccess ? 'Directory access is unavailable. This Napplet needs relay access from the shell.'
@@ -42,20 +50,24 @@ export function renderDirectoryStatus(state: DisplayState): void {
     : pager?.gap ? 'Some publications share a timestamp. Relay limits left a gap in the results.'
       : pager?.withheld ? 'Some relays returned older versions of releases seen in this session.'
         : pager?.skipped || pager?.reduced ? 'Relay limits or validation may have left out some publications.' : '';
+  // Unchanged text stays in place so each page of a search is not announced again.
+  if (notice.textContent !== message) notice.textContent = message;
   notice.hidden = !notice.textContent;
-  empty.hidden = !relayAccess || loading || (readFailed && !pager) || Boolean(count);
+  empty.hidden = !relayAccess || loading || searching || (readFailed && !pager) || Boolean(count);
   empty.replaceChildren();
+  const canSearchMore = filtered && Boolean(pager && !pager.done) && !stale;
   if (!empty.hidden) {
     if (filtered) {
-      empty.append(node('p', '', 'No matches in the loaded results.'),
-        button('Clear filters', 'secondary', clearFilters));
+      empty.append(node('p', '', noMatches(pager, stale)),
+        button('Clear filters', canSearchMore ? 'quiet' : 'secondary', clearFilters));
     } else {
       empty.append(node('p', '', pager?.done ? 'Reachable relays returned no eligible named Napplets. Refresh to check again.' : 'No eligible Napplets have arrived for this page.'));
     }
   }
   more.hidden = !pager || pager.done || stale;
   more.setAttribute('aria-disabled', String(loading));
-  more.textContent = readFailed && !stale ? 'Retry older publications' : 'Load more';
+  more.className = canSearchMore && !empty.hidden ? 'primary' : 'secondary';
+  more.textContent = filtered ? 'Search more' : readFailed && !stale ? 'Retry older publications' : 'Load more';
   refresh.hidden = !relayAccess || !pager && !readFailed;
   refresh.setAttribute('aria-disabled', String(loading));
   refresh.textContent = readFailed && (!pager || stale) ? 'Retry' : 'Refresh';
