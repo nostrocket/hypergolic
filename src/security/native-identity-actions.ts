@@ -17,6 +17,8 @@ export interface IdentitySettingsActions {
   createEncryptedBackup(request: BackupRequest): Promise<boolean>;
   deliverEncryptedBackup(method: EncryptedBackupDelivery): Promise<boolean>;
   discardEncryptedBackup(): void;
+  /** The person says they wrote down the private key they were shown. */
+  confirmWrittenBackup(): void;
   /** A review stays open while a system screen that it opened covers the app. */
   staysOpen(): boolean;
   isDeletionAvailable(): Promise<boolean>;
@@ -25,7 +27,7 @@ export interface IdentitySettingsActions {
 }
 
 /** Presentation lifetime only. Native code performs fresh authentication and owns key access. */
-export function createNativeIdentityActions(vault: NativeIdentityVault): IdentitySettingsActions {
+export function createNativeIdentityActions(vault: NativeIdentityVault, onBackedUp: () => void = () => undefined): IdentitySettingsActions {
   let context: SettingsContext | null = null;
   let disposed = false;
   let backup: { context: SettingsContext } | null = null;
@@ -84,9 +86,12 @@ export function createNativeIdentityActions(vault: NativeIdentityVault): Identit
     },
     async deliverEncryptedBackup(method) {
       if (disposed || !holding) throw new VaultError('AUTHORIZATION_DENIED');
-      return await vault.module.deliverNativeEncryptedBackupAsync(method) === true;
+      const delivered = await vault.module.deliverNativeEncryptedBackupAsync(method) === true;
+      if (delivered) onBackedUp();
+      return delivered;
     },
     discardEncryptedBackup,
+    confirmWrittenBackup: onBackedUp,
     async confirmDevice(purpose) {
       if (disposed || confirming) return false;
       confirming = true;

@@ -55,8 +55,35 @@ complete file protection, backup exclusion, permissions, fixed regular-file path
 atomic replacement and decrypted readback. Inconsistent established state fails
 closed. After reinstall removes the entire directory, surviving Keychain metadata
 can initialize the new installation. A pending receipt distinguishes interrupted
-first writes from a missing file in an established directory. Android can reuse
-an existing wrapping key when the native signer directory is empty.
+first writes from a missing file in an established directory. On Android a wrapping
+key without a vault file means an established record went missing, so it needs
+recovery too. A failed first write removes the key it made.
+
+## First run
+
+Opening a new installation creates no key and writes nothing. Native code returns a
+vault ID that lives in memory only, with no identities, and
+[`FirstRun`](../src/shell/FirstRun.tsx) offers three choices: create an identity, enter
+an `nsec` or encrypted backup, or connect a signer. Each choice uses the ordinary
+native panels and confirmation. Its commit is the first write, so the vault is never
+stored empty. Backing out stores nothing, and the next launch asks again.
+
+An installation that already has a vault never sees these choices. Neither does one
+whose vault is missing, damaged or unreadable: those keep their recovery screens. If
+the first write itself fails, the app asks for a restart and then opens whatever was
+stored.
+
+## Backup reminder
+
+Home shows "Not backed up" after a relay accepts the first event signed by a key that
+was created on this device. It ends when an encrypted backup is saved, shared or copied,
+or when the person says they wrote the private key down. The app takes that answer on
+trust and cannot check where a backup went. Imported keys, signer apps and read-only
+profiles never get the reminder.
+
+[`createBackupReminders`](../src/identity/backup-reminders.ts) keeps one public state for
+each saved identity, `published` or `backed-up`, in its own SQLite store. The record is
+removed when its identity is deleted. The store holds no key material.
 
 ## Simulator limitation
 

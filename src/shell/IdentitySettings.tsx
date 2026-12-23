@@ -299,11 +299,11 @@ export function IdentitySettings(settings: SettingsActions) {
   const {styles, colors} = useShellStyles(createStyles);
   const {transition, formatNpub, actions} = useIdentityOwner();
   const state = useSyncExternalStore(transition.subscribe, transition.getSnapshot);
-  const [room, setRoom] = useState<SettingsRoom | 'index'>('index');
+  const [room, setRoom] = useState<SettingsRoom | 'index'>(settings.startWithBackup ? 'identity' : 'index');
   const [importing, setImporting] = useState(false);
   const [publicEntry, setPublicEntry] = useState(false);
   const [deletion, setDeletion] = useState<DeletionReview | null>(null);
-  const [backupReview, setBackupReview] = useState(false);
+  const [backupReview, setBackupReview] = useState(settings.startWithBackup === true);
   const [signedLab, setSignedLab] = useState(false);
   const closeDeletion = useCallback(() => setDeletion(null), []);
   const closeImport = useCallback(() => setImporting(false), []);

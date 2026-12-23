@@ -9,3 +9,5 @@ export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateRev
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
 export {IdentityBackup} from '../../src/shell/IdentityBackup';
+export {FirstRun} from '../../src/shell/FirstRun';
+export {BackupReminder} from './backup-reminder';

@@ -375,6 +375,15 @@ class SignerCoreModule : Module() {
       }
     } }
 
+    AsyncFunction("createNativeIdentityAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
+      val records = synchronized(session.lock) { vaultOwned() }
+      mutationAction(records) {
+        withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
+          vaultData(current) { records.create(appContext, vaultId, revision(value)) }
+        } }
+      }
+    } }
+
     AsyncFunction("prepareNativeImportAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
       withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
         val expected = revision(value)
@@ -411,8 +420,10 @@ class SignerCoreModule : Module() {
         val expected = revision(value)
         val selected = vaultData(current) { records.importIdentity(appContext, handle, vaultId, expected) }
         val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
-        val accepted = confirmation.confirm(activity, "Import this identity?",
-          "Public key:\n$selected\n\nUse its local key for signing. Your active identity will change. Pending requests will be cancelled.") {
+        val first = vaultData(current) { records.fresh(appContext, vaultId, expected) }
+        val accepted = confirmation.confirm(activity, if (first) "Use this identity?" else "Import this identity?",
+          "Public key:\n$selected\n\n" + if (first) "Its private key will be kept on this device."
+          else "Use its local key for signing. Your active identity will change. Pending requests will be cancelled.") {
           active() && session.activated && session.epoch == current && records.importActive(appContext, handle, vaultId, expected)
         }
         if (!accepted) {

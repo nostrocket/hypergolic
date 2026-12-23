@@ -2,6 +2,7 @@ import {FilePickerView} from '../files/FilePickerView';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { FirstRun } from './FirstRun';
 import { RecoveryScreen } from './RecoveryScreen';
 import { getIdentityState, retryIdentityRead, startIdentity, subscribeIdentity } from '../security/identity-state';
 import { ShellBackdrop } from './ShellBackdrop';
@@ -52,6 +53,7 @@ export function IdentityEntry() {
   useEffect(() => { startIdentity(); }, []);
   if (state.status === 'ready') return <><IdentityShell owner={state.owner} /><FilePickerView /></>;
   if (state.status === 'opening') return <OpeningScreen />;
+  if (state.status === 'choose') return <FirstRun setup={state.setup} />;
   const message = unavailableMessages[state.status];
   return <RecoveryScreen {...message} testID="identity-entry-status"
     {...(state.status === 'read-unavailable' && { onRetry: retryIdentityRead })} />;

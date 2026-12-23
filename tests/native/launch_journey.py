@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Launch the standalone development app on a disposable emulator and run one short journey.
 
-Cold launch, a new identity, typing in UX Lab, saved data, one declined and one
+Cold launch, the first-run choice, a new identity, typing in UX Lab, saved data, one declined and one
 approved signature, then a restart that must keep the identity and the data.
 The approved test note is real, so the journey refuses to start while the emulator can
 reach the internet. Airplane mode is not enough: it leaves an emulator connected.
@@ -167,13 +167,17 @@ class Journey:
         if re.search(r'mInputShown=true\b', self.adb('shell', 'dumpsys', 'input_method')):
             self.adb('shell', 'input', 'keyevent', '4')
 
-    def launch(self):
+    def launch(self, first=False):
         self.adb('shell', 'am', 'force-stop', self.package)
         started = time.monotonic()
         output = self.adb('shell', 'am', 'start', '-W', '-n',
                           self.package + '/org.nostrocket.hypergolic.dev.MainActivity', timeout=90)
         if 'Status: ok' not in output:
             raise CheckFailed('Android did not report a successful launch')
+        if first:
+            self.wait('first-run-import')
+            self.step('first-run-offers-choices', {'identityCreated': False})
+            self.press('first-run-create')
         nodes = self.driver.wait(lambda rows: selected_npub(rows) is not None, 'an open identity')[1]
         return selected_npub(nodes), round(time.monotonic() - started, 1)
 
@@ -190,7 +194,7 @@ class Journey:
         return f'Request {number} '
 
     def run(self):
-        npub, seconds = self.launch()
+        npub, seconds = self.launch(first=True)
         self.step('cold-launch-with-new-identity', {'seconds': seconds})
         self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
         self.type_text(self.marker)

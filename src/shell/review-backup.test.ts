@@ -84,10 +84,23 @@ test('a refused screen lock reads no key', async t => {
   assert.match(screen.text(), /Backup was not completed/);
 });
 
-test('the private key stays available as an advanced option', async t => {
-  const {calls, props} = rig();
-  const screen = await open(t, 'IdentityBackup', props);
-  await screen.press('Show private key');
-  assert.deepEqual(calls.slice(0, 3), ['confirm:backup', 'begin', 'show']);
-  assert.ok(calls.includes('closed'));
+test('the private key is an advanced option, and only counts as a backup once it is written down', async t => {
+  for (const [answer, recorded] of [['I wrote it down', true], ['Not yet', false]] as const) {
+    let written = 0;
+    const {calls, props} = rig({confirmWrittenBackup() { written++; }});
+    const screen = await open(t, 'IdentityBackup', props);
+    await screen.press('Show private key');
+    assert.deepEqual(calls.splice(0), ['confirm:backup', 'begin', 'show', 'end']);
+    assert.match(screen.text(), /Did you write down the private key/);
+    assert.equal(written, 0);
+    await screen.press(answer);
+    assert.equal(written, recorded ? 1 : 0);
+    assert.ok(calls.includes('closed'));
+  }
+});
+
+test('a review opened from Home explains a missing screen lock', async t => {
+  const screen = await open(t, 'IdentityBackup', rig({isBackupAvailable: async () => false}).props);
+  assert.match(screen.text(), /Set a screen lock or passcode/);
+  assert.deepEqual(screen.names(), ['Cancel']);
 });

@@ -49,7 +49,8 @@ final class NativeAndroidSignerCandidates {
     Candidate next = current(state, handle, now);
     return "Connect and use this Android signer for identity:\n" + next.pubkey + "\n\nInstalled package:\n" + next.binding.packageName +
       "\n\nCurrent signing certificates (SHA-256):\n" + String.join("\n", next.binding.certificateSha256s) +
-      "\n\nExisting local keys, remote signers and account data remain available. Pending requests will be cancelled.";
+      (state.fresh ? "\n\nYour private key stays in the signer app." :
+        "\n\nExisting local keys, remote signers and account data remain available. Pending requests will be cancelled.");
   }
   NativeAndroidSignerBinding binding(State state, String handle, long now) { return current(state, handle, now).binding; }
   String commit(State state, String handle, long now) {
@@ -64,7 +65,7 @@ final class NativeAndroidSignerCandidates {
     }
     existing.androidSigner = next.binding; existing.method = NIP55; state.selected = existing.pubkey;
     candidate = null;
-    records.persist(state, false);
+    records.persist(state);
     return NativeVaultMetadata.snapshot(state);
   }
   void cancel(String handle) { if (candidate != null && candidate.handle.equals(handle)) candidate = null; }

@@ -36,7 +36,7 @@ and iOS [`HypergolicSignerCoreModule`](../modules/signer-core/ios/HypergolicSign
 
 | Group | Exports |
 | --- | --- |
-| Entry | `activateNativeVault`, `isNativeVaultAvailableAsync`, `openNativeVaultAsync` |
+| Entry | `activateNativeVault`, `isNativeVaultAvailableAsync`, `openNativeVaultAsync`, `createNativeIdentityAsync` |
 | Import/selection | `prepareNativeImportAsync`, `cancelNativeImport`, `commitNativeImportAsync`, `selectNativeIdentityAsync` |
 | Methods | `getNativeSigningMethodsAsync`, `selectNativeSigningMethodAsync`, `disconnectNativeSigningMethodAsync`, `deleteNativeLocalKeyAsync` |
 | NIP-46 | `prepareNativeRemoteConnectionAsync`, `cancelNativeRemoteConnection`, `commitNativeRemoteConnectionAsync` |

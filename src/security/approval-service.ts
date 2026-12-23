@@ -53,6 +53,8 @@ export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSign
 export interface ApprovalEffects extends SigningHandoffReader {
   sign(snapshot: EventSnapshot, execution: EffectAuthority, privateMode?: true | 'direct'): Promise<unknown>;
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
+  /** At least one relay accepted an event signed by this account. */
+  published?(pubkey: string): void;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
 export type ApprovalItem = Readonly<{ durableDelivery?: true; direct?: DirectReview; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
@@ -273,6 +275,11 @@ export class ApprovalService {
   async approve(id: string, confirmedNewListId?: string): Promise<readonly RelayOutcome[]> {
     this.refresh();
     const item = this.snapshot.current;
+    const outcomes = await this.approveCurrent(item, id, confirmedNewListId);
+    if (item && outcomes.some(row => row.status === 'accepted')) this.effects.published?.(item.event.selectedPubkey);
+    return outcomes;
+  }
+  private async approveCurrent(item: ApprovalItem | null, id: string, confirmedNewListId?: string): Promise<readonly RelayOutcome[]> {
     if (!item || item.id !== id || (requiresNewFollowListConfirmation(item) && confirmedNewListId !== id)) denied();
     const entry = this.entries.find(candidate => candidate.id === id)!;
     let response: string | null = null;

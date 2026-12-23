@@ -22,8 +22,8 @@ const delivered: Record<EncryptedBackupDelivery, string> = {
   save: 'Backup file saved.', share: 'Backup shared.', copy: 'Backup copied. Paste it somewhere you keep.',
 };
 
-type Progress = Readonly<{ busy: boolean; ready: boolean; problem: string; notice: string }>;
-const idle: Progress = { busy: false, ready: false, problem: '', notice: '' };
+type Progress = Readonly<{ busy: boolean; ready: boolean; shown: boolean; problem: string; notice: string }>;
+const idle: Progress = { busy: false, ready: false, shown: false, problem: '', notice: '' };
 
 /** Runs one step at a time. A result that arrives after the review closed changes nothing. */
 function useBackupSteps({ actions, session, onClose }: Pick<BackupProps, 'actions' | 'session' | 'onClose'>) {
@@ -55,8 +55,8 @@ function useBackupSteps({ actions, session, onClose }: Pick<BackupProps, 'action
     if (!live()) return {};
     if (kind === 'encrypted') return { ready: await actions.createEncryptedBackup({ pubkey: selectedPubkey, ...context }) };
     await actions.showBackup({ pubkey: selectedPubkey, ...context });
-    if (live()) close();
-    return {};
+    try { actions.endSettings(); } catch { /* Closing the review ends it again. */ }
+    return { shown: true };
   });
   const deliver = (method: EncryptedBackupDelivery) =>
     step('That did not work. Your encrypted backup is still ready, so try again or choose another way.', async () =>
@@ -73,14 +73,19 @@ function Feedback({ progress }: { progress: Progress }) {
   </>;
 }
 
-function BackupOffer({ actions, onReview, Action }: Pick<BackupProps, 'actions' | 'onReview' | 'Action'>) {
-  const { styles } = useShellStyles(createStyles);
+function useBackupAvailable(actions: IdentitySettingsActions) {
   const [available, setAvailable] = useState<boolean | null>(null);
   useEffect(() => {
     let mounted = true;
     void actions.isBackupAvailable().then(value => { if (mounted) setAvailable(value); });
     return () => { mounted = false; };
   }, [actions]);
+  return available;
+}
+
+function BackupOffer({ actions, onReview, Action }: Pick<BackupProps, 'actions' | 'onReview' | 'Action'>) {
+  const { styles } = useShellStyles(createStyles);
+  const available = useBackupAvailable(actions);
   return <View style={styles.group}>
     <Text accessibilityRole="header" style={styles.title}>Identity backup</Text>
     <Text style={styles.detail}>Keep a backup under your control. Hypergolic does not send your private key to cloud storage.</Text>
@@ -93,6 +98,19 @@ function BackupOffer({ actions, onReview, Action }: Pick<BackupProps, 'actions' 
 function BackupReview({ npub, Action, ...owner }: Pick<BackupProps, 'actions' | 'session' | 'npub' | 'onClose' | 'Action'>) {
   const { styles } = useShellStyles(createStyles);
   const { progress, create, deliver, close } = useBackupSteps(owner);
+  const available = useBackupAvailable(owner.actions);
+  // Home opens this review directly, so it has to explain a missing screen lock too.
+  if (available === false) return <SettingsForm>
+    <Text accessibilityRole="header" style={styles.title}>Back up identity</Text>
+    <Text testID="identity-backup-unavailable" style={styles.detail}>{deviceAuthenticationAdvice('back up an identity')}</Text>
+    <Action title="Cancel" testID="identity-backup-cancel" onPress={close} subdued />
+  </SettingsForm>;
+  if (progress.shown) return <SettingsForm action={{label: 'I wrote it down', testID: 'identity-backup-written',
+    onPress: () => { owner.actions.confirmWrittenBackup(); close(); }}}>
+    <Text accessibilityRole="header" style={styles.title}>Did you write down the private key?</Text>
+    <Text style={styles.detail}>You need it to restore this identity if you lose this device. Hypergolic cannot recover it for you.</Text>
+    <Action title="Not yet" testID="identity-backup-not-written" onPress={close} subdued />
+  </SettingsForm>;
   if (progress.ready) return <SettingsForm action={progress.busy ? undefined : {label: 'Save file', testID: 'identity-backup-save', onPress: () => deliver('save')}}>
     <Text accessibilityRole="header" style={styles.title}>Encrypted backup ready</Text>
     <Text style={styles.detail}>To restore this identity you need both this backup and its password. Keep them in different places.</Text>

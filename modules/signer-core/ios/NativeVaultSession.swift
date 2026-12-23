@@ -127,6 +127,10 @@ import HypergolicNappletHost
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.
     return try await core.methods(pubkey: pubkey, vaultID: vaultID, revision: revision, current: current(epoch))
   }
+  func create(vaultID: String, revision: UInt64) async throws -> String {
+    try idle(); let epoch = try activeEpoch()
+    return try await core.create(vaultID: vaultID, revision: revision, authority: authority.permit(epoch), current: current(epoch))
+  }
   func prepareImport(vaultID: String, revision: UInt64) async throws -> String? {
     try idle(); let epoch = try activeEpoch()
     _ = try await core.snapshot(vaultID: vaultID, revision: revision, current: current(epoch))
@@ -289,9 +293,11 @@ import HypergolicNappletHost
     try idle(); handoffs.cancelAll(); let epoch = try activeEpoch()
     let candidate = try candidates.take(handle: handle, vaultID: vaultID, revision: revision, epoch: epoch)
     let key = candidate.key; defer { candidates.release(handle); key.destroy() }
-    _ = try await core.snapshot(vaultID: vaultID, revision: revision, current: current(epoch))
+    let first = try await core.isFresh(vaultID: vaultID, revision: revision, current: current(epoch))
     let pubkey = try key.publicKey()
-    guard await confirm(title: "Switch to imported identity?", message: "Public key:\n" + pubkey + "\nUse the local key on this device for this account. Your saved workspace will switch to this identity.", approve: "Use local key", deadline: candidate.expires),
+    let effect = first ? "\nIts private key will be kept on this device." : "\nUse the local key on this device for this account. Your saved workspace will switch to this identity."
+    guard await confirm(title: first ? "Use this identity?" : "Switch to imported identity?", message: "Public key:\n" + pubkey + effect,
+      approve: first ? "Use this identity" : "Use local key", deadline: candidate.expires),
       ContinuousClock.now < candidate.expires, authority.current(epoch) else { throw NativeVaultFailure.denied }
     let committedEpoch = epoch
     return try await core.commitImport(key: key, vaultID: vaultID, revision: revision,

@@ -16,7 +16,10 @@ export type EncryptedBackupDelivery = 'save' | 'share' | 'copy';
 export interface NativeVaultModule {
   activateNativeVault(): boolean;
   isNativeVaultAvailableAsync(): Promise<boolean>;
+  /** A new installation has no identities and no selection. Nothing is stored until one of the first-run calls succeeds. */
   openNativeVaultAsync(): Promise<string>;
+  /** Refused once any identity exists. */
+  createNativeIdentityAsync(vaultId: string, revision: number): Promise<string>;
   prepareNativeImportAsync(vaultId: string, revision: number): Promise<string | null>;
   cancelNativeImport(handle: string): void;
   commitNativeImportAsync(handle: string, vaultId: string, revision: number): Promise<string>;

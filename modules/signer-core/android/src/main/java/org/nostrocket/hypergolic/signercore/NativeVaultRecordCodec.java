@@ -43,6 +43,8 @@ final class NativeVaultRecordCodec {
   static final class State implements AutoCloseable {
     String id, selected;
     long revision;
+    /** True only before the first save, when no identity exists yet. Never encoded. */
+    boolean fresh;
     byte[] persistedHash;
     final List<Record> records = new ArrayList<>();
     @Override public void close() {
