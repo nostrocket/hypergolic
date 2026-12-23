@@ -115,7 +115,7 @@ function GridMark() {
 
 /** Artwork comes from memory only, so this list never contacts a media server. */
 function ClosedRow({item, disabled, onOpen}: {item: NappletDescriptor; disabled: boolean; onOpen(): void}) {
-  const {styles} = useShellStyles(createStyles);
+  const {styles} = useShellStyles(createStyles, true);
   const media = useContext(OwnerContext)?.launchReviewMedia;
   const uri = item.icon && media?.cachedIconUri?.(item.icon);
   return <ShellPressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} disabled={disabled}
@@ -130,7 +130,7 @@ function ClosedRow({item, disabled, onOpen}: {item: NappletDescriptor; disabled:
 function RecentlyClosed({items, disabled, onOpen, onClear}: {
   items: readonly NappletDescriptor[]; disabled: boolean; onOpen(item: NappletDescriptor): void; onClear(): void;
 }) {
-  const {styles} = useShellStyles(createStyles);
+  const {styles} = useShellStyles(createStyles, true);
   if (items.length === 0) return null;
   return <View style={styles.closed} testID="home-recently-closed">
     <View style={styles.closedHeader}>
