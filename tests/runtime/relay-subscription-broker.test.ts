@@ -55,7 +55,7 @@ test('owner revocation while suspended denies reconnect and old-generation deliv
 });
 test('ordinary native close shares the immutable owner and cannot enter storage or expose a public acknowledgement',async t=> {
   const h=harness(t),db=await setup(t),ordinary=new NativeLeases();h.admit();
-  const broker=createCapabilityBroker(db.database,ordinary,h.owner,undefined,input=>h.broker.close(input));t.after(()=>broker.revoke());
+  const broker=createCapabilityBroker(db.database,ordinary,h.owner, {closeRelay: input=>h.broker.close(input)});t.after(()=>broker.revoke());
   const token=ordinary.add(registration,{type:'relay.close',id:'original-close',subId:'caller'});await broker.dispatch(token);
   assert.equal(h.calls[0]!.stopped,1);assert.equal(ordinary.results.get(token),null);
   assert.equal(db.sqlite.raw().prepare('SELECT count(*) AS count FROM saved_strings').get()!.count,0);h.frame();assert.deepEqual(h.messages,[]);

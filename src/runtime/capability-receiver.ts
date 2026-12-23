@@ -1,48 +1,33 @@
-import type {createBookmarkMutations} from '../lists/bookmark-mutation.ts';
 import {type ReadCatalog} from '../routing/catalog-read.ts';
 import {type NappletDiagnostics} from './napplet-diagnostics.ts';
 import {createCatalogRecommendations} from '../napplets/catalog-recommendation.ts';
 import {createLegacyImageBroker} from './legacy-image-broker.ts';
 import {createLegacySubscriptionBroker} from './legacy-subscription-broker.ts';
-import type {CvmService} from '../cvm/cvm-service';
 import {createOutboxSubscriptionBroker} from '../outbox/subscription-broker.ts';
-import type {createOutboxSubscriptions} from '../outbox/subscriptions.ts';
-import type {OutboxReadService} from '../outbox/read-service';
-import type {ConfigBroker} from '../presentation/config-broker.ts';
-import type {NotifyBroker} from '../presentation/notify-broker.ts';
-import type {RoutingBroker} from '../routing/routing-broker.ts';
-import type {IdentityDataPort} from '../identity/identity-service.ts';
-import type {UploadService} from '../uploads/upload-service.ts';
-import type {ResourceHost} from '../resources/resource-broker.ts';
-import type {createDirectReceiver} from '../relay/direct-receive.ts';
-import type {createDirectPublications} from '../relay/direct-publication.ts';
 import {createRelaySubscriptionBroker} from './relay-subscription-broker.ts';
-import {createRelaySubscriptions} from '../network/relay-subscriptions.ts';
-import type {RelayQueryService} from '../network/native-relay-query';
 import type {ShellDatabase} from '../storage/database.ts';
 import {ShellStorageError} from '../storage/ports.ts';
 import {type NappletDescriptor} from '../shell/workspace.ts';
 import {createCapabilityBroker} from './capability-broker.ts';
-import type {ApprovalService} from '../security/approval-service.ts';
 import {identifier} from '../storage/codec.ts';
-import type {NappletLinkBroker} from '../links/napplet-link-broker.ts';
 import type {NativeRegistration} from './capability-protocol.ts';
-import type {NativeCapabilityEvent, RuntimeNativePort} from './runtime-owner.ts';
+import type {ReceiverServices} from './capability-services.ts';
+import type {CapabilityLane, NativeCapabilityEvent, RuntimeNativePort} from './runtime-owner.ts';
 
-export type ApprovalPorts = Readonly<{
-  service: ApprovalService;
-  destinations(): readonly string[];
-  canSign?(user: string): Promise<boolean>;
-  direct?: ReturnType<typeof createDirectPublications>;
-  directReceiver?: ReturnType<typeof createDirectReceiver>;
-  bookmarks?: ReturnType<typeof createBookmarkMutations>;
-  closeReview?(sessionId: string): void;
-}>;
+type LaneOwner = Readonly<{registration: NativeRegistration; assertActive(): void}>;
+/** The open napplet that a receiver serves, and the checks that end its access. */
+export interface ReceiverCard {
+  readonly session: NappletDescriptor;
+  readonly configuration: Omit<NativeRegistration, 'generation'>;
+  assertActive(): void;
+  readonly readDiagnostics?: (() => NappletDiagnostics | undefined) | undefined;
+  readonly readCatalog?: ReadCatalog | undefined;
+}
 
-export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativePort,
-  approvals: ApprovalPorts | undefined,
-  session: NappletDescriptor, configuration: Omit<NativeRegistration, 'generation'>, assertActive: () => void, queries?: RelayQueryService, subscriptions?: ReturnType<typeof createRelaySubscriptions>, resources?: ResourceHost, uploads?: UploadService, identityData?: IdentityDataPort, routing?: RoutingBroker, notify?: NotifyBroker, config?: ConfigBroker, outbox?: OutboxReadService, outboxStreams?:ReturnType<typeof createOutboxSubscriptions>,
-  nappletLinks?: Readonly<{ broker: NappletLinkBroker; source: NappletDescriptor }>, cvm?:CvmService, readDiagnostics?: () => NappletDiagnostics | undefined, readCatalog?: ReadCatalog) {
+export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativePort, services: ReceiverServices, card: ReceiverCard) {
+  const {approvals, queries, subscriptions, resources, uploads, identityData, notify, config, outbox, outboxStreams, nappletLinks, cvm} = services;
+  const {session, configuration, assertActive, readDiagnostics, readCatalog} = card;
+  const routing = services.routing?.broker;
   let generation: string | null = null;
   let broker: ReturnType<typeof createCapabilityBroker> | null = null;
   const canSign = approvals?.canSign;
@@ -52,6 +37,25 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
   let legacyStreams:ReturnType<typeof createLegacySubscriptionBroker>|null=null;
   let legacyImages:ReturnType<typeof createLegacyImageBroker>|null=null;
   let outboxSubscriptions:ReturnType<typeof createOutboxSubscriptionBroker>|null=null;
+  const lanes: Record<CapabilityLane, (token: string, owner: LaneOwner) => void> = {
+    approval(token, {registration}) {
+      if (!configuration.domains.includes('relay') && !configuration.domains.includes('outbox')) return;
+      approvals?.service.enqueue(token, approvals.destinations(), registration, recommendations?.bind,
+        (id, snapshot) => approvals.bookmarks?.bind(configuration.user, registration.generation, id, snapshot) ?? null,
+        (owner, id, template) => approvals.direct?.bind(owner, id, template) ?? null);
+    },
+    upload(token, {registration}) { if (configuration.domains.includes('upload')) uploads?.enqueue(token, registration); },
+    cvm(token) { if (configuration.cvmProfile && configuration.domains.includes('cvm')) void cvm?.receive(token); },
+    subscription(token) { streams?.dispatch(token); },
+    'outbox-subscription'(token) { outboxSubscriptions?.dispatch(token); },
+    'napplet-link'(token, owner) { void nappletLinks?.dispatch(token, owner, session); },
+    configuration(token, owner) { void config?.dispatch(token, owner); },
+    presentation(token, owner) { void notify?.dispatch(token, owner); },
+    routing(token, owner) { void routing?.dispatch(token, owner); },
+    'legacy-image'(token) { void legacyImages?.dispatch(token); },
+    'legacy-subscription'(token) { legacyStreams?.dispatch(token); },
+    legacy(token) { legacyStreams?.dispatchClose(token); },
+  };
   return Object.freeze({
     revoke: () => { broker?.revoke(); streams?.revoke(); legacyStreams?.revoke(); legacyImages?.revoke(); outboxSubscriptions?.revoke(); if (generation) {approvals?.bookmarks?.revoke(generation); approvals?.direct?.revoke(generation); routing?.close(generation); notify?.close(generation); config?.close(generation);} },
     assertGeneration: (candidate: string) => { if (generation === null || generation !== candidate) throw new ShellStorageError('REVOKED'); },
@@ -68,32 +72,13 @@ export function capabilityReceiver(database: ShellDatabase, native: RuntimeNativ
           if(configuration.legacyReadOnly && configuration.domains.length === 0 && native.subscriptions && subscriptions) legacyStreams=createLegacySubscriptionBroker(native.subscriptions,native,subscriptions,owner);
           if(configuration.domains.includes('relay')&&native.subscriptions&&subscriptions)streams=createRelaySubscriptionBroker(native.subscriptions,subscriptions,owner,approvals?.directReceiver);
           if(configuration.domains.includes('outbox')&&native.subscriptions&&outboxStreams)outboxSubscriptions=createOutboxSubscriptionBroker(native.subscriptions,outboxStreams,owner);
-          broker = createCapabilityBroker(database, native, owner, queries, request=>streams?.close(request), resources, identityData, outbox,request=>outboxSubscriptions?.close(request), recommendations, approvals?.bookmarks);
+          broker = createCapabilityBroker(database, native, owner, {queries, resources, identityData, outbox, recommendations, bookmarks: approvals?.bookmarks,
+            closeRelay: request => streams?.close(request), closeOutbox: request => outboxSubscriptions?.close(request)});
         }
         if (event.generation !== generation) return;
-        if(event.lane==='legacy-image')void legacyImages?.dispatch(event.token);
-        else if(event.lane==='legacy-subscription')legacyStreams?.dispatch(event.token);
-        else if(event.lane==='legacy')legacyStreams?.dispatchClose(event.token);
-        else if(event.lane==='cvm'){
-          if(configuration.cvmProfile&&configuration.domains.includes('cvm'))void cvm?.receive(event.token);
-        } else if (event.lane === 'napplet-link') {
-          void nappletLinks?.broker.dispatch(event.token, {registration: {...configuration, generation}, assertActive}, nappletLinks.source);
-        } else if (event.lane === 'configuration') {
-          void config?.dispatch(event.token, {registration: {...configuration, generation}, assertActive});
-        } else if (event.lane === 'presentation') {
-          void notify?.dispatch(event.token, {registration: {...configuration, generation}, assertActive});
-        } else if (event.lane === 'routing') {
-          void routing?.dispatch(event.token, {registration: {...configuration, generation}, assertActive});
-        } else if (event.lane === 'upload') {
-          if (configuration.domains.includes('upload')) uploads?.enqueue(event.token, {...configuration, generation});
-        } else if (event.lane === 'approval') {
-          if (!configuration.domains.includes('relay') && !configuration.domains.includes('outbox')) return;
-          approvals?.service.enqueue(event.token, approvals.destinations(), { ...configuration, generation }, recommendations?.bind,
-            (id, snapshot) => approvals.bookmarks?.bind(configuration.user, event.generation, id, snapshot) ?? null,
-            (owner, id, template) => approvals.direct?.bind(owner, id, template) ?? null);
-        } else if(event.lane==='outbox-subscription')outboxSubscriptions?.dispatch(event.token);
-        else if(event.lane==='subscription')streams?.dispatch(event.token);
-        else if (event.lane === undefined) void broker!.dispatch(event.token);
+        const owner = {registration: {...configuration, generation}, assertActive};
+        if (event.lane === undefined) void broker!.dispatch(event.token);
+        else if (Object.prototype.hasOwnProperty.call(lanes, event.lane)) lanes[event.lane](event.token, owner);
       } catch { /* Native expiry or teardown ends unclaimed requests. */ }
     },
   });

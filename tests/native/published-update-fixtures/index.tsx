@@ -86,10 +86,8 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
     sign: async () => { throw new Error('PUBLIC_FIXTURE_SIGNING_UNAVAILABLE'); },
     publishEvent: async () => { throw new Error('PUBLIC_FIXTURE_PUBLICATION_UNAVAILABLE'); },
   });
-  runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(),
-    { service: approvals, destinations: () => Object.freeze([...defaults.networkRelays]) },
-    { sqlite: SQLite, source, native: loadNativePublishedTransferPort(),
-      lookupRelays: () => Object.freeze([...defaults.lookupRelays]) });
+  runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(), {approvals: { service: approvals, destinations: () => Object.freeze([...defaults.networkRelays]) }, published: { sqlite: SQLite, source, native: loadNativePublishedTransferPort(),
+      lookupRelays: () => Object.freeze([...defaults.lookupRelays]) }});
   return Object.freeze({ transition, formatNpub, approvals, runtime: observeHost(runtime), relaySettings: null, resourceSettings: null });
 }
 

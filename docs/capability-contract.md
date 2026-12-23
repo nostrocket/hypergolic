@@ -78,6 +78,17 @@ their own hand-written check of a registration, and refuse it before any request
 runs the shell's registration check against every dependency, and compares the native
 request limits, which are still written by hand.
 
+### Adding a capability
+
+1. Add it to `config/capabilities.json` and run the generator.
+2. Add its entry to `src/runtime/capability-registry.ts`: name, access wording, support
+   wording, icon and handler. The typecheck fails until the entry exists.
+3. Put an ordinary request handler in `src/runtime/capability-handlers.ts`. The registry
+   chooses the handler by the name before the first dot, and the handler still checks its
+   own grant. If the native host sends the requests on a separate lane, list the lane in
+   the entry and handle it in `src/runtime/capability-receiver.ts`.
+4. If it needs a new service, add it by name in `src/runtime/capability-services.ts`.
+
 ## Reviewed v0.6.0 profiles
 
 The [Keyboard Lab](../napplets/keyboard-lab/README.md) exercises the additional focused-link surface using its existing Keys grant. The following profiles carry additional grant or format limits.

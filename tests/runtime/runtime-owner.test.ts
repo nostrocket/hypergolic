@@ -148,7 +148,7 @@ test('each admitted signing request snapshots the current trusted network relay 
   let relays: readonly string[] = Object.freeze(['wss://first.example.org']);
   const captured: string[][] = [];
   const approval = { enqueue: (_token: string, destinations: readonly string[]) => { captured.push([...destinations]); return true; }, close: () => undefined } as unknown as ApprovalService;
-  const owner = createRuntimeOwner(h.database, h.transition, h.native, { service: approval, destinations: () => relays });
+  const owner = createRuntimeOwner(h.database, h.transition, h.native, {approvals: { service: approval, destinations: () => relays }});
   const binding = owner.open(descriptor), config = { ...JSON.parse(binding.configuration), generation: 'relay-settings-generation' } as NativeRegistration;
   for (const [index, next] of [[1, relays], [2, Object.freeze(['wss://changed.example.org'])]] as const) {
     if (index === 2) relays = next;
@@ -164,14 +164,14 @@ test('Feed Lab reads use the normal runtime owner and a confirmed identity switc
   workspace.change(openNapplet(workspace.getSnapshot().workspace, descriptor)); await workspace.flush();
   let pending = false, aborted = false;
   const entered = deferred();
-  const owner = createRuntimeOwner(h.database, h.transition, h.native, undefined, undefined, {
+  const owner = createRuntimeOwner(h.database, h.transition, h.native, {queries: {
     async query(_filters, signal, assertActive) {
       assertActive();
       if (!pending) return [];
       entered.resolve();
       return new Promise(resolve => signal.addEventListener('abort', () => { aborted = true; resolve([]); }, {once:true}));
     },
-  });
+  }});
   const binding = owner.open(descriptor);
   assert.deepEqual(await h.invoke(binding, {type:'relay.query',filters:[{kinds:[1]}]}), {type:'relay.query.result',id:'1',events:[]});
   pending = true;
@@ -198,7 +198,7 @@ test('normal Feed Lab owner preserves streams across focus and revokes paused in
   const manager=createRelaySubscriptions({newInstanceId:()=>h.native.newInstanceId(),
     open(_id,_url,_request,sub,frame){const call={sub,frame,stopped:0};calls.push(call);return()=>call.stopped++;}},()=>['wss://relay.example.org']);
   t.after(()=>manager.revokeAll());
-  const owner=createRuntimeOwner(h.database,h.transition,Object.assign(h.native,{subscriptions:native}),undefined,undefined,undefined,manager);
+  const owner=createRuntimeOwner(h.database,h.transition,Object.assign(h.native,{subscriptions:native}), {subscriptions: manager});
   const binding=owner.open(descriptor), registration={...JSON.parse(binding.configuration),generation:'real-stream-generation'} as NativeRegistration;
   rows.set('stream-token',JSON.stringify({registration,request:JSON.stringify({type:'relay.subscribe',id:'subscribe',subId:'caller',filters:[{kinds:[1]}]})}));
   binding.receive({type:'capability',sessionId:registration.sessionId,generation:registration.generation,token:'stream-token',lane:'subscription'});
@@ -227,7 +227,7 @@ test('normal Resource Lab owner revokes pending work on confirmed identity chang
     calls++;if(calls>1)return body;began.resolve();return new Promise(resolve=>{release=resolve;});
   }});
   t.after(()=>service.revokeAll());
-  const owner=createRuntimeOwner(h.database,h.transition,h.native,undefined,undefined,undefined,undefined,{service,transfers:createResourceTransfers(()=>h.native.newInstanceId())});
+  const owner=createRuntimeOwner(h.database,h.transition,h.native, {resources: {service,transfers:createResourceTransfers(()=>h.native.newInstanceId())}});
   const binding=owner.open(descriptor),old=h.admit(binding,{type:'resource.bytes',id:'old',url:'https://cdn.example.org/sample'});
   const completed=deferred();h.native.onFinish=token=>{if(token===old.token)completed.resolve();};
   binding.receive(old.event);await began.promise;
@@ -270,13 +270,13 @@ test('Podcast diagnostics omit feed credentials and a reviewed update preserves 
   }});
   t.after(() => service.revokeAll());
   let online = false;
-  const owner = createRuntimeOwner(h.database, h.transition, h.native, undefined, {
+  const owner = createRuntimeOwner(h.database, h.transition, h.native, {published: {
     sqlite:h.sqlite, native, lookupRelays:() => ['wss://relay.example.org'],
     packaged:[first, second], source:{
       query:async () => {assert.equal(online, true); return [second.signedEvent];},
       readHtml:async () => {assert.equal(online, true); return second.readHtml();},
     },
-  }, undefined, undefined, {service, transfers:createResourceTransfers(() => h.native.newInstanceId())});
+  }, resources: {service, transfers:createResourceTransfers(() => h.native.newInstanceId())}});
   const signal = new AbortController().signal;
   const noReview = async (): Promise<never> => assert.fail('unexpected access review');
   const open = async (version: typeof first) => {

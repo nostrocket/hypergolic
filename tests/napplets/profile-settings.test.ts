@@ -37,10 +37,10 @@ test('Default Napplets opens the included Profile through Settings and registers
     cancelPublishedArtifact() {}, revokePublishedSession() {}, revokeAllPublishedArtifacts() {},
   });
   const offline = async () => { network++; throw new Error('Unexpected network request'); };
-  const runtime = (includePackage: boolean) => createRuntimeOwner(database, identity, native, undefined, {
+  const runtime = (includePackage: boolean) => createRuntimeOwner(database, identity, native, {published: {
     sqlite, native, source:{query:offline, readHtml:offline}, lookupRelays: () => [],
     packaged:includePackage ? packagedEntries : [],
-  }, undefined, undefined, undefined, undefined, undefined, routing);
+  }, routing});
   const workspace = () => controller.getSnapshot().workspace;
   let settingsVisible = true;
   const actions = (owner: ReturnType<typeof runtime>) => publishedSettingsActions({

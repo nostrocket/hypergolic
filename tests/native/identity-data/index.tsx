@@ -69,7 +69,7 @@ function Fixture() {
         if (event.type !== 'capability') {if (event.type === 'ready') setStatus('Native profile host connected'); else {broker?.revoke(); setStatus('Native profile host failed');} return;}
         if (event.sessionId !== configuration.sessionId || event.lane !== undefined) return;
         if (generation === null) {generation = event.generation; broker = createCapabilityBroker(database!, observed, {
-          registration: {...configuration, generation} as NativeRegistration, assertActive() {if (!live || !ownerActive) throw Error('Profile fixture revoked');}}, undefined, undefined, undefined, identity);}
+          registration: {...configuration, generation} as NativeRegistration, assertActive() {if (!live || !ownerActive) throw Error('Profile fixture revoked');}}, {identityData: identity});}
         if (event.generation === generation) void broker!.dispatch(event.token);
       };
       // Configuration is trusted fixture input, separate from all guest requests.

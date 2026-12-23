@@ -36,8 +36,7 @@ for(const stopped of ['none','native-expired','owner-revoked','broker-revoked'] 
     async getEvent(...args){await enter(...args);return {error:'not found'};},
     async resolveRelays(...args){await enter(...args);return plan;},
   };
-  const broker=createCapabilityBroker(database,native,{registration,assertActive(){if(!ownerActive)throw Error('revoked');}},
-    undefined,undefined,undefined,undefined,service);
+  const broker=createCapabilityBroker(database,native,{registration,assertActive(){if(!ownerActive)throw Error('revoked');}}, {outbox: service});
   const tokens=requests.map(request=>native.add(registration,request));
   const jobs=tokens.map(token=>broker.dispatch(token));
   await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(calls,['directory','event']);
@@ -61,13 +60,13 @@ for(const stopped of ['none','native-expired','owner-revoked','broker-revoked'] 
 test('Outbox broker overflow stays bounded and requires its own exact native grant/snapshot',async t=>{
   const {database}=await setup(t),native=new NativeLeases(),release=deferred();let calls=0;
   const service:OutboxReadService={async query(){calls++;await release.promise;return {events:[],incomplete:false,plan};}};
-  const broker=createCapabilityBroker(database,native,{registration,assertActive(){}},undefined,undefined,undefined,undefined,service);
+  const broker=createCapabilityBroker(database,native,{registration,assertActive(){}}, {outbox: service});
   const tokens=Array.from({length:5},(_,i)=>native.add(registration,{...requests[0],id:'burst-'+i}));
   const pending=tokens.map(token=>broker.dispatch(token));await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls,2);assert.deepEqual(native.results.get(tokens[4]!),{type:'outbox.query.result',id:'burst-4',events:[],error:'policy denied'});
   release.resolve();await Promise.all(pending);assert.equal(calls,4);
   for(const domains of [[],['relay']]){
-    const denied={...registration,domains};const isolated=createCapabilityBroker(database,native,{registration:denied,assertActive(){}},undefined,undefined,undefined,undefined,service);
+    const denied={...registration,domains};const isolated=createCapabilityBroker(database,native,{registration:denied,assertActive(){}}, {outbox: service});
     const token=native.add(denied,requests[0]);await isolated.dispatch(token);assert.equal(native.results.get(token),null);
   }
   const mismatch=native.add({...registration,generation:'replacement'},requests[0]);await broker.dispatch(mismatch);

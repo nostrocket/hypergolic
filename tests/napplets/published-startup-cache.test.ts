@@ -39,9 +39,9 @@ test('verified startup stores the cold body once and avoids rewriting warmed Set
     async query(){queries++;await delay(10);return [event];},
     async readHtml(){downloads++;await delay(25);return fixture;},
   };
-  const owner=createRuntimeOwner(database,identity,native,undefined,{
+  const owner=createRuntimeOwner(database,identity,native, {published: {
     sqlite,native,source,lookupRelays:()=>['wss://relay.example.org'],
-  });
+  }});
   const signal=new AbortController().signal;
   const consent=async()=>{reviews++;return true;};
   async function open(label:string, select?:()=>Promise<NappletDescriptor>) {

@@ -415,10 +415,10 @@ test('workspace runtime consumes the reviewed artifact once and revokes it on cl
     sessionAuthority: () => ({ user: USER, epoch, assertActive: () => { if (epoch !== 5) throw new Error('stale'); } }),
     getSnapshot: () => ({ session: { epoch, workspace: { getSnapshot: () => ({ workspace, error: null }) } } }),
   } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
-  const owner = createRuntimeOwner(database, identity, leases, undefined, {
+  const owner = createRuntimeOwner(database, identity, leases, {published: {
     sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'],
     source: { query: async () => [EMBEDDED_TEST_EVENT], readHtml: async () => getEmbeddedTestHtmlBytes() },
-  });
+  }});
   const descriptor = await owner.openPublishedLink(LINK, new AbortController().signal, async () => true);
   workspace = openNapplet(workspace, descriptor);
   const binding = await owner.openPublished(descriptor, new AbortController().signal, async () => {
@@ -447,10 +447,10 @@ test('reopening an old display title refreshes it only after exact pin verificat
   } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
   const calls: string[] = [];
   const leases = Object.assign(new NativeLeases(), native(calls));
-  const owner = createRuntimeOwner(database, identity, leases, undefined, {
+  const owner = createRuntimeOwner(database, identity, leases, {published: {
     sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'],
     source: { query: async () => [event], readHtml: async () => new Uint8Array(html) },
-  });
+  }});
   const descriptor = await owner.openPublishedLink(link, new AbortController().signal, async () => true);
   assert.equal(descriptor.title, 'Murder Mice');
   owner.discardPublished(descriptor.id);
@@ -487,10 +487,8 @@ test('published relay approval needs the live verified session and its native ge
   const approvals = { enqueue: (_token: string, _destinations: readonly string[], origin: ApprovalOrigin) => {
     offered = origin; return true;
   }, close: () => undefined } as unknown as ApprovalService;
-  const owner = createRuntimeOwner(database, identity, leases,
-    { service: approvals, destinations: () => ['wss://relay.example.org'] },
-    { sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'],
-      source: { query: async () => [event], readHtml: async () => new Uint8Array(html) } });
+  const owner = createRuntimeOwner(database, identity, leases, {approvals: { service: approvals, destinations: () => ['wss://relay.example.org'] }, published: { sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'],
+      source: { query: async () => [event], readHtml: async () => new Uint8Array(html) } }});
   const descriptor = await owner.openPublishedLink(link, new AbortController().signal, async request => {
     assert.deepEqual(request.domains, ['relay', 'theme']); return true;
   });
@@ -582,11 +580,11 @@ test('accepted runtime update consumes a new native session at the old workspace
   } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
   const calls: string[] = [];
   const leases = Object.assign(new NativeLeases(), native(calls));
-  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, native: leases,
+  const owner = createRuntimeOwner(database, identity, leases, {published: { sqlite, native: leases,
     lookupRelays: () => ['wss://relay.example.org'],
     source: { query: async () => [latest], readHtml: async hash =>
       new Uint8Array(hash === firstEvent.tags[1]![2] ? firstHtml : secondHtml) },
-  });
+  }});
   const link = naddrEncode({ kind: 35129, pubkey: firstEvent.pubkey, identifier: appId });
   const first = await owner.openPublishedLink(link, new AbortController().signal, async () => true);
   controller.change(openNapplet(controller.getSnapshot().workspace, first));
@@ -679,9 +677,7 @@ test('published upload consent feeds the current workspace/native generation and
     getSnapshot: () => ({session: {epoch: 2, workspace: {getSnapshot: () => ({workspace, error: null})}}})} as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
   const leases = Object.assign(new NativeLeases(), native([]));
   const uploads = {enqueue: (_token: string, origin: ApprovalOrigin) => {offered = origin; return true;}, close: () => undefined} as unknown as UploadService;
-  const owner = createRuntimeOwner(database, identity, leases, undefined,
-    {sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'], source: {query: async () => [event], readHtml: async () => new Uint8Array(html)}},
-    undefined, undefined, undefined, uploads);
+  const owner = createRuntimeOwner(database, identity, leases, {published: {sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'], source: {query: async () => [event], readHtml: async () => new Uint8Array(html)}}, uploads});
   const link = naddrEncode({kind: 35129, pubkey: event.pubkey, identifier: appId});
   await assert.rejects(owner.openPublishedLink(link, new AbortController().signal, async () => false));
   const descriptor = await owner.openPublishedLink(link, new AbortController().signal, async request => {
@@ -711,7 +707,7 @@ test('exact discovery review binds staging, then transfers lifetime to the mount
     sessionAuthority: () => ({ user: USER, epoch: 1, assertActive: () => {} }),
     getSnapshot: () => ({ session: { epoch: 1, workspace: { getSnapshot: () => ({ workspace, error: null }) } } }),
   } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
-  const owner = createRuntimeOwner(database, identity, leases, undefined, {
+  const owner = createRuntimeOwner(database, identity, leases, {published: {
     sqlite, native: leases, lookupRelays: () => ['wss://relay.example.org'],
     networkRelays: () => ['wss://directory.example.org', 'wss://relay.example.org'],
     source: { query: async (_coordinate, relays, pinned, _signal, discovery) => {
@@ -720,7 +716,7 @@ test('exact discovery review binds staging, then transfers lifetime to the mount
       assert.deepEqual(relays, ['wss://relay.example.org', 'wss://directory.example.org']);
       return [EMBEDDED_TEST_EVENT];
     }, readHtml: async () => getEmbeddedTestHtmlBytes() },
-  });
+  }});
   let focused = true;
   const sourceActive = () => { if (!focused) throw new Error('Caller unfocused'); };
   const signal = new AbortController();
@@ -995,9 +991,9 @@ test('packaged audio opens offline with ordinary consent and updates without cro
   let online = false;
   const query = async () => { assert(online, 'unrequested network access'); return [second]; };
   const readHtml = async () => { assert(online, 'unrequested artifact fetch'); return newer; };
-  const owner = createRuntimeOwner(database,identity,nativePort,undefined,{
+  const owner = createRuntimeOwner(database,identity,nativePort, {published: {
     sqlite, native:nativePort, lookupRelays:()=>['wss://relay.example.org'], source:{query,readHtml}, packaged,
-  });
+  }});
   const signal = new AbortController().signal;
   const open = (id:string) => owner.openPublishedLink(link,signal,async () => true,id);
   await assert.rejects(open(second.id));
@@ -1075,11 +1071,11 @@ test('saved data and settings follow a napplet across a link open and a rollback
   const settings = await openConfigStore({isAvailableAsync: async () => true, getItemAsync: async name => records.get(name) ?? null,
     setItemAsync: async (name, value) => { records.set(name, value); }, deleteItemAsync: async name => { records.delete(name); }},
   async text => createHash('sha256').update(text).digest('hex'), 6);
-  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, settings, native: leases,
+  const owner = createRuntimeOwner(database, identity, leases, {published: { sqlite, settings, native: leases,
     lookupRelays: () => ['wss://relay.example.org'],
     source: { query: async (_coordinate, _relays, pinned) => [events.find(item => item.id === pinned) ?? latest],
       readHtml: async hash => new Uint8Array(hash === events[0]!.tags[1]![2] ? firstHtml : secondHtml) },
-  });
+  }});
   const link = naddrEncode({ kind: 35129, pubkey: events[0]!.pubkey, identifier: appId });
   const signal = new AbortController().signal;
   const scope = (version: string) => ({user: USER, publisher: events[0]!.pubkey, appId, version, instanceId: 'any', assertActive() {}});

@@ -39,7 +39,7 @@ function FixtureHost({name,instance,active,ownerEpoch}:{name:string;instance:num
           generation=event.generation;
           const owner={registration:{...configuration,generation},assertActive(){if(!live)throw new Error('Public fixture owner revoked');}};
           streams=createRelaySubscriptionBroker(native.subscriptions!,manager!,owner);
-          broker=createCapabilityBroker(database,native,owner,queries,request=>streams?.close(request));
+          broker=createCapabilityBroker(database,native,owner, {queries, closeRelay: request=>streams?.close(request)});
         }
         if(event.generation!==generation)return;
         if(event.lane==='subscription')streams!.dispatch(event.token);else if(event.lane===undefined)void broker!.dispatch(event.token);

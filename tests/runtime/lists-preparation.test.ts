@@ -15,7 +15,7 @@ test('standard list preparation accepts an ordinary published caller with both g
   const service={async prepareMutation(){throw Error("Unexpected batch mutation");},async prepareAddition(target:string,create:boolean){calls.push([target,create]);return {status:'missing'};},bind(){return null;}};
   for(const [grants,epoch,works] of [[['lists','relay'],1,true],[['relay'],1,false],[[],1,false],[['lists','relay'],2,false]] as const){
     const registration={...caller,domains:grants};
-    const broker=createCapabilityBroker(database,native,{registration,assertActive(){}},undefined,undefined,undefined,undefined,undefined,undefined,service);
+    const broker=createCapabilityBroker(database,native,{registration,assertActive(){}}, {recommendations: service});
     const token=native.add({...registration,epoch},input);await broker.dispatch(token);
     assert.deepEqual(native.results.get(token),works?{type:'lists.prepareRecommendation.result',id:'list-1',result:{status:'missing'}}:null);
   }
@@ -53,8 +53,7 @@ test('batch public recommendations and private bookmark discovery require the ne
     async prepare() {throw Error('No mutation was submitted');}, bind() {return null;}, revoke() {}};
   for (const renewed of [false, true]) {
     const registration = {...old, ...(renewed ? {dataAccessProfile:'reviewed-data-v1' as const} : {})};
-    const broker = createCapabilityBroker(database,native,{registration, assertActive() {}},undefined,undefined,undefined,
-      undefined,undefined,undefined,recommendations,bookmarks);
+    const broker = createCapabilityBroker(database,native,{registration, assertActive() {}}, {recommendations, bookmarks});
     const batch = native.add(registration,{type:'lists.prepareRecommendation',id:'public-batch',mutation:{
       type:'lists.remove',id:'remove',list:{kind:30267,identifier:'napplets'},items:[{itemType:'address',value:'35129:'+hex(2)+':one'}]}});
     const discovery = native.add(registration,{type:'lists.bookmarksAvailable',id:'private-list'});

@@ -157,7 +157,7 @@ test('kind 4 query requires the reviewed grant and separate consent, then constr
     let result:unknown;
     const native:NativeCapabilityPort={take:()=>JSON.stringify({registration,request:JSON.stringify(input)}),
       isActive:()=>true, finish(_token,response){result=response === null ? null : JSON.parse(response);}};
-    const broker=createCapabilityBroker({} as ShellDatabase,native,{registration,directReceiver:receiver,assertActive(){}},queries);
+    const broker=createCapabilityBroker({} as ShellDatabase,native,{registration,directReceiver:receiver,assertActive(){}}, {queries});
     return broker.dispatch('read-token').then(()=>{broker.revoke();return result as Record<string,unknown>;});
   }
   assert.throws(()=>parseRelayQuery({...request,type:'relay.query'}),/encrypted queries unsupported/);

@@ -23,7 +23,7 @@ function setup(profile: CvmProfile, queries: RelayQueryService) {
   const native = new NativeLeases();
   const registration: NativeRegistration = {...published, cvmProfile: profile};
   const owner = {registration, assertActive() {}};
-  const broker = createCapabilityBroker({} as ShellDatabase, native, owner, queries);
+  const broker = createCapabilityBroker({} as ShellDatabase, native, owner, {queries});
   const add = (operation: object, id: string, bound = registration) => native.add(bound, {
     type: 'cvm.directory', id, operation: {...operation, id}, timeoutMs: 1000,
   });
