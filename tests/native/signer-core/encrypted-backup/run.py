@@ -13,7 +13,7 @@ CORE = ROOT / 'modules/signer-core'
 SECP = CORE / 'vendor/secp256k1'
 MONOCYPHER = CORE / 'vendor/monocypher'
 compile_pin = json.loads((CORE / 'vendor/secp256k1-manifest.json').read_text())['compile']
-flags = [os.environ.get('CC', 'cc'), '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+flags = [os.environ.get('CC', 'clang'), '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
          '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I' + str(CORE / 'shared/include'),
          '-I' + str(SECP / 'include'), '-I' + str(SECP / 'src'), '-I' + str(MONOCYPHER / 'src')]
 flags += ['-D' + definition for definition in compile_pin['definitions']]
