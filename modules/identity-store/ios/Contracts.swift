@@ -37,6 +37,9 @@ public protocol EncryptedFiles: Sendable {
   func read(_ slot: SecretSlot) throws -> Data?
   func writeAtomically(_ slot: SecretSlot, data: Data) throws
   func remove(_ slot: SecretSlot) throws
+  /// Moves the whole directory away, byte for byte. The label says which vault its record belonged to.
+  func setAside(label: String) throws
+  func hasSetAside() throws -> Bool
 }
 
 public enum SecretSlot: Equatable, Sendable {

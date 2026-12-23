@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FirstRun } from './FirstRun';
+import { IdentityRecovery } from './IdentityRecovery';
 import { RecoveryScreen } from './RecoveryScreen';
 import { getIdentityState, retryIdentityRead, startIdentity, subscribeIdentity } from '../security/identity-state';
 import { ShellBackdrop } from './ShellBackdrop';
@@ -17,10 +18,6 @@ const unavailableMessages = {
   'restart-required': {
     heading: 'Restart Hypergolic',
     detail: 'Close the app completely, then open it again to continue.',
-  },
-  'recovery-required': {
-    heading: 'Your identity needs attention',
-    detail: 'Your saved identity could not be opened. Restart the app to try again. Hypergolic has not replaced your identity.',
   },
   'workspace-required': {
     heading: 'Your workspace needs attention',
@@ -54,6 +51,7 @@ export function IdentityEntry() {
   if (state.status === 'ready') return <><IdentityShell owner={state.owner} /><FilePickerView /></>;
   if (state.status === 'opening') return <OpeningScreen />;
   if (state.status === 'choose') return <FirstRun setup={state.setup} />;
+  if (state.status === 'recovery-required') return <IdentityRecovery code={state.code} restore={state.restore} />;
   const message = unavailableMessages[state.status];
   return <RecoveryScreen {...message} testID="identity-entry-status"
     {...(state.status === 'read-unavailable' && { onRetry: retryIdentityRead })} />;

@@ -127,6 +127,10 @@ import HypergolicNappletHost
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.
     return try await core.methods(pubkey: pubkey, vaultID: vaultID, revision: revision, current: current(epoch))
   }
+  func recover() async throws -> String {
+    try idle(); let epoch = try activeEpoch()
+    return try await core.recover(current: current(epoch))
+  }
   func create(vaultID: String, revision: UInt64) async throws -> String {
     try idle(); let epoch = try activeEpoch()
     return try await core.create(vaultID: vaultID, revision: revision, authority: authority.permit(epoch), current: current(epoch))

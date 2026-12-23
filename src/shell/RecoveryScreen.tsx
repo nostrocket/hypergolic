@@ -1,11 +1,12 @@
+import type { ReactNode } from 'react';
 import { ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LaunchHorizon } from './ShellBackdrop';
 import { ShellPressable } from './ShellPressable';
 import { displayFontSize, useShellStyles, type ShellFonts, type ShellPalette } from './theme';
 
-export function RecoveryScreen({ heading, detail, onRetry, testID }: {
-  heading: string; detail: string; onRetry?: () => void; testID?: string;
+export function RecoveryScreen({ heading, detail, onRetry, testID, children }: {
+  heading: string; detail: string; onRetry?: () => void; testID?: string; children?: ReactNode;
 }) {
   const { styles, isDark } = useShellStyles(createStyles);
   const { fontScale } = useWindowDimensions();
@@ -18,6 +19,7 @@ export function RecoveryScreen({ heading, detail, onRetry, testID }: {
           <Text accessibilityRole="header" style={[styles.heading, { fontSize: displayFontSize(30, fontScale) }]}>{heading}</Text>
           <Text style={styles.detail}>{detail}</Text>
           {onRetry && <ShellPressable accessibilityRole="button" onPress={onRetry} style={styles.retry}><Text style={styles.retryText}>Try again</Text></ShellPressable>}
+          {children}
         </View>
       </View>
     </ScrollView>

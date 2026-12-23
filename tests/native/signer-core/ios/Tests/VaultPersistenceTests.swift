@@ -12,7 +12,7 @@ private func denied(_ operation: () async throws -> Void, file: StaticString = #
   do { try await operation(); check(false, file: file, line: line) } catch { check(true, file: file, line: line) }
 }
 private final class Ports: KeychainBackend, EncryptedFiles, @unchecked Sendable {
-  private struct State { var keys: [String: Data] = [:]; var record: Data?; var writes = 0; var adds = 0; var directory = false; var failWrite = false; var failAfterWrite = false; var gate: Gate? }
+  private struct State { var keys: [String: Data] = [:]; var record: Data?; var writes = 0; var adds = 0; var directory = false; var kept: [(label: String, record: Data?)] = []; var failWrite = false; var failAfterWrite = false; var gate: Gate? }
   final class Gate: @unchecked Sendable {
     let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
     func waitEntered() -> Bool { entered.wait(timeout: .now() + 3) == .success }
@@ -21,6 +21,11 @@ private final class Ports: KeychainBackend, EncryptedFiles, @unchecked Sendable 
   var writes: Int { state.withLock { $0.writes } }
   var adds: Int { state.withLock { $0.adds } }
   var bytes: Data? { state.withLock { $0.record } }
+  var kept: [(label: String, record: Data?)] { state.withLock { $0.kept } }
+  func setAside(label: String) throws {
+    state.withLock { if $0.directory { $0.kept.append((label, $0.record)); $0.record = nil; $0.directory = false } }
+  }
+  func hasSetAside() throws -> Bool { state.withLock { !$0.kept.isEmpty } }
   func failNextWrite() { state.withLock { $0.failWrite = true } }
   func failAfterNextWrite() { state.withLock { $0.failAfterWrite = true } }
   func corrupt() { state.withLock { if $0.record != nil { $0.record![8] ^= 1 } } }
@@ -128,6 +133,33 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
     await denied { _ = try await core.create(vaultID: id, revision: 2, authority: permit, current: { permit.current() }) }
     let cold = try snapshot(await NativeVaultCore(testingStorage: storage(ports)).open(authority: permit, current: { permit.current() }))
     check(cold.selected == imported.selected && cold.count == 1)
+  }
+  func testRestoreKeepsTheDamagedRecordAndStoresOneIdentity() async throws {
+    let ports = Ports(), permit = Permit()
+    let first = try snapshot(await NativeVaultCore(testingStorage: storage(ports)).start(authority: permit, current: { permit.current() }))
+    let healthy = NativeVaultCore(testingStorage: storage(ports))
+    _ = try await healthy.open(authority: permit, current: { permit.current() })
+    await denied { _ = try await healthy.recover(current: { permit.current() }) }
+    ports.corrupt(); let damaged = ports.bytes
+    let core = NativeVaultCore(testingStorage: storage(ports))
+    await denied { _ = try await core.open(authority: permit, current: { permit.current() }) }
+    let opened = try JSONSerialization.jsonObject(with: Data(await core.recover(current: { permit.current() }).utf8)) as! [String: Any]
+    let id = opened["vaultId"] as! String
+    check(id != first.id && (opened["identities"] as! [Any]).isEmpty && ports.bytes == damaged && ports.kept.isEmpty)
+    await denied { _ = try await core.create(vaultID: id, revision: 1, authority: permit, current: { permit.current() }) }
+    let key = try NativeVaultKey(secret: scalar(6)); defer { key.destroy() }
+    ports.failNextWrite()
+    await denied { _ = try await core.commitImport(key: key, vaultID: id, revision: 1, authority: permit, current: { permit.current() }) }
+    check(ports.kept.count == 1 && ports.kept[0].label == first.id && ports.kept[0].record == damaged)
+    // The process stopped between keeping the old record and storing the new one: still recovery, never a first run.
+    let retry = NativeVaultCore(testingStorage: storage(ports))
+    await denied { _ = try await retry.open(authority: permit, current: { permit.current() }) }
+    let again = try JSONSerialization.jsonObject(with: Data(await retry.recover(current: { permit.current() }).utf8)) as! [String: Any]
+    let restored = try snapshot(await retry.commitImport(key: key, vaultID: again["vaultId"] as! String, revision: 1,
+      authority: permit, current: { permit.current() }))
+    let expected = try key.publicKey(); check(restored.count == 1 && restored.selected == expected)
+    let cold = try snapshot(await NativeVaultCore(testingStorage: storage(ports)).open(authority: permit, current: { permit.current() }))
+    check(cold.id == restored.id && cold.selected == expected && ports.kept.count == 1 && ports.kept[0].record == damaged)
   }
   func testImportSelectAndDeletePersistAfterColdOpen() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
