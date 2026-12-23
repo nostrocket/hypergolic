@@ -8,7 +8,9 @@ export function createAuthorityEvents(fallbackMs = AUTHORITY_FALLBACK_MS) {
   const checks = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
   const changed = (): void => {
-    for (const check of [...checks]) {
+    // A check may start or stop other work, so run only the checks present now.
+    const current = Array.from(checks);
+    for (const check of current) {
       if (!checks.has(check)) continue;
       try {check();} catch { /* One owner's cleanup cannot stop another's check. */ }
     }

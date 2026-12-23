@@ -178,6 +178,20 @@ async function openOwnerTransition(vault: NativeIdentityVault, database: Awaited
   return transition;
 }
 
+function bindNativeOwners(transition: IdentityTransition): () => void {
+  const releases: (() => void)[] = [];
+  const release = () => {for (const undo of releases.reverse()) undo();};
+  try {
+    releases.push(bindAuthorityEvents(transition, requireNativeModule<NativeAuthoritySource>('HypergolicNappletHost')));
+    releases.push(bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost')));
+    releases.push(bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost')));
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage, backupReminders: BackupReminders): Promise<{ savedData: SavedDataService; eraseIdentityData(user: string): Promise<void>; feedNotices: FeedNotices; cvm:CvmService; profileAvatar: ProfileAvatarStore; readSavedProfile: ReadSavedProfile; launchReviewMedia: LaunchReviewMedia; offlineSaves: OfflineSaves | null; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
   const database = await openShellDatabase(SQLite, platform).catch(() => { throw new WorkspaceStartupError(); });
   let relaySettings: NativeRelaySettings | null = null;
@@ -186,9 +200,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
   let listAccess: IdentityListAccess | null = null;
   let releaseIcons: (() => void) | null = null;
   let releaseAvatar: (() => void) | null = null;
-  let releaseLinks: (() => void) | null = null;
-  let releaseRouting: (() => void) | null = null;
-  let releaseAuthority: (() => void) | null = null;
+  let releaseNativeOwners: (() => void) | null = null;
   let routingCatalog: RoutingCatalog | null = null;
   let routingBroker: RoutingBroker | null = null;
   let notifyPermissions: NotifyPermissions | null = null;
@@ -213,9 +225,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const queries = loadNativeRelayQuery(() => relaySettings?.getSettings().networkRelays ?? []);
     const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
     const transition = await openOwnerTransition(vault, database, shellUser, backupReminders);
-    releaseAuthority = bindAuthorityEvents(transition, requireNativeModule<NativeAuthoritySource>('HypergolicNappletHost'));
-    releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
-    releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
+    releaseNativeOwners = bindNativeOwners(transition);
     listAccess = await openOwnerListAccess(platform, transition).catch(() => null);
     let runtime: RuntimeOwner | null = null;
     try { delivery = await openOwnerDelivery(SQLite, platform, database, transition, shellUser); }
@@ -259,7 +269,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { savedData: createSavedDataService({database, settings, identity: transition, native: routingNative}), eraseIdentityData: createIdentityDataEraser({database, settings, others: [listAccess, notifyPermissions, routingCatalog, ...delivery ? [delivery] : []]}), feedNotices, offlineSaves, cvm, profileAvatar, readSavedProfile, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     try { offlineSaves?.close(); } catch { /* Continue owner cleanup. */ }
-    cvm?.dispose(); releaseIcons?.(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); releaseAuthority?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
+    cvm?.dispose(); releaseIcons?.(); releaseAvatar?.(); releaseNativeOwners?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
     const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache, delivery,
       uploadSettings, resourceSettings, relaySettings, database];
     // Each store owns its SQLite connection. A close failure must preserve the original startup error.
