@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { finalizeEvent } from 'nostr-tools/pure';
-import { noteEncode, neventEncode } from 'nostr-tools/nip19';
+import { naddrEncode, noteEncode, neventEncode } from 'nostr-tools/nip19';
 import { createResourceService, type ResourceResolvers } from '../../src/resources/resource-service.ts';
 import { parseResourceRequest, parseResourceURL, publicResourceHttps, ResourceError,
   RESOURCE_LIMITS, resourceFailure } from '../../src/resources/resource-contract.ts';
@@ -294,6 +294,88 @@ test('cancel and revoke drop stale delivery even if a resolver ignores abort', a
   assert.equal(await s.execute(parseResourceRequest({type:'resource.cancel',id:'waiting'})),null);
   await assert.rejects(work,error('timeout'));release(text('late'));await new Promise(resolve=>setTimeout(resolve,0));
   await assert.rejects(s.execute(bytes('waiting')),error('invalid-request'));h.service.revokeAll();
+});
+test('ordinary web responses are reused for under a minute and then read again', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000});
+  let calls = 0, offline = false;
+  const {service, bind} = setup({https: async () => {
+    calls++;
+    if (offline) throw new ResourceError('network-error');
+    return text('version ' + calls);
+  }});
+  const s = bind(), other = bind('other');
+  const read = async (id: string, session = s) => {
+    const result = await session.execute(bytes(id)) as {value: {bytes: Uint8Array}};
+    return new TextDecoder().decode(result.value.bytes);
+  };
+  try {
+    assert.equal(await read('first'), 'version 1');
+    t.mock.timers.setTime(1_059_999);
+    // A hit must not renew the original age.
+    assert.equal(await read('recent'), 'version 1');
+    t.mock.timers.setTime(1_060_000);
+    assert.equal(await read('expired'), 'version 2');
+    assert.equal(await read('again'), 'version 2');
+    t.mock.timers.setTime(1_059_000);
+    assert.equal(await read('clock moved back'), 'version 3');
+    t.mock.timers.setTime(1_200_000);
+    offline = true;
+    await assert.rejects(read('offline'), error('network-error'));
+    offline = false;
+    assert.equal(await read('online'), 'version 5');
+    assert.equal(await read('other', other), 'version 6');
+  } finally { service.revokeAll(); }
+});
+test('content fixed by its address stays cached after a web response would expire', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000});
+  const secret = new Uint8Array(32); secret[31] = 1;
+  const event = finalizeEvent({kind: 1, created_at: 1, tags: [], content: 'fixed'}, secret);
+  let queries = 0;
+  const h = setup({query: {query: async () => { queries++; return [{event: JSON.parse(JSON.stringify(event))}]; }}});
+  const s = h.bind();
+  try {
+    for (const time of [1_000_000, 9_000_000]) {
+      t.mock.timers.setTime(time);
+      await s.execute(bytes('file' + time, 'blossom:' + hash(text())));
+      await s.execute(bytes('note' + time, 'nostr:' + noteEncode(event.id)));
+      await s.execute(bytes('event' + time, 'nostr:' + neventEncode({id: event.id})));
+    }
+    assert.equal(h.calls(), 1);
+    assert.equal(queries, 2);
+  } finally { h.service.revokeAll(); }
+});
+test('naddr reads return the replacement event on the next request', async () => {
+  const secret = new Uint8Array(32); secret[31] = 1;
+  let version = 0;
+  const h = setup({query: {query: async () => [{event: JSON.parse(JSON.stringify(finalizeEvent(
+    {kind: 30023, created_at: ++version, tags: [['d', 'article']], content: 'version ' + version}, secret)))}]}});
+  const s = h.bind();
+  const pubkey = finalizeEvent({kind: 1, created_at: 1, tags: [], content: ''}, secret).pubkey;
+  const url = 'nostr:' + naddrEncode({kind: 30023, pubkey, identifier: 'article'});
+  try {
+    for (const expected of ['version 1', 'version 2']) {
+      const result = await s.execute(bytes(expected, url)) as {value: {bytes: Uint8Array}};
+      assert.equal(JSON.parse(new TextDecoder().decode(result.value.bytes)).content, expected);
+    }
+  } finally { h.service.revokeAll(); }
+});
+test('expired responses return their room to the cache budget', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000});
+  let reads = 0;
+  const body = new Uint8Array(4 * 1024 * 1024).fill(97);
+  const h = setup({https: async () => { reads++; return body; }});
+  const s = h.bind(), file = 'blossom:' + hash(body);
+  try {
+    await s.execute(bytes('file', file));
+    for (let i = 0; i < 9; i++) {
+      t.mock.timers.setTime(1_000_000 + i * 60_000);
+      await s.execute(bytes('web' + i));
+    }
+    assert.equal(reads, 10);
+    // Counting the replaced copies would exceed 30 MiB and evict this older file.
+    await s.execute(bytes('file again', file));
+    assert.equal(reads, 10);
+  } finally { h.service.revokeAll(); }
 });
 test('rate budget includes cache hits and rollback cannot reset it', async () => {
   let clock=100;const h=setup({now:()=>clock}), s=h.bind();

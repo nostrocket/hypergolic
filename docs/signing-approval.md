@@ -42,6 +42,21 @@ signing and awaits. Reparse/hash/verify returned signatures and every frozen fie
 without cached verification flags. No secret reaches a guest. See
 [signing core](signing-core.md) and [external signing](external-signing.md).
 
+## Whole-list replacement
+
+A kind 3 or kind 10002 event replaces the user's whole follow or relay list. For
+an ordinary or Outbox publication of either kind, the shell reads the current
+list and shows the old and new counts with the removed, added and changed
+entries. It reads the user's own write relays (for follows) and the configured
+Network and Lookup relays. The requesting napplet cannot choose them.
+
+Approval waits for that read. It then needs a separate confirmation when ten or
+more entries, a quarter of the list or all of it would go, when no relay returned
+a list, or when the list could not be read. A failed read is never shown as an
+empty list. The queue enforces the confirmation as well as the sheet. A
+confirmation covers only the comparison it was given for. Names come from
+profiles and the user's own list; the exact keys stay available.
+
 ## Queue and lifetime
 
 | Native approval bound | Value |
@@ -52,21 +67,25 @@ without cached verification flags. No secret reaches a guest. See
 | Approved operations | One globally |
 | Signing-publication SDK/client deadline | 660 seconds |
 
-Review is FIFO within focused eligibility; unfocused requests wait and appear in
-overview. Reject advances individual review. Dismiss rejects the current request
-and pauses the queue globally until explicit Resume; changing focus cannot resume
-it. Paused Resume sits below the shell header and reserves space above guest
-content, with a minimum 52-point target. It appears only for a paused focused queue
-outside signing/upload/blocked presentation; it must not overlay guest controls.
+Review is FIFO within focused eligibility; unfocused requests wait and appear
+in overview. Reject and system Back decline the current request and advance to
+the next. “Decline and pause reviews” also pauses the queue globally until
+explicit Resume; changing focus, an app switch or an empty queue cannot resume
+it. The Resume control names how many requests the focused napplet has waiting.
+It sits below the shell header and reserves space above guest content, with a
+minimum 52-point target. It appears only for a paused focused queue outside
+signing/upload/blocked presentation; it must not overlay guest controls.
 
 Focus loss revokes approved work. Background/inactive hides and pauses review,
 retains unapproved requests and revokes approved in-flight authority. Returning
-active still requires Resume. Bounded intentional native handoffs and OS
-authentication have their own exact tickets/attempts; transient authentication
-inactivity cannot create a new grant. Close, account/method changes, accepted
-replacement, navigation/renderer loss, expiry and process death revoke authority.
-Pending requests expire with the process. Only an explicitly remembered
-conversation grant can authorize a fresh matching request after restart.
+active still requires Resume while any of those requests remains. With none
+left, the pause ends and the next request opens normally. Bounded intentional
+native handoffs and OS authentication have their own exact tickets/attempts;
+transient authentication inactivity cannot create a new grant. Close,
+account/method changes, accepted replacement, navigation/renderer loss, expiry
+and process death revoke authority. Pending requests expire with the process.
+Only an explicitly remembered conversation grant can authorize a fresh matching
+request after restart.
 
 Ordinary capability leases remain 25 seconds, with 27-second native-client and
 30-second SDK deadlines. Only signing-publication uses the longer response
@@ -131,4 +150,4 @@ stale source/epoch, field mutation and post-send uncertainty on both platforms.
 Current layout changes also need native input/geometry proof. [Testing](testing.md)
 tracks acceptance separately from source/build/fixture evidence.
 
-The shell shows each event’s timestamp and tag count before approval. Signing permits historical timestamps and up to ten minutes of positive device-clock skew. Hypergolic checks this limit at capture and again before signing. When the configured relays return no existing follow list, creating one requires separate confirmation on that review.
+The shell shows each event’s local time and tag count before approval. Common event kinds have plain names; any other kind is shown as an unrecognised action with its number. These names never include text from the event. When every relay accepts, a short status replaces the results window. Partial, failed or unknown delivery keeps the full results. Signing permits historical timestamps and up to ten minutes of positive device-clock skew. Hypergolic checks this limit at capture and again before signing. When the configured relays return no existing follow list, creating one requires separate confirmation on that review.

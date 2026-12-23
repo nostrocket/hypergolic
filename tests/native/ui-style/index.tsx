@@ -16,7 +16,7 @@ import { emptyWorkspace } from '../../../src/shell/workspace';
 import { initialTestWorkspace, assertWorkspaceAvailability } from '../../../src/shell/fixtures';
 import { formatNpub } from '../../../src/security/public-identity';
 import { IdentityTransition } from '../../../src/security/identity-transition';
-import { VaultError, type VaultSnapshot } from '../../../src/security/identity-vault';
+import { VaultError, type VaultSnapshot } from '../../../src/security/identity-vault-model';
 import type { TrustedIdentityOwner } from '../../../src/security/trusted-identity-owner';
 import { captureEventSnapshot } from '../../../src/security/event-snapshot';
 import type { ApprovalItem } from '../../../src/security/approval-service';

@@ -52,13 +52,16 @@ Add meaningful regressions for changed behavior. Run focused shared/native check
 and regenerate/compile each platform affected by native or config-plugin changes.
 Documentation-only changes need link, command, whitespace and privacy checks.
 Final React Doctor and aislop reports must both reach 100/100 with findings fixed.
+The aislop score excludes Python files. Dependency advisories are reported
+separately by `pnpm run audit`, and still need fixing.
 Report blocked, skipped and unrun checks explicitly.
 
 Builds, browser fixtures, simulators and physical tests establish different scopes.
 Use emulator/Simulator testing where faithful; identify the missing capability
-before a targeted physical test. Final acceptance requires ordinary standalone
-Android and iOS journeys on the final artifacts. Keep Phase 2/3 acceptance open
-until the matrix's evidence requirements are met. Never relabel an old failed
+before a targeted physical test. Each release needs a
+[release record](docs/releases/README.md): a result for ten journeys on the exact
+signed APK. Never fill in a journey that nobody tried. The full acceptance matrix
+is a long-term goal and does not block a release. Never relabel an old failed
 receipt or uncertain outcome as a new pass.
 
 Agents drive the iOS Simulator and Android emulator as described in the

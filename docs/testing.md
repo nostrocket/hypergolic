@@ -1,6 +1,11 @@
 # Testing Hypergolic
 
-The [acceptance matrix](../tests/acceptance-matrix.json) is the whole-app test plan.
+Each release is checked with ten journeys on the exact signed APK. The results go in
+a [release record](releases/README.md), described in
+[Android release candidates](android-release.md#candidate-process).
+
+The [acceptance matrix](../tests/acceptance-matrix.json) is the long-term whole-app
+test plan. It does not block a release.
 It covers the native shell and identities, every MVP capability through Outbox,
 local signing, NIP-46 on Android/iOS, and Android NIP-55. Value transfers, zaps,
 Value Lab and incoming signer-provider services are outside this campaign.

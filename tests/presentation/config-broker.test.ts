@@ -4,7 +4,7 @@ import {tick} from './harness.ts';
 import {schema, setup} from './config-harness.ts';
 import {bindRoutingOwner} from '../../src/routing/routing-owner.ts';
 import {IdentityTransition} from '../../src/security/identity-transition.ts';
-import {Integrated, pubkey} from '../security/harness.ts';
+import {NativeAccounts, account} from '../security/native-vault-harness.ts';
 import {setup as workspaceStore} from '../storage/harness.ts';
 import {initialTestWorkspace, assertBundledWorkspace} from '../../src/shell/fixtures.ts';
 test('schema ACK and immediate subscription wait for persisted/defaulted registration; source scope is captured',async t=>{
@@ -88,8 +88,8 @@ test('rejected registrations deliver one canonical schema error to their capture
 });
 
 test('cancelled saved identity selection retains configuration schema, values and subscription; confirmed selection revokes them',async t=>{
- const protectedStore=new Integrated();t.after(()=>protectedStore.sqlite.cleanup());
- const native=await protectedStore.owner();await native.vault.open();await native.vault.importNsec('nsec1fixture-2');await native.vault.select(pubkey(1));
+ const native=new NativeAccounts();await native.vault.open();
+ const imported=await native.vault.prepareImport();assert(imported);await native.vault.commitImport(imported);await native.vault.select(account(1));
  const storage=await workspaceStore(t);
  const identity=await IdentityTransition.open({vault:native.vault,database:storage.database,seed:initialTestWorkspace,assertAvailable:assertBundledWorkspace});
  const authority=identity.sessionAuthority(),h=await setup(t,authority.assertActive);t.after(bindRoutingOwner(identity,h));
@@ -101,7 +101,7 @@ test('cancelled saved identity selection retains configuration schema, values an
  const revision=h.state().revision,session=identity.getSnapshot().session;
  // Native Settings removes review focus independently of live endpoint ownership.
  h.focus('');await assert.rejects(h.broker.open(h.source.generation));
- const pending=identity.prepareSelect(pubkey(2));assert(pending);authority.assertActive();
+ const pending=identity.prepareSelect(account(2));assert(pending);authority.assertActive();
  identity.cancel(pending);h.focus(h.source.generation);
  assert.deepEqual(await h.get(),saved);
  assert.equal(identity.getSnapshot().session,session);assert.equal(h.state().ownerAvailable,true);assert.equal(h.state().revision,revision);
@@ -113,11 +113,11 @@ test('cancelled saved identity selection retains configuration schema, values an
   {type:'config.values',values:saved},
   {type:'config.values',values:{theme:'dark',nested:{level:2},token:saved.token}},
  ]);
- const selected=identity.prepareSelect(pubkey(2));assert(selected);const switching=identity.confirm(selected);
+ const selected=identity.prepareSelect(account(2));assert(selected);const switching=identity.confirm(selected);
  assert.equal(identity.getSnapshot().phase,'switching');assert.equal(h.state().ownerAvailable,false);
  assert.throws(authority.assertActive,{code:'STALE'});
  const blocked=h.dispatch({type:'config.get',id:'during-switch'});await blocked.promise;assert.equal(blocked.reply(),null);
- await switching;assert.equal(h.state().user,pubkey(2));assert.equal(h.state().epoch,session.epoch+1);assert.equal(h.state().ownerAvailable,true);
+ await switching;assert.equal(h.state().user,account(2));assert.equal(h.state().epoch,session.epoch+1);assert.equal(h.state().ownerAvailable,true);
  assert.equal(await h.get(),undefined);assert.equal(h.sent.length,3);
 });
 
