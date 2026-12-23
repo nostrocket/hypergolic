@@ -36,13 +36,13 @@ and iOS [`HypergolicSignerCoreModule`](../modules/signer-core/ios/HypergolicSign
 
 | Group | Exports |
 | --- | --- |
-| Entry | `activateNativeVault`, `isNativeVaultAvailableAsync`, `openNativeVaultAsync` |
+| Entry | `activateNativeVault`, `isNativeVaultAvailableAsync`, `openNativeVaultAsync`, `createNativeIdentityAsync` |
 | Import/selection | `prepareNativeImportAsync`, `cancelNativeImport`, `commitNativeImportAsync`, `selectNativeIdentityAsync` |
 | Methods | `getNativeSigningMethodsAsync`, `selectNativeSigningMethodAsync`, `disconnectNativeSigningMethodAsync`, `deleteNativeLocalKeyAsync` |
 | NIP-46 | `prepareNativeRemoteConnectionAsync`, `cancelNativeRemoteConnection`, `commitNativeRemoteConnectionAsync` |
 | Relay refresh | `prepareNativeRemoteRefreshAsync`, `cancelNativeRemoteRefresh`, `commitNativeRemoteRefreshAsync` |
 | Android connection | `prepareNativeAndroidSignerAsync`, `cancelNativeAndroidSigner`, `commitNativeAndroidSignerAsync` |
-| Protected actions | `isNativeVaultAuthenticationAvailableAsync`, `showNativeBackupAsync`, `deleteNativeIdentityAsync`, `cancelNativeVaultAction` |
+| Protected actions | `isNativeVaultAuthenticationAvailableAsync`, `confirmNativeDeviceAsync`, `showNativeBackupAsync`, `createNativeEncryptedBackupAsync`, `deliverNativeEncryptedBackupAsync`, `discardNativeEncryptedBackup`, `deleteNativeIdentityAsync`, `cancelNativeVaultAction` |
 | Source-bound signing | `reviewAndSignNativeEventAsync`, `cancelNativeSigning`, `nativeSigningHandoffState`, `nativeRemotePreparationHandoffState` |
 
 These trusted-shell interfaces are not guest APIs. iOS supports local/NIP-46;
@@ -58,7 +58,7 @@ durable write and decrypted readback under current native ownership. Do not
 automatically migrate or erase the pre-release JavaScript account namespace.
 See [storage](identity-storage.md) and [transitions](identity-switching.md).
 
-Native UI accepts `nsec`. Two-minute candidates bind owner, vault revision and
+Native UI accepts `nsec` and password-encrypted `ncryptsec`. Two-minute candidates bind owner, vault revision and
 original deadline; cancellation/ownership loss clears them. Import, selection and
 method changes require workspace flush and exact native confirmation. Backup and
 deletion require OS authentication. iOS carries one absolute 60-second monotonic

@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { captureUploadSnapshot } from '../../src/uploads/upload-snapshot.ts';
 import { secret, pubkey, second, first, candidate, harness, event, authority } from './native-vault-harness.ts';
 import { finalizeEvent } from 'nostr-tools/pure';
-import { captureNativeVaultSnapshot } from '../../src/security/native-identity-vault.ts';
+import { captureNativeVaultSnapshot } from '../../src/security/native-vault-wire.ts';
+import { type IdentitySetup } from '../../src/security/native-identity-vault.ts';
 import { createNativeIdentityActions } from '../../src/security/native-identity-actions.ts';
 import { captureSigningMethods } from '../../src/security/signing-methods.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
@@ -467,4 +468,138 @@ test('Settings background still cancels an active native deletion', async t => {
   complete(); await assert.rejects(deletion, { code: 'AUTHORIZATION_DENIED' });
   assert.equal(vault.getSnapshot().identities.length, 2);
   assert.equal(transition.getSnapshot().phase, 'ready');
+});
+
+test('an encrypted backup stays native, and Settings keeps its review open until the backup is discarded', async () => {
+  const { vault, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  const request = { pubkey, selectedPubkey: pubkey, revision: 1 };
+  await assert.rejects(actions.deliverEncryptedBackup('copy'), { code: 'AUTHORIZATION_DENIED' });
+  await actions.beginSettings(request); calls.length = 0;
+  assert.equal(await actions.createEncryptedBackup(request), true);
+  assert.equal(actions.staysOpen(), true);
+  assert.equal(await actions.deliverEncryptedBackup('save'), true);
+  assert.deepEqual(calls, ['encrypt', 'deliver:save']);
+  actions.endSettings();
+  assert.deepEqual(calls.slice(2), ['discard', 'cancel-action']);
+  assert.equal(actions.staysOpen(), false);
+  await assert.rejects(actions.deliverEncryptedBackup('copy'), { code: 'AUTHORIZATION_DENIED' });
+});
+
+test('cancelling the password step holds nothing', async () => {
+  const { vault, module, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  module.createNativeEncryptedBackupAsync = async () => false;
+  const request = { pubkey, selectedPubkey: pubkey, revision: 1 };
+  await actions.beginSettings(request); calls.length = 0;
+  assert.equal(await actions.createEncryptedBackup(request), false);
+  assert.equal(actions.staysOpen(), false);
+  actions.endSettings(); assert.deepEqual(calls, ['cancel-action']);
+});
+
+test('confirming the screen lock keeps the review open while the app is in the background, then restarts the native session', async () => {
+  const { vault, module, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  let answer!: (value: boolean) => void, activations = 0;
+  module.activateNativeVault = () => { activations += 1; return true; };
+  module.confirmNativeDeviceAsync = async () => new Promise(resolve => { answer = resolve; });
+  const confirmed = actions.confirmDevice('removal');
+  assert.equal(actions.staysOpen(), true);
+  assert.equal(await actions.confirmDevice('removal'), false);
+  answer(true);
+  assert.equal(await confirmed, true);
+  assert.equal(activations, 1); assert.equal(actions.staysOpen(), false); assert.deepEqual(calls, []);
+  const refused = actions.confirmDevice('backup'); answer(false);
+  assert.equal(await refused, false); assert.equal(activations, 1);
+});
+
+const empty = JSON.stringify({ vaultId: first.vaultId, revision: 1, selectedPubkey: null, identities: [], pendingDeletion: null });
+/** Opens a new installation and waits until the person can choose. */
+async function newInstallation() {
+  const { vault, module, calls } = harness();
+  module.openNativeVaultAsync = async () => empty;
+  let show!: (setup: IdentitySetup) => void;
+  const shown = new Promise<IdentitySetup>(resolve => { show = resolve; });
+  const opening = vault.open(undefined, show);
+  opening.catch(() => undefined);
+  return { vault, module, calls, opening, setup: await shown };
+}
+
+test('a new installation creates no key until the person asks for one', async () => {
+  const { vault, calls, opening, setup } = await newInstallation();
+  assert.deepEqual(calls, []);
+  assert.equal(await setup.create(), true);
+  assert.deepEqual(calls, ['create']);
+  assert.deepEqual(await opening, first);
+  assert.deepEqual(vault.getSnapshot(), first);
+  await assert.rejects(setup.create(), { code: 'AUTHORIZATION_DENIED' });
+});
+
+test('an existing installation never shows the first-run choices', async () => {
+  const { vault } = harness();
+  assert.deepEqual(await vault.open(undefined, () => assert.fail('choices shown')), first);
+});
+
+test('a damaged or missing vault goes to recovery, never to the first-run choices', async () => {
+  for (const code of ['RECOVERY_REQUIRED', 'CORRUPT_METADATA', 'STORAGE_FAILURE'] as const) {
+    const { vault, module } = harness();
+    module.openNativeVaultAsync = async () => { throw { code }; };
+    await assert.rejects(vault.open(undefined, () => assert.fail('choices shown')), { code });
+  }
+  for (const change of [{ selectedPubkey: pubkey }, { revision: 2 }, { vaultId: 'short' }, { extra: true }]) {
+    const { vault, module } = harness();
+    module.openNativeVaultAsync = async () => JSON.stringify({ ...JSON.parse(empty), ...change });
+    await assert.rejects(vault.open(undefined, () => assert.fail('choices shown')), { code: 'CORRUPT_METADATA' });
+  }
+});
+
+test('an imported key or a connected signer becomes the first and only identity', async () => {
+  const only = (origin: string) => JSON.stringify({ ...first, revision: 2, selectedPubkey: second,
+    identities: [{ pubkey: second, addedAt: 2, origin, status: 'active' }] });
+  for (const way of ['importKey', 'connectRemote', 'connectAndroid'] as const) {
+    const { module, calls, opening, setup } = await newInstallation();
+    module.commitNativeImportAsync = async () => only('imported');
+    module.commitNativeRemoteConnectionAsync = module.commitNativeAndroidSignerAsync = async () => only('connected');
+    assert.equal(await setup[way](), true);
+    assert.deepEqual((await opening).identities.map(identity => identity.pubkey), [second]);
+    assert.ok(!calls.includes('create'));
+  }
+});
+
+test('backing out of a first-run choice stores nothing and allows another choice', async () => {
+  const { module, calls, opening, setup } = await newInstallation();
+  module.prepareNativeImportAsync = async () => null;
+  assert.equal(await setup.importKey(), false);
+  module.prepareNativeImportAsync = async () => JSON.stringify(candidate);
+  module.commitNativeImportAsync = async () => { throw { code: 'AUTHORIZATION_DENIED' }; };
+  assert.equal(await setup.importKey(), false);
+  module.prepareNativeRemoteConnectionAsync = async () => { throw { code: 'SIGNER_UNAVAILABLE' }; };
+  await assert.rejects(setup.connectRemote(), { code: 'SIGNER_UNAVAILABLE' });
+  assert.deepEqual(calls, []);
+  await setup.create();
+  assert.deepEqual(await opening, first);
+});
+
+test('a first identity that could not be stored stops the opening', async () => {
+  const { module, opening, setup } = await newInstallation();
+  module.createNativeIdentityAsync = async () => { throw { code: 'READBACK_FAILED' }; };
+  await assert.rejects(setup.create(), { code: 'READBACK_FAILED' });
+  await assert.rejects(opening, { code: 'READBACK_FAILED' });
+});
+
+test('only a delivered or written backup is reported as a backup', async () => {
+  const { vault, module } = harness(); await vault.open();
+  let reported = 0;
+  const actions = createNativeIdentityActions(vault, () => { reported++; });
+  const context = { selectedPubkey: pubkey, revision: 1 };
+  await actions.beginSettings(context);
+  await actions.createEncryptedBackup({ pubkey, ...context });
+  assert.equal(reported, 0);
+  module.deliverNativeEncryptedBackupAsync = async () => false;
+  await actions.deliverEncryptedBackup('save');
+  assert.equal(reported, 0);
+  module.deliverNativeEncryptedBackupAsync = async () => true;
+  await actions.deliverEncryptedBackup('save');
+  assert.equal(reported, 1);
+  await actions.showBackup({ pubkey, ...context });
+  assert.equal(reported, 1);
+  actions.confirmWrittenBackup();
+  assert.equal(reported, 2);
 });

@@ -95,6 +95,7 @@ JNIEXPORT void JNICALL Java_org_nostrocket_hypergolic_signercore_NativeSigningKe
 
 #include <stdlib.h>
 #include "hypergolic_nip44.h"
+#include "hypergolic_nip49.h"
 
 static void clear_owned(void *bytes, size_t length) {
   volatile unsigned char *out = bytes;
@@ -132,7 +133,7 @@ typedef struct { JNIEnv *env; jclass type; jmethodID hmac; jobject sink; jmethod
 static int platform_hmac(void *context, const unsigned char *key_bytes, size_t key_length,
     const unsigned char *message, size_t message_length, unsigned char out32[32]) {
   nip44_context *state = context; JNIEnv *env = state->env;
-  if ((key_length != 8 && key_length != 32) || message_length > HYPERGOLIC_NIP44_MAX_PAYLOAD + 32) return 0;
+  if (key_length < 1 || key_length > HYPERGOLIC_NIP49_MAX_PASSWORD || message_length > HYPERGOLIC_NIP44_MAX_PAYLOAD + 32) return 0;
   jbyteArray key_array = (*env)->NewByteArray(env, (jsize)key_length);
   jbyteArray message_array = (*env)->NewByteArray(env, (jsize)message_length);
   jbyteArray result = NULL;
@@ -211,4 +212,63 @@ JNIEXPORT jbyteArray JNICALL Java_org_nostrocket_hypergolic_signercore_NativeSig
   }
   clear_owned(secret, sizeof(secret));
   return output;
+}
+
+/* The callback calls back into Java on this thread, so each operation builds its own context. */
+static int password_context(JNIEnv *env, nip44_context *context) {
+  context->type = (*env)->FindClass(env, "org/nostrocket/hypergolic/signercore/NativeTransportCrypto");
+  if (context->type) context->hmac = (*env)->GetStaticMethodID(env, context->type, "hmac", "([B[B)[B");
+  if (!(*env)->ExceptionCheck(env) && context->hmac) return 1;
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+  return 0;
+}
+static int copy_password(JNIEnv *env, jbyteArray password, unsigned char *out, size_t *length) {
+  jsize count = password ? (*env)->GetArrayLength(env, password) : 0;
+  if (count < 1 || (size_t)count > HYPERGOLIC_NIP49_MAX_PASSWORD) return 0;
+  (*env)->GetByteArrayRegion(env, password, 0, count, (jbyte *)out);
+  *length = (size_t)count;
+  return !(*env)->ExceptionCheck(env);
+}
+JNIEXPORT jstring JNICALL Java_org_nostrocket_hypergolic_signercore_NativeSigningKey_encryptBackup(
+    JNIEnv *env, jclass type, jlong handle, jbyteArray password) {
+  (void)type;
+  unsigned char password_bytes[HYPERGOLIC_NIP49_MAX_PASSWORD];
+  char text[HYPERGOLIC_NIP49_TEXT_LENGTH + 1];
+  size_t length = 0;
+  jstring output = NULL;
+  nip44_context context = {env, NULL, NULL, NULL, NULL};
+  if (handle && copy_password(env, password, password_bytes, &length) && password_context(env, &context)) {
+    hypergolic_nip44_crypto crypto = {platform_hmac, &context, entropy, NULL};
+    hypergolic_nip44_bytes span = {password_bytes, length};
+    if (hypergolic_nip49_encrypt(key(handle), span, &crypto, text) == HYPERGOLIC_NIP49_OK) output = (*env)->NewStringUTF(env, text);
+  }
+  clear_owned(password_bytes, sizeof(password_bytes));
+  if (context.type) (*env)->DeleteLocalRef(env, context.type);
+  return output;
+}
+/* Returns a key handle, or 0 with the reason in status[0]. */
+JNIEXPORT jlong JNICALL Java_org_nostrocket_hypergolic_signercore_NativeSigningKey_decryptBackup(
+    JNIEnv *env, jclass type, jbyteArray text, jbyteArray password, jintArray status) {
+  (void)type;
+  unsigned char password_bytes[HYPERGOLIC_NIP49_MAX_PASSWORD], text_bytes[HYPERGOLIC_NIP49_TEXT_LENGTH];
+  size_t length = 0;
+  hypergolic_signer_key *result = NULL;
+  jint reason = HYPERGOLIC_NIP49_INVALID;
+  nip44_context context = {env, NULL, NULL, NULL, NULL};
+  if (!status || (*env)->GetArrayLength(env, status) != 1) return 0;
+  if (text && (*env)->GetArrayLength(env, text) == (jsize)sizeof(text_bytes) &&
+      copy_password(env, password, password_bytes, &length)) {
+    (*env)->GetByteArrayRegion(env, text, 0, (jsize)sizeof(text_bytes), (jbyte *)text_bytes);
+    reason = HYPERGOLIC_NIP49_CRYPTO_FAILED;
+    if (!(*env)->ExceptionCheck(env) && password_context(env, &context)) {
+      hypergolic_nip44_crypto crypto = {platform_hmac, &context, entropy, NULL};
+      hypergolic_nip44_bytes text_span = {text_bytes, sizeof(text_bytes)}, span = {password_bytes, length};
+      reason = hypergolic_nip49_decrypt(text_span, span, &crypto, &result);
+    }
+  }
+  clear_owned(password_bytes, sizeof(password_bytes));
+  if (context.type) (*env)->DeleteLocalRef(env, context.type);
+  (*env)->SetIntArrayRegion(env, status, 0, 1, &reason);
+  if ((*env)->ExceptionCheck(env)) { if (result) hypergolic_signer_destroy(result); return 0; }
+  return (jlong)(uintptr_t)result;
 }

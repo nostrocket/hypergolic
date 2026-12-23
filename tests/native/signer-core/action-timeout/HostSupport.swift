@@ -102,7 +102,7 @@ final class Authority:@unchecked Sendable {
 @MainActor final class Session {
  var timer:Task<Void,Never>?,confirmationTimer:Task<Void,Never>?
  var authentication:(NativeSignerIdentityActions.Action,UInt64)?
- var importReply:CheckedContinuation<String?,any Error>?,importPanel:Panel?
+ var importReply:CheckedContinuation<String?,any Error>?,importPanel:Panel?,passwordPanel:CancelPort?
  let candidates=Pool(),remoteCandidates=Pool(),authority=Authority(),launch=CancelPort(),handoffs=CancelPort()
  var safari:CancelPort?,confirmation:Confirmation?,confirmReply:CheckedContinuation<Bool,Never>?
  let core=Core();var nextAttempt:UInt64=0

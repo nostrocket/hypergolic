@@ -80,18 +80,18 @@ import Foundation
   check(timeout.authentication?.1==2 && !timeoutTimer.isCancelled,"old timer callback cannot cancel replacement")
   timeout.deliverAuthenticationTimeout(2)
   check(timeout.authentication==nil && timeoutTimer.isCancelled,"owned timeout still cancels")
-  // One exact deadline must survive authentication through backup read, reveal and both write permits.
+  // One exact deadline must survive authentication through backup read and both write permits. Reveal has its own bound.
   for stage in ["on-time","read","postread","reveal"] {
    ContinuousClock.set(0);NativeSignerIdentityActions.reset();let session=Session()
    if stage=="read"{session.core.beforeBackupRead={ContinuousClock.set(deadline)}}
    if stage=="postread"{session.core.beforeBackupReturn={ContinuousClock.set(deadline)}}
-   if stage=="reveal"{NativeSignerIdentityActions.beforeReveal={ContinuousClock.set(deadline)}}
+   if stage=="reveal"{NativeSignerIdentityActions.beforeReveal={ContinuousClock.set(deadline+330_000_000_000)}}
    let task=Task{@MainActor in do{try await session.backup(pubkey:"selected",vaultID:"public",revision:1);return true}catch{return false}}
    guard await pending(1)else{fatalError("Backup auth missing")};ContinuousClock.set(deadline-1);NativeSignerIdentityActions.resolve(1)
    check(await task.value==(stage=="on-time"),"backup effect strict deadline boundary")
    check(NativeSignerIdentityActions.reveals==(stage=="on-time" ? 1:0),"only on-time backup reveals")
    if stage=="read"{check(session.core.lastReadCurrent==false && session.core.backupReads==0,"backup read receives deadline guard")}
-   if stage=="reveal"{check(NativeSignerIdentityActions.lastRevealCurrent==false,"backup presenter receives same deadline")}
+   if stage=="reveal"{check(NativeSignerIdentityActions.lastRevealCurrent==false,"backup presenter receives a bounded reveal deadline")}
    session.cancelAll()
   }
   for localKey in [false,true] {

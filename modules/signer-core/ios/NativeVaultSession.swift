@@ -15,6 +15,8 @@ import HypergolicNappletHost
   private let core = NativeVaultCore.shared
   private var observations: [VaultObservation] = []
   private var importPanel: NativeVaultImportPanel?
+  private var passwordPanel: NativeBackupPasswordPanel?
+  private let delivery = EncryptedBackupDelivery()
   private var importReply: CheckedContinuation<String?, any Error>?
   private var remotePanel: NativeVaultRemotePanel?
   private var remoteOperation: UUID?
@@ -125,6 +127,10 @@ import HypergolicNappletHost
     // Read-only metadata does not cancel, rotate or extend any prepared candidate.
     return try await core.methods(pubkey: pubkey, vaultID: vaultID, revision: revision, current: current(epoch))
   }
+  func create(vaultID: String, revision: UInt64) async throws -> String {
+    try idle(); let epoch = try activeEpoch()
+    return try await core.create(vaultID: vaultID, revision: revision, authority: authority.permit(epoch), current: current(epoch))
+  }
   func prepareImport(vaultID: String, revision: UInt64) async throws -> String? {
     try idle(); let epoch = try activeEpoch()
     _ = try await core.snapshot(vaultID: vaultID, revision: revision, current: current(epoch))
@@ -136,7 +142,7 @@ import HypergolicNappletHost
       }
       importPanel = panel; host.present(panel, animated: true)
       timer = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(120)) } catch { return }
+        do { try await Task.sleep(for: .seconds(300)) } catch { return } // Time to fetch a backup and its password.
         self?.cancelImport()
       }
     }
@@ -287,9 +293,11 @@ import HypergolicNappletHost
     try idle(); handoffs.cancelAll(); let epoch = try activeEpoch()
     let candidate = try candidates.take(handle: handle, vaultID: vaultID, revision: revision, epoch: epoch)
     let key = candidate.key; defer { candidates.release(handle); key.destroy() }
-    _ = try await core.snapshot(vaultID: vaultID, revision: revision, current: current(epoch))
+    let first = try await core.isFresh(vaultID: vaultID, revision: revision, current: current(epoch))
     let pubkey = try key.publicKey()
-    guard await confirm(title: "Switch to imported identity?", message: "Public key:\n" + pubkey + "\nUse the local key on this device for this account. Your saved workspace will switch to this identity.", approve: "Use local key", deadline: candidate.expires),
+    let effect = first ? "\nIts private key will be kept on this device." : "\nUse the local key on this device for this account. Your saved workspace will switch to this identity."
+    guard await confirm(title: first ? "Use this identity?" : "Switch to imported identity?", message: "Public key:\n" + pubkey + effect,
+      approve: first ? "Use this identity" : "Use local key", deadline: candidate.expires),
       ContinuousClock.now < candidate.expires, authority.current(epoch) else { throw NativeVaultFailure.denied }
     let committedEpoch = epoch
     return try await core.commitImport(key: key, vaultID: vaultID, revision: revision,
@@ -392,9 +400,46 @@ import HypergolicNappletHost
     var secret = try await core.backupSecret(pubkey: pubkey, vaultID: vaultID, revision: revision, current: checker)
     defer { secret.resetBytes(in: 0..<secret.count) }
     guard checker() else { throw NativeVaultFailure.denied }
-    // The same absolute native deadline covers authentication, read and reveal.
-    try await NativeSignerIdentityActions.showBackup(attemptID: attempt.id, secret: secret, canPresent: checker)
+    // The panel hides the key after its own minute. This only bounds "Keep showing" and a stuck panel.
+    let revealDeadline = allowTime(attempt.id, seconds: 330)
+    let visible: @Sendable () -> Bool = { [authority] in authority.current(epoch) && ContinuousClock.now < revealDeadline }
+    try await NativeSignerIdentityActions.showBackup(attemptID: attempt.id, secret: secret, canPresent: visible)
   }
+  /// Replaces the authentication deadline once the person has authenticated.
+  private func allowTime(_ attempt: UInt64, seconds: Int64) -> ContinuousClock.Instant {
+    timer?.cancel()
+    timer = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      if self?.authentication?.1 == attempt { self?.cancelAll() }
+    }
+    return ContinuousClock.now.advanced(by: .seconds(seconds))
+  }
+  /// Leaves the encrypted text ready for `deliverBackup`. Returns false when the person cancels the password step.
+  func createEncryptedBackup(pubkey: String, vaultID: String, revision: UInt64) async throws -> Bool {
+    try idle(); let epoch = try activeEpoch()
+    delivery.discard()
+    let selected = try await core.selected(vaultID: vaultID, revision: revision, current: current(epoch))
+    guard selected == pubkey else { throw NativeVaultFailure.denied }
+    let attempt = try await authenticate(.backup, epoch: epoch)
+    defer { if authentication?.1 == attempt.id { authentication = nil; timer?.cancel(); timer = nil } }
+    let deadline = allowTime(attempt.id, seconds: 300)
+    let checker: @Sendable () -> Bool = { [authority] in authority.current(epoch) && ContinuousClock.now < deadline }
+    let panel = NativeBackupPasswordPanel { [core] password in
+      // The key is read only after the person has chosen a password.
+      var secret = try await core.backupSecret(pubkey: pubkey, vaultID: vaultID, revision: revision, current: checker)
+      defer { secret.resetBytes(in: 0..<secret.count) }
+      let key = try NativeVaultKey(secret: secret); defer { key.destroy() }
+      return try await Task.detached { try key.encryptBackup(password: password) }.value
+    }
+    passwordPanel = panel
+    defer { if passwordPanel === panel { passwordPanel = nil } }
+    guard let text = try await panel.present(from: presenter()) else { return false }
+    guard checker() else { throw NativeVaultFailure.denied }
+    delivery.hold(text, pubkey: pubkey)
+    return true
+  }
+  func deliverBackup(_ method: String) async throws -> Bool { try await delivery.deliver(method, from: presenter()) }
+  func discardBackup() { delivery.discard() }
   func delete(pubkey: String, vaultID: String, revision: UInt64) async throws -> String {
     try idle(); handoffs.cancelAll(); let epoch = try activeEpoch()
     let selected = try await core.selected(vaultID: vaultID, revision: revision, current: current(epoch))
@@ -620,6 +665,7 @@ import HypergolicNappletHost
     timer?.cancel(); timer = nil; confirmationTimer?.cancel(); confirmationTimer = nil
     authority.invalidateActions(); handoffs.cancelAll(); candidates.cancelAll(); remoteCandidates.cancelAll()
     let browser = safari; safari = nil; browser?.cancel()
+    let password = passwordPanel; passwordPanel = nil; password?.cancel()
     cancelImport(); cancelRemotePreparation(); cancelSigning(); NativeSignerIdentityActions.clearBackup()
     if let authentication { NativeSignerIdentityActions.cancel(authentication.0, attemptID: authentication.1) }; authentication = nil
     let alert = confirmation; confirmation = nil; let reply = confirmReply; confirmReply = nil

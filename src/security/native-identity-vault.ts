@@ -1,11 +1,12 @@
 import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
-import { MAX_IDENTITIES, VaultError, type VaultErrorCode, type VaultSnapshot } from './identity-vault-model.ts';
+import { captureEmptyVault, captureNativeVaultSnapshot, handlePattern, keyPattern, nativeError, object, parse, recoverable } from './native-vault-wire.ts';
+import { VaultError, type VaultSnapshot } from './identity-vault-model.ts';
 import { validateSignedEvent, type VerifiedSignedEvent } from './signed-event.ts';
 import { uploadSigningSnapshot, type UploadSnapshot } from '../uploads/upload-snapshot.ts';
 import type { EventSnapshot } from './event-snapshot.ts';
 import type { EffectAuthority } from './approval-service.ts';
-import { captureSigningMethods, SIGNER_FAILURE_CODES, type SigningMethodKind, type SigningMethodsSnapshot } from './signing-methods.ts';
+import { captureSigningMethods, type SigningMethodKind, type SigningMethodsSnapshot } from './signing-methods.ts';
 import type { NativeSigningHandoffState, NativeImportCandidate, NativeRemoteCandidate, NativeAndroidSignerCandidate, NativeSigningSource, NativeVaultModule } from './native-vault-contract.ts';
 
 export interface IdentityVaultPort {
@@ -35,48 +36,17 @@ export interface IdentityVaultPort {
   deleteIdentity?(pubkey: string, assertActive?: () => void): Promise<VaultSnapshot>;
 }
 
+/** First-run choices. Each one resolves false when the person backs out, and then nothing is stored. */
+export interface IdentitySetup {
+  create(): Promise<boolean>;
+  importKey(): Promise<boolean>;
+  connectRemote(): Promise<boolean>;
+  connectAndroid(): Promise<boolean>;
+  cancel(): void;
+}
+
 let preparationSequence = 0;
-const keyPattern = /^[0-9a-f]{64}$/;
-const handlePattern = /^[A-Za-z0-9_-]{16,128}$/;
-const recoverable = new Set<VaultErrorCode>(['VAULT_READ_UNAVAILABLE', 'INVALID_NSEC', 'LIMIT_REACHED', 'NOT_FOUND', 'DELETE_SELECTED', 'AUTHORIZATION_DENIED', ...SIGNER_FAILURE_CODES]);
-const knownErrors = new Set<VaultErrorCode>([...recoverable, 'INVALID_SECRET', 'CORRUPT_METADATA', 'STORAGE_FAILURE',
-  'READBACK_FAILED', 'RECOVERY_REQUIRED', 'NOT_READY', 'PENDING_DELETION']);
 function denied(): never { throw new VaultError('AUTHORIZATION_DENIED'); }
-function object(value: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).length !== fields.length || fields.some(field => !Object.hasOwn(value, field))) {
-    throw new VaultError('CORRUPT_METADATA');
-  }
-  return value as Record<string, unknown>;
-}
-function parse(raw: string, maximum = 16_384): unknown {
-  if (typeof raw !== 'string' || raw.length > maximum) throw new VaultError('CORRUPT_METADATA');
-  try { return JSON.parse(raw) as unknown; } catch { throw new VaultError('CORRUPT_METADATA'); }
-}
-export function captureNativeVaultSnapshot(raw: string): VaultSnapshot {
-  const value = object(parse(raw), ['vaultId', 'revision', 'selectedPubkey', 'identities', 'pendingDeletion']);
-  if (typeof value.vaultId !== 'string' || value.vaultId !== value.vaultId.trim() || !handlePattern.test(value.vaultId) ||
-      !Number.isSafeInteger(value.revision) || (value.revision as number) < 1 ||
-      typeof value.selectedPubkey !== 'string' || value.selectedPubkey.length !== 64 || !keyPattern.test(value.selectedPubkey) ||
-      value.pendingDeletion !== null || !Array.isArray(value.identities) ||
-      value.identities.length < 1 || value.identities.length > MAX_IDENTITIES) throw new VaultError('CORRUPT_METADATA');
-  const identities = value.identities.map(item => {
-    const entry = object(item, ['pubkey', 'addedAt', 'origin', 'status']);
-    if (typeof entry.pubkey !== 'string' || entry.pubkey.length !== 64 || !keyPattern.test(entry.pubkey) ||
-        !Number.isSafeInteger(entry.addedAt) || (entry.addedAt as number) < 0 ||
-        (entry.origin !== 'generated' && entry.origin !== 'imported' && entry.origin !== 'connected' && entry.origin !== 'public') || entry.status !== 'active') throw new VaultError('CORRUPT_METADATA');
-    return Object.freeze({ pubkey: entry.pubkey, addedAt: entry.addedAt as number, origin: entry.origin, status: entry.status });
-  });
-  if (new Set(identities.map(item => item.pubkey)).size !== identities.length ||
-      !identities.some(item => item.pubkey === value.selectedPubkey)) throw new VaultError('CORRUPT_METADATA');
-  return Object.freeze({ vaultId: value.vaultId, revision: value.revision as number, selectedPubkey: value.selectedPubkey,
-    identities: Object.freeze(identities), pendingDeletion: null });
-}
-function nativeError(error: unknown): VaultError {
-  if (error instanceof VaultError) return error;
-  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-  return new VaultError(typeof code === 'string' && knownErrors.has(code as VaultErrorCode) ? code as VaultErrorCode : 'STORAGE_FAILURE');
-}
 
 /** Public metadata cache; native storage, candidate handles and review own all key operations. */
 export class NativeIdentityVault implements IdentityVaultPort {
@@ -116,18 +86,74 @@ export class NativeIdentityVault implements IdentityVaultPort {
     this.snapshot = next;
     return next;
   }
-  async open(waitForRetry?: () => Promise<void>): Promise<VaultSnapshot> {
+  async open(waitForRetry?: () => Promise<void>, present?: (setup: IdentitySetup) => void): Promise<VaultSnapshot> {
     for (;;) {
-      try { return await this.operation(async () => {
-        const snapshot=this.accept(await this.module.openNativeVaultAsync());
-        await this.erasedData?.reconcile(snapshot);
+      try {
+        const opened = await this.operation(async () => {
+          const raw = await this.module.openNativeVaultAsync();
+          return captureEmptyVault(raw) ?? this.accept(raw);
+        });
+        if (opened.identities.length === 0) {
+          if (!present) throw new VaultError('NOT_READY');
+          this.snapshot = opened;
+          await this.chooseFirst(present);
+        }
+        const snapshot = this.getSnapshot();
+        await this.operation(async () => { await this.erasedData?.reconcile(snapshot); });
         return snapshot;
-      }); }
+      }
       catch (error) {
         if (!(error instanceof VaultError) || error.code !== 'VAULT_READ_UNAVAILABLE' || !waitForRetry) throw error;
         await waitForRetry();
       }
     }
+  }
+  /** Settles once an identity is stored, or once storage fails in a way only a restart can check. */
+  private chooseFirst(present: (setup: IdentitySetup) => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const attempt = async (choice: () => Promise<boolean>) => {
+        let stored: boolean;
+        try { stored = await choice(); }
+        catch (error) {
+          const failure = nativeError(error);
+          if (!recoverable.has(failure.code)) reject(failure);
+          throw failure;
+        }
+        if (stored) resolve();
+        return stored;
+      };
+      // Leaving the app or declining the native confirmation is a change of mind, not a failure.
+      const optional = (choice: () => Promise<boolean>) => attempt(async () => {
+        try { return await choice(); }
+        catch (error) {
+          if (nativeError(error).code === 'AUTHORIZATION_DENIED') return false;
+          throw error;
+        }
+      });
+      const connect = async (prepared: Promise<NativeRemoteCandidate | null>, commit: (candidate: NativeRemoteCandidate) => Promise<VaultSnapshot>) => {
+        const candidate = await prepared;
+        if (!candidate) return false;
+        await commit(candidate);
+        return true;
+      };
+      present(Object.freeze<IdentitySetup>({
+        create: () => attempt(async () => { await this.createFirst(); return true; }),
+        importKey: () => optional(() => connect(this.prepareImport(), candidate => this.commitImport(candidate))),
+        connectRemote: () => optional(() => connect(this.prepareRemoteConnection(), candidate => this.commitRemoteConnection(candidate))),
+        connectAndroid: () => optional(() => connect(this.prepareAndroidSigner(), candidate => this.commitAndroidSigner(candidate))),
+        cancel: () => this.cancelRemotePreparation(),
+      }));
+    });
+  }
+  private createFirst(): Promise<VaultSnapshot> {
+    return this.operation(async () => {
+      const before = this.getSnapshot();
+      if (before.identities.length > 0) denied();
+      const next = captureNativeVaultSnapshot(await this.module.createNativeIdentityAsync(before.vaultId, before.revision));
+      if (next.vaultId !== before.vaultId || next.identities.length !== 1 || next.identities[0].origin !== 'generated') throw new VaultError('CORRUPT_METADATA');
+      this.snapshot = next;
+      return next;
+    });
   }
   prepareImport(): Promise<NativeImportCandidate | null> {
     return this.operation(async () => {

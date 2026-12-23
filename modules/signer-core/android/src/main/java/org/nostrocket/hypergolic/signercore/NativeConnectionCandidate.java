@@ -36,7 +36,7 @@ final class NativeConnectionCandidate {
     Record existing = recordFor(current, pubkey);
     return "Connect and use this signer for identity:\n" + pubkey + "\n\nSigner peer:\n" + binding.peer +
       "\n\nSigner relays:\n" + String.join("\n", binding.relays) +
-      (existing != null && existing.key != null ? "\n\nThe local key remains available." : "\n\nNo local key is stored for this identity.");
+      (existing != null && existing.key != null ? "\n\nThe local key remains available." : "\n\nYour private key stays in the signer.");
   }
 
   private static Record recordFor(State state, String pubkey) {
@@ -118,7 +118,7 @@ final class NativeConnectionCandidate {
         }
         candidate = null;
         state.selected = existing.pubkey;
-        records.persist(state, false);
+        records.persist(state);
         return NativeVaultMetadata.snapshot(state);
       } finally { if (previous != null) previous.close(); }
     }

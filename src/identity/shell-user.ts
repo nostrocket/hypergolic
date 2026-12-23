@@ -7,7 +7,7 @@ export interface NativeShellUserPort {
 
 /** The selected account owns storage even when the owner has disconnected its signer. */
 export function createShellUserIdentity(vault:Pick<IdentityVaultPort,'getSigningMethods'>,native:NativeShellUserPort) {
-  let current: {user:string;epoch:number;pubkey:string} | undefined;
+  let current: {user:string;epoch:number;pubkey:string;local:boolean} | undefined;
   return {
     async synchronize(snapshot:VaultSnapshot,epoch:number) {
       const user = snapshot.selectedPubkey;
@@ -16,8 +16,9 @@ export function createShellUserIdentity(vault:Pick<IdentityVaultPort,'getSigning
         throw Error('Identity changed while reading the selected signer');
       const connected = methods.selectedMethod !== null;
       await native.synchronizeShellUser(user,epoch,connected);
-      current = {user,epoch,pubkey:connected ? user : ''};
+      current = {user,epoch,pubkey:connected ? user : '',local:methods.selectedMethod === 'local'};
     },
+    signsLocally: (user:string,epoch:number) => current?.user === user && current.epoch === epoch && current.local,
     publicKey(user:string,epoch:number):string {
       if (!current || current.user !== user || current.epoch !== epoch) throw Error('Identity generation is closed');
       return current.pubkey;

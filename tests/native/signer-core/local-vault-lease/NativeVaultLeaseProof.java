@@ -67,7 +67,12 @@ public final class NativeVaultLeaseProof {
         return vault.localLease(identity, epoch, () -> session.localLeaseCurrent(epoch, available::get));
       }
     }
-    JSONObject open() { return new JSONObject(vault.open(identity)); }
+    /** The first identity of a new installation is created on request, never by opening. */
+    JSONObject open() {
+      JSONObject opened = new JSONObject(vault.open(identity));
+      return opened.getJSONArray("identities").length() > 0 ? opened
+        : new JSONObject(vault.create(identity, id(opened), rev(opened)));
+    }
     @Override public void close() {
       synchronized (session.lock) { session.invalidate(true); vault.close(); }
     }
@@ -258,11 +263,75 @@ public final class NativeVaultLeaseProof {
       denied(owner::capture, "corrupt persisted vault minted");
     }
   }
+  private static JSONObject choose(NativeVault vault, Object identity, JSONObject empty, String way) {
+    String id = id(empty); long revision = rev(empty);
+    if (way.equals("create")) return new JSONObject(vault.create(identity, id, revision));
+    if (way.equals("import")) {
+      String handle = new JSONObject(vault.prepareImport(identity, key(5), id, revision)).getString("handle");
+      return new JSONObject(vault.commitImport(identity, handle, id, revision));
+    }
+    try (var user = key(5); var peer = key(7)) {
+      var binding = new NativeRemoteBinding(new NativeSigningKey(), peer.publicKey(), List.of("wss://relay.example.org"));
+      String handle = new JSONObject(vault.prepareRemote(identity, user.publicKey(), binding, 2_000, id, revision)).getString("handle");
+      return new JSONObject(vault.commitRemote(identity, handle, id, revision));
+    }
+  }
+  private static void firstRun(Path dir, String way, String origin) throws Exception {
+    Path file = dir.resolve("native-signer/vault.bin");
+    try (Owner owner = new Owner(dir)) {
+      owner.session.activate(owner.available::get);
+      JSONObject empty = new JSONObject(owner.vault.open(owner.identity));
+      check(empty.getJSONArray("identities").length() == 0 && empty.isNull("selectedPubkey"), "new installation has no identity");
+      owner.vault.close();
+      check(new JSONObject(owner.vault.open(owner.identity)).toString().equals(empty.toString()), "leaving the app keeps the same choices");
+      check(!Files.exists(file) && KeyStoreProvider.keys.isEmpty(), "opening a new installation stores nothing");
+      denied(owner::capture, "new installation minted a lease");
+      denied(() -> owner.vault.create(new Object(), id(empty), rev(empty)), "foreign owner created an identity");
+      denied(() -> owner.vault.create(owner.identity, id(empty), rev(empty) + 1), "stale choice created an identity");
+      String abandoned = new JSONObject(owner.vault.prepareImport(owner.identity, key(3), id(empty), rev(empty))).getString("handle");
+      denied(() -> owner.vault.create(owner.identity, id(empty), rev(empty)), "identity created during an import");
+      owner.vault.cancelImport(owner.identity, abandoned);
+      check(!Files.exists(file) && KeyStoreProvider.keys.isEmpty(), "an abandoned import stores nothing");
+      JSONObject first = choose(owner.vault, owner.identity, empty, way);
+      var identities = first.getJSONArray("identities");
+      check(id(first).equals(id(empty)) && identities.length() == 1 && identities.getJSONObject(0).getString("origin").equals(origin) &&
+        account(first).equals(identities.getJSONObject(0).getString("pubkey")), way + " stores the only identity");
+      denied(() -> owner.vault.create(owner.identity, id(first), rev(first)), "second first identity created");
+      try (Owner cold = new Owner(dir)) {
+        check(new JSONObject(cold.vault.open(cold.identity)).toString().equals(first.toString()), way + " survives a restart");
+      }
+      Files.delete(file);
+      try (Owner cold = new Owner(dir)) {
+        denied(() -> cold.vault.open(cold.identity), "missing vault treated as a new installation");
+        check(!Files.exists(file), "missing vault is never replaced");
+      }
+    }
+  }
+  private static void failedFirstWrite(Path dir) throws Exception {
+    try (Owner owner = new Owner(dir)) {
+      JSONObject empty = new JSONObject(owner.vault.open(owner.identity));
+      AtomicFile.failWrite = true;
+      try { denied(() -> owner.vault.create(owner.identity, id(empty), rev(empty)), "failed first write reported success"); }
+      finally { AtomicFile.reset(); }
+      denied(() -> owner.vault.open(owner.identity), "failed vault reopened in the same process");
+    }
+    try (Owner cold = new Owner(dir)) {
+      JSONObject again = new JSONObject(cold.vault.open(cold.identity));
+      check(again.getJSONArray("identities").length() == 0, "a first write that stored nothing offers the choices again");
+      check(new JSONObject(cold.vault.create(cold.identity, id(again), rev(again))).getJSONArray("identities").length() == 1, "then creates normally");
+    }
+  }
   public static void main(String[] args) throws Exception {
     Security.addProvider(new KeyStoreProvider());
     denied(NativeLocalVaultLease::capture, "uninstalled provider minted");
     MeshAccountLeaseProof.rejects(null);
     Path root = Path.of(args[0]);
+    for (String[] way : new String[][]{{"create", "generated"}, {"import", "imported"}, {"remote", "connected"}}) {
+      firstRun(Files.createDirectory(root.resolve("first-" + way[0])), way[0], way[1]);
+      KeyStoreProvider.keys.clear();
+    }
+    failedFirstWrite(Files.createDirectory(root.resolve("first-failure")));
+    KeyStoreProvider.keys.clear();
     selectionAndLifecycle(Files.createDirectory(root.resolve("selection")));
     KeyStoreProvider.keys.clear();
     candidateExpiry(Files.createDirectory(root.resolve("expiry")));
