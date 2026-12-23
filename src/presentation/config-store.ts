@@ -9,12 +9,15 @@ export interface ConfigSecureStore {
   isAvailableAsync(): Promise<boolean>;
   getItemAsync(key: string, options: ConfigProtectedOptions): Promise<string | null>;
   setItemAsync(key: string, value: string, options: ConfigProtectedOptions): Promise<void>;
+  deleteItemAsync(key: string, options: ConfigProtectedOptions): Promise<void>;
 }
 export type ConfigRecord = Readonly<{format: 1; ordinary: ConfigValues; secrets: Readonly<Record<string, ConfigValue>>}>;
 export const EMPTY_CONFIG: ConfigRecord = Object.freeze({format: 1, ordinary: Object.freeze({}), secrets: Object.freeze({})});
 export interface ConfigStore {
   read(owner: TrustedRegistration): Promise<ConfigRecord>;
   change(owner: TrustedRegistration, update: (current: ConfigRecord) => ConfigRecord): Promise<ConfigRecord>;
+  /** Permanently deletes one version's settings and secrets, even when the record cannot be read. */
+  clear(owner: TrustedRegistration): Promise<void>;
 }
 function captureRecord(value: unknown): ConfigRecord {
   const row = routingRecord(routingPayload(value), ['format', 'ordinary', 'secrets']);
@@ -37,7 +40,7 @@ export async function openConfigStore(native: ConfigSecureStore, hash: (text: st
   try {if (!await native.isAvailableAsync()) throw new Error();} catch {throw new ShellStorageError('STORAGE_FAILURE');}
   const options: ConfigProtectedOptions = Object.freeze({keychainService: CONFIG_STORE_SERVICE, requireAuthentication: false, keychainAccessible: accessibility});
   const pending = new Map<string, Promise<unknown>>();
-  async function request(owner: TrustedRegistration, update?: (current: ConfigRecord) => ConfigRecord): Promise<ConfigRecord> {
+  async function queued<T>(owner: TrustedRegistration, action: (key: string, check: () => void) => Promise<T>): Promise<T> {
     const user = publicKey(owner.user), publisher = publicKey(owner.publisher), appId = routingText(owner.appId, 1024), version = publicKey(owner.version), assert = owner.assertActive;
     const scope = JSON.stringify([user, publisher, appId, version]);
     const check = () => {if (owner.user !== user || owner.publisher !== publisher || owner.appId !== appId || owner.version !== version || owner.assertActive !== assert) throw new ShellStorageError('REVOKED'); assert();};
@@ -45,8 +48,12 @@ export async function openConfigStore(native: ConfigSecureStore, hash: (text: st
     if (!/^scope\.[0-9a-f]{64}$/.test(key)) throw new ShellStorageError('STORAGE_FAILURE');
     if (!pending.has(key) && pending.size >= 64) throw new ShellStorageError('BUSY');
     const previous = pending.get(key) ?? Promise.resolve();
-    const work = previous.catch(() => {}).then(async () => {
-      check();
+    const work = previous.catch(() => {}).then(() => {check(); return action(key, check);});
+    pending.set(key, work);
+    try {return await work;} finally {if (pending.get(key) === work) pending.delete(key);}
+  }
+  function request(owner: TrustedRegistration, update?: (current: ConfigRecord) => ConfigRecord): Promise<ConfigRecord> {
+    return queued(owner, async (key, check) => {
       let raw: string | null;
       try {raw = await native.getItemAsync(key, options);} catch {throw new ShellStorageError('STORAGE_FAILURE');}
       check();
@@ -65,8 +72,12 @@ export async function openConfigStore(native: ConfigSecureStore, hash: (text: st
       check(); if (verified !== encoded) throw new ShellStorageError('STORAGE_INDETERMINATE');
       return next;
     });
-    pending.set(key, work);
-    try {return await work;} finally {if (pending.get(key) === work) pending.delete(key);}
   }
-  return Object.freeze({read: (owner: TrustedRegistration) => request(owner), change: (owner: TrustedRegistration, update: (current: ConfigRecord) => ConfigRecord) => request(owner, update)});
+  const clear = (owner: TrustedRegistration) => queued(owner, async key => {
+    let left: string | null;
+    try {await native.deleteItemAsync(key, options); left = await native.getItemAsync(key, options);}
+    catch {throw new ShellStorageError('STORAGE_INDETERMINATE');}
+    if (left !== null) throw new ShellStorageError('STORAGE_INDETERMINATE');
+  });
+  return Object.freeze({read: (owner: TrustedRegistration) => request(owner), change: (owner: TrustedRegistration, update: (current: ConfigRecord) => ConfigRecord) => request(owner, update), clear});
 }

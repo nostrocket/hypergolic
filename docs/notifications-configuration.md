@@ -81,9 +81,33 @@ single artifact. Named manifests use publisher, kind 35129 and the signed `d`
 value. Root manifests use publisher and kind 15129. Snapshots use their signed
 event ID. The stored version is the SHA-256 of the verified artifact hash in the
 fixed `/index.html` projection. This preserves existing settings keys across
-restarts and format changes for the same manifest key and bytes. Opening a new
-artifact hash starts a fresh scope. Declining an update keeps the currently
-loaded artifact and its configuration.
+restarts and format changes for the same manifest key and bytes. Each artifact
+hash has its own scope. Declining an update keeps the currently loaded artifact
+and its configuration.
+
+### Settings and updates
+
+An accepted update moves the current version's settings to the new version:
+
+- **Ordinary settings** are always copied. They replace any the new version
+  already had, for example on a rollback.
+- **Saved secrets** are listed by name on the update screen. **Give them to the
+  new version** starts off. Without it, the user enters them again.
+- **The old version's record** is deleted once the update commits.
+
+The copy is written before the update commits. If it cannot be written, the
+update stops. If the update then fails, the new version's own record is put back.
+When the outcome is unknown, both versions keep their settings.
+
+The new version's schema still decides what it receives. Values that are no
+longer declared or valid are removed when it registers. If the current record
+cannot be read, the update screen says so and the new version starts with its
+defaults.
+
+Opening another version from a link or Discover is not an update. Each version
+keeps its own settings, so a version whose settings moved starts with defaults.
+If deletion fails or the app stops right after the commit, the old encrypted
+record stays until that version is updated again.
 
 A pending identity confirmation keeps the current configuration endpoint and
 subscription. Cancelling does not require another schema registration or subscribe

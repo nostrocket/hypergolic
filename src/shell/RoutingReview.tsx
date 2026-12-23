@@ -1,6 +1,6 @@
 import {UpdateVersionReview} from './UpdateReview';
 import {SavedDataChoice} from './SavedDataChoice';
-import {accepted, wantsOwnData} from '../napplets/saved-data-offer';
+import {accepted, wantsOwnData, wantsSecrets} from '../napplets/saved-data-offer';
 import { reviewStyles } from './review-styles';
 import {useReviewControl} from './useReviewControl';
 import { PublishedLaunchReview } from './PublishedLaunchReview';
@@ -174,7 +174,7 @@ function RoutingActions({primary, simple, disabled, landscape, accept, cancel, c
 function RoutingReviewSheet({service, item}: {service: RoutingReviewService; item: RoutingReviewItem}) {
   const {request} = item;
   if (request.kind === 'published-update') return <UpdateVersionReview sessionId={request.session.id} title={request.session.title}
-    request={request.update} decide={answer => service.decide(item.id, {allow: accepted(answer), ...(wantsOwnData(answer) && {ownData: true})})}/>;
+    request={request.update} decide={answer => service.decide(item.id, {allow: accepted(answer), ...(wantsOwnData(answer) && {ownData: true}), ...(wantsSecrets(answer) && {keepSecrets: true})})}/>;
   if (request.kind === 'published-open') return <RoutingPublishedLaunchReview request={request} onCancel={() => service.decide(item.id, {allow:false})}
     onAccept={(legacyReadOnly, ownData) => service.decide(item.id, {allow: true, ...(legacyReadOnly && {legacyReadOnly: true}), ...(ownData && {ownData: true})})} />;
   return <StandardRoutingReview request={request} service={service} id={item.id}/>;

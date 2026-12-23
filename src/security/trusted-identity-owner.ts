@@ -215,7 +215,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const approvals = createWorkspaceApprovals(vault, transition, () => runtime, outbox, backupReminders, delivery ?? undefined);
     const {bookmarks, direct, directReceiver} = createPrivateServices(vault, queries, outbox, listAccess);
     const uploads=createWorkspaceUploads(vault,transition,()=>runtime);
-    const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort();
+    const capability = loadNativeCapabilityPort(), routingNative = loadRoutingNativePort(), settings = await openNativeConfigStore();
     const slot = reviewSlot = new ReviewSlot(approvals, uploads, () => {
       const state = transition.getSnapshot();
       return state.phase === 'ready' ? state.session.epoch : null;
@@ -227,7 +227,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const nappletLinks = createNappletLinkBroker({ identity: transition, runtime: () => runtime, capability, native: routingNative, reviews, reportCapacity,
       beforeClose(id) { approvals.close(id); uploads.close(id); cvm?.close(id); slot.close(id); } });
     notifyBroker = new NotifyBroker(capability, routingNative, notifyPermissions);
-    configBroker = new ConfigBroker(capability, routingNative, await openNativeConfigStore(), slot);
+    configBroker = new ConfigBroker(capability, routingNative, settings, slot);
     routingBroker = new RoutingBroker(capability, routingNative, routingCatalog, reviews, createRoutingTargets(transition, () => runtime, reviews, routingNative));
     const publicPreferences = createPublicPreferenceImport({identity:transition,native:routingNative,catalog:routingCatalog,broker:routingBroker,queries,
       relays:() => relaySettings?.getSettings().networkRelays ?? [],slot});
@@ -238,7 +238,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     releaseAvatar = bindProfileAvatarOwner(transition, profileAvatar);
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, bookmarks, direct, directReceiver, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
-      { sqlite: SQLite, source: publishedSource, packaged: packagedEntries, backgroundSource: loadNativePublishedArtifactSource(false, 'background'), native: loadNativePublishedTransferPort(),
+      { sqlite: SQLite, settings, source: publishedSource, packaged: packagedEntries, backgroundSource: loadNativePublishedArtifactSource(false, 'background'), native: loadNativePublishedTransferPort(),
         readsMessages: napplet => listAccess?.readsMessages(napplet) ?? false,
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],

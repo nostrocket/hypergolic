@@ -18,7 +18,7 @@ export type RoutingReviewRequest = Readonly<{ kind: 'intent'; origin: NativeRegi
       target: Readonly<{ publisher: string; appId: string; eventId: string; version: string; metadata: VerifiedLaunchMetadata;
         requiredDomains: readonly string[]; optionalDomains: readonly string[];
         unsupportedDomains: readonly string[]; unsupportedOptionalDomains: readonly string[] }> }>;
-export type RoutingDecision = Readonly<{ allow: boolean; selected?: CatalogHandler; remember?: boolean; legacyReadOnly?: true; ownData?: true }>;
+export type RoutingDecision = Readonly<{ allow: boolean; selected?: CatalogHandler; remember?: boolean; legacyReadOnly?: true; ownData?: true; keepSecrets?: true }>;
 export type RoutingReviewItem = Readonly<{ id: string; request: RoutingReviewRequest }>;
 type Pending = RoutingReviewItem & { active(): void; mayReview(): boolean; resolve(value: RoutingDecision): void; reject(error: ReviewBusyError): void };
 const denied: RoutingDecision = Object.freeze({ allow: false });
@@ -101,7 +101,8 @@ export class RoutingReviewService {
         if (entry.request.kind === 'published-open' && decision.allow === false) this.linkFeedback.pause(entry.request.origin);
         this.end(entry, Object.freeze({allow: decision.allow === true,
           ...(decision.allow && decision.legacyReadOnly === true ? {legacyReadOnly: true as const} : {}),
-          ...(decision.allow && decision.ownData === true ? {ownData: true as const} : {})}));
+          ...(decision.allow && decision.ownData === true ? {ownData: true as const} : {}),
+          ...(decision.allow && decision.keepSecrets === true && entry.request.kind === 'published-update' ? {keepSecrets: true as const} : {})}));
       }
     } catch { this.end(entry, denied); }
     this.publish();
