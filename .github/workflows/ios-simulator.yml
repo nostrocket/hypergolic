@@ -2,14 +2,8 @@ name: iOS Simulator
 # Reports only, and only when the signing review or this test changes. It uses an Intel runner because
 # the Apple silicon runners that compile the release build are scarce.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ios-simulator.yml
-      - modules/signer-core/ios/**
-      - src/shell/ApprovalWorkspace.tsx
-      - src/shell/NativeReview.tsx
-      - src/shell/native-review-context.ts
-      - tests/native/ios/XCTest/HypergolicUITests/SigningReviewTests.swift
+  push:
+    branches: [claude/project-thread-dkli2j-sim]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,15 +44,12 @@ jobs:
       - run: pnpm run prebuild:ios
       - run: pod install
         working-directory: ios
+      - run: mkdir -p .tools/approval-fixture && cp tests/native/approval-fixtures/ios-public-entry.tsx.template .tools/approval-fixture/index.tsx && echo "ENTRY_FILE=$PWD/.tools/approval-fixture/index.tsx" >> "$GITHUB_ENV"
       - name: Build the standalone development app for the Simulator
         run: >-
           xcodebuild -quiet -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic
           -configuration Release -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/app"
-          CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
-      - name: Build the test
-        run: >-
-          xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
-          -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test"
+          PRODUCT_BUNDLE_IDENTIFIER=org.nostrocket.hypergolic.approvalfixture CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
       - name: Start the Simulator and install the app
         run: |
           # Not earlier: a starting Simulator slows the build and its downloads until they time out.
@@ -71,33 +62,15 @@ jobs:
             sleep 10
           done
           uptime
-      - name: Review, decline, leave, pause and approve with no way out to the internet
-        timeout-minutes: 12
+      - name: Scratch, sheet journey (public key only, cannot sign)
+        timeout-minutes: 25
+        run: >-
+          python3 tests/native/ios-driver.py --udid "$DEVICE" --bundle-id org.nostrocket.hypergolic.approvalfixture
+          --developer-dir "$DEVELOPER_DIR" --repo "$PWD" --timeout 60 --expected-title 'Approval Lab 4'
+          --output "$RUNNER_TEMP/review" approval-review
+      - name: Scratch only, print results
+        if: ${{ !cancelled() }}
         run: |
-          # The test approves a real signature. The runner loses its own connection too, so the block is short,
-          # and the Simulator is deleted before the network returns: a waiting note must never be sent.
-          reconnect() { xcrun simctl shutdown "$DEVICE" || true; xcrun simctl delete "$DEVICE" && sudo pfctl -d; }
-          trap reconnect EXIT
-          printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
-          sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"
-          sudo pfctl -F states
-          for host in 1.1.1.1 8.8.8.8 github.com; do
-            if nc -z -G 5 -w 5 "$host" 443; then echo "::error::$host is still reachable."; exit 1; fi
-          done
-          xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj \
-            -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
-            -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" \
-            -collect-test-diagnostics never &
-          test=$!
-          ( sleep 480; kill "$test" ) 2>/dev/null &
-          wait "$test"
-      - name: Collect the screenshots
-        if: ${{ !cancelled() }}
-        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/review.xcresult" --output-path "$RUNNER_TEMP/review"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ !cancelled() }}
-        with:
-          name: ios-signing-review
-          path: ${{ runner.temp }}/review/
-          if-no-files-found: warn
-          retention-days: 14
+          find "$RUNNER_TEMP/review" -maxdepth 2 | head -50; python3 -c "import json;print(json.load(open('$RUNNER_TEMP/review/result.json')).get('error'))"
+          find "$RUNNER_TEMP/review" -name "*.log" -size -400k -exec tail -80 {} \;
+          for f in "$RUNNER_TEMP"/review/attachments/*.png "$RUNNER_TEMP"/review/*.json; do [ -f "$f" ] || continue; case "$f" in *.png) sips -Z 1000 "$f" >/dev/null;; esac; echo "@@FILE $(basename "$f")"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done

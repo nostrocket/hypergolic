@@ -2,8 +2,7 @@ name: Android emulator
 # Reports only: main does not require this check until it has proved stable.
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [claude/project-thread-dkli2j-sim]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +12,7 @@ concurrency:
 jobs:
   launch-journey:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     env:
       HYPERGOLIC_VARIANT: development
       EXPO_NO_TELEMETRY: '1'
@@ -37,6 +36,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:android
+      - name: Scratch, loopback entry
+        run: |
+          mkdir -p .tools
+          cp tests/native/approval-fixtures/android-relay-entry.ts.template .tools/approval-relay-entry.ts
+          nohup node tests/relay/native-review-server.mjs --output "$RUNNER_TEMP/probe" --mode accept >/dev/null 2>&1 &
+          sleep 3; port=$(jq .port "$RUNNER_TEMP/probe/ready.json"); kill %1 || true
+          echo "EXPO_PUBLIC_APPROVAL_RELAY_PORT=$port" >> "$GITHUB_ENV"
+          sed -i "s/server = http.listen(0,/server = http.listen(Number(process.env.EXPO_PUBLIC_APPROVAL_RELAY_PORT ?? 0),/" tests/relay/native-review-server.mjs
+          python3 - <<'P'
+          import re
+          p='android/app/build.gradle'; s=open(p).read()
+          n=re.sub(r'(?m)^(\s*)entryFile = file\(.*$', r"\1entryFile = file('../../.tools/approval-relay-entry.ts')", s, count=1)
+          assert n!=s; m=n.replace("applicationId 'org.nostrocket.hypergolic.dev'","applicationId 'org.nostrocket.hypergolic.identityfixture'"); assert m!=n
+          open(p,'w').write(m)
+          p='android/app/src/main/AndroidManifest.xml'; s=open(p).read()
+          s=re.sub(r'\s*android:usesCleartextTraffic="\w+"','',s); s=s.replace('<application ','<application android:usesCleartextTraffic="true" ',1); open(p,'w').write(s)
+          P
       - name: Build the standalone development app for the emulator
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
@@ -89,9 +105,11 @@ jobs:
           done
           $adb install "$RUNNER_TEMP/app.apk"
       - name: Launch the app and run one short journey
-        timeout-minutes: 15
+        timeout-minutes: 30
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
-        run: python3 -B tests/native/launch_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 -B .github/scratch.py
       - name: Save the device log
         if: ${{ !cancelled() }}
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
@@ -101,6 +119,10 @@ jobs:
           cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/journey/" || true
           tail -n 40 "$RUNNER_TEMP/emulator.log" || true
           grep -E 'FATAL|ReactNativeJS|chromium|WebViewFactory|org.nostrocket' "$RUNNER_TEMP/journey/logcat.txt" | tail -n 60 || true
+      - name: Scratch only, print screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          for f in $(find "$RUNNER_TEMP/journey" -name "*.png" -o -name "result.json"); do echo "@@FILE $(echo ${f#$RUNNER_TEMP/journey/} | tr / _)"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
