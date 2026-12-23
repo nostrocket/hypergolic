@@ -23,6 +23,8 @@ final class NativeVaultFile {
   static final int MAX_CLEAR_BYTES = 131072;
   private static final byte[] HEADER = {'H', 'G', 'S', 'V', 2};
   private static final String ALIAS = "org.nostrocket.hypergolic.native-signing-v2";
+  /** Records that could not be opened when an identity was restored. They are never read or changed again. */
+  private static final String KEPT = "native-signer-damaged-";
   private final AtomicFile file;
   private final KeyStore keystore;
   // Native-only fault seam; the production constructor always uses checked OS barriers.
@@ -60,6 +62,33 @@ final class NativeVaultFile {
     if (entries == null) throw new IOException("Vault directory is unavailable");
     return entries.length != 0;
   }
+  private String[] kept() throws IOException {
+    String[] entries = file.getBaseFile().getParentFile().getParentFile().list((parent, name) -> name.startsWith(KEPT));
+    if (entries == null) throw new IOException("Vault directory is unavailable");
+    return entries;
+  }
+  /**
+   * Moves a record that cannot be opened out of the way, byte for byte, with one rename. Its wrapping key stays,
+   * unless Android has invalidated it for good. Until a new record is stored, every open still asks for recovery.
+   */
+  synchronized void setAside() {
+    try {
+      File directory = file.getBaseFile().getParentFile(), parent = directory.getParentFile();
+      // An empty directory moves too: it then marks the missing record, which only the wrapping key showed before.
+      if (exists() || kept().length == 0) {
+        int next = kept().length + 1;
+        while (new File(parent, KEPT + next).exists()) next++;
+        if (!directory.renameTo(new File(parent, KEPT + next))) throw new IOException("Record was not moved");
+        durability.syncDirectory(parent);
+        if (!directory.mkdir()) throw new IOException("Vault directory is unavailable");
+      }
+      if (keystore.containsAlias(ALIAS)) {
+        try { Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, key(false)); }
+        catch (android.security.keystore.KeyPermanentlyInvalidatedException lost) { keystore.deleteEntry(ALIAS); }
+      }
+    } catch (NativeVault.Error error) { throw error; }
+    catch (Exception failure) { throw new NativeVault.Error("STORAGE_FAILURE"); }
+  }
   private SecretKey key(boolean create) throws Exception {
     if (keystore.containsAlias(ALIAS)) {
       KeyStore.Entry entry = keystore.getEntry(ALIAS, null);
@@ -79,7 +108,11 @@ final class NativeVaultFile {
   synchronized byte[] read() {
     byte[] encoded = null;
     try {
-      if (!exists()) return null;
+      if (!exists()) {
+        // The wrapping key outlives its record only when an established record has gone missing.
+        if (keystore.containsAlias(ALIAS) || kept().length != 0) throw new NativeVault.Error("RECOVERY_REQUIRED");
+        return null;
+      }
       try (java.io.FileInputStream input = file.openRead(); NativeSecretBuffer bytes = new NativeSecretBuffer(MAX_CLEAR_BYTES + 34)) {
         byte[] chunk = new byte[1024]; int count;
         while ((count=input.read(chunk)) != -1) {
@@ -101,6 +134,12 @@ final class NativeVaultFile {
     catch (android.security.keystore.KeyPermanentlyInvalidatedException lost) { throw new NativeVault.Error("RECOVERY_REQUIRED"); }
     catch (Exception unavailable) { throw new NativeVault.Error("VAULT_READ_UNAVAILABLE"); }
     finally { if (encoded != null) Arrays.fill(encoded, (byte)0); }
+  }
+  /** A first save that stored nothing must not leave a wrapping key that looks like a lost record. */
+  private void abandon(FileOutputStream stream, boolean initialize) {
+    if (stream != null) file.failWrite(stream);
+    if (!initialize) return;
+    try { if (!exists() && kept().length == 0) keystore.deleteEntry(ALIAS); } catch (Exception kept) { /* The next open asks for recovery. */ }
   }
   synchronized void write(byte[] clear, boolean initialize) {
     byte[] encrypted = null, encoded = null, readback = null;
@@ -125,8 +164,8 @@ final class NativeVaultFile {
       try { readback = read(); }
       catch (NativeVault.Error unreadable) { throw new NativeVault.Error("READBACK_FAILED"); }
       if (!Arrays.equals(clear, readback)) throw new NativeVault.Error("READBACK_FAILED");
-    } catch (NativeVault.Error error) { if (stream != null) file.failWrite(stream); throw error; }
-    catch (Exception failure) { if (stream != null) file.failWrite(stream); throw new NativeVault.Error("STORAGE_FAILURE"); }
+    } catch (NativeVault.Error error) { abandon(stream, initialize); throw error; }
+    catch (Exception failure) { abandon(stream, initialize); throw new NativeVault.Error("STORAGE_FAILURE"); }
     finally {
       if (encrypted != null) Arrays.fill(encrypted, (byte)0);
       if (encoded != null) Arrays.fill(encoded, (byte)0);

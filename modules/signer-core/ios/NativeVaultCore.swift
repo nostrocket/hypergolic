@@ -12,6 +12,11 @@ actor NativeVaultCore {
   static let shared = NativeVaultCore()
   private var storage: NativeSignerVaultStorage?
   private var busy = false
+  /// Names an installation that has no identity yet. Nothing is stored until the person chooses one.
+  private var freshID: String?
+  private var established = false
+  /// Restoring an identity: the stored record cannot be opened and is kept beside the new one.
+  private var replacing = false
   private var localLeases: [NativeLocalVaultLease] = []
   private let testingExchange: NativeNip46Client.Exchange?
   init() { testingExchange = nil }
@@ -38,8 +43,12 @@ actor NativeVaultCore {
   }
   private func begin() throws { guard !busy else { throw NativeVaultFailure.busy }; busy = true }
   private func readRecord(_ store: NativeSignerVaultStorage) async throws -> (NativeVaultRecord, Data) {
+    if replacing, let freshID { return (NativeVaultRecord.empty(vaultID: freshID), Data()) }
     do {
-      guard var loaded = try await store.read() else { throw NativeVaultFailure.recovery }
+      guard var loaded = try await store.read() else {
+        guard let freshID else { throw NativeVaultFailure.recovery }
+        return (NativeVaultRecord.empty(vaultID: freshID), Data())
+      }
       defer { loaded.plaintext.resetBytes(in: 0..<loaded.plaintext.count) }
       var record = try NativeVaultRecord.decode(loaded.plaintext)
       guard record.vaultId == loaded.vaultID else { record.clear(); throw NativeVaultFailure.corrupt }
@@ -49,7 +58,40 @@ actor NativeVaultCore {
   private func persist(_ record: NativeVaultRecord, digest: Data, store: NativeSignerVaultStorage, authority: any NativeSignerStorageAuthority) async throws {
     retireLocalLeases()
     var payload = try record.encoded(); defer { payload.resetBytes(in: 0..<payload.count) }
-    try await store.replace(vaultID: record.vaultId, expectedPlaintextDigest: digest, plaintext: payload, authority: authority)
+    if digest.isEmpty {
+      if replacing {
+        try await requireDamage(store)
+        try await store.replaceDamaged(vaultID: record.vaultId, plaintext: payload, authority: authority)
+        replacing = false
+      } else {
+        try await store.initialize(vaultID: record.vaultId, plaintext: payload, authority: authority)
+      }
+      freshID = nil; established = true
+    } else {
+      try await store.replace(vaultID: record.vaultId, expectedPlaintextDigest: digest, plaintext: payload, authority: authority)
+    }
+  }
+  /// Reads the stored record again. Only one that still cannot be opened may be set aside.
+  private func requireDamage(_ store: NativeSignerVaultStorage) async throws {
+    do {
+      guard var loaded = try await store.read() else { throw NativeVaultFailure.denied }
+      defer { loaded.plaintext.resetBytes(in: 0..<loaded.plaintext.count) }
+      var record = try NativeVaultRecord.decode(loaded.plaintext); defer { record.clear() }
+      guard record.vaultId == loaded.vaultID else { return }
+    } catch StoreFailure.recoveryRequired { return }
+    catch StoreFailure.corruptState { return }
+    catch NativeVaultFailure.corrupt { return }
+    throw NativeVaultFailure.readback
+  }
+  /// Starts restoring after a failed open. Nothing is moved or stored until an identity is committed.
+  func recover(current: @Sendable () -> Bool) async throws -> String {
+    retireLocalLeases()
+    try begin(); defer { busy = false }
+    guard current(), !established, freshID == nil else { throw NativeVaultFailure.denied }
+    try await requireDamage(try store())
+    guard current() else { throw NativeVaultFailure.stale }
+    let vaultID = UUID().uuidString.lowercased(); freshID = vaultID; replacing = true
+    return try NativeVaultRecord.empty(vaultID: vaultID).publicSnapshot()
   }
   func open(authority: any NativeSignerStorageAuthority, current: @Sendable () -> Bool) async throws -> String {
     retireLocalLeases()
@@ -61,24 +103,36 @@ actor NativeVaultCore {
       var record = try NativeVaultRecord.decode(loaded.plaintext); defer { record.clear() }
       guard record.vaultId == loaded.vaultID else { throw NativeVaultFailure.corrupt }
       guard current() else { throw NativeVaultFailure.stale }
+      freshID = nil; established = true
       return try record.publicSnapshot()
     }
+    // Only the first open of this process may find nothing stored. Later, a missing record needs recovery.
+    guard !established else { throw NativeVaultFailure.recovery }
     guard current() else { throw NativeVaultFailure.stale }
+    let vaultID = freshID ?? UUID().uuidString.lowercased(); freshID = vaultID
+    return try NativeVaultRecord.empty(vaultID: vaultID).publicSnapshot()
+  }
+  /// Creates the first identity. An installation that already has one is refused.
+  func create(vaultID: String, revision: UInt64, authority: any NativeSignerStorageAuthority, current: @Sendable () -> Bool) async throws -> String {
+    retireLocalLeases()
+    try begin(); defer { busy = false }
+    let store = try store(); var (record, digest) = try await readRecord(store); defer { record.clear() }
+    try record.assertExpected(vaultID: vaultID, revision: revision)
+    guard current(), !replacing, record.identities.isEmpty else { throw NativeVaultFailure.denied }
     let key = try NativeVaultKey(); defer { key.destroy() }
-    let pubkey = try key.publicKey(), vaultID = UUID().uuidString.lowercased()
-    let now = Date().timeIntervalSince1970 * 1000
+    let pubkey = try key.publicKey(), now = Date().timeIntervalSince1970 * 1000
     guard now >= 0, now <= Double(NativeVaultRecord.maximumRevision) else { throw NativeVaultFailure.storage }
-    var payload = try key.withPersistenceSecret { secret in
-      var record = NativeVaultRecord(schema: 2, vaultId: vaultID, revision: 1, selectedPubkey: pubkey,
-        identities: [.init(pubkey: pubkey, addedAt: UInt64(now), origin: .generated, secret: NativeVaultSecret(secret))])
-      defer { record.clear() }; return try record.encoded()
+    try key.withPersistenceSecret { secret in
+      record.identities.append(.init(pubkey: pubkey, addedAt: UInt64(now), origin: .generated, secret: NativeVaultSecret(secret)))
     }
-    defer { payload.resetBytes(in: 0..<payload.count) }
-    guard current() else { throw NativeVaultFailure.stale }
-    try await store.initialize(vaultID: vaultID, plaintext: payload, authority: authority)
-    var (record, _) = try await readRecord(store); defer { record.clear() }
-    guard current() else { throw NativeVaultFailure.readback }
-    return try record.publicSnapshot()
+    record.selectedPubkey = pubkey
+    return try await finishMethodMutation(record, digest: digest, store: store, authority: authority, current: current, revokePending: {})
+  }
+  func isFresh(vaultID: String, revision: UInt64, current: @Sendable () -> Bool) async throws -> Bool {
+    try begin(); defer { busy = false }
+    var (record, _) = try await readRecord(try store()); defer { record.clear() }
+    try record.assertExpected(vaultID: vaultID, revision: revision)
+    guard current() else { throw NativeVaultFailure.stale }; return record.identities.isEmpty
   }
   func snapshot(vaultID: String, revision: UInt64, current: @Sendable () -> Bool) async throws -> String {
     try begin(); defer { busy = false }

@@ -26,10 +26,10 @@ export function IdentityShell({ owner }: { owner: TrustedIdentityOwner }) {
     const subscription = AppState.addEventListener('change', next => {
       owner.profileAvatar?.setForeground(next === 'active');
       const pending = transition.getSnapshot().pending;
-      if (next !== 'active' && pending) transition.cancel(pending);
+      if (next !== 'active' && pending && !owner.actions?.staysOpen()) transition.cancel(pending);
     });
     return () => {subscription.remove(); owner.profileAvatar?.setForeground(false);};
-  }, [transition, owner.profileAvatar]);
+  }, [transition, owner.actions, owner.profileAvatar]);
   useEffect(() => () => owner.runtime?.revokeAllPublished(), [owner.runtime, state.session.epoch]);
   const person = state.phase === 'ready' && avatar?.user === state.session.vault.selectedPubkey && avatar.epoch === state.session.epoch ? avatar : undefined;
   if (state.phase === 'recovery') return <RecoveryScreen heading="Your identity needs attention"

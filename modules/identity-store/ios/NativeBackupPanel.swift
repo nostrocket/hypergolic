@@ -26,7 +26,15 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     let continuation: CheckedContinuation<Void, any Error>
     let captureObserver: any NSObjectProtocol
   }
+  private static let revealTime: Duration = .seconds(60)
+  private static let maximumRevealTime: Duration = .seconds(300)
   private var pending: Pending?
+  // The minute starts when the key is on screen, not while the system prompt closes.
+  private var shownAt: ContinuousClock.Instant?
+  private var hidesAt: ContinuousClock.Instant?
+  private var countdown: Task<Void, Never>?
+  private let remaining = UILabel()
+  private let keep = UIButton(type: .system)
 
   func presentBackup(attemptID: UInt64, secret: Data,
     canPresent: @escaping @Sendable () -> Bool) async throws {
@@ -55,6 +63,7 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
             return
           }
           self.refreshCaptureState()
+          self.startCountdown(attemptID: attemptID)
         }
       }
     } onCancel: { [weak self] in
@@ -72,6 +81,28 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     finish(attemptID: id, error: DeletionActionFailure.denied)
   }
 
+  private func startCountdown(attemptID: UInt64) {
+    let now = ContinuousClock.now
+    shownAt = now; hidesAt = now.advanced(by: Self.revealTime)
+    countdown?.cancel()
+    countdown = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.pending?.id == attemptID, let shown = self.shownAt, let hides = self.hidesAt else { return }
+        let left = ContinuousClock.now.duration(to: hides)
+        guard left > .zero else { self.finish(attemptID: attemptID, error: nil); return }
+        let seconds = Int(left.components.seconds) + 1
+        self.remaining.text = seconds >= 60 ? String(format: "Hides in %d:%02d", seconds / 60, seconds % 60) : "Hides in \(seconds) seconds"
+        self.keep.isEnabled = hides < shown.advanced(by: Self.maximumRevealTime)
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+      }
+    }
+  }
+
+  @objc private func keepShowing() {
+    guard let shownAt, let hidesAt else { return }
+    self.hidesAt = min(hidesAt.advanced(by: Self.revealTime), shownAt.advanced(by: Self.maximumRevealTime))
+  }
+
   @objc private func closePanel() {
     guard let id = pending?.id else { return }
     finish(attemptID: id, error: nil)
@@ -82,7 +113,8 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     current.secretLabel.text = nil
     current.secretContainer.isHidden = true
     current.controller.view.isHidden = true
-    pending = nil
+    pending = nil; shownAt = nil; hidesAt = nil
+    countdown?.cancel(); countdown = nil
     NotificationCenter.default.removeObserver(current.captureObserver)
     let resume = {
       if let error { current.continuation.resume(throwing: error) }
@@ -120,7 +152,7 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     title.font = .preferredFont(forTextStyle: .title2)
     title.adjustsFontForContentSizeCategory = true
     title.textAlignment = .center
-    warning.text = "Keep this nsec private. Anyone with it can control your identity. iOS cannot prevent screenshots, so check your surroundings before revealing it."
+    warning.text = "Keep this nsec private. Anyone with it can control your identity. iOS cannot prevent screenshots, so check your surroundings. You can keep it on screen for up to five minutes."
     warning.font = .preferredFont(forTextStyle: .body)
     warning.adjustsFontForContentSizeCategory = true
     warning.numberOfLines = 0
@@ -149,7 +181,15 @@ struct SystemNativeBackupPresenter: NativeBackupPresenter {
     close.titleLabel?.font = .preferredFont(forTextStyle: .headline)
     close.addTarget(self, action: #selector(closePanel), for: .touchUpInside)
     close.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    let stack = UIStackView(arrangedSubviews: [title, warning, secretContainer, close])
+    remaining.text = nil
+    remaining.font = .preferredFont(forTextStyle: .body)
+    remaining.adjustsFontForContentSizeCategory = true
+    remaining.textAlignment = .center
+    keep.setTitle("Keep showing", for: .normal)
+    keep.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+    keep.removeTarget(nil, action: nil, for: .allEvents) // The panel is rebuilt each time around the same button.
+    keep.addTarget(self, action: #selector(keepShowing), for: .touchUpInside)
+    let stack = UIStackView(arrangedSubviews: [title, warning, secretContainer, remaining, keep, close])
     stack.axis = .vertical; stack.spacing = 24; stack.alignment = .fill
     let scroll = UIScrollView()
     scroll.alwaysBounceVertical = true

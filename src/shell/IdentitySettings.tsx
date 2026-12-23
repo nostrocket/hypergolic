@@ -9,6 +9,7 @@ import { backgroundIdentitySettings } from './identity-settings-lifecycle';
 import { DevicePrivacySettings, useDevicePrivacyPreferences } from './DevicePrivacySettings';
 import { SignerSettings } from './SignerSettings';
 import { identityChangeCopy } from './identity-change-copy';
+import { deviceAuthenticationAdvice } from './device-authentication-copy';
 import { NativeSignerCheck } from './NativeSignerCheck';
 import { SettingsSection } from './SettingsSection';
 import { SavedIdentities } from './SavedIdentities';
@@ -69,7 +70,7 @@ function ImportIdentity({ transition, onClose }: { transition: IdentityTransitio
   };
   return <SettingsForm action={busy ? undefined : {label: "Enter secret key", testID: "identity-import-review", onPress: review}}>
     <Text accessibilityRole="header" style={styles.title}>Import identity</Text>
-    <Text style={styles.detail}>Enter your nsec in the next screen. Your current identity will remain saved on this device.</Text>
+    <Text style={styles.detail}>Enter your nsec or encrypted backup in the next screen. Your current identity will remain saved on this device.</Text>
     {error !== '' && <Text testID="identity-import-error" accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
     {busy && <ActivityIndicator color={colors.accent} />}
     <Action title="Cancel" testID="identity-import-cancel" onPress={() => { transition.cancelImportPreparation(); onClose(); }} />
@@ -100,10 +101,18 @@ function PublicIdentity({ transition, onClose }: { transition: IdentityTransitio
     <Action title="Cancel" testID="identity-public-cancel" onPress={onClose} />
   </SettingsForm>;
 }
-function ConfirmIdentity({ pending, transition, npub }: { pending: IdentityChange; transition: IdentityTransition; npub: string }) {
+function ConfirmIdentity({ pending, transition, npub, actions }: {
+  pending: IdentityChange; transition: IdentityTransition; npub: string; actions?: IdentitySettingsActions;
+}) {
   const { styles } = useShellStyles(createStyles);
+  const confirm = () => {
+    void (async () => {
+      if (pending.kind === 'delete-local-key' && !await actions?.confirmDevice('removal')) return;
+      await transition.confirm(pending);
+    })().catch(() => undefined);
+  };
   const copy = identityChangeCopy(pending, transition.getSnapshot().session.vault.selectedPubkey);
-  return <SettingsForm action={{label: copy.approve, testID: "identity-change-confirm", onPress: () => { void transition.confirm(pending).catch(() => undefined); }}}>
+  return <SettingsForm action={{label: copy.approve, testID: "identity-change-confirm", onPress: confirm}}>
     <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
     <Text selectable testID="identity-change-npub" style={styles.npub}>{npub}</Text>
     <Text style={styles.detail}>{copy.detail}</Text>
@@ -124,7 +133,8 @@ function DeleteIdentity({ review, transition, actions, npub, busy, onClose }: {
   }, [actions]);
   const confirm = () => {
     if (available !== true || busy) return;
-    void transition.deleteInactive(review.pubkey, review.session).catch(() => undefined).finally(() => {
+    void actions.confirmDevice('removal').then(confirmed =>
+      confirmed ? transition.deleteInactive(review.pubkey, review.session) : undefined).catch(() => undefined).finally(() => {
       try { actions.endSettings(); } catch { /* Native authority also checks its lifetime. */ }
       onClose();
     });
@@ -138,7 +148,7 @@ function DeleteIdentity({ review, transition, actions, npub, busy, onClose }: {
       <Action title="Cancel deletion" testID="identity-delete-cancel-auth" onPress={() => { transition.cancelDeletion(review.session); try { actions.cancelDeletion(); } catch { /* Revoked locally before native cleanup. */ } }} />
     </> : <>
       <Action title="Keep identity" testID="identity-delete-cancel" onPress={onClose} />
-      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : 'Device authentication is unavailable. Enable a device passcode or supported biometric authentication to delete an identity.'}</Text>}
+      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : deviceAuthenticationAdvice('delete an identity')}</Text>}
     </>}
   </SettingsForm>;
 }
@@ -255,17 +265,18 @@ export function IdentitySettings(settings: SettingsActions) {
   const {styles, colors} = useShellStyles(createStyles);
   const {transition, formatNpub, actions} = useIdentityOwner();
   const state = useSyncExternalStore(transition.subscribe, transition.getSnapshot);
-  const [room, setRoom] = useState<SettingsRoom | 'index'>('index');
+  const [room, setRoom] = useState<SettingsRoom | 'index'>(settings.startWithBackup ? 'identity' : 'index');
   const [importing, setImporting] = useState(false);
   const [publicEntry, setPublicEntry] = useState(false);
   const [deletion, setDeletion] = useState<DeletionReview | null>(null);
-  const [backupReview, setBackupReview] = useState(false);
+  const [backupReview, setBackupReview] = useState(settings.startWithBackup === true);
   const [signedLab, setSignedLab] = useState(false);
   const closeDeletion = useCallback(() => setDeletion(null), []);
   const closeImport = useCallback(() => setImporting(false), []);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', next => {
       if (next !== 'background') return; // iOS system authentication may temporarily make the app inactive.
+      if (actions?.staysOpen()) return; // The review itself opened a screen lock page, file picker or share sheet.
       backgroundIdentitySettings(transition, actions);
       closeDeletion();
       setBackupReview(false);
@@ -307,7 +318,7 @@ export function IdentitySettings(settings: SettingsActions) {
   if (state.phase === 'deleting' || state.phase === 'switching') return <View style={styles.body}>
     <ActivityIndicator color={colors.accent} /><Text accessibilityRole="header" style={styles.title}>{state.phase === 'deleting' ? 'Finishing identity action…' : 'Updating account…'}</Text>
   </View>;
-  if (state.pending) return <ConfirmIdentity pending={state.pending} transition={transition} npub={formatNpub(state.pending.pubkey)} />;
+  if (state.pending) return <ConfirmIdentity pending={state.pending} transition={transition} npub={formatNpub(state.pending.pubkey)} actions={actions} />;
   const failure = state.failure && <Text testID="identity-change-error" accessibilityLiveRegion="polite" style={styles.detail}>{failureMessage(state.failure)}</Text>;
   if (publicEntry) return <>{failure}<PublicIdentity transition={transition} onClose={() => setPublicEntry(false)} /></>;
   if (importing) return <>{failure}<ImportIdentity transition={transition} onClose={closeImport} /></>;

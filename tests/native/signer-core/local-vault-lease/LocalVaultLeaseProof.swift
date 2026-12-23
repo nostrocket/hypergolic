@@ -61,6 +61,8 @@ private final class Ports: KeychainBackend, EncryptedFiles, Sendable {
       if fault == .afterWrite { throw StoreFailure.unavailable }
     }
   }
+  func setAside(label: String) throws { throw StoreFailure.unavailable }
+  func hasSetAside() throws -> Bool { false }
   func remove(_ slot: SecretSlot) throws { state.withLock { $0.record = nil } }
   func failNextWrite(_ fault: Fault) { state.withLock { $0.fault = fault } }
   func corrupt() {
@@ -96,7 +98,14 @@ private final class Owner: NativeSignerStorageAuthority, Sendable {
       gate.currentLocalLease(epoch, localEpoch: marker)
     })
   }
-  func open() async throws -> Snapshot { try await Snapshot(core.open(authority: self, current: { self.current() })) }
+  /// The first identity of a new installation is created on request, never by opening.
+  func open() async throws -> Snapshot {
+    let opened = try await core.open(authority: self, current: { self.current() })
+    if let existing = try? Snapshot(opened) { return existing }
+    guard let fields = try JSONSerialization.jsonObject(with: Data(opened.utf8)) as? [String: Any],
+      let id = fields["vaultId"] as? String else { throw ProofFailure.assertion("invalid empty vault metadata") }
+    return try await Snapshot(core.create(vaultID: id, revision: 1, authority: self, current: { self.current() }))
+  }
 }
 private struct Snapshot {
   let id: String

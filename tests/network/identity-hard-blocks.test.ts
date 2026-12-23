@@ -98,3 +98,13 @@ test('drops an event already in a backpressured delivery queue when its author i
   queue.send(event);
   assert.deepEqual(delivered, [event]);
 });
+
+test('an identity restored after vault damage keeps its blocks', () => {
+  const {blocks, store} = fixture();
+  blocks.update(first, author, true);
+  const vault = {...first.vault, vaultId: 'restored-vault', identities: [{...first.vault.identities[0], addedAt: 9}]};
+  reconcileHardBlocks(store, vault, true);
+  const session: BlockOwner = {epoch: 3, vault};
+  assert.deepEqual(createHardBlocks(store, () => session).read(user), [author]);
+  assert.equal(store.getAllKeysSync().length, 1);
+});

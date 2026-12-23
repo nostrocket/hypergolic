@@ -50,6 +50,8 @@ final class FakeFiles: EncryptedFiles, Sendable {
   func prepare() throws { try step("prepare", empty: ()) { $0.prepared = true } }
   func read(_ slot: SecretSlot) throws -> Data? { try step("read:\(slot.name)", empty: nil) { $0.values[slot.name] } }
   func writeAtomically(_ slot: SecretSlot, data: Data) throws { try step("write:\(slot.name)", empty: ()) { $0.values[slot.name] = data } }
+  func setAside(label: String) throws { throw StoreFailure.unavailable }
+  func hasSetAside() throws -> Bool { false }
   func remove(_ slot: SecretSlot) throws { try step("remove:\(slot.name)", empty: ()) { $0.values[slot.name] = nil } }
 }
 

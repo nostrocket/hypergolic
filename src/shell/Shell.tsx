@@ -60,6 +60,8 @@ const noPending = new Set<string>();
 export interface SettingsActions {
   identity?: ShellIdentity;
   closeSettings: () => void;
+  /** Opens on the backup review, for the reminder on Home. */
+  startWithBackup?: boolean;
   indexHeader: ReactNode;
   backHandler: RefObject<(() => void) | null>;
   openBundledTest: () => void;
@@ -131,6 +133,13 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
+function useSettingsScreen() {
+  const [settings, setSettings] = useState(false);
+  const [backupFirst, setBackupFirst] = useState(false);
+  const showSettings = (backup: boolean) => { setBackupFirst(backup); setSettings(true); };
+  return {settings, setSettings, backupFirst, showSettings};
+}
+
 export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
@@ -146,7 +155,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     if (controlledWorkspace === undefined) setLocalWorkspace(next);
     onWorkspaceChange?.(next);
   }, [onWorkspaceChange, controlledWorkspace]);
-  const [settings, setSettings] = useState(false);
+  const {settings, setSettings, backupFirst, showSettings} = useSettingsScreen();
   const [closingId, setClosingId] = useState<string | null>(null);
   const [handleDragging, setHandleDragging] = useState(false);
   const {busy, busyRef, runAnimation} = useWorkspaceAnimation();
@@ -233,7 +242,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     requestAnimationFrame(() => overview.current?.focusCard(lastCloseId.current));
   };
   const confirmClose = () => { if (closingId) closeSession(closingId); };
-  const openSettings = () => { if (!blocked && !busyRef.current && !closeChecks.isPending()) { dismissForNavigation(); setSettings(true); } };
+  const openSettings = (start?: 'backup') => { if (!blocked && !busyRef.current && !closeChecks.isPending()) { dismissForNavigation(); showSettings(start === 'backup'); } };
   const openFixture = useBundledNapplets({ current, runtime, position, progress, change, setSettings });
   const openBundledTest = () => openFixture('ux-lab');
   const publishedActions = () => publishedSettingsActions({
@@ -276,7 +285,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <FeedNotice workspace={workspace} hidden={stageBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
         <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
-          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
+          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} onBackup={() => openSettings('backup')} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
           onHandleStart={() => { setHandleDragging(true); dismissForNavigation(); cancelAnimation(position); }}
@@ -296,7 +305,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         onDismiss={dismissMenu} onOverview={() => { clearMenu(); openOverview(); }}
         onSettings={() => { clearMenu(); openSettings(); }} onClose={() => { clearMenu(); requestClose(menuSession.id); }} />}
       <ClosePrompt title={workspace.sessions.find(session => session.id === closingId)?.title ?? null} onKeepOpen={keepOpen} onClose={confirmClose} onDismiss={() => overview.current?.focusCard(lastCloseId.current)} />
-      <ShellSettings settings={settings} blocked={blocked} identity={identity} SettingsContent={SettingsContent}
+      <ShellSettings settings={settings} startWithBackup={backupFirst} blocked={blocked} identity={identity} SettingsContent={SettingsContent}
         publishedSessions={workspace.sessions.filter(session => session.source === 'published' && !snapshotEventId(session.appId))}
         openSettings={() => setSettings(false)} openBundledTest={openBundledTest} openFixture={openFixture}
         openPublished={openPublished} checkPublishedUpdate={checkPublishedUpdate} />
@@ -305,6 +314,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
 }
 
 interface ShellSettingsProps {
+  startWithBackup: boolean;
   settings: boolean;
   blocked: boolean;
   identity?: ShellIdentity;
@@ -363,7 +373,7 @@ function confirmWorkspaceNappletClose({ closingId, current, onBeforeClose, runti
   requestAnimationFrame(() => overview.current?.focusCard(null));
 }
 
-function ShellSettings({ settings, blocked, identity, SettingsContent, publishedSessions, openSettings, openBundledTest, openFixture, openPublished, checkPublishedUpdate }: ShellSettingsProps) {
+function ShellSettings({ settings, startWithBackup, blocked, identity, SettingsContent, publishedSessions, openSettings, openBundledTest, openFixture, openPublished, checkPublishedUpdate }: ShellSettingsProps) {
   const { styles } = useShellStyles(createStyles);
   const {fontScale} = useWindowDimensions();
   const settingsClose = useRef<ViewInstance>(null);
@@ -382,7 +392,7 @@ function ShellSettings({ settings, blocked, identity, SettingsContent, published
     }}>
       <SafeAreaProvider><SafeAreaView style={styles.settingsScreen} onAccessibilityEscape={back}>
         <SettingsKeyboardViewport>
-        {settings && (SettingsContent ? <SettingsContent identity={identity} closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
+        {settings && (SettingsContent ? <SettingsContent identity={identity} startWithBackup={startWithBackup} closeSettings={openSettings} indexHeader={indexHeader} backHandler={backHandler}
           openBundledTest={openBundledTest} openStateLab={openFixture} openPublished={openPublished}
           publishedSessions={publishedSessions} checkPublishedUpdate={checkPublishedUpdate} /> : <>{indexHeader}<ScrollView contentContainerStyle={styles.settingsBody}>
           <Text selectable testID="settings-full-npub" style={styles.settingsText}>{identity ? identity.npub : 'Identity is not configured in this build.'}</Text>

@@ -24,7 +24,7 @@ const mocks = {
  export function requireNativeView(name) { return name; }
  export function requireOptionalNativeModule(name) { try { return requireNativeModule(name); } catch { return null; } }`,
  'react-native': `import {forbidden} from 'test:fixture'; export const Platform={OS:'ios'}; export const Alert={alert:()=>forbidden('native-alert')};
- export const AppState={addEventListener:()=>forbidden('native-app-state-listener')};
+ export const AppState={addEventListener:()=>forbidden('native-app-state-listener')}; export const BackHandler={addEventListener:()=>forbidden('native-back-listener')};
  export function useWindowDimensions() { return {width:390,height:844,scale:3,fontScale:1}; }
  export const Button='Button',FlatList='FlatList',TextInput='TextInput',Switch='Switch',KeyboardAvoidingView='KeyboardAvoidingView';
  export const View='View',Text='Text',Pressable='Pressable',ActivityIndicator='ActivityIndicator',Modal='Modal',ScrollView='ScrollView',StatusBar='StatusBar'; export const useColorScheme=()=> 'light'; export const StyleSheet={create:value=>value};`,
@@ -36,7 +36,7 @@ const mocks = {
  'react-native-safe-area-context': `export const SafeAreaView='SafeAreaView',SafeAreaProvider='SafeAreaProvider';`,
  'react': `export * from '${root}/node_modules/react/index.js'; import {fixture} from 'test:fixture';
  export function useEffect(effect) { fixture.hooks?.effect(effect); }
- export function useState(initial) { return fixture.hooks.state(initial); }
+ export function useState(initial) { return fixture.hooks ? fixture.hooks.state(initial) : [initial,()=>{}]; }
  export function useMemo(create) { return create(); } export function useContext(context) { return context._currentValue; } export function useSyncExternalStore(subscribe,getState) { return getState(); }`,
  'native-identity-owner': `import {fixture} from 'test:fixture'; export function claimIdentityOwner(){fixture.calls.push('claim');return fixture.claim;}`,
  'crypto-bootstrap': `import {fixture} from 'test:fixture'; export function initializeNativeRandom(){fixture.calls.push('initialize-random');}`,

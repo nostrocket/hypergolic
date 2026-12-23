@@ -39,7 +39,8 @@ regenerate and compile each affected platform. Documentation-only changes need
 link, command, whitespace and privacy checks.
 
 The final quality requirement is React Doctor and aislop at 100/100 without
-hiding findings. A local React Doctor run with scoring disabled does not provide
+hiding findings. The aislop score excludes Python files, and `pnpm run audit`
+reports dependency advisories separately. A local React Doctor run with scoring disabled does not provide
 that numeric result. Report blocked or unrun checks explicitly. Compilation,
 browser fixtures and Simulator results each have a narrower scope than complete
 Android/iOS acceptance.

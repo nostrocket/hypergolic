@@ -41,6 +41,7 @@
     },
     "plugins": [
       "./plugins/withUnsignedRelease.cjs",
+      "./plugins/withVerifiedGradle.cjs",
       [
         "expo-build-properties",
         {

@@ -104,8 +104,26 @@ public struct ExcludedAtomicFiles: EncryptedFiles {
       try syncDirectory()
     } catch { throw StoreFailure.unavailable }
   }
-  private func syncDirectory() throws {
-    let fd = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+  private var keptPrefix: String { root.lastPathComponent + "-damaged-" }
+  public func hasSetAside() throws -> Bool {
+    do {
+      return try FileManager.default.contentsOfDirectory(atPath: root.deletingLastPathComponent().path)
+        .contains { $0.hasPrefix(keptPrefix) }
+    } catch { throw StoreFailure.unavailable }
+  }
+  public func setAside(label: String) throws {
+    guard Receipt.isID(label) else { throw StoreFailure.invalidInput }
+    guard let s = try statPath(root) else { return }
+    guard s.st_mode & S_IFMT == S_IFDIR else { throw StoreFailure.corruptState }
+    let suffix = try entropy.bytes(count: 8).map { String(format: "%02x", $0) }.joined()
+    let parent = root.deletingLastPathComponent()
+    let target = parent.appendingPathComponent(keptPrefix + label + "-" + suffix, isDirectory: true)
+    guard try statPath(target) == nil, rename(root.path, target.path) == 0 else { throw StoreFailure.unavailable }
+    try syncDirectory(parent)
+  }
+  private func syncDirectory() throws { try syncDirectory(root) }
+  private func syncDirectory(_ directory: URL) throws {
+    let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { throw StoreFailure.unavailable }
     let result = fsync(fd), closed = Darwin.close(fd)
     guard result == 0, closed == 0 else { throw StoreFailure.unavailable }

@@ -76,9 +76,17 @@ public final class VaultProofActivity extends Activity {
       denied(() -> NativeKeyEncoding.encode(new byte[32]));
     } finally { Arrays.fill(scalar, (byte)0); Arrays.fill(nsec, '\0'); if (decoded != null) Arrays.fill(decoded, (byte)0); }
   }
+  /** The first identity of a new installation is created on request, never by opening. */
+  private static String start(NativeVault vault, Object owner) throws Exception {
+    String opened = vault.open(owner); JSONObject value = new JSONObject(opened);
+    if (value.getJSONArray("identities").length() > 0) return opened;
+    return vault.create(owner, value.getString("vaultId"), value.getLong("revision"));
+  }
   private void fresh() throws Exception {
     check(!file().exists()); vault = new NativeVault(owner, this);
-    JSONObject value = json(vault.open(owner));
+    JSONObject empty = json(vault.open(owner));
+    check(empty.getJSONArray("identities").length() == 0); check(empty.isNull("selectedPubkey")); check(!file().exists());
+    JSONObject value = json(start(vault, owner));
     check(value.optLong("revision") == 1); check(value.getJSONArray("identities").length() == 1);
     check(value.getJSONArray("identities").getJSONObject(0).getString("origin").equals("generated"));
     check(value.optString("selectedPubkey").matches("[a-f0-9]{64}"));
@@ -131,7 +139,7 @@ public final class VaultProofActivity extends Activity {
     check(snapshot().toString().equals(fullCurrent.toString()));
     JSONObject background = prepare(3, fullCurrent); vault.close();
     check(!vault.importActive(owner, background.getString("handle"), id(fullCurrent), revision(fullCurrent)));
-    check(json(vault.open(owner)).toString().equals(fullCurrent.toString()));
+    check(json(start(vault, owner)).toString().equals(fullCurrent.toString()));
     vault.delete(owner, generated, id(fullCurrent), revision(fullCurrent));
     JSONObject deleted = snapshot(); check(deleted.getJSONArray("identities").length() == 15); check(deleted.getLong("revision") == revision(fullCurrent) + 1);
   }
@@ -139,7 +147,7 @@ public final class VaultProofActivity extends Activity {
     for (String lane : new String[]{"import", "select", "delete"}) {
       resetFixture();
       vault = new NativeVault(owner, this);
-      JSONObject first = json(vault.open(owner));
+      JSONObject first = json(start(vault, owner));
       JSONObject second = commit(prepare(3, first), first);
       JSONObject third = commit(prepare(4, second), second);
       NativeVaultSession session = new NativeVaultSession(); session.activate(() -> true);
@@ -155,7 +163,7 @@ public final class VaultProofActivity extends Activity {
       catch (Exception cancelled) { replyFailure = receipt.failure(cancelled); }
       check(replyFailure instanceof NativeVault.Error && ((NativeVault.Error)replyFailure).code.equals("READBACK_FAILED"));
       vault.close(); vault = new NativeVault(owner, this);
-      JSONObject durable = json(vault.open(owner));
+      JSONObject durable = json(start(vault, owner));
       check(durable.getLong("revision") == third.getLong("revision") + 1);
       if (lane.equals("delete")) check(durable.getJSONArray("identities").length() == 2);
       else if (lane.equals("select")) check(durable.getString("selectedPubkey").equals(removed));
@@ -172,7 +180,7 @@ public final class VaultProofActivity extends Activity {
     resetFixture();
     long[] clock = {100};
     vault = new NativeVault(owner, this, () -> clock[0]);
-    JSONObject initial = json(vault.open(owner));
+    JSONObject initial = json(start(vault, owner));
     byte[] scalar = new byte[32]; scalar[31] = 9;
     String user;
     try (NativeSigningKey key = NativeSigningKey.importScalar(scalar)) { user = key.publicKey(); }
@@ -195,7 +203,7 @@ public final class VaultProofActivity extends Activity {
     denied(() -> vault.signingKey(owner, user, id(connected), revision(connected)));
     denied(() -> vault.backupScalar(owner, user, id(connected), revision(connected)));
     vault.close();
-    check(json(vault.open(owner)).toString().equals(connected.toString()));
+    check(json(start(vault, owner)).toString().equals(connected.toString()));
     try (NativeRemoteBinding read = vault.remoteSigning(owner, user, id(connected), revision(connected))) {
       check(read.client.publicKey().equals(client));
       check(read.peer.equals(peer));
@@ -250,7 +258,7 @@ public final class VaultProofActivity extends Activity {
     for (String lane : new String[]{"connect", "method", "disconnect", "local-delete"}) {
       resetFixture();
       vault = new NativeVault(owner, this);
-      JSONObject first = json(vault.open(owner));
+      JSONObject first = json(start(vault, owner));
       String user = first.getString("selectedPubkey");
       NativeRemoteBinding capability = binding(peer);
       JSONObject prepared = json(vault.prepareRemote(owner, user, capability, android.os.SystemClock.elapsedRealtime() + 120_000,
@@ -273,7 +281,7 @@ public final class VaultProofActivity extends Activity {
       catch (Exception cancelled) { reply = receipt.failure(cancelled); }
       check(reply instanceof NativeVault.Error && ((NativeVault.Error)reply).code.equals("READBACK_FAILED"));
       vault.close(); vault = new NativeVault(owner, this);
-      JSONObject cold = json(vault.open(owner));
+      JSONObject cold = json(start(vault, owner));
       check(cold.getLong("revision") == before.getLong("revision") + 1);
       check(cold.getString("selectedPubkey").equals(user));
       JSONObject methods = json(vault.methods(owner, user, id(cold), revision(cold)));
@@ -292,7 +300,7 @@ public final class VaultProofActivity extends Activity {
     resetFixture();
     long[] clock = {100};
     vault = new NativeVault(owner, this, () -> clock[0]);
-    JSONObject initial = json(vault.open(owner));
+    JSONObject initial = json(start(vault, owner));
     String user = initial.getString("selectedPubkey");
     byte[] scalar = new byte[32]; scalar[31] = 7;
     String peer;
@@ -338,7 +346,7 @@ public final class VaultProofActivity extends Activity {
       check(metadata.getString("selectedMethod").equals("local"));
       check(metadata.getJSONArray("methods").getJSONObject(1).getJSONArray("relays").getString(0).equals("wss://relay2.example.org"));
       vault.close();
-      check(json(vault.open(owner)).toString().equals(committed.toString()));
+      check(json(start(vault, owner)).toString().equals(committed.toString()));
       try (NativeRemoteBinding read = vault.savedRemote(owner, user, id(committed), revision(committed))) {
         check(read.client.publicKey().equals(client));
         check(read.peer.equals(peer));
@@ -351,7 +359,7 @@ public final class VaultProofActivity extends Activity {
   private void legacyFormatCases() throws Exception {
     resetFixture();
     vault = new NativeVault(owner, this);
-    JSONObject initial = json(vault.open(owner));
+    JSONObject initial = json(start(vault, owner));
     byte[] scalar = new byte[32]; scalar[31] = 9;
     byte[] legacy = null;
     String pubkey;
@@ -367,7 +375,7 @@ public final class VaultProofActivity extends Activity {
     } finally { Arrays.fill(scalar, (byte)0); if (legacy != null) Arrays.fill(legacy, (byte)0); }
     vault.close();
     byte[] original = Files.readAllBytes(file().toPath());
-    JSONObject reopened = json(vault.open(owner));
+    JSONObject reopened = json(start(vault, owner));
     check(reopened.getString("selectedPubkey").equals(pubkey));
     check(json(vault.methods(owner, pubkey, id(reopened), revision(reopened))).getString("selectedMethod").equals("local"));
     check(Arrays.equals(original, Files.readAllBytes(file().toPath())));
@@ -403,7 +411,7 @@ public final class VaultProofActivity extends Activity {
     } finally { Arrays.fill(bytes, (byte)0); }
   }
   private JSONObject installHgv3Fixture(long[] clock) throws Exception {
-    resetFixture(); vault = new NativeVault(owner, this, () -> clock[0]); JSONObject created = json(vault.open(owner));
+    resetFixture(); vault = new NativeVault(owner, this, () -> clock[0]); JSONObject created = json(start(vault, owner));
     try (NativeSigningKey user = fixtureKey(9); NativeSigningKey other = fixtureKey(7); NativeSigningKey client = fixtureKey(2); NativeSigningKey peer = fixtureKey(3);
          NativeSecretBuffer bytes = new NativeSecretBuffer(512); java.io.DataOutputStream output = new java.io.DataOutputStream(bytes)) {
       output.writeInt(0x48475633); output.writeLong(1); output.write(NativeVault.hex(id(created)));
@@ -416,7 +424,7 @@ public final class VaultProofActivity extends Activity {
       byte[] legacy = bytes.toByteArray(); try { new NativeVaultFile(this).write(legacy, false); } finally { Arrays.fill(legacy, (byte)0); }
     }
     vault.close(); byte[] before = Files.readAllBytes(file().toPath());
-    vault = new NativeVault(owner, this, () -> clock[0]); JSONObject opened = json(vault.open(owner));
+    vault = new NativeVault(owner, this, () -> clock[0]); JSONObject opened = json(start(vault, owner));
     check(id(opened).equals(id(created))); check(revision(opened) == 1);
     check(json(vault.methods(owner, opened.getString("selectedPubkey"), id(opened), revision(opened))).getString("selectedMethod").equals("local"));
     try { check(Arrays.equals(before, Files.readAllBytes(file().toPath()))); } finally { Arrays.fill(before, (byte)0); }
@@ -450,7 +458,7 @@ public final class VaultProofActivity extends Activity {
     byte[] committed = Files.readAllBytes(file().toPath());
     denied(() -> vault.commitAndroidSigner(owner, handle, id(connected), revision(connected)));
     try { check(Arrays.equals(committed, Files.readAllBytes(file().toPath()))); } finally { Arrays.fill(committed, (byte)0); }
-    vault.close(); vault = new NativeVault(owner, this, () -> clock[0]); check(json(vault.open(owner)).toString().equals(connected.toString()));
+    vault.close(); vault = new NativeVault(owner, this, () -> clock[0]); check(json(start(vault, owner)).toString().equals(connected.toString()));
     check(vault.androidSigning(owner, user, id(connected), revision(connected)).sameInstallation(binding));
     JSONObject methods = json(vault.methods(owner, user, id(connected), revision(connected)));
     check(methods.getString("selectedMethod").equals("nip55") && methods.getJSONArray("methods").length() == 3);
@@ -482,23 +490,23 @@ public final class VaultProofActivity extends Activity {
   private void fileCases() throws Exception {
     vault.close(); byte[] original = Files.readAllBytes(file().toPath());
     Files.write(new File(file().getPath() + ".new").toPath(), new byte[]{1, 2});
-    vault = new NativeVault(owner, this); vault.open(owner); check(Arrays.equals(original, Files.readAllBytes(file().toPath()))); vault.close();
+    vault = new NativeVault(owner, this); start(vault, owner); check(Arrays.equals(original, Files.readAllBytes(file().toPath()))); vault.close();
     byte[] damaged = original.clone(); damaged[damaged.length - 1] ^= 1; Files.write(file().toPath(), damaged);
-    vault = new NativeVault(owner, this); denied(() -> vault.open(owner)); check(Arrays.equals(damaged, Files.readAllBytes(file().toPath())));
-    Files.write(file().toPath(), original); vault = new NativeVault(owner, this); vault.open(owner); vault.close();
-    check(file().delete()); vault = new NativeVault(owner, this); denied(() -> vault.open(owner)); check(!file().exists());
+    vault = new NativeVault(owner, this); denied(() -> start(vault, owner)); check(Arrays.equals(damaged, Files.readAllBytes(file().toPath())));
+    Files.write(file().toPath(), original); vault = new NativeVault(owner, this); start(vault, owner); vault.close();
+    check(file().delete()); vault = new NativeVault(owner, this); denied(() -> start(vault, owner)); check(!file().exists());
     Files.write(file().toPath(), original);
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null); keys.deleteEntry(ALIAS);
-    vault = new NativeVault(owner, this); denied(() -> vault.open(owner)); check(!keys.containsAlias(ALIAS)); check(Arrays.equals(original, Files.readAllBytes(file().toPath())));
+    vault = new NativeVault(owner, this); denied(() -> start(vault, owner)); check(!keys.containsAlias(ALIAS)); check(Arrays.equals(original, Files.readAllBytes(file().toPath())));
     resetFixture(); Files.write(new File(file().getPath() + ".new").toPath(), new byte[]{1, 2});
-    vault = new NativeVault(owner, this); denied(() -> vault.open(owner)); check(!keys.containsAlias(ALIAS));
+    vault = new NativeVault(owner, this); denied(() -> start(vault, owner)); check(!keys.containsAlias(ALIAS));
     resetFixture(); NativeVaultFile storage = new NativeVaultFile(this); storage.write(new byte[]{1, 2, 3}, true);
-    vault = new NativeVault(owner, this); denied(() -> vault.open(owner));
+    vault = new NativeVault(owner, this); denied(() -> start(vault, owner));
     resetFixture(); Arrays.fill(original, (byte)0); Arrays.fill(damaged, (byte)0);
   }
   private void publicIdentityCases() throws Exception {
     resetFixture(); vault = new NativeVault(owner, this);
-    JSONObject before = json(vault.open(owner)); String retained = before.getString("selectedPubkey");
+    JSONObject before = json(start(vault, owner)); String retained = before.getString("selectedPubkey");
     String publicKey = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
     denied(() -> vault.addPublicIdentity(owner, "00".repeat(32), id(before), revision(before)));
     check(snapshot().toString().equals(before.toString()));
@@ -517,7 +525,7 @@ public final class VaultProofActivity extends Activity {
     denied(() -> vault.addPublicIdentity(owner, publicKey, id(added), revision(added)));
     check(vault.committedWrites() == writes);
     vault.close(); vault = new NativeVault(owner, this);
-    check(json(vault.open(owner)).toString().equals(added.toString()));
+    check(json(start(vault, owner)).toString().equals(added.toString()));
     JSONObject restored = json(vault.select(owner, retained, id(added), revision(added)));
     denied(() -> vault.signingKey(owner, publicKey, id(added), revision(added)));
     try (NativeSigningKey key = vault.signingKey(owner, retained, id(restored), revision(restored))) { check(key.publicKey().equals(retained)); }
@@ -526,7 +534,7 @@ public final class VaultProofActivity extends Activity {
   private void cold() throws Exception {
     JSONObject expected = new JSONObject(new String(Files.readAllBytes(new File(getFilesDir(), "restart.json").toPath()), StandardCharsets.UTF_8));
     long[] clock = {100}; vault = new NativeVault(owner, this, () -> clock[0]);
-    check(json(vault.open(owner)).toString().equals(expected.toString()));
+    check(json(start(vault, owner)).toString().equals(expected.toString()));
     codecCases(); inventoryCases(clock); assertions += NativeSessionRaceProof.run();
     JSONObject state = snapshot(); String key = state.getString("selectedPubkey");
     String event = "{\"pubkey\":\"" + key + "\",\"created_at\":1760000000,\"kind\":1,\"tags\":[[\"t\",\"native-vault-proof\"]],\"content\":\"Stored native key after encrypted cold restart\"}";

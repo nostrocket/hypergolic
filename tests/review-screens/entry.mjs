@@ -9,3 +9,8 @@ export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
+export {IdentityBackup} from '../../src/shell/IdentityBackup';
+export {FirstRun} from '../../src/shell/FirstRun';
+export {BackupReminder} from './backup-reminder';
+export {IdentityRecovery} from '../../src/shell/IdentityRecovery';
+export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';

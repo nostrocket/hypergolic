@@ -180,9 +180,13 @@ export function captureQueryEvent(input: unknown, filters: readonly QueryFilter[
 /** Synchronous paths retain fresh JS Schnorr verification; captured rows have no cache symbols. */
 export function verifyQueryEvent(input: unknown, filters: readonly QueryFilter[], phase: QueryPhase = 'stored', followOwner?: string): NostrEvent {
   const event = captureQueryEvent(input, filters, phase, followOwner);
+  verifyCapturedSignature(event);
+  return event;
+}
+export function verifyCapturedSignature(event: NostrEvent): void {
+  if (!isCapturedQueryEvent(event)) return fail();
   // verifyEvent writes a cache symbol, so verify a fresh mutable exact-field copy.
   try { if (!verifyEvent({...event})) return fail(); } catch { return fail(); }
-  return event;
 }
 export function selectQueryEvents(events: readonly NostrEvent[], filters: readonly QueryFilter[]): readonly Readonly<{ event: NostrEvent }>[] {
   const sorted = [...events].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

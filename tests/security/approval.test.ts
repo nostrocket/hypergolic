@@ -86,6 +86,40 @@ test('unfocused pending work survives while dismissal pauses all review until re
 test('background retains unapproved work but requires foreground then resume', () => {
   const native = new Native(); native.issue('one'); const service = make(native); const id = current(service, 'one'); service.background(); assert.equal(service.getSnapshot().pending, 1); service.resume(); assert.equal(service.getSnapshot().current, null); service.foreground(); assert.equal(service.getSnapshot().current, null); service.resume(); assert.equal(service.getSnapshot().current!.id, id);
 });
+test('leaving with nothing waiting does not hide the next request, on either lifecycle path', () => {
+  for (const away of ['background', 'inactive'] as const) {
+    const native = new Native(); native.issue('one'); const service = make(native);
+    service.focus('one'); updateApprovalAppState(service, away);
+    assert.equal(service.getSnapshot().current, null);
+    updateApprovalAppState(service, 'active');
+    assert.equal(service.getSnapshot().reviewPaused, false);
+    service.enqueue('one', [relay]);
+    assert.equal(service.getSnapshot().current?.origin.sessionId, 'one');
+  }
+});
+test('the pause ends once every request that was waiting is gone', () => {
+  const native = new Native(); const first = native.issue('one'); native.issue('two', origin('one')); const service = make(native);
+  current(service, 'one'); service.background(); service.foreground();
+  assert.equal(service.getSnapshot().reviewPaused, true);
+  native.state(first.lease).live = false; service.refresh();
+  assert.equal(service.getSnapshot().reviewPaused, false);
+  service.enqueue('two', [relay]); assert.notEqual(service.getSnapshot().current, null);
+});
+test('a pause the user chose survives an empty queue and an app switch until Resume', () => {
+  const native = new Native(); native.issue('one'); native.issue('two', origin('one')); const service = make(native);
+  service.dismiss(current(service, 'one'));
+  service.background(); service.foreground();
+  service.enqueue('two', [relay]);
+  assert.equal(service.getSnapshot().reviewPaused, true); assert.equal(service.getSnapshot().current, null);
+  service.resume(); assert.notEqual(service.getSnapshot().current, null);
+});
+test('waiting counts only the focused session', () => {
+  const native = new Native(); native.issue('a'); native.issue('a2', origin('a')); native.issue('b'); const service = make(native);
+  for (const token of ['a', 'a2', 'b']) service.enqueue(token, [relay]);
+  for (const [focus, waiting] of [['a', 2], ['b', 1], [null, 0]] as const) {
+    service.focus(focus); assert.deepEqual([service.getSnapshot().waiting, service.getSnapshot().pending], [waiting, 3]);
+  }
+});
 test('focus change and background abort delayed signing and revoke old leases', async () => {
   const native = new Native(); native.issue('one'); native.issue('two'); const delayed = deferred<unknown>(); const service = make(native, { sign: async () => delayed.promise }); const id = current(service, 'one'); const pending = service.approve(id); service.focus('two'); delayed.resolve({}); await assert.rejects(pending); assert.equal(native.cancelled, 1);
   const second = current(service, 'two'); const running = service.approve(second); service.background(); await assert.rejects(running); assert.equal(native.cancelled, 2);
@@ -235,7 +269,7 @@ test('background after publication dispatch retains uncertainty after the pendin
 
 
 test('exact native handoff waits for foreground delivery and keeps unrelated review paused', async () => {
-  const native = new Native(), taken = native.issue('one'), gate = deferred<unknown>();
+  const native = new Native(), taken = native.issue('one'), gate = deferred<unknown>(); native.issue('two');
   let status: 'pending' | 'resumed' | null = null, publication = 0, captured: any;
   const service = make(native, {
     handoffState(source) { assert.deepEqual(source, { kind: 'approval', token: 'one' }); return status; },
@@ -245,15 +279,17 @@ test('exact native handoff waits for foreground delivery and keeps unrelated rev
       return relays.map(relay => ({ relay, eventId: event.id, status: 'accepted' as const, reason: '' }));
     },
   });
+  service.enqueue('two', [relay]);
   const pending = service.approve(current(service, 'one'));
   status = 'pending'; native.state(taken.lease).live = false; service.background(); service.refresh();
-  assert.equal(service.getSnapshot().pending, 1); assert.equal(native.cancelled, 0); assert.equal(publication, 0);
+  assert.equal(service.getSnapshot().pending, 2); assert.equal(native.cancelled, 0); assert.equal(publication, 0);
   status = 'resumed'; native.state(taken.lease).live = true; gate.resolve(sign(captured));
   await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(publication, 0);
   service.foreground(); await pending;
   assert.equal(publication, 1); assert.equal(service.getSnapshot().reviewPaused, true);
-  native.issue('two'); service.enqueue('two', [relay]); service.focus('two');
-  assert.equal(service.getSnapshot().current, null);
+  service.focus('two'); assert.equal(service.getSnapshot().current, null);
+  service.reject('unknown'); service.resume(); service.reject(service.getSnapshot().current!.id);
+  assert.equal(service.getSnapshot().reviewPaused, false);
 });
 
 for (const action of ['close', 'revision', 'query-error', 'native-revoke', 'second-background'] as const) {
@@ -402,4 +438,15 @@ test('Lean relay-publish returns the approved event after the relay acknowledges
   await service.approve(service.getSnapshot().current!.id);
   assert.deepEqual(effects, ['sign', 'publish']);
   assert.deepEqual(JSON.parse(native.responses[0]!), {...expected, event: signed, eventId: signed.id});
+});
+
+test('an accepted publication is reported once for its account, and a refused one is not', async () => {
+  for (const [status, expected] of [['accepted', 1], ['rejected', 0]] as const) {
+    const native = new Native(), reported: string[] = []; native.issue('one');
+    const service = make(native, { published: account => { reported.push(account); },
+      publishEvent: async (verified, destinations) => destinations.map(relay => ({ relay, eventId: verified.id, status, reason: '' })) });
+    const id = current(service, 'one'), account = service.getSnapshot().current!.event.selectedPubkey;
+    await service.approve(id);
+    assert.deepEqual(reported, expected ? [account] : []);
+  }
 });
