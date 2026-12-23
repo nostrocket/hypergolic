@@ -279,7 +279,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: macro88/napplets
-          ref: 34a7c447668b4738ac39c16c743120dce4facec1
+          ref: 6fe547f5fa82431193e8ad4bd1dec4f88ac157a8
           path: .canonical-napplets
           persist-credentials: false
       - name: Compare the bundled HTML with the Studio build
@@ -364,10 +364,14 @@ jobs:
         run: test "$SHARED" = success && test "$LABS" = success && test "$RUNTIME" = success
 
   ios-compile:
-    runs-on: xcode-27
+    # Pull requests build on Intel Macs, because GitHub often drops xcode-27 jobs that find no runner.
+    # main keeps the Xcode that releases use, and a release needs a passing run there.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'xcode-27' }}
     env:
       HYPERGOLIC_FIPS: '1'
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      XCODE: ${{ github.event_name == 'pull_request' && '26.6' || '27.1' }}
+      IPHONE_SDK: ${{ github.event_name == 'pull_request' && '26.5' || '27.1' }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ github.event_name == 'pull_request' && '26.6' || '27.1' }}.app/Contents/Developer
       EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -387,8 +391,8 @@ jobs:
           python3 -B native/fips/toolchain.py cargo test --workspace --locked --all-features --manifest-path native/fips/Cargo.toml --lib
       - name: Verify selected Apple toolchain
         run: |
-          test "$(xcodebuild -version | head -n 1)" = 'Xcode 27.1'
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = '27.1'
+          test "$(xcodebuild -version | head -n 1)" = "Xcode $XCODE"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "$IPHONE_SDK"
       - name: Verify native CVM reply filter and initialization correlation
         run: |
           xcrun swiftc -swift-version 6 -warnings-as-errors \

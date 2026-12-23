@@ -2539,7 +2539,7 @@ SPEC CHECKSUMS:
   HypergolicIdentityOwner: ffcc477037fd0809b9080cac9e168f4496d89a49
   HypergolicIdentityStore: ee94577d68b00d4fc1563835e7c508e0974385f1
   HypergolicNappletHost: b002b9a5a8bdb2fc468551cb665a61ca6a2c58ae
-  HypergolicSignerCore: 829054f3dd1010e906c037daf7aad35fa0c4d786
+  HypergolicSignerCore: 78cae70ec35c17e2552f5b8a0b28c78682782381
   libavif: 5f8e715bea24debec477006f21ef9e95432e254d
   libdav1d: 23581a4d8ec811ff171ed5e2e05cd27bad64c39f
   libwebp: af5937a13536ef73f3784d69cc342b98961acf33
