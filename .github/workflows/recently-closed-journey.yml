@@ -20,7 +20,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app.apk
-          key: scratch-closed-apk-1
+          key: scratch-closed-apk-2
           lookup-only: true
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.app.outputs.cache-hit != 'true'
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: {persist-credentials: false}
       - uses: actions/cache/restore@v4
-        with: {path: app.apk, key: scratch-closed-apk-1, fail-on-cache-miss: true}
+        with: {path: app.apk, key: scratch-closed-apk-2, fail-on-cache-miss: true}
       - name: Prepare the emulator and its network
         run: |
           sudo apt-get update > /dev/null; sudo apt-get install -y imagemagick > /dev/null

@@ -41,18 +41,19 @@ class RecentlyClosed(Journey):
                 db = sqlite3.connect(f'{folder}/{name}')
                 for (table,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'").fetchall():
                     columns = [column[1] for column in db.execute(f'PRAGMA table_info("{table}")')]
-                    if 'user' in columns:
+                    owner = next((name for name in ('user', 'owner') if name in columns), None)
+                    if owner:
                         for row in db.execute(f'SELECT * FROM "{table}"'):
                             item = dict(zip(columns, [value.hex() if isinstance(value, bytes) else value for value in row]))
-                            rows.setdefault(item['user'], {}).setdefault(f'{name}:{table}', []).append(item)
+                            rows.setdefault(item[owner], {}).setdefault(f'{name}:{table}', []).append(item)
                 db.close()
         return rows
 
     def gone(self, user, rows):
-        """Main already leaves the downloaded napplet code behind. Report that, and accept nothing else."""
+        """No row of any store may remain."""
         left = {name.split(':')[1]: len(items) for name, items in rows.get(user, {}).items()}
         print(f'  rows left for the deleted identity: {left}', flush=True)
-        self.expect(set(left) <= {'verified_published_artifacts'}, 'Rows left for the deleted identity: ' + str(left))
+        self.expect(not left, 'Rows left for the deleted identity: ' + str(left))
 
     def workspace(self, user, rows=None):
         tables = (rows or self.stores()).get(user, {})
