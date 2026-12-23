@@ -6,11 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# A new push replaces the pull request's earlier run, which frees scarce Mac
-# runners. Each commit on main keeps its own run, because releases need one.
+# Mac runners are scarce. A new push to a pull request replaces its earlier run.
+# On main, a run that has started finishes, and only the newest commit waits behind
+# it. A release needs a passing run for main's latest commit, which nothing replaces.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   quality:
     runs-on: ubuntu-24.04
@@ -420,8 +421,26 @@ jobs:
         run: node scripts/run-native-proofs.mjs macos
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios:production
-      - run: pod install
+      - name: Install exactly the pods in the reviewed lockfile
+        id: pods
         working-directory: ios
+        run: |
+          # Deployment mode also compares the CocoaPods version, which the runner image decides.
+          test ! -f Podfile.lock || sed -i '' "s/^COCOAPODS: .*/COCOAPODS: $(pod --version)/" Podfile.lock
+          pod install --deployment
+      - name: Resolve the pods again after a lockfile failure
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        working-directory: ios
+        run: |
+          pod install
+          diff -uN ../native/ios/Podfile.lock Podfile.lock || true
+      - name: Offer the resolved lockfile for review
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resolved-podfile-lock
+          path: ios/Podfile.lock
+          if-no-files-found: warn
       - name: Compile unsigned iPhoneOS Release
         run: >-
           xcodebuild -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic

@@ -29,7 +29,8 @@ export const Pressable = forwardRef(function Pressable({children, style, ...prop
   return createElement('Pressable', {...props, ref, style: typeof style === 'function' ? style(state) : style},
     typeof children === 'function' ? children(state) : children);
 });
-export const Platform = {OS: 'android', select: options => options.android ?? options.default};
+export const Platform = {OS: 'android', Version: 36, select: options => options[Platform.OS] ?? options.default};
+device.platform = Platform;
 export const StyleSheet = {create: styles => styles, flatten: style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean)), hairlineWidth: 1, absoluteFill: {}};
 export const useWindowDimensions = () => device.window;
 export const useColorScheme = () => 'light';

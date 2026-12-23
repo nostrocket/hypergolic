@@ -21,13 +21,29 @@ import Foundation
     try policy.replace([a]); let raced = policy.capture(a); let group = DispatchGroup(); group.enter()
     DispatchQueue.global().async {policy.clear(); group.leave()}; group.wait(); check(!policy.permits(raced))
     rejects {_ = try IdentityListAccess.Owner(user: a.user, publisher: a.publisher, appId: a.appId, scope: "private-bookmarks")}
-    let direct = try IdentityListAccess.Owner(user:a.user,publisher:a.publisher,appId:a.appId,scope:"relay-direct")
+    func message(_ version: String, _ card: String?) throws -> IdentityListAccess.Owner {
+      try .init(user: a.user, publisher: a.publisher, appId: a.appId, scope: "relay-direct", version: String(repeating: version, count: 64), card: card)
+    }
+    let direct = try message("3", "one"), remembered = try message("3", nil)
     let directPending = policy.capture(direct)
     try policy.replace([a])
     check(!policy.permits(directPending))
     try policy.replace([a,direct]); check(policy.permits(directPending))
+    try policy.replace([a,remembered]); check(policy.permits(directPending))
     try policy.replace([a]); check(!policy.permits(directPending))
     try policy.replace([a,direct]); check(!policy.permits(directPending)); check(policy.permits(policy.capture(direct)))
+    // A remembered version covers every card of that version. A temporary one covers only its card.
+    let otherCard = try message("3", "two"), otherVersion = try message("4", "one")
+    try policy.replace([a,remembered])
+    check(policy.permits(policy.capture(direct))); check(policy.permits(policy.capture(otherCard))); check(!policy.permits(policy.capture(otherVersion)))
+    try policy.replace([a,direct]); let temporary = policy.capture(direct), list = policy.capture(a)
+    check(policy.permits(temporary)); check(!policy.permits(policy.capture(otherCard))); check(!policy.permits(policy.capture(otherVersion)))
+    // Ending temporary access leaves other napplets' queued replies alone.
+    try policy.replace([a]); check(!policy.permits(temporary)); check(policy.permits(list))
+    let version = String(repeating: "3", count: 64)
+    for (scope, value, card) in [("relay-direct", nil, nil), ("relay-direct", "3", nil), ("zaps", version, nil), (nil, version, nil), (nil, nil, "one"), ("relay-direct", version, "not a card")] as [(String?, String?, String?)] {
+      rejects {_ = try IdentityListAccess.Owner(user: a.user, publisher: a.publisher, appId: a.appId, scope: scope, version: value, card: card)}
+    }
     print("PASS native identity-list Swift \(count) checks")
   }
 }
