@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "productionSources": {
-    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "f9ac9dc4e0cb9986b7fb6f51bd8e1758084f76854566773fe6a07bb71e4b863d"
+    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "bec6c842714dd4cd4d3543a309b71da31bd351b7d57c054bbd574cea4dbee11f"
   },
   "testSources": {
-    "Tests/NativeApprovalAuthorityTests.swift": "2eb9bfddbdb7ce37e90c64bfb443527073e820fd534610a32e3feee72dc8cb62"
+    "Tests/NativeApprovalAuthorityTests.swift": "217b401fad57a33c1a777982192995eea9bdd211f275e3d143975970a81a9141"
   },
   "harnessFiles": {
     "README.md": "2d729ae544807b84cf732c99d279aa09e91344334ca0c26bf4c2d3049ddf97a1",

@@ -6,11 +6,12 @@ import {useApprovalPresentation} from './useApprovalPresentation';
 import type { UploadService } from '../uploads/upload-service.ts';
 import { UploadProvider } from './UploadContext';
 import { UploadWorkspace, useUploadPresentation } from './UploadWorkspace';
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { ApprovalItem, ApprovalService, ApprovalSnapshot } from '../security/approval-service.ts';
 import { ApprovalSheet } from './ApprovalSheet';
+import { NativeReview, useReviewOwner } from './NativeReview';
 import { updateApprovalAppState } from './approval-lifecycle.ts';
 import { ApprovalProvider } from './ApprovalContext';
 import { Shell, type ShellProps } from './Shell';
@@ -23,7 +24,26 @@ const emptySlot = () => null;
 
 type Props = Omit<ShellProps, 'pendingApprovals' | 'onBeforeClose' | 'reviewBanner'> & { service: ApprovalService; uploads?: UploadService; cvm?:CvmService; reviewSlot?: ReviewSlot; epoch: number };
 
-const accountName = (identity: Props['identity']) => identity?.keyLabel || identity?.displayName;
+/** A local key is reviewed once, by native code. Every other method keeps the shell's sheet. */
+function SigningReview({item, service, workspace, identity, busy, blocked, mayApprove, approve}: Pick<Props, 'service' | 'workspace' | 'identity'> & {
+  item: ApprovalItem | null; busy: boolean; blocked: boolean; mayApprove(id: string): boolean;
+  approve: ReturnType<typeof useApprovalPresentation>['approve'];
+}) {
+  const owner = useReviewOwner(service, item), decidable = (id: string) => !busy && mayApprove(id);
+  const names = {nappletTitle: workspace?.sessions.find(session => session.id === item?.origin.sessionId)?.title ?? 'Napplet',
+    accountName: identity?.keyLabel || identity?.displayName};
+  const decline = (id: string) => { if (decidable(id)) service.reject(id); };
+  return <>
+    <NativeReview {...names} item={owner === 'native' ? item : null} busy={busy} blocked={blocked} service={service}
+      mayApprove={mayApprove} approve={approve} onDecline={decline}/>
+    <ApprovalSheet {...names} item={owner === 'sheet' ? item : null} busy={busy} error={null}
+      onApprove={(id, confirmedListId) => {
+        const current = service.getSnapshot().current;
+        if (mayApprove(id) && current?.id === id) approve(current, {confirmedListId});
+      }}
+      onReject={decline} onDismiss={id => { if (decidable(id)) service.dismiss(id); }}/>
+  </>;
+}
 
 /** Joins trusted presentation to the native-authoritative queue without blocking the guest host. */
 export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, workspace, footer, ...shell }: Props) {
@@ -40,7 +60,6 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
     presentation.receipt, presentation.outcome, uploadSnapshot.current, uploadSnapshot.pending,
     uploadSnapshot.active.length, uploadSnapshot.outcomes.length].some(Boolean);
   const showWorkspaceActions = !shown && !uploadSnapshot.current && !shell.blocked;
-  const title = workspace?.sessions.find(session => session.id === shown?.origin.sessionId)?.title ?? 'Napplet';
   return <ApprovalProvider value={service}><UploadProvider value={uploads ?? null}>
     <Shell {...shell} homeIdleBlocked={homeIdleBlocked} blocked={Boolean(shell.blocked||cvmShown)} hostActivityBlocked={Boolean(shell.blocked)} workspace={workspace} pendingApprovals={new Set([...snapshot.pendingSessionIds, ...uploadSnapshot.pendingSessionIds,...cvmSnapshot.pendingSessionIds])}
       reviewBanner={showWorkspaceActions && !held && !cvmShown && <ApprovalResume snapshot={snapshot} service={service} />}
@@ -49,25 +68,9 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
       onBeforeClose={session => {service.close(session.id); uploads?.close(session.id); cvm?.close(session.id); reviewSlot?.close(session.id);}} />
     {cvm&&<CvmReview service={cvm} slot={reviewSlot} workspace={workspace}/> }
     <ApprovalResults snapshot={snapshot} presentation={presentation} shown={shown!==null} showReceipt={showReceipt}/>
-    <ContinueToNativeSigner item={shown} blocked={Boolean(held || shell.blocked || cvmShown)} service={service}
-      mayApprove={mayApprove} approve={presentation.approve} />
-    <ApprovalSheet item={shown?.conversation ? null : shown} nappletTitle={title} accountName={accountName(shell.identity)} busy={held} error={null}
-      onApprove={(id, confirmedListId) => {if(mayApprove(id)&&snapshot.current?.id===id)presentation.approve(snapshot.current, confirmedListId);}}
-      onReject={id => {if(!held&&mayApprove(id))service.reject(id);}} onDismiss={id => {if(!held&&mayApprove(id))service.dismiss(id);}} />
+    <SigningReview item={shown} service={service} workspace={workspace} identity={shell.identity} busy={held}
+      blocked={Boolean(shell.blocked || cvmShown)} mayApprove={mayApprove} approve={presentation.approve}/>
   </UploadProvider></ApprovalProvider>;
-}
-
-function ContinueToNativeSigner({item,blocked,service,mayApprove,approve}: {
-  item:ApprovalItem|null; blocked:boolean; service:ApprovalService; mayApprove(id:string):boolean; approve(item:ApprovalItem):void;
-}) {
-  const started = useRef<string|null>(null);
-  useEffect(() => {
-    if (!item?.conversation || blocked || started.current === item.id) return;
-    if (!mayApprove(item.id) || service.getSnapshot().current?.id !== item.id) return;
-    started.current = item.id;
-    approve(item);
-  },[item,blocked,service,mayApprove,approve]);
-  return null;
 }
 
 function workspaceCloseGuard({service,presentation,showReceipt,uploads,cvmPending,workspace}: {

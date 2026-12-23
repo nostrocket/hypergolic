@@ -6,7 +6,7 @@ export const keyPattern = /^[0-9a-f]{64}$/;
 export const handlePattern = /^[A-Za-z0-9_-]{16,128}$/;
 export const recoverable = new Set<VaultErrorCode>(['VAULT_READ_UNAVAILABLE', 'INVALID_NSEC', 'LIMIT_REACHED', 'NOT_FOUND', 'DELETE_SELECTED', 'AUTHORIZATION_DENIED', ...SIGNER_FAILURE_CODES]);
 const knownErrors = new Set<VaultErrorCode>([...recoverable, 'INVALID_SECRET', 'CORRUPT_METADATA', 'STORAGE_FAILURE',
-  'READBACK_FAILED', 'RECOVERY_REQUIRED', 'NOT_READY', 'PENDING_DELETION']);
+  'READBACK_FAILED', 'RECOVERY_REQUIRED', 'NOT_READY', 'PENDING_DELETION', 'REVIEW_DECLINED', 'REVIEW_PAUSED']);
 export function object(value: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).length !== fields.length || fields.some(field => !Object.hasOwn(value, field))) {

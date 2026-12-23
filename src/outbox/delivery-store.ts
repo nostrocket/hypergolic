@@ -1,4 +1,5 @@
 import {createConnection, type Access} from '../storage/connection.ts';
+import {eraseUserRows} from '../storage/erase.ts';
 import {configure} from '../storage/schema.ts';
 import {fail, type SQLiteModule} from '../storage/ports.ts';
 import {publicKey, text, utf8Bytes} from '../storage/codec.ts';
@@ -155,6 +156,7 @@ export async function openDeliveryStore(sqlite: SQLiteModule, platform: 'android
       const identity = [publicKey(owner.user), publicKey(owner.publisher), text(owner.appId,1024)] as const;
       return transaction(active, io => cancelApplication(io, identity));
     },
+    eraseUser: (user: string) => eraseUserRows(conn, user, ['deliveries']),
     close: conn.close,
   });
 }

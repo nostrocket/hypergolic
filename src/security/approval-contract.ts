@@ -37,10 +37,22 @@ export interface NativeApprovalLeasePort {
   resume(): void;
   finish(lease: NativeApprovalLease, response?: string | null): void;
 }
-export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSignal; nativeSource?: NativeSigningSource; awaitForeground?(): Promise<void> }>;
+type NativeReviewNote = Readonly<{label: string; text: string; exact?: true}>;
+/** Shown beside the native summary of the event. It can add to that summary, never replace it. */
+export type NativeReviewContext = Readonly<{
+  napplet: string; account: string | null; action: string;
+  notes: readonly NativeReviewNote[]; details: readonly NativeReviewNote[];
+  /** Native approval stays off until the user accepts this. */
+  confirmation: Readonly<{title: string; detail: string; label: string}> | null;
+}>;
+/** How the user reviewed a request: on the shell sheet, or in the native review that `native` describes. */
+export type ApprovalReview = Readonly<{confirmedListId?: string; native?: NativeReviewContext}>;
+export type EffectAuthority = Readonly<{ review?: NativeReviewContext; assertActive(): void; signal: AbortSignal; nativeSource?: NativeSigningSource; awaitForeground?(): Promise<void> }>;
 export interface ApprovalEffects extends SigningHandoffReader {
   sign(snapshot: EventSnapshot, execution: EffectAuthority, privateMode?: true | 'direct'): Promise<unknown>;
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
+  /** True when the native review is the only one this account's signing method needs. */
+  reviewsNatively?(user: string): Promise<boolean>;
   /** Reads the follow or relay list that a request would replace. */
   readonly currentLists?: CurrentListReader;
   /** At least one relay accepted an event signed by this account. */

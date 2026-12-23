@@ -131,6 +131,8 @@ public enum NativeSigningSourceFacade {
     UploadTransport.leases.revokeAll()
     FixtureReleaseTransport.shared.cancel()
   }
+  /// The user asked in a native review to hold the remaining requests. It can only withhold reviews.
+  public static func pauseReviews() { ApprovalTransport.pause() }
   public static func cancel(kind: String, token: String) {
     switch kind {
     case "approval": ApprovalTransport.cancel(token)

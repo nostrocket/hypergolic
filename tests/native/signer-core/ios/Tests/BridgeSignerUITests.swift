@@ -12,12 +12,14 @@ import XCTest
   private func review(_ app: XCUIApplication) {
     app.buttons["settings-native-signer-check"].tap()
     XCTAssertTrue(app.buttons["signer.approve"].waitForExistence(timeout: 10))
-    XCTAssertTrue(app.textViews["signer.exactEvent"].exists)
     XCTAssertTrue(app.staticTexts["signer.account"].exists)
+    XCTAssertFalse(app.textViews["signer.exactEvent"].exists)
+    app.buttons["signer.details"].tap()
+    XCTAssertTrue(app.textViews["signer.exactEvent"].waitForExistence(timeout: 5))
     // Existence can precede sheet animation completion. Prove complete action frames before capturing.
     let approve = app.buttons["signer.approve"], reject = app.buttons["signer.reject"]
     let settled = NSPredicate { _, _ in
-      approve.isHittable && reject.isHittable && approve.frame.height >= 44 && reject.frame.height >= 44 &&
+      approve.isEnabled && approve.isHittable && reject.isHittable && approve.frame.height >= 44 && reject.frame.height >= 44 &&
       approve.frame.maxY <= app.frame.maxY - 8 && reject.frame.maxY <= app.frame.maxY - 8
     }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 5), .completed)

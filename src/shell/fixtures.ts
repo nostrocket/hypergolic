@@ -47,12 +47,21 @@ function compatiblePackagedVersion(variant: BundledVariant, version: string): bo
   return variant === 'napplet-discovery' && previousDiscoveryVersions.some(previous => previous === version) &&
     BUNDLED_FIXTURES['napplet-discovery'].domains.join(',') === 'relay,resource,theme,link,lists';
 }
+const PEER = 'bundled-unsigned-peer';
+/** Built-in napplets save data under reserved identifiers, never presented as Nostr publisher identities. */
+export const storedPublisher = ({source, publisher}: Pick<NappletDescriptor, 'source' | 'publisher'>): string =>
+  source !== 'bundled' ? publisher : publisher === PEER ? 'f'.repeat(62) + 'fe' : 'f'.repeat(64);
+export const builtInTitle = (publisher: string, appId: string): string | undefined =>
+  publisher.startsWith('f'.repeat(62)) ? Object.values(BUNDLED_FIXTURES).find(entry => entry.appId === appId)?.title : undefined;
+/** Built-in versions whose settings no saved list records. */
+export const builtInSettings = Object.values(BUNDLED_FIXTURES).flatMap(({appId, aggregateHash, domains}) =>
+  (domains as readonly string[]).includes('config') ? [{publisher: 'f'.repeat(64), appId, version: aggregateHash}] : []);
 export function bundledDescriptor(variant: BundledVariant, number: number, instance = String(number)): NappletDescriptor {
   const fixture = variant === 'state-lab-other-publisher' ? 'state-lab' : variant;
   const entry = BUNDLED_FIXTURES[fixture];
   const alternate = variant === 'state-lab-other-publisher';
   return { id: `${variant}-${instance}`, title: fixture === 'napplet-discovery' ? entry.title : `${alternate ? 'State Lab Other Publisher' : entry.title} ${number}`,
-    publisher: alternate ? 'bundled-unsigned-peer' : 'bundled-unsigned-fixture', appId: entry.appId,
+    publisher: alternate ? PEER : 'bundled-unsigned-fixture', appId: entry.appId,
     // Preserve already-saved UX Lab descriptors; privileged namespaces use the aggregate below.
     version: fixture === 'ux-lab' ? entry.sha256 : entry.aggregateHash, source: 'bundled' };
 }
@@ -87,8 +96,7 @@ export function resolveBundledSession(session: NappletDescriptor) {
   const fixture = archivedFixture ?? (variant === 'state-lab-other-publisher' ? 'state-lab' : variant);
   const entry = BUNDLED_FIXTURES[fixture];
   return Object.freeze({ fixture, ...(fixture === 'resource-lab' ? {resourceProfile:'hashtree-read-v1' as const} : {}), appId: entry.appId, version: entry.aggregateHash, domains: entry.domains,
-    // Reserved unsigned-fixture namespace identifiers, never presented as Nostr publisher identities.
-    publisher: variant === 'state-lab-other-publisher' ? 'f'.repeat(62) + 'fe' : 'f'.repeat(64),
+    publisher: storedPublisher(session),
     instanceId: session.id });
 }
 export function assertBundledWorkspace(workspace: Workspace): void {
