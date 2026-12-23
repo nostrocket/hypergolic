@@ -11,6 +11,6 @@ python3 tests/native/approval_publication.py \
   --output /private/tmp/approval-publication approval-publication
 ```
 
-The runner requires the existing scalar-2 public fixture identity and unchanged public Approval Lab note. It uses visible Settings, web content, and native approval controls only. Relay receipts are local loopback evidence; they do not establish public relay delivery or iOS behavior.
+The runner requires the existing scalar-2 public fixture identity and unchanged public Approval Lab note. It uses visible Settings, web content, and the native signing review only, and stops before any approval unless the app shows the **Local relay proof** label. Relay receipts are local loopback evidence; they do not establish public relay delivery or iOS behavior.
 
 Pass `--revocation-only` only for the separate background-revocation journey. It switches the local server to `hold-upgrade`, visibly approves one request, backgrounds and returns to the app after all three upgrades are held, then releases them. The driver asserts that no protocol frame was emitted.

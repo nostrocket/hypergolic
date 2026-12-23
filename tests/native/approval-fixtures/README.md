@@ -9,7 +9,9 @@ application build.
 This fixture composes the production shell, runtime, approval service, native
 port, SQLite workspace, and `createApprovalOwner`. Its identity is the labelled
 public scalar-2 public key. Its signing and publication effects always fail. It
-does not open the protected iOS identity store.
+does not open the protected iOS identity store. Without a saved key, the app shows
+the sheet that comes before an external signer, which is what this journey reads.
+`SigningReviewTests.swift` covers the native review that a saved key gets.
 
 From the repository root:
 
@@ -51,7 +53,7 @@ python3 tests/native/ios-driver.py \
   --output /private/tmp/hypergolic-ios-approval-review
 ```
 
-The journey never taps **Approve once**. It proves public review, rejection,
+The journey never taps **Continue to signer**. It proves public review, rejection,
 queue pause/resume, and background pause on the Simulator. It does not prove
 protected storage, device authentication, signing, publication, screen-capture
 behavior, or physical-device behavior.
@@ -125,7 +127,8 @@ python3 tests/native/approval_publication.py \
 ```
 
 Use `--revocation-only` for the separate held-upgrade background-revocation
-journey described in `tests/native/approval-publication.md`. When finished,
+journey described in `tests/native/approval-publication.md`. The driver stops before
+any approval unless the app shows the **Local relay proof** label of this entry. When finished,
 install the normal isolated fixture APK again, remove only the owned reverse
 mapping, and stop the owned loopback server:
 

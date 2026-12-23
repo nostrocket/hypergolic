@@ -345,6 +345,8 @@ final class WorkspaceTests: XCTestCase {
     complete = true
   }
 
+  /// The fixture has no saved key, so it shows the sheet that comes before an external signer.
+  /// SigningReviewTests covers the one native review a saved key gets.
   func testApprovalReview() throws {
     let environment = ProcessInfo.processInfo.environment
     guard environment["HG_TARGET_BUNDLE_ID"] == "org.nostrocket.hypergolic.approvalfixture" else {
@@ -361,10 +363,7 @@ final class WorkspaceTests: XCTestCase {
     guard selected == "npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd" else {
       throw Failure.invalid("Selected identity is not public scalar 2")
     }
-    try identityPress("shell-settings")
-    let open = app.buttons.matching(identifier: "settings-open-approval-lab").firstMatch
-    try stateNativeReveal(open)
-    try identityPress("settings-open-approval-lab")
+    try openLab("approval-lab")
     try until("Approval Lab native and SDK ready") {
       guard self.currentTitle() == expectedTitle, let host = try? self.web() else { return false }
       return host.staticTexts.matching(NSPredicate(format: "label == %@", "Identity connected")).count == 1
@@ -1031,6 +1030,13 @@ final class WorkspaceTests: XCTestCase {
     complete = true
   }
 
+  private func openLab(_ name: String) throws {
+    try identityPress("shell-settings")
+    for control in ["settings-section-developer", "settings-open-" + name] {
+      try stateNativeReveal(app.buttons.matching(identifier: control).firstMatch)
+      try identityPress(control)
+    }
+  }
   private func approvalWebAction(_ label: String) throws {
     let host = try web()
     let button = host.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
@@ -1055,10 +1061,7 @@ final class WorkspaceTests: XCTestCase {
     }
   }
   private func openState(_ variant: String) throws -> String {
-    try identityPress("shell-settings")
-    let button = app.buttons.matching(identifier: "settings-open-" + variant).firstMatch
-    try stateNativeReveal(button)
-    try identityPress("settings-open-" + variant)
+    try openLab(variant)
     try until("New State Lab title") { self.currentTitle().hasPrefix("State Lab") && !self.app.buttons.matching(identifier: "settings-done").firstMatch.exists }
     let statuses = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "runtime-status-")).allElementsBoundByIndex.filter { $0.isHittable }
     guard statuses.count == 1 else { throw Failure.invalid("Expected one focused runtime status") }

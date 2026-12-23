@@ -2,7 +2,7 @@
 """Actual isolated Android Approval Lab publication journey via a loopback relay proof server.
 
 This driver never types into the WebView, imports identities, calls native authority
-methods, or bypasses the visible approval sheet. It requires the fixture's existing
+methods, or bypasses the signing review. It requires the fixture's existing
 public textarea value, selected scalar-2 identity, a sealed installed APK, and a
 separately started local relay server.
 """
@@ -24,16 +24,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from approval_review import ApprovalReview, DESTINATIONS, public_npub, sha256
 from identity_driver import source_snapshot
+from launch_journey import NOTE, app_text, find
 sys.path.pop(0)
 
 PACKAGE = "org.nostrocket.hypergolic.identityfixture"
 ACTIVITY = "org.nostrocket.hypergolic.dev.MainActivity"
 SELECTED_NPUB = "npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd"
 EXPECTED_PUBKEY = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
-NOTE = "Approval Lab test note"
 RELAY_PATHS = {f"/{urlparse(relay).hostname}": relay for relay in DESTINATIONS}
 PATHS = set(RELAY_PATHS)
 APK = re.compile(r"[a-f0-9]{64}")
+LOOPBACK_BANNER = "Local relay proof"
 
 
 def load_driver(source: Path):
@@ -67,6 +68,7 @@ def harness_snapshot(source: Path) -> dict:
     paths = {
         "approval_publication.py": HERE / "approval_publication.py",
         "approval_review.py": HERE / "approval_review.py",
+        "launch_journey.py": HERE / "launch_journey.py",
         "source/tests/native/driver.py": source / "tests/native/driver.py",
         "source/tests/relay/native-review-server.mjs": source / "tests/relay/native-review-server.mjs",
     }
@@ -80,6 +82,7 @@ class Publication:
         self.driver = driver
         self.ready = ready
         self.review = ApprovalReview(driver)
+        self.journey = self.review.journey
         self.sequence = 1
 
     def server(self, body: dict) -> dict:
@@ -158,54 +161,45 @@ class Publication:
             raise RuntimeError("Local relay receipt changed after terminal publication")
         self.driver.check("terminal-receipt-has-no-duplicate-events-" + mode, {"receipt": path.name, "events": 3})
 
-    def observed_send(self) -> int:
-        rows = self.review.wait_control("content")
-        content = next(row for row in rows if row.get("resource-id", "").split("/")[-1] == "content" and row.get("_webview-depth") != 0)
-        if content.get("text") != NOTE:
-            raise RuntimeError("Approval Lab textarea differs from the unchanged observed public fixture note")
-        self.review.tap_webview("send", "approval-lab-send-observed-note")
-        sequence = self.sequence
-        self.sequence += 1
+    def open_approval_lab(self):
+        self.review.open_approval_lab()
+        # Any other build would publish the approved note to public relays.
+        if app_text(lambda text: text == LOOPBACK_BANNER)(self.driver.nodes()[1]) is None:
+            raise RuntimeError("The installed app does not send relay traffic to the local proof server")
+
+    def send(self) -> int:
+        sequence, self.sequence = self.sequence, self.sequence + 1
+        self.journey.press_in_napplet("Send note")
+        self.review.review(sequence)
         return sequence
 
-    def wait_success(self, sequence: int):
-        def success(rows):
-            text = " ".join(row.get("text", "") for row in rows if row.get("package") == self.driver.args.package)
-            return f"Request {sequence} published." in text and "Event ID " in text
-        self.driver.wait(success, f"SDK publication result for request {sequence}")
-
     def wait_outcome(self, expected: str):
+        """The status names the result and closes by itself after a few seconds."""
         def outcome(rows):
-            has_status = any(row.get("resource-id", "").split("/")[-1] == "approval-outcome" for row in rows)
-            visible_text = " ".join(row.get("text", "") for row in rows if row.get("package") == self.driver.args.package)
-            return has_status and expected in visible_text
+            node = find(rows, "approval-outcome")
+            return node is not None and any(expected in (row.get("text", "") + row.get("content-desc", "")) for row in rows)
         self.driver.wait(outcome, "truthful native approval outcome")
-
-    def dismiss_outcome(self):
-        self.review.press("approval-outcome")
-        self.review.absent("approval-outcome")
+        self.driver.wait(lambda rows: find(rows, "approval-outcome") is None, "the approval outcome to close")
 
     def approve_mode(self, mode: str, expect_success: bool = False):
         self.server({"reset": True, "mode": mode})
         self.assert_no_event("no-event-before-visible-approval-" + mode)
-        sequence = self.observed_send()
-        self.review.review_sheet(NOTE)
+        sequence = self.send()
         self.driver.capture(f"review-{mode}")
         self.assert_no_event("no-event-before-native-approve-" + mode)
-        self.review.press("approval-sheet-approve")
+        self.journey.choose("Approve once")
         receipt = self.wait_receipt(3)
         self.assert_publication(receipt, sequence, mode)
         if expect_success:
-            self.wait_success(sequence)
             self.wait_outcome("Published to 3 relays.")
+            self.journey.expect_text(lambda text: text == f"Request {sequence} published.", f"request {sequence} published")
             self.driver.check("sdk-success-and-truthful-native-outcome", {"sequence": sequence, "outcome": "Published to 3 relays."})
         else:
             expected = "Publication could not be confirmed." if mode == "close-after-send" else "No relay accepted the event."
-            self.review.wait_sdk_denial(sequence, NOTE)
             self.wait_outcome(expected)
+            self.journey.expect_refused(sequence)
             self.driver.check("sdk-denial-and-truthful-native-outcome-" + mode, {"sequence": sequence, "outcome": expected})
         self.save_terminal_receipt(mode, sequence, self.receipt())
-        self.dismiss_outcome()
         return sequence
 
     def run_revocation_only(self):
@@ -215,28 +209,23 @@ class Publication:
             "Held upgrades prove no relay protocol frame was sent before background revocation; they do not prove public relay delivery or iOS behavior.",
             "Textarea content is observed unchanged; this driver performs no keyboard automation.",
         ]
-        self.review.cold_launch()
-        self.review.open_settings()
-        self.review.open_approval_lab()
+        self.open_approval_lab()
         self.server({"reset": True, "mode": "hold-upgrade"})
         self.assert_no_event("no-frame-before-background-revocation-approval")
-        sequence = self.observed_send()
-        self.review.review_sheet(NOTE)
-        self.review.press("approval-sheet-approve")
+        sequence = self.send()
+        self.journey.choose("Approve once")
         held = self.wait_held_upgrades()
         self.driver.check("three-upgrades-held-before-background", {"heldUpgrades": held["heldUpgrades"], "frames": 0})
         # Do not inspect UI here: native background revocation must race the held sockets directly.
-        self.review.adb("shell", "input", "keyevent", "3")
-        self.review.adb("shell", "am", "start", "-W", "-n", self.driver.args.package + "/" + self.driver.args.activity)
+        self.journey.leave_and_return()
         self.server({"mode": "accept", "release": True})
-        self.review.wait_sdk_denial(sequence, NOTE)
         self.wait_outcome("Approval was not completed.")
+        self.journey.expect_refused(sequence)
         receipt = self.wait_empty_terminal_receipt()
         path = self.driver.out / f"relay-{sequence}-background-revocation.json"
         path.write_text(json.dumps(receipt, indent=2) + "\n")
         self.driver.check("background-revocation-releases-held-upgrades-without-event", {"receipt": path.name, "eventFrames": 0, "authFrames": 0})
-        self.dismiss_outcome()
-        self.driver.result["finalPid"] = self.review.adb("shell", "pidof", self.driver.args.package)
+        self.driver.result["finalPid"] = self.driver.adb_run("shell", "pidof", self.driver.args.package)
 
     def run(self):
         if self.driver.args.package != PACKAGE:
@@ -247,20 +236,17 @@ class Publication:
             "Receipt verification proves received wire events, not public relay delivery, iOS behavior, or physical-device behavior.",
             "Textarea content is observed unchanged; this driver performs no keyboard automation.",
         ]
-        self.review.cold_launch()
-        self.review.open_settings()
-        self.review.open_approval_lab()
+        self.open_approval_lab()
         self.server({"reset": True, "mode": "accept"})
         self.assert_no_event("no-event-at-cold-lab-open")
-        rejected = self.observed_send()
-        self.review.review_sheet(NOTE)
-        self.review.press("approval-sheet-reject")
-        self.review.wait_sdk_denial(rejected, NOTE)
+        rejected = self.send()
+        self.journey.choose("Decline")
+        self.journey.expect_refused(rejected)
         self.assert_no_event("reject-produces-sdk-denial-without-event")
         self.approve_mode("accept", expect_success=True)
         for mode in ("reject", "auth-required", "close-after-send"):
             self.approve_mode(mode)
-        self.driver.result["finalPid"] = self.review.adb("shell", "pidof", self.driver.args.package)
+        self.driver.result["finalPid"] = self.driver.adb_run("shell", "pidof", self.driver.args.package)
 
 
 def main(argv=None):

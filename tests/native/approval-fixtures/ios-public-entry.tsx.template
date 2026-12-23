@@ -50,8 +50,8 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
     publishEvent: async () => { throw new Error('PUBLIC_FIXTURE_PUBLICATION_UNAVAILABLE'); },
   });
   const runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(),
-    { service: approvals, destinations: Object.freeze([...defaults.networkRelays]) });
-  return Object.freeze({ transition, formatNpub, approvals, runtime });
+    { service: approvals, destinations: () => defaults.networkRelays });
+  return Object.freeze({ transition, formatNpub, approvals, runtime, relaySettings: null, resourceSettings: null });
 }
 
 let state: Readonly<{ owner: TrustedIdentityOwner | null; error: boolean }> = Object.freeze({ owner: null, error: false });
