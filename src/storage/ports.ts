@@ -3,20 +3,11 @@ export type StorageCode = 'INVALID_INPUT' | 'CORRUPT_STORAGE' | 'STORAGE_FAILURE
   | 'REVOKED' | 'CANCELLED' | 'BUSY' | 'QUOTA_EXCEEDED' | 'CONFLICT' | 'TARGET_RETAINED' | 'SELECTION_MISMATCH';
 export class ShellStorageError extends Error {
   readonly code: StorageCode;
-  readonly diskFull: boolean;
-  constructor(code: StorageCode, diskFull = false) { super(code); this.name = 'ShellStorageError'; this.code = code; this.diskFull = diskFull; }
-}
-/** SQLite's own text for SQLITE_FULL. Expo SQLite passes it through on both platforms. */
-function isDiskFull(error: unknown): boolean {
-  return error instanceof ShellStorageError ? error.diskFull : error instanceof Error && error.message.includes('database or disk is full');
+  constructor(code: StorageCode) { super(code); this.name = 'ShellStorageError'; this.code = code; }
 }
 export function fail(code: StorageCode): never { throw new ShellStorageError(code); }
 export function sanitize(error: unknown): ShellStorageError {
-  return error instanceof ShellStorageError ? error : new ShellStorageError('STORAGE_FAILURE', isDiskFull(error));
-}
-/** The write may have reached the database. Read it back before writing again. */
-export function indeterminate(error: unknown): ShellStorageError {
-  return new ShellStorageError('STORAGE_INDETERMINATE', isDiskFull(error));
+  return error instanceof ShellStorageError ? error : new ShellStorageError('STORAGE_FAILURE');
 }
 export const LIMITS = Object.freeze({ namespaceBytes: 1024 * 1024, keys: 256, keyBytes: 1024,
   valueBytes: 512 * 1024, bindingRequests: 16, totalRequests: 128, workspaceBytes: 512 * 1024 });

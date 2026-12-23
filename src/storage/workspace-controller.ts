@@ -1,6 +1,7 @@
 import { WorkspaceViews } from '../shell/workspace-views.ts';
 import { replacePublishedNapplet, restoreWorkspace, snapshotWorkspace, type Workspace, type WorkspaceSnapshot } from '../shell/workspace.ts';
 import { encodeSnapshot, snapshot } from './codec.ts';
+import { DiskFullError } from './connection.ts';
 import type { WorkspaceRecord, WorkspaceStorage, WorkspaceUpdate } from './database.ts';
 import { fail, sanitize, type Binding, type ShellStorageError, type StorageCode } from './ports.ts';
 
@@ -112,7 +113,7 @@ export async function openWorkspaceController(
   function unsavedReason(error: ShellStorageError): UnsavedReason {
     // Another writer, damaged data or a closed connection cannot be fixed by writing again.
     if (error.code === 'CONFLICT' || error.code === 'CORRUPT_STORAGE' || (error.code === 'STORAGE_INDETERMINATE' && uncertain !== null)) return 'restart';
-    return error.diskFull ? 'disk-full' : 'failed';
+    return error instanceof DiskFullError ? 'disk-full' : 'failed';
   }
   async function drain(): Promise<void> {
     while (pending !== null && state.error === null && state.unsaved !== 'restart') {

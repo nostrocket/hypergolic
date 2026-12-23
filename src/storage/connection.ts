@@ -1,10 +1,16 @@
-import { fail, indeterminate, LIMITS, sanitize, ShellStorageError, type RequestOptions, type SQLiteConnection, type SQLiteValue } from './ports.ts';
+import { fail, LIMITS, sanitize, ShellStorageError, type RequestOptions, type SQLiteConnection, type SQLiteValue } from './ports.ts';
 export type Params = SQLiteValue[];
 export type Check = () => void;
 export interface Access {
   all<T>(sql: string, ...params: Params): Promise<T[]>;
   run(sql: string, ...params: Params): Promise<number>;
 }
+/** The device has no room for this write. The code still says what is known about the outcome. */
+export class DiskFullError extends ShellStorageError {}
+/** SQLite's own text for SQLITE_FULL. Expo SQLite passes it through on both platforms. */
+const diskFull = (error: unknown) => error instanceof DiskFullError || (error instanceof Error && error.message.includes('database or disk is full'));
+const writeFailure = (error: unknown) => diskFull(error) && !(error instanceof ShellStorageError) ? new DiskFullError('STORAGE_FAILURE') : sanitize(error);
+const indeterminate = (error: unknown) => new (diskFull(error) ? DiskFullError : ShellStorageError)('STORAGE_INDETERMINATE');
 const safeCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 export function createConnection(db: SQLiteConnection) {
   let closed = false, poisoned = false, pending = 0;
@@ -30,7 +36,7 @@ export function createConnection(db: SQLiteConnection) {
       try { active = await db.isInTransactionAsync(); if (active) await db.execAsync('ROLLBACK'); }
       catch { await poison(); throw indeterminate(error); }
       if (attemptedCommit && !committed && !active) throw indeterminate(error);
-      throw sanitize(error);
+      throw writeFailure(error);
     }
   }
   function queue<T>(check: Check, action: () => Promise<T>): Promise<T> {
