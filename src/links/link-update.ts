@@ -35,7 +35,7 @@ export async function updateFromLink(options: UpdateLink) {
     const answer = await reviews.ask(Object.freeze(request),active,()=>true);
     active();
     attempt.declined = !answer.allow;
-    return reviewAnswer(answer.allow, answer.ownData);
+    return reviewAnswer(answer.allow, answer.ownData, answer.keepSecrets);
   };
   const approved = new Set<string>();
   const next = await runtime.prepareLinkUpdate(session, artifact, signal, active,

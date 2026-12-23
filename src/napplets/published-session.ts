@@ -20,8 +20,9 @@ import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
 import {updateRequest, type PublishedUpdateReview} from './update-request.ts';
-import {accepted, offerForUpdate, offerSavedData, wantsOwnData, type ConsentReview, type ReviewAnswer} from './saved-data-offer.ts';
-import type {SavedDataChoice, SavedDataOffer} from '../storage/version-data.ts';
+import {accepted, carryFor, offerForUpdate, offerSavedData, type ConsentReview, type ReviewAnswer, type UpdateCarry} from './saved-data-offer.ts';
+import type {SavedDataOffer} from '../storage/version-data.ts';
+import type {ConfigStore} from '../presentation/config-store.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
 import {matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
 
@@ -33,12 +34,11 @@ const fail = (): never => { throw new PublishedSessionError(); };
 const HEX64 = /^[0-9a-f]{64}$/;
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-export interface PreparedPublishedSession {
+export interface PreparedPublishedSession extends UpdateCarry {
   readonly descriptor: NappletDescriptor;
   readonly hostInput: string;
   readonly artifact: VerifiedNappletArtifact;
   readonly updateAccess?: UpdateAccess;
-  readonly savedData?: SavedDataChoice;
   readonly assertUpdateSource?: () => void;
   /** Check the identity, accepted grant, and retained native-session lifetime. */
   assertActive(): void;
@@ -57,6 +57,7 @@ export type {PublishedUpdateReview} from './update-request.ts';
 export interface PublishedSessionDependencies {
   readonly identity: Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
   readonly database: ShellDatabase;
+  readonly settings?: ConfigStore;
   readonly sqlite: SQLiteModule;
   readonly source: PublishedArtifactSource;
   readonly backgroundSource?: PublishedArtifactSource;
@@ -340,13 +341,12 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
       if (next.id === previous.id) return null;
       const request = updateRequest(selected, previous, next, !!expected && expected !== next.id,
         {readsMessages:ports.readsMessages?.({...selected, user:authority.user}) ?? false,
-          savedData:await offerForUpdate(ports.database, owner, selected, next.aggregateHash, signal), neighborhood:nearby?.neighborhood});
+          ...await offerForUpdate(ports, owner, selected, {previous, next, signal}), neighborhood:nearby?.neighborhood});
       active();
       if (reviewed.has(next.id)) throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
       options.progress?.('review');
       const answer = await reviewUpdate(request);
       if (!accepted(answer)) fail();
-      const savedData = request.savedData && (wantsOwnData(answer) ? 'own' as const : 'latest' as const);
       reviewed.add(next.id);
       active();
       nearby?.assertActive();
@@ -367,7 +367,7 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
         nearby?.assertActive();
         return consent;
       });
-      const ready = savedData ? {...prepared, savedData} : prepared;
+      const ready = {...prepared, ...carryFor(request, answer)};
       try {
         active();
         if (nearby) {

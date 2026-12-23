@@ -91,6 +91,18 @@ for (const [request, approve, other] of [
   });
 }
 
+test('an update from a link reports whether to keep saved secrets', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const service = new RoutingReviewService();
+  t.after(() => service.cancelAll());
+  const answers = ask(service, {...update, update: {...update.update, settings: {secrets: ['["token"]']}}});
+  const screen = await open(t, 'RoutingReview', {service});
+  await becomesReady(t, screen, 'Update', () => answers.length);
+  await screen.press('Give them to the new version. token');
+  await screen.press('Update');
+  assert.deepEqual(answers, [{allow: true, keepSecrets: true}]);
+});
+
 test('choosing a handler is required, and the choice and default are the ones reported', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const service = new RoutingReviewService();
