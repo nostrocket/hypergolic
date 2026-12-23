@@ -87,7 +87,8 @@ cp gradle/verification-metadata.xml ../native/gradle/
 cd ..
 ```
 
-Review the diff, and delete the entries for versions that are no longer used. Gradle
+The Gradle Plugin Portal and Maven Central publish different descriptions of a few
+Kotlin plugins, so those entries have an `also-trust` checksum. Review the diff, and delete the entries for versions that are no longer used. Gradle
 records only your own system's `aapt2` file, so add the `linux`, `osx` and `windows`
 checksums that [Google Maven](https://maven.google.com/web/index.html#com.android.tools.build:aapt2)
 publishes for the same version. For a new Gradle version, take the binary checksum
