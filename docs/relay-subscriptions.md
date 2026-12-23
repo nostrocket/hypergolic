@@ -172,12 +172,13 @@ result contains the signed ciphertext event after a relay acknowledges it.
 A RELAY subscription or query whose filters all select kind 4 requests
 encrypted message access. The verified published napplet needs the reviewed
 Relay grant and a private message port. The shell also asks for permission
-for the current account, publisher and app. Each filter is constrained to
+for the current account, publisher, app and verified version. Each filter is constrained to
 the selected account as sole recipient. An explicitly different recipient
 causes the request to fail. Hypergolic verifies the original signed event
 before opening it with the active local signer. Only events with exactly
-one matching recipient tag are eligible. The user can revoke remembered
-access in **Settings → Napplet access**. Close, revocation and account
+one matching recipient tag are eligible. The user can allow one card until it
+closes, or remember the exact version and revoke it in **Settings → Napplet
+access**. See [permission and lifetime](public-identity-data.md#permission-and-lifetime). Close, revocation and account
 changes retire pending delivery.
 
 The existing SDK reads plaintext at `result.event.content` for subscriptions

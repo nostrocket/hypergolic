@@ -20,7 +20,7 @@ async function setup(t:{after(fn:()=>void):void}){
 }
 async function reviewed(access:Awaited<ReturnType<typeof openIdentityListAccess>>,allow:boolean){
  for(let n=0;n<100&&!access.getSnapshot().review;n++)await new Promise(resolve=>setImmediate(resolve));
- assert.ok(access.getSnapshot().review,'trusted review must precede sensitive access');await access.decide(access.getSnapshot().review!.id,allow);
+ assert.ok(access.getSnapshot().review,'trusted review must precede sensitive access');await access.decide(access.getSnapshot().review!.id,allow ? 'always' : 'decline');
 }
 test('fresh cached public mutes require separate approval; denial cannot query or expose stored tags',async t=>{
  const {cache,access}=await setup(t);await cache.write(user,'mutes',{fetchedAt:1000,events:[signed(10000,[['p',hex(9)]])]},active,signal());

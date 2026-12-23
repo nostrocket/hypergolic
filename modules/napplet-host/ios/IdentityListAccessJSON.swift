@@ -5,10 +5,11 @@ extension IdentityListAccess {
     do {
       guard UploadWire.boundedJSON(raw, limit: 140000), let rows = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]], rows.count <= 64 else {throw Failure.invalid}
       let owners = try rows.map {row -> Owner in
-        guard Set(row.keys).subtracting(["scope"]) == Set(["user", "publisher", "appId"]), let user = row["user"] as? String,
+        guard Set(row.keys).subtracting(["scope", "version", "card"]) == Set(["user", "publisher", "appId"]), let user = row["user"] as? String,
           let publisher = row["publisher"] as? String, let appId = row["appId"] as? String,
-          row["scope"] == nil || row["scope"] is String else {throw Failure.invalid}
-        return try Owner(user: user, publisher: publisher, appId: appId, scope: row["scope"] as? String)
+          ["scope", "version", "card"].allSatisfy({ row[$0] == nil || row[$0] is String }) else {throw Failure.invalid}
+        return try Owner(user: user, publisher: publisher, appId: appId, scope: row["scope"] as? String,
+          version: row["version"] as? String, card: row["card"] as? String)
       }
       try replace(owners)
     } catch {clear(); throw error}
@@ -29,6 +30,8 @@ extension IdentityListAccess {
     }
     guard let owner = data["registration"] as? [String: Any], let user = owner["user"] as? String,
       let publisher = owner["publisher"] as? String, let appId = owner["appId"] as? String else {throw Failure.invalid}
-    return capture(try Owner(user: user, publisher: publisher, appId: appId, scope: scope))
+    guard scope == "relay-direct" else {return capture(try Owner(user: user, publisher: publisher, appId: appId, scope: scope))}
+    guard let version = owner["version"] as? String, let card = owner["sessionId"] as? String else {throw Failure.invalid}
+    return capture(try Owner(user: user, publisher: publisher, appId: appId, scope: scope, version: version, card: card))
   }
 }
