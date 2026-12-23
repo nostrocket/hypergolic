@@ -14,11 +14,12 @@ type Props = Readonly<Record<string, unknown>>;
 type Node = {type: string; props: Record<string, any>; children: Node[]};
 type Device = {
   window: {width: number; height: number; scale: number; fontScale: number};
+  platform: {OS: string; Version: string | number};
   focused: object | null; accessibilityFocus: object | null; children: Node[];
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
-  | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview';
+  | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview' | 'IdentityBackup';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;
