@@ -1,6 +1,6 @@
 name: iOS Simulator
-# Reports only, and only when the signing review or this test changes. It uses macos-26 because
-# the xcode-27 runners that compile the release build are scarce.
+# Reports only, and only when the signing review or this test changes. It uses an Intel runner because
+# the Apple silicon runners that compile the release build are scarce.
 on:
   pull_request:
     paths:
@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   signing-review:
-    runs-on: macos-26
-    timeout-minutes: 75
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       EXPO_NO_TELEMETRY: '1'
