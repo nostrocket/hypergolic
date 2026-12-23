@@ -22,7 +22,7 @@ final class KeyJourneyTests: XCTestCase {
     if (testRun?.totalFailureCount ?? 0) > 0 { print("On screen:\n" + app.debugDescription + springboard.alerts.debugDescription) }
   }
 
-  func testCreateBackUpAndRecover() throws {
+  func testCreateAndBackUp() throws {
     app.launch()
     try firstRun()
     capture("first-run")
@@ -92,11 +92,13 @@ final class KeyJourneyTests: XCTestCase {
     app.buttons["Done"].firstMatch.tap()
     try tap("identity-backup-written")
     capture("back-in-the-identity-room")
-
-    try recover(npub)
   }
 
-  private func recover(_ npub: String) throws {
+  func testRecoverFromABackup() throws {
+    app.launch()
+    try firstRun()
+    try tap("first-run-create")
+    let npub = try openedIdentity()
     app.terminate()
     let file = try XCTUnwrap(try vaultFiles().first), healthy = try Data(contentsOf: file)
     var damaged = healthy; damaged[damaged.count - 1] ^= 1
