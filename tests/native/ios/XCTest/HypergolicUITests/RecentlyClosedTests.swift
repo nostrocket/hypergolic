@@ -183,9 +183,14 @@ final class RecentlyClosedTests: XCTestCase {
   private func faceID() throws {
     let permission = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["OK", "Allow"])).firstMatch
     if permission.waitForExistence(timeout: 5) { permission.tap() }
-    pause(1.5)
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
-    pause(1.5)
+    // Deletion can ask more than once: for this screen, then for the vault.
+    for attempt in 1...8 {
+      pause(2.5)
+      let error = app.staticTexts["identity-change-error"].firstMatch
+      if error.exists { throw Failure(description: "Deletion failed: " + error.label) }
+      if !app.staticTexts["identity-delete-npub"].exists && app.buttons["settings-public-identity"].exists { print("STEP deleted after \(attempt - 1) Face ID matches"); return }
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
+    }
   }
   private func openedIdentity() throws -> String {
     let settings = app.buttons["shell-settings"].firstMatch
