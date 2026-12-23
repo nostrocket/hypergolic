@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {preparePresentationFixtures} from '../tools/prepare-presentation-fixtures.mjs';
+import {skipUnavailable} from './external-fixture';
 
 const pin=JSON.parse(readFileSync('fixtures/reviewed-presentation-manifest.json','utf8')).find((item:{appId:string})=>item.appId==='mapplets');
 const generation='12345678-1234-4234-8234-123456789abc';
@@ -24,10 +25,10 @@ const manifest=json({format:'mappy-tile-manifest-v1',bounds:[-0.1,-0.1,0.1,0.1],
   'sprites/ofm@2x.json':sprites,'sprites/ofm@2x.png':sprite}});
 const key=new Uint8Array(32);key[31]=19;
 const release=finalizeEvent({kind:30078,created_at:1700000000,content:'',tags:[['d','mappy-map-madeira-poc'],['manifest',manifest]]},key);
-let host='',document='';
+let host='',document='',unavailable:Record<string,string>={};
 
 test.beforeAll(async()=>{
-  await preparePresentationFixtures();
+  test.setTimeout(120_000);unavailable=await preparePresentationFixtures();
   const result:any=await build({configFile:false,logLevel:'silent',define:{__BUNDLED_FIXTURES__:'{}',__UX_HTML__:'""',__UX_SHA256__:'""',__UX_AGGREGATE__:'""'},
     build:{write:false,minify:true,target:'es2022',modulePreload:false,lib:{entry:'src/main.ts',formats:['iife'],name:'HypergolicRuntime'}}});
   host=(Array.isArray(result)?result[0]:result).output.find((item:any)=>item.type==='chunk').code;
@@ -35,6 +36,7 @@ test.beforeAll(async()=>{
 });
 
 async function openMap(page:Page, variant: 'exact' | 'new-version' | 'new-event' = 'exact') {
+  skipUnavailable('mapplets',unavailable);
   const original=readFileSync('.test-fixtures/presentation/mapplets.html');
   expect(sha(original)).toBe(pin.sha256);expect(original.length).toBe(pin.bytes);
   const bytes=variant==='new-version'?Buffer.concat([original,Buffer.from('\n<!-- hypothetical update -->')]):original;

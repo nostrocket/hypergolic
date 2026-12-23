@@ -104,6 +104,18 @@ jobs:
           pnpm run test:release
       - name: Native harness regressions without device dispatch
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/native -p 'test_*.py'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17.0.20+101'
+      - name: Verify Android approval, artifact, capability and transport authority on the JVM
+        run: |
+          python3 -B tests/native/android-approval-authority/runner.py --output "$RUNNER_TEMP/approval-authority"
+          python3 -B tests/native/android-published-artifact-registry/runner.py --output "$RUNNER_TEMP/artifact-registry"
+          python3 -B tests/native/android-published-capability-binding/runner.py
+          python3 -B tests/native/android-published-https/runner.py
+          python3 -B tests/native/android-published-wss/runner.py
+          python3 -B tests/native/fixture-release/run.py --platform android
   exports:
     runs-on: ubuntu-24.04
     strategy:
@@ -289,9 +301,27 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @napplets/discovery build
           node ../scripts/import-discovery.mjs --check apps/discovery/dist/index.html
+      # Publisher pages come from outside hosts. Every restored byte is still checked against its pin.
+      - name: Restore pinned publisher pages
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: &guest-pages |
+            runtime/.test-fixtures/legacy/*.html
+            runtime/.test-fixtures/presentation/*.html
+          key: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-newest
+          restore-keys: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-
       - name: Build the runtime and run its SDK suites on Chromium and WebKit
         id: runtime-verification
         run: pnpm verify
+      - name: Count tests skipped for unavailable pages
+        if: ${{ !cancelled() && steps.runtime-verification.outcome != 'skipped' }}
+        run: test ! -f test-results/results.json || node tools/report-unavailable-fixtures.mjs
+      - name: Save newly fetched publisher pages
+        if: ${{ !cancelled() && hashFiles('runtime/.test-fixtures/legacy/*.html', 'runtime/.test-fixtures/presentation/*.html') != '' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: *guest-pages
+          key: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-${{ hashFiles('runtime/.test-fixtures/legacy/*.html', 'runtime/.test-fixtures/presentation/*.html') }}
       - name: Run the NIP-5D and NAP conformance gate
         if: ${{ !cancelled() && (steps.runtime-verification.outcome == 'success' || steps.runtime-verification.outcome == 'failure') }}
         working-directory: .
@@ -401,6 +431,8 @@ jobs:
         run: |
           python3 tests/native/published-body/run.py
           python3 tests/native/published-https/run.py
+      - name: Verify the trusted fixture release authority on iOS
+        run: python3 -B tests/native/fixture-release/run.py --platform ios
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios
       - name: Install exactly the pods in the reviewed lockfile
