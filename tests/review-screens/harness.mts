@@ -19,10 +19,10 @@ type Device = {
   modules: Record<string, object>;
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
-type Screen = 'SavedIdentities' | 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview'
-  | 'PublishedLaunchReview' | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet'
-  | 'IdentityListReview' | 'IdentityBackup' | 'FirstRun' | 'BackupReminder'
-  | 'IdentityRecovery' | 'WaitingInviteSheet';
+type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
+  | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
+  | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery' | 'SavedIdentities'
+  | 'WaitingInviteSheet';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;

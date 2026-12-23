@@ -3,7 +3,6 @@ export {render, stopSurface} from 'react-native/Libraries/Renderer/implementatio
 export {device, viewOf} from 'react-native';
 export {ApprovalSheet} from '../../src/shell/ApprovalSheet';
 export {ApprovalWorkspace} from '../../src/shell/ApprovalWorkspace';
-export {SavedIdentities} from '../../src/shell/SavedIdentities';
 export {RoutingReview} from '../../src/shell/RoutingReview';
 export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';
@@ -13,4 +12,5 @@ export {IdentityBackup} from '../../src/shell/IdentityBackup';
 export {FirstRun} from '../../src/shell/FirstRun';
 export {BackupReminder} from './backup-reminder';
 export {IdentityRecovery} from '../../src/shell/IdentityRecovery';
+export {SavedIdentities} from '../../src/shell/SavedIdentities';
 export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';
