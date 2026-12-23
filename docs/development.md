@@ -21,9 +21,11 @@ The manifests, lockfiles and config plugins own package and native dependency
 versions. CI uses Xcode 27.1. Local `.tools/` helpers are optional and absent from
 a fresh clone. Configure `JAVA_HOME`, `ANDROID_HOME` and `PATH` for your installed tools.
 
-Development commands use a separate application identifier. Set
-`HYPERGOLIC_VARIANT=development` before using direct Expo, CocoaPods or
-Gradle commands for a development installation.
+The `start`, `android`, `ios`, `prebuild:android` and `prebuild:ios` scripts build
+the development app, which has a separate application identifier. Direct Expo,
+CocoaPods and Gradle commands default to production, so set
+`HYPERGOLIC_VARIANT=development` for them too. Use `prebuild:android:production`
+or `prebuild:ios:production` only for release work.
 
 ## Install
 
@@ -53,9 +55,10 @@ pnpm run prebuild:android
 pnpm run android
 ```
 
-The Debug app needs Metro. For an unsigned standalone ARM64 build:
+The Debug app needs Metro. For an unsigned standalone ARM64 development build:
 
 ```sh
+export HYPERGOLIC_VARIANT=development
 pnpm run prebuild:android
 cd android
 ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
@@ -73,6 +76,7 @@ Select full Xcode and generate the native project:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export HYPERGOLIC_VARIANT=development
 pnpm run prebuild:ios
 cd ios
 pod install
@@ -89,7 +93,7 @@ development team for the Hypergolic target in `ios/Hypergolic.xcworkspace`.
 Then run:
 
 ```sh
-pnpm exec expo run:ios --device
+pnpm run ios --device
 ```
 
 Keep Metro running and reachable from the phone for a Debug build. The normal

@@ -86,7 +86,7 @@ their specific compatibility checks:
   runtime range `<0.0.0` has an intentional intersection difference. Keep the
   actual-consumer and Expo/Metro/Worklets checks; do not generalize the override
   to every SemVer 6 caller.
-- Expo Fingerprint and ESLint consumers select minimatch 11.0.9 with the
+- Expo Fingerprint and ESLint consumers select minimatch 11.0.10 with the
   nonrecursive matcher 1.1.0. Tests exercise their installed APIs, expansion
   limits, ordinary matching, ignore rules and default CJS/ESM bundles.
   Expo CLI 58.1.20 and Fingerprint 0.21.10 no longer depend on `glob`; its

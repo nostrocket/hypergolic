@@ -156,7 +156,7 @@ jobs:
           java-version: '17.0.20+101'
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
-      - run: pnpm run prebuild:android
+      - run: pnpm run prebuild:android:production
         env:
           EXPO_NO_TELEMETRY: '1'
       - name: Install the pinned Rust Android target and library notices
@@ -431,7 +431,7 @@ jobs:
           python3 tests/native/published-body/run.py
           python3 tests/native/published-https/run.py
       - run: pnpm run runtime:install
-      - run: pnpm run prebuild:ios
+      - run: pnpm run prebuild:ios:production
       - run: pod install
         working-directory: ios
       - name: Compile unsigned iPhoneOS Release
