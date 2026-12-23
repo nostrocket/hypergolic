@@ -8,7 +8,7 @@ import {AppState, ScrollView, StyleSheet, Text, View, type ViewInstance} from 'r
 import { ShellModal as Modal } from './ShellModal';
 import { ShellPressable as Pressable } from './ShellPressable';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import type {IdentityListAccess, IdentityListAccessSnapshot} from '../identity/identity-permissions';
+import type {IdentityListAccess, IdentityListAccessSnapshot, IdentityPermissionDecision} from '../identity/identity-permissions';
 import {formatNpub} from '../security/public-identity';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 const empty: IdentityListAccessSnapshot = Object.freeze({grants: [], denied: [], review: null, busy: false, error: null});
@@ -37,20 +37,22 @@ function PermissionSheet({service,review,disabled,error}: {
       detail:'This napplet wants to read the amounts, senders and messages from zap receipts published by your Lightning address provider.'},
     'blocks': {title:'Allow blocked account access?',label:'blocked accounts',
       detail:'This napplet wants to read which accounts you have blocked in Hypergolic.'},
-    'relay-direct': {title:'Allow encrypted message access?',label:'encrypted messages',
-      detail:'This napplet can read the content of kind 4 messages addressed to this identity through its relay subscription.'},
+    'relay-direct': {title:'Let this napplet read your private messages?',label:'private messages',
+      detail:'It can read encrypted messages other people sent to this identity, including old ones. It can also send what it reads to other servers.'},
     public: {title:'Allow public list access?',label:'public lists',
       detail:'This napplet wants to read your public mutes, bookmarks, pins and interests. These signed lists are already public on relays.'},
   }[review.owner.scope ?? 'public'];
   const manifestEventId = snapshotEventId(review.owner.appId);
-  const decide = (allow: boolean) => {void service.decide(review.id, allow).catch(() => { /* Service publishes the current failure. */ });};
-  return <Modal visible onShow={() => {control.onShow(); decline.current?.focus();}} transparent animationType="none" onRequestClose={() => {if (!disabled) decide(false);}}>
+  const messages = review.owner.scope === 'relay-direct';
+  const decide = (decision: IdentityPermissionDecision) => {void service.decide(review.id, decision).catch(() => { /* Service publishes the current failure. */ });};
+  return <Modal visible onShow={() => {control.onShow(); decline.current?.focus();}} transparent animationType="none" onRequestClose={() => {if (!disabled) decide('decline');}}>
     <View style={[styles.backdrop, {paddingLeft: insets.left, paddingRight: insets.right}]}><View testID="identity-list-review" accessibilityViewIsModal style={[styles.sheet, {paddingBottom: Math.max(16, insets.bottom)}]}>
-      <TrustedBand label={review.owner.scope === 'relay-direct' ? 'Encrypted messages' : 'List access'} />
+      <TrustedBand label={messages ? 'Private messages' : 'List access'} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
         <Text style={styles.text}>{copy.detail}</Text>
-        <Text style={styles.text}>Allow remembers this permission for this identity, publisher and app. You can revoke it in Settings.</Text>
+        <Text style={styles.text}>{messages ? '“Allow this time” ends when you close this napplet, change identity or restart Hypergolic. “Always allow this version” does not cover updates, and you can revoke it in Settings.'
+          : 'Allow remembers this permission for this identity, publisher and app. You can revoke it in Settings.'}</Text>
         <View style={styles.summary}>
           <Text style={styles.label}>Selected public identity</Text>
           <Text selectable testID="identity-list-user" style={styles.mono}>{formatNpub(review.owner.user)}</Text>
@@ -62,8 +64,9 @@ function PermissionSheet({service,review,disabled,error}: {
         {error && <Text accessibilityLiveRegion="polite" style={styles.text}>{error}</Text>}
       </ScrollView>
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.primary} onPress={() => decide(true)}><Text style={styles.primaryText}>{disabled ? 'Saving permission…' : 'Allow ' + copy.label}</Text></Pressable>
-        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.secondary} onPress={() => decide(false)}><Text style={styles.secondaryText}>{'Decline ' + copy.label}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.primary} onPress={() => decide(messages ? 'once' : 'always')}><Text style={styles.primaryText}>{disabled ? 'Saving permission…' : messages ? 'Allow this time' : 'Allow ' + copy.label}</Text></Pressable>
+        {messages && <Pressable accessibilityRole="button" disabled={disabled || !control.ready} style={styles.secondary} onPress={() => decide('always')}><Text style={styles.secondaryText}>Always allow this version</Text></Pressable>}
+        <Pressable ref={decline} accessibilityRole="button" disabled={disabled} style={styles.secondary} onPress={() => decide('decline')}><Text style={styles.secondaryText}>{messages ? 'Decline' : 'Decline ' + copy.label}</Text></Pressable>
       </View>
     </View></View>
   </Modal>;

@@ -19,10 +19,10 @@ import { descriptorForPublishedArtifact, publishedHostInput } from './published-
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
-import {releaseDetails, type ReleaseDetails} from './update-release.ts';
+import type {ReleaseDetails} from './update-release.ts';
+import {updateRequest} from './update-request.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
-import {verifiedPublicationIdentity} from './verified-publication-identity.ts';
-import {isNewerPublication,matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
+import {matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
 
 export class PublishedSessionError extends Error {
   readonly code = 'PUBLISHED_SESSION_FAILED';
@@ -54,7 +54,7 @@ export type PublishedUpdateReview = Readonly<{
   publisher: string; appId: string; previousEventId: string; nextEventId: string;
   legacyManifest?: true; neighborhood?: string;
   currentRelease?: ReleaseDetails; proposedRelease?: ReleaseDetails;
-  previousDomains?: readonly string[]; previousOptionalDomains?: readonly string[]; changedCandidate?: true;
+  previousDomains?: readonly string[]; previousOptionalDomains?: readonly string[]; changedCandidate?: true; readsMessages?: true;
   previousVersion: string; nextVersion: string; domains: readonly string[]; optionalDomains: readonly string[];
 }>;
 
@@ -70,6 +70,8 @@ export interface PublishedSessionDependencies {
   readonly native: NativePublishedTransferPort;
   readonly newInstanceId: () => string;
   readonly currentWorkspace?: () => Workspace;
+  /** Shown on the update screen. This answer never grants access. */
+  readonly readsMessages?: (napplet: Readonly<{user: string; publisher: string; appId: string; version: string}>) => boolean;
   readonly neighborUpdates?: {
     available(owner:{user:string;assertActive():void}, selected:NappletDescriptor):Promise<string|undefined>;
     candidate(owner: {user:string;assertActive():void}, selected:NappletDescriptor, previous:{created_at:number;id:string}):
@@ -285,23 +287,6 @@ type UpdateOptions = {
   assertActive?: () => void;
 };
 
-function updateRequest(selected: NappletDescriptor, previous: VerifiedNappletManifest, next: VerifiedNappletManifest,
-  changed: boolean, neighborhood?: string): PublishedUpdateReview {
-  if (!isNewerPublication(next,previous) || next.kind !== previous.kind || next.pubkey !== selected.publisher ||
-      verifiedPublicationIdentity(next).appId !== selected.appId || (!neighborhood && next.created_at === previous.created_at)) {
-    throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
-  }
-  return Object.freeze({publisher:selected.publisher, appId:selected.appId, previousEventId:previous.id, nextEventId:next.id,
-    ...(neighborhood && {neighborhood}), ...(changed && {changedCandidate:true as const}),
-    ...(next.format === 'legacy-path' && {legacyManifest:true as const}),
-    previousVersion:selected.version, nextVersion:next.aggregateHash,
-    currentRelease:releaseDetails(previous), proposedRelease:releaseDetails(next),
-    previousDomains:Object.freeze([...previous.requiredDomains].sort()),
-    previousOptionalDomains:Object.freeze([...previous.optionalDomains].sort()),
-    domains:Object.freeze([...next.requiredDomains].sort()),
-    optionalDomains:Object.freeze([...next.optionalDomains].sort())});
-}
-
 async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDescriptor,
   signal: AbortSignal, reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
   reviewConsent: ConsentReview, options: UpdateOptions): Promise<PreparedPublishedSession | null> {
@@ -346,7 +331,8 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
       const next = candidate?.manifest ?? await resolve(link, lookup());
       active();
       if (next.id === previous.id) return null;
-      const request = updateRequest(selected, previous, next, !!expected && expected !== next.id, nearby?.neighborhood);
+      const request = updateRequest(selected, previous, next, !!expected && expected !== next.id,
+        ports.readsMessages?.({...selected, user:authority.user}) ?? false, nearby?.neighborhood);
       if (reviewed.has(next.id)) throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
       options.progress?.('review');
       if (await reviewUpdate(request) !== true) fail();
