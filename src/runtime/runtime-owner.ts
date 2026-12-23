@@ -380,7 +380,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       updating.add(id);
       try {
         const {updateAccess:access, savedData, settings:carry} = ready, user = account.user, assertActive = check;
-        await installWithSettings({store:published?.settings, carry, from:previous.version, user, next, assertActive},
+        await installWithSettings({store:published?.settings, database, carry, from:previous.version, user, next, assertActive},
           () => workspace.acceptUpdate({previous:target.previous, next, access, savedData, assertActive}));
         // Sharing follows a successful install. A disconnected peer cannot undo the local commit.
         void published?.neighborUpdates?.installed(account,next,ready?.assertUpdateSource ? 'neighborhood' : 'published').catch(()=>{});

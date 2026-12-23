@@ -13,7 +13,7 @@ concurrency:
 jobs:
   launch-journey:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       HYPERGOLIC_VARIANT: development
       EXPO_NO_TELEMETRY: '1'
@@ -61,6 +61,9 @@ jobs:
           manager="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$manager/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$manager/avdmanager" create avd --force -n journey -k "$IMAGE" -d pixel_6
+      - name: Find Node before sudo resets the path
+        id: node
+        run: echo "path=$(command -v node)" >> "$GITHUB_OUTPUT"
       - name: Prepare a network that has no way out
         run: |
           # The journey approves a real signature. Airplane mode does not stop an emulator from reaching relays.
@@ -92,6 +95,21 @@ jobs:
         timeout-minutes: 15
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
         run: python3 -B tests/native/launch_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
+      - name: Create, back up, damage and restore a throwaway identity
+        timeout-minutes: 20
+        shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
+        env:
+          NODE: ${{ steps.node.outputs.path }}
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
+          # Damaging the stored vault needs root, and the journey starts from a new installation.
+          for _ in $(seq 20); do $adb root && break; sleep 3; done
+          sleep 3
+          $adb wait-for-device
+          [ "$($adb shell id -u)" = 0 ]
+          $adb uninstall org.nostrocket.hypergolic.dev
+          $adb install "$RUNNER_TEMP/app.apk"
+          python3 -B tests/native/key_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --node "$NODE" --output "$RUNNER_TEMP/journey/keys"
       - name: Save the device log
         if: ${{ !cancelled() }}
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}

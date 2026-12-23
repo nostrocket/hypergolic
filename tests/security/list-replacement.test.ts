@@ -67,12 +67,12 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 test('the queue refuses to sign before the comparison, then requires the matching confirmation', async () => {
   let answer!: (value: Awaited<ReturnType<CurrentListReader['read']>>) => void;
   const h = service({read: () => new Promise(resolve => { answer = resolve; }), profiles: async () => []});
-  await assert.rejects(h.value.approve(h.id, h.id));
+  await assert.rejects(h.value.approve(h.id, {confirmedListId: h.id}));
   answer({event: follows(keys(30)), partial: false}); await settle();
   await assert.rejects(h.value.approve(h.id));
-  await assert.rejects(h.value.approve(h.id, 'another'));
+  await assert.rejects(h.value.approve(h.id, {confirmedListId: 'another'}));
   assert.equal(h.signed(), 0);
-  await h.value.approve(h.id, h.id); assert.equal(h.signed(), 1);
+  await h.value.approve(h.id, {confirmedListId: h.id}); assert.equal(h.signed(), 1);
 });
 test('an unavailable list needs confirmation and is read again when the app returns', async () => {
   let online = false;

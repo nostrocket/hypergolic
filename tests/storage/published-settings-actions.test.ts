@@ -109,6 +109,8 @@ test('a newly pinned card supplies the migration source after a previous selecti
   assert.equal(await actions.checkPublishedUpdate(previous, new AbortController().signal, approve, approve), true);
   assert.equal(controller.getSnapshot().workspace.sessions[0]?.id, next.id);
   assert.equal(await app.selectedVersion(), next.version);
-  assert.equal(await historical.get('name'), 'older selection');
+  // The update keeps the replaced card's copy. The older selection goes with it.
+  assert.equal(await database.bindStorage(owner).port.get('name'), 'current card');
+  assert.equal(await historical.get('name'), null);
   assert.equal(await database.bindStorage({...owner, version: next.version, instanceId: next.id}).port.get('name'), 'current card');
 });

@@ -114,6 +114,23 @@ private func ready(_ owner: NativeApprovalAuthority, generation: String = "gener
   #expect(owner.currentReview()?.request == held)
 }
 
+@Test func pausingFromTheNativeReviewHoldsWhatIsWaiting() {
+  let (owner, _) = authority(), session = ready(owner)
+  let signing = owner.admit(session, snapshot: "under native review")!
+  let approval = owner.approve(signing)!
+  let waiting = owner.admit(session, snapshot: "behind it")!
+  #expect(owner.isApproved(approval))
+  owner.pauseReview()
+  #expect(!owner.isApproved(approval))
+  #expect(owner.cancel(signing))
+  #expect(owner.currentReview() == nil)
+  owner.setForeground(false)
+  owner.setForeground(true)
+  #expect(owner.currentReview() == nil)
+  #expect(owner.resumeReview())
+  #expect(owner.currentReview()?.request == waiting)
+}
+
 @Test func exactCancellationCleansOnlyItsHandleWithoutPausing() {
   let (owner, _) = authority(), session = ready(owner)
   let first = owner.admit(session, snapshot: "first")!

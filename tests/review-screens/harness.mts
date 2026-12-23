@@ -19,10 +19,15 @@ type Device = {
   modules: Record<string, object>;
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
-type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
+type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'NativeReview' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
   | 'IdentityBackup' | 'SignerSettings' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
+<<<<<<< HEAD
   | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings';
+=======
+  | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings'
+  | 'SavedDataSettings' | 'DeleteIdentity';
+>>>>>>> claude/project-thread-w6xpl6-key-journeys
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;
@@ -43,6 +48,8 @@ async function compile(): Promise<Bundle> {
       plugins: [{name: 'test-only-native-boundary', setup(builder: any) {
         // React stays outside the bundle: its act() needs Node's own require, or it leaves a MessageChannel open.
         builder.onResolve({filter: /^react(\/jsx-runtime)?$/}, ({path}: {path: string}) => ({path: rootRequire.resolve(path), external: true}));
+        // Screens recognise a failure by its class, so tests must throw the same one.
+        builder.onResolve({filter: /\/identity-vault-model(\.ts)?$/}, () => ({path: join(root, 'src/security/identity-vault-model.ts'), external: true}));
         builder.onResolve({filter: nativePackage}, () => ({path: local('native.mjs')}));
         builder.onResolve({filter: /^expo-/}, () => ({path: local('unavailable.cjs')}));
         builder.onResolve({filter: /^\.\/Shell$/}, () => ({path: local('shell.mjs')}));
@@ -121,7 +128,7 @@ export type OpenScreen = Awaited<ReturnType<typeof open>>;
 
 /** The delay that stops a tap meant for the previous screen from approving this one. */
 const ARMING_DELAY = 700;
-type Clock = Context & {mock: {timers: {enable(options: {apis: 'setTimeout'[]}): void; tick(ms: number): void}}};
+type Clock = Context & {mock: {timers: {enable(options: {apis: ('setTimeout' | 'setInterval')[]}): void; tick(ms: number): void}}};
 /** Checks that the approving control stays off until the dialog has been visible long enough, then leaves it on. */
 export async function becomesReady(t: Clock, screen: OpenScreen, approve: string, effects: () => number) {
   const off = async (when: string) => {

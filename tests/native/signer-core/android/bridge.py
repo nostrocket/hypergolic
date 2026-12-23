@@ -156,7 +156,7 @@ try:
             raise RuntimeError('Public verified event receipt is missing')
         checks.append('public-event-id-and-key')
         find('Review test event', 'repeated-request', tap=True)
-        find('Reject', 'native-reject', tap=True)
+        find('Decline', 'native-reject', tap=True)
         find('Signer check cancelled or unavailable.', 'rejected-bridge-result', partial=True)
         find('Close signer check', 'unmount-cancel-call', tap=True)
         find('Open signer check', 'remount', tap=True)

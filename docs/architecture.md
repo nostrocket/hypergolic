@@ -92,7 +92,7 @@ where each one applies. Update the last column when a change removes an exceptio
 | Rule | Where it applies | Not met yet |
 | --- | --- | --- |
 | 1. Saved data follows the user | `src/storage/version-data.ts` moves saved strings between napplet versions; `src/napplets/settings-carry.ts` moves settings on an update | Opening another version without an update starts with that version's own settings |
-| 2. Every store has an end of life | The same stores, plus files and secure records owned by `modules/` | Older versions' data has no removal path |
+| 2. Every store has an end of life | `src/storage/saved-data.ts`, `src/security/identity-erasure.ts`, the stores above, plus files and secure records owned by `modules/` | Offline audio is not deleted with its identity |
 | 3. Never promise more than the code does | Update, permission, deletion and recovery screens | Some of this text has no test |
 | 4. Define a capability once | `src/runtime/capability-protocol.ts`, `PublishedCapabilityBinding.java`, and `CapabilityTransport` on both platforms | Each keeps its own list |
 | 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |

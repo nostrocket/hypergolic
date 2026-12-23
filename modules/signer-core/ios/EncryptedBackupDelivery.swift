@@ -36,10 +36,13 @@ import UniformTypeIdentifiers
   }
   private func share(_ text: String, from host: UIViewController) async throws -> Bool {
     let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-    // iPad shows this as a popover and needs a place to point at.
-    sheet.popoverPresentationController?.sourceView = host.view
-    sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
-    sheet.popoverPresentationController?.permittedArrowDirections = []
+    // iPad shows this as a popover and needs a place to point at. An iPhone given one also shows a popover,
+    // which has no Close button and stays open when the person taps outside it.
+    if UIDevice.current.userInterfaceIdiom == .pad, let popover = sheet.popoverPresentationController {
+      popover.sourceView = host.view
+      popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
+      popover.permittedArrowDirections = []
+    }
     sharing = true; defer { sharing = false }
     return try await withCheckedThrowingContinuation { reply in
       sheet.completionWithItemsHandler = { _, completed, _, error in

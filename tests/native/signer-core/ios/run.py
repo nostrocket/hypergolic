@@ -17,6 +17,8 @@ SOURCES = [
     'modules/signer-core/ios/NativeSignerCore.swift',
     'modules/signer-core/ios/ExactSignerEvent.swift',
     'modules/signer-core/ios/NativeSignerReviewPanel.swift',
+    'modules/signer-core/ios/NativeReviewContext.swift',
+    'modules/signer-core/ios/NativeEventSummary.swift',
     'modules/signer-core/shared/hypergolic_signer.c',
     'modules/signer-core/shared/hypergolic_nip44.c',
     'modules/signer-core/shared/hypergolic_nip49.c',

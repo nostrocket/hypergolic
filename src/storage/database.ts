@@ -7,6 +7,7 @@ import {copyVersion, moveSavedData, namespace, NAMESPACE, occupied, openingOffer
 import { fail, LIMITS, sanitize, ShellStorageError, type AccessGrant, type Binding, type RequestOptions, type Scope, type SQLiteConnection, type SQLiteModule, type StringStorage, type TrustedApp, type TrustedRegistration, type TrustedUser } from './ports.ts';
 import { replacePublishedNapplet, restoreWorkspace, samePublishedPin, snapshotWorkspace, type NappletDescriptor, type WorkspaceSnapshot } from '../shell/workspace.ts';
 import {snapshotEventId} from '../napplets/published-identity.ts';
+import {bindSavedData, dropOlderData, eraseShellRows, type SavedDataControl} from './saved-data.ts';
 export { SHELL_DATABASE } from './schema.ts';
 export interface WorkspaceRecord { readonly revision: number; readonly snapshot: WorkspaceSnapshot }
 export interface WorkspaceStorage {
@@ -38,6 +39,8 @@ export interface AppStorageControl {
   selectOpened(version: string, bringFrom: string | null, options?: RequestOptions): Promise<void>;
   updateOffer(change: VersionChange, options?: RequestOptions): Promise<SavedDataOffer | null>;
   selectInitialVersion(version: string, options?: RequestOptions): Promise<void>;
+  /** Notes that this version may have settings, so they can be found and deleted later. */
+  recordVersion(version: string, options?: RequestOptions): Promise<void>;
   acceptUpdate(update: AcceptedUpdate, options?: RequestOptions): Promise<UpdateReceipt>;
   receipt(receiptId: string, options?: RequestOptions): Promise<UpdateReceipt | null>;
   readAccessGrant(options?: RequestOptions): Promise<AccessGrant | null>;
@@ -54,6 +57,9 @@ export interface ShellDatabase {
   bindWorkspace(owner: TrustedUser): Binding<WorkspaceStorage>;
   bindStorage(registration: TrustedRegistration): Binding<StringStorage>;
   bindApp(owner: TrustedApp): Binding<AppStorageControl>;
+  bindSavedData(owner: TrustedUser): Binding<SavedDataControl>;
+  /** For an identity that no longer exists. Deletes its workspace, grants and everything napplets saved. */
+  eraseUser(user: string): Promise<void>;
   close(): Promise<void>;
 }
 import { createConnection, type StorageConnection, type Access, type Params } from './connection.ts';
@@ -196,9 +202,10 @@ function bindStorage(connection: StorageConnection, registration: TrustedRegistr
     },
   }) });
 }
-async function recordReceipt(io: Access, owner: Params, receipt: [id: string, from: string, target: string, ...Params]) {
+async function recordReceipt(io: Access, owner: string[], receipt: [id: string, from: string, target: string, ...Params]) {
   await io.run(`DELETE FROM update_receipts WHERE ${VERSION}`, ...owner, receipt[2]);
   if (await io.run('INSERT INTO update_receipts (user, publisher, app, receipt, previous_version, version, row_count, byte_count, workspace_revision, target_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...owner, ...receipt) !== 1) fail('STORAGE_FAILURE');
+  await dropOlderData(io, owner, receipt[1], receipt[2]);
 }
 type UpdateTarget = { owner: AppOwner; from: string; target: string; targetEventId: string; id: string };
 async function applyUpdate(io: Access, plan: UpdateTarget): Promise<UpdateReceipt> {
@@ -312,6 +319,10 @@ function bindApp(connection: StorageConnection, context: TrustedApp, notify: App
       const change = {from: version(from), target: version(target), previousCard: identifier(previousCard)};
       return binding.submit(options, check => transaction(check, io => updateOffer(io, owner, change)));
     },
+    recordVersion: (value: string, options?: RequestOptions) => {
+      const aggregate = version(value);
+      return binding.submit(options, check => transaction(check, io => retained(io, owner, aggregate)));
+    },
     selectInitialVersion: (value: string, options?: RequestOptions) => {
       const aggregate = version(value);
       return binding.submit(options, check => transaction(check, async io => {
@@ -384,6 +395,8 @@ export async function openShellDatabase(sqlite: SQLiteModule, platform: 'android
     },
     bindStorage: (owner: TrustedRegistration) => bindStorage(connection, owner, validated),
     bindApp: (owner: TrustedApp) => bindApp(connection, owner, notifyAuthority),
+    bindSavedData: (owner: TrustedUser) => bindSavedData(connection, owner),
+    eraseUser: (user: string) => eraseShellRows(connection, user),
     close: () => { validated.clear(); authorityListeners.clear(); return connection.close(); },
   });
 }

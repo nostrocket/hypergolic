@@ -164,7 +164,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-key-ios-app-2
+          key: scratch-key-ios-app-3
       - name: Build the test
         run: >-
           xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
@@ -182,7 +182,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-key-ios-app-2
+          key: scratch-key-ios-app-3
       - name: Start the Simulator and enrol Face ID
         run: |
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE"
@@ -236,3 +236,40 @@ jobs:
             done
           done
           for f in "$RUNNER_TEMP"/shots/*.jpg; do echo "@@FILE $(basename "$f")"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done
+  probe:
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: {persist-credentials: false}
+      - name: Compare the share sheet setups
+        run: |
+          runtime=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | .identifier')
+          type=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | [.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))] | last | .identifier')
+          DEVICE=$(xcrun simctl create probe "$type" "$runtime")
+          app="$RUNNER_TEMP/Probe.app"; mkdir -p "$app"
+          xcrun -sdk iphonesimulator swiftc -parse-as-library -target x86_64-apple-ios26.0-simulator -o "$app/Probe" tests/native/ios/share-probe/Probe.swift
+          plutil -create xml1 "$app/Info.plist"
+          for pair in CFBundleIdentifier=org.nostrocket.shareprobe CFBundleExecutable=Probe CFBundleName=Probe CFBundlePackageType=APPL CFBundleVersion=1 CFBundleShortVersionString=1 MinimumOSVersion=26.0; do
+            plutil -insert "${pair%%=*}" -string "${pair#*=}" "$app/Info.plist"; done
+          plutil -insert UILaunchScreen -json '{}' "$app/Info.plist"
+          plutil -insert LSRequiresIPhoneOS -bool true "$app/Info.plist"
+          codesign -s - --force "$app"
+          cat tests/native/ios/share-probe/ProbeTests.swift >> tests/native/ios/XCTest/HypergolicUITests/KeyJourneyTests.swift
+          xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE"; xcrun simctl install "$DEVICE" "$app"
+          printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
+          trap 'sudo pfctl -d || true' EXIT
+          for net in online offline; do
+            [ "$net" = online ] || { sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"; sudo pfctl -F states; }
+            xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj -scheme HypergolicUITests \
+              -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" -only-testing:HypergolicUITests/ShareProbeTests \
+              -resultBundlePath "$RUNNER_TEMP/$net.xcresult" -collect-test-diagnostics never > "$RUNNER_TEMP/$net.log" 2>&1 || true
+            [ "$net" = online ] || sudo pfctl -d
+            echo "== $net"; grep -E "^PROBE|error:|Test Case" "$RUNNER_TEMP/$net.log" || tail -40 "$RUNNER_TEMP/$net.log"
+          done
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/online.xcresult" --output-path "$RUNNER_TEMP/shots" || true
+          for f in "$RUNNER_TEMP"/shots/*.png; do sips -s format jpeg -Z 900 "$f" --out "${f%.png}.jpg" > /dev/null; echo "@@FILE $(basename "${f%.png}.jpg")"; base64 < "${f%.png}.jpg" | fold -w 8000; echo; echo "@@END"; done

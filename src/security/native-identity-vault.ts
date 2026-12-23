@@ -412,7 +412,8 @@ export class NativeIdentityVault implements IdentityVaultPort {
     authority.signal.addEventListener('abort', cancel, { once: true });
     try {
       const unsigned = { ...snapshot.event, pubkey: before.selectedPubkey };
-      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision);
+      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision,
+        authority.review ? JSON.stringify(authority.review) : null);
       try {
         await authority.awaitForeground?.();
         authority.assertActive();

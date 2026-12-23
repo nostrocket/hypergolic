@@ -2,7 +2,7 @@ import type { ReviewSlot } from './review-slot';
 import {useEffect, useState} from 'react';
 import { VaultError } from '../security/identity-vault-model';
 import { isSignerFailureCode, signerFailureMessage } from '../security/signing-methods';
-import {PublicationUncertainError,type ApprovalItem,type ApprovalService} from '../security/approval-service';
+import {PublicationUncertainError,type ApprovalItem,type ApprovalReview,type ApprovalService} from '../security/approval-service';
 import type {OutboxPublicationReceipt} from '../outbox/publication-receipt';
 import type {RelayOutcome} from '../network/relay-service';
 import {appDataPublicationStatus} from './app-data-publication-status';
@@ -23,10 +23,10 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
   const timer = setTimeout(() => setStored(current => current === state ? null : current), 8_000);
   return () => clearTimeout(timer);
  }, [state]);
- const approve=(item:ApprovalItem,confirmedListId?:string)=>{
+ const approve=(item:ApprovalItem,review:ApprovalReview)=>{
   if(reviewSlot ? !reviewSlot.holdApproval(item) : state?.busy)return;
   const pending:Presentation={service,epoch,id:item.id,sessionId:item.origin.sessionId,held:item,busy:true,receipt:null,outcome:null};setStored(pending);
-  void service.approve(item.id,confirmedListId).then(results=>{
+  void service.approve(item.id,review).then(results=>{
    const report=service.outboxReceipt(results);
    const complete=results.length>0&&results.every(row=>row.status==='accepted');
    if (item.conversation && report?.primary.ok) {
@@ -40,7 +40,9 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
    setStored(current=>current===pending?{...pending,held:null,busy:false,receipt,outcome}:current);
   }).catch(error=>{
    reviewSlot?.releaseApproval(item.id);
-   const outcome=error instanceof PublicationUncertainError?'The event may have been published.':error instanceof VaultError&&isSignerFailureCode(error.code)?signerFailureMessage(error.code):'Approval was not completed.';
+   // The user made this choice in the native review, so it needs no message.
+   const chosen=error instanceof VaultError&&(error.code==='REVIEW_DECLINED'||error.code==='REVIEW_PAUSED');
+   const outcome=chosen?null:error instanceof PublicationUncertainError?'The event may have been published.':error instanceof VaultError&&isSignerFailureCode(error.code)?signerFailureMessage(error.code):'Approval was not completed.';
    setStored(current=>current===pending?{...pending,held:null,busy:false,outcome}:current);
   });
  };

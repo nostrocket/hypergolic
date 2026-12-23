@@ -40,7 +40,7 @@ signer = ROOT / 'modules/signer-core/android/src/main/java/org/nostrocket/hyperg
 host_names = ['PublicAddressPolicy', 'PublishedHttpsResponseReader', 'PublishedHttpsTransport', 'NativeTransportTickets', 'PublishedHttpsRequestOwner',
     'PublishedRelayWebSocketHandshake', 'PublishedRelayWebSocketFrames', 'PublishedRelayWebSocketClientFrames',
     'PublishedRelayWssQuery', 'NativeSignerRelayOpening', 'NativeSigningHold', 'PublishedRelayWssIo', 'PublishedRelayResponseClassifier', 'NativeSignerRelay']
-signer_names = ['NativeSigningKey', 'NativeEvent', 'NativeSignerCore', 'NativeReviewPanel', 'NativeSecretBuffer',
+signer_names = ['NativeSigningKey', 'NativeEvent', 'NativeSignerCore', 'NativeReviewPanel', 'NativeReviewContext', 'NativeReviewText', 'NativeReviewStyle', 'NativeEventSummary', 'NativeSecretBuffer',
     'NativeVaultFile', 'NativeVault', 'NativeLocalVaultLease', 'NativeVaultRecordCodec', 'NativeVaultMetadata', 'NativeVaultMethods', 'NativeAndroidSignerBinding', 'NativeAndroidSignerCandidates', 'NativeTransportCrypto', 'NativeRemoteBinding', 'NativeConnectionCandidate', 'NativeBunker',
     'NativeRpcJson', 'NativeSignedEvent', 'NativeRemoteOperation', 'NativeNip46Client']
 sources = [host / (name + '.java') for name in host_names] + [signer / (name + '.java') for name in signer_names]
