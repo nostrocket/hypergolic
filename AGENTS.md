@@ -79,6 +79,37 @@ verify before/after inventories. Removing a retained app requires explicit owner
 approval because it erases app data. Do not leave test launchers for the owner to
 remove.
 
+## Design rules
+
+These rules come from an architecture review. They apply to every change. The
+[architecture page](docs/architecture.md#design-rules-in-the-code) shows where
+each one applies today and which existing code does not meet it yet. Do not add
+to those exceptions.
+
+1. **Saved data follows the user.** Data stored under a napplet version must
+   define what happens on update, on rollback, and when a newer version is opened
+   from a link. Test all three.
+2. **Every store has an end of life.** A new table, file or secure record must say
+   what removes it: a later update, a user action that removes data, or identity
+   deletion. Test that removal.
+3. **Never promise more than the code does.** Text that says data or access is
+   kept, removed or unchanged needs a test that proves it.
+4. **Define a capability once.** Capability names, dependencies, profiles and
+   limits belong in one shared definition. Until that file exists, change every
+   copy in the same PR and test that they agree. Once it exists, edit only the
+   file and never a TypeScript, Kotlin, Java or Swift copy.
+5. **No new napplet-specific fixes in the shell.** Fix the general cause, or send
+   the problem to the napplet's author. Every existing exception needs an owner
+   and a condition for removing it.
+6. **Pass services by name.** Do not add another positional parameter to the
+   runtime owner, capability receiver or capability broker. Group new services in
+   a named object.
+7. **React to revocation events; do not poll for them.** Check authority again
+   before each effect. A timer may only be a slow fallback for a missed event.
+8. **The focused napplet comes first.** A shared limit must reserve room for the
+   focused napplet. Background napplets must be releasable by a general rule that
+   does not name a particular napplet.
+
 ## Protocol and security changes
 
 **Prefer existing NAPs. Do not extend a NAP without prior discussion and

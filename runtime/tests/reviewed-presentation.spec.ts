@@ -9,6 +9,7 @@ import {finalizeEvent} from 'nostr-tools/pure';
 import {injectReviewedPresentation} from '../src/reviewed-presentation';
 import {injectCreatorUpload} from '../src/reviewed-creator-upload';
 import {preparePresentationFixtures} from '../tools/prepare-presentation-fixtures.mjs';
+import {skipUnavailable} from './external-fixture';
 const pins=JSON.parse(readFileSync('fixtures/reviewed-presentation-manifest.json','utf8'));
 const generation='12345678-1234-4234-8234-123456789abc';
 const hash=(value:Uint8Array|string)=>createHash('sha256').update(value).digest('hex');
@@ -28,15 +29,16 @@ const savedFeed=finalizeEvent({kind:39823,created_at:Math.floor(Date.now()/1000)
   tags:[['d','neutral-saved'],['title','neutral-saved'],['t','nfilter']]},ownKey);
 const pack=finalizeEvent({kind:30030,created_at:Math.floor(Date.now()/1000),content:'',tags:[['d','neutral-pack'],['title','Neutral pack'],
   ...Array.from({length:6},(_,index)=>['emoji','sample_'+index,`https://assets.example.com/${index}.png`])]},packKey);
-let host='',document='';
+let host='',document='',unavailable:Record<string,string>={};
 test.beforeAll(async()=>{
-  await preparePresentationFixtures();
+  test.setTimeout(120_000);unavailable=await preparePresentationFixtures();
   const result:any=await build({configFile:false,logLevel:'silent',define:{__BUNDLED_FIXTURES__:'{}',__UX_HTML__:'""',__UX_SHA256__:'""',__UX_AGGREGATE__:'""'},
     build:{write:false,minify:true,target:'es2022',modulePreload:false,lib:{entry:'src/main.ts',formats:['iife'],name:'HypergolicRuntime'}}});
   host=(Array.isArray(result)?result[0]:result).output.find((item:any)=>item.type==='chunk').code;
   document=/const document = `([\s\S]+?)`;/.exec(readFileSync('tools/build.mjs','utf8'))![1]!;
 });
 async function open(page:Page,appId:string,variant='exact',uploadMode='complete') {
+  skipUnavailable(appId,unavailable);
   const pin=pins.find((value:any)=>value.appId===appId);
   const domains=fixtureDomains[appId]??['identity','inc','relay','storage','theme'];
   const original=readFileSync(`.test-fixtures/presentation/${appId}.html`);

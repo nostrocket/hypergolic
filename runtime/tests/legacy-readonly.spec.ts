@@ -5,9 +5,12 @@ import {createHash} from 'node:crypto';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {naddrEncode} from 'nostr-tools/nip19';
 import {prepareLegacyFixtures} from '../tools/prepare-legacy-fixtures.mjs';
+import {skipUnavailable} from './external-fixture';
 let bundle = '';
+let unavailable: Record<string, string> = {};
 test.beforeAll(async () => {
-  await prepareLegacyFixtures();
+  test.setTimeout(120_000);
+  unavailable = await prepareLegacyFixtures();
   const result: any = await build({configFile: false, logLevel: 'silent', build: {write: false, minify: false,
     lib: {entry: 'tests/fixtures/legacy-readonly.ts', formats: ['iife'], name: 'LegacyProof'}}});
   bundle = (Array.isArray(result) ? result[0] : result).output.find((item: any) => item.type === 'chunk').code;
@@ -24,6 +27,7 @@ const key = new Uint8Array(32); key[31] = 9;
 const article = finalizeEvent({kind: 30023, created_at: 1700000000, content: 'A real verified public article.', tags: [['d', 'bounded-read'], ['title', 'Controlled public article'], ['t', 'recipe'], ['ingredient', '1', 'cup', 'Rice'], ['step', '1', 'Cook rice']]}, key);
 for (const [name, hash, recipe] of [['recipe-cards', '9067048a9ce80d7e79ea76b960acc88aa53645754ec4e7549de1c1525a690194', true], ['longform', 'd5558df7e1f3823c0ad5c64273d57802fe304c1e2266bab8e5151fbf05ad51f4', false]] as const) {
   test(`exact unchanged ${name} guest reads signed public content with local dependencies`, async ({page}) => {
+    skipUnavailable(name, unavailable);
     const html = readFileSync(`.test-fixtures/legacy/${name}.html`); expect(createHash('sha256').update(html).digest('hex')).toBe(hash);
     const remotes: string[] = []; page.on('request', request => {if (!request.url().startsWith('http://127.0.0.1:4187/') && !request.url().startsWith('blob:') && !request.url().startsWith('data:')) remotes.push(request.url());});
     const frame = await setup(page, html.toString(), recipe, article);
