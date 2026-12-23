@@ -20,7 +20,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app.apk
-          key: scratch-key-apk-1
+          key: scratch-key-apk-2
           lookup-only: true
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.app.outputs.cache-hit != 'true'
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: {persist-credentials: false}
       - uses: actions/cache/restore@v4
-        with: {path: app.apk, key: scratch-key-apk-1, fail-on-cache-miss: true}
+        with: {path: app.apk, key: scratch-key-apk-2, fail-on-cache-miss: true}
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with: {node-version-file: .nvmrc}
@@ -101,7 +101,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
         run: |
-          timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 4000 | grep -E 'FATAL|AndroidRuntime|ReactNativeJS|org.nostrocket' | tail -n 60 || true
+          timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 4000 | grep -E 'FATAL|AndroidRuntime: [^>US]|ReactNativeJS|org.nostrocket' | grep -v 'Calling main entry\|Leaving lock\|default boot' | tail -n 60 || true
           cd "$RUNNER_TEMP/journey"
           mogrify -resize 25% -format jpg -quality 70 ./*.png
           for f in *.jpg; do echo "@@FILE $f"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done
