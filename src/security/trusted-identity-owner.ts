@@ -152,6 +152,13 @@ function createIdentityReaders(blockStorage: SQLiteStorage, transition: Identity
   return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
 }
 
+function bindBackupReminders(reminders: BackupReminders, transition: IdentityTransition, shellUser: ReturnType<typeof createShellUserIdentity>) {
+  reminders.bind(() => {
+    const {vault, epoch} = transition.getSnapshot().session;
+    return {vault, signsLocally: shellUser.signsLocally(vault.selectedPubkey, epoch)};
+  });
+}
+
 async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage, backupReminders: BackupReminders): Promise<{ feedNotices: FeedNotices; cvm:CvmService; profileAvatar: ProfileAvatarStore; launchReviewMedia: LaunchReviewMedia; offlineSaves: OfflineSaves | null; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
   const database = await openShellDatabase(SQLite, platform).catch(() => { throw new WorkspaceStartupError(); });
   let relaySettings: NativeRelaySettings | null = null;
@@ -187,10 +194,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
     const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability,
       synchronizeShellUser:shellUser.synchronize });
-    backupReminders.bind(() => {
-      const {vault: account, epoch} = transition.getSnapshot().session;
-      return {vault: account, signsLocally: shellUser.signsLocally(account.selectedPubkey, epoch)};
-    });
+    bindBackupReminders(backupReminders, transition, shellUser);
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
