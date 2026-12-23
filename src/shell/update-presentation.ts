@@ -67,6 +67,9 @@ export function updateFailure(error: unknown, stage: PublishedUpdateStage, metri
   if (error instanceof PublishedDuplicateCardsError) return issue('Workspace', 'Close the extra cards for this napplet, then try again.');
   if (error instanceof PublishedOpenError) return issue('Workspace', publishedOpenFailureText(error));
   if (error instanceof ReviewBusyError) return issue('Review', 'Finish the other review, then try this update again.', true);
+  if (error instanceof ShellStorageError && error.code === 'TARGET_RETAINED') {
+    return issue('Saved data', 'This napplet’s saved data changed during the review. Retry to choose which copy to use.', true);
+  }
   if (error instanceof ShellStorageError && error.code === 'REVOKED') {
     return issue('Review', 'This request is no longer current. Return to Home and check for updates again.');
   }

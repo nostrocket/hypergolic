@@ -1,6 +1,8 @@
 import {updateFromLink, type LinkUpdateRuntime, type LinkUpdateAttempt} from './link-update.ts';
 import {PublishedDuplicateCardsError} from '../napplets/published-session.ts';
 import { parseLinkRequest, linkDenied, NAPPLET_LINK_LEASE_MS } from './link-contract.ts';
+import {reviewAnswer} from '../napplets/saved-data-offer.ts';
+import type {SavedDataOffer} from '../storage/version-data.ts';
 import { PublishedLoadError } from '../napplets/loader.ts';
 import { PublishedOpenError, publishedOpenFailureText } from '../napplets/published-open-failure.ts';
 import type { LinkNoticeAction } from './link-open-feedback.ts';
@@ -130,15 +132,15 @@ function reportCapacity(ports: Ports, launch: Launch, reason: 'cards' | 'views')
 
 function reviewLaunch(ports: Ports, launch: Launch, target: Extract<RoutingReviewRequest, {kind: 'published-open'}>['target'],
   attempt: Attempt, active: () => void) {
-  return async (changesAccess: boolean, legacyReadOnlyAvailable = false) => {
+  return async (changesAccess: boolean, legacyReadOnlyAvailable = false, savedData?: SavedDataOffer) => {
     active();
     launch.trace?.stage('Review');
     const decision = await ports.reviews.ask(Object.freeze({ kind: 'published-open', origin: launch.captured.origin,
-      source: launch.source, changesAccess, target, ...(legacyReadOnlyAvailable ? {legacyReadOnlyAvailable: true as const} : {}) }), active, () => true);
+      source: launch.source, changesAccess, target, ...(legacyReadOnlyAvailable ? {legacyReadOnlyAvailable: true as const} : {}), ...(savedData && {savedData}) }), active, () => true);
     active();
     attempt.declined = !decision.allow;
     if (decision.allow) launch.trace?.stage('Preparation');
-    return decision.allow && decision.legacyReadOnly ? 'legacy-read-only-v1' as const : decision.allow;
+    return decision.allow && decision.legacyReadOnly ? 'legacy-read-only-v1' as const : reviewAnswer(decision.allow, decision.ownData);
   };
 }
 
@@ -222,8 +224,8 @@ async function openExact(ports: Ports, launch: Launch, attempt: Attempt, active:
       if (!await review(false)) return 'rejected';
       next = loaded;
     } else {
-      next = await runtime.prepareNappletLink(artifact, signal, active, async (changesAccess, legacyAvailable) => {
-        const decision = await review(changesAccess, legacyAvailable);
+      next = await runtime.prepareNappletLink(artifact, signal, active, async (changesAccess, legacyAvailable, savedData) => {
+        const decision = await review(changesAccess, legacyAvailable, savedData);
         if (decision) requireRoom(candidates);
         return decision;
       }, existing);

@@ -90,18 +90,23 @@ test('copy cannot select another user, publisher or app; unrelated workspaces ar
   }
 });
 
-for (const method of ['set-remove', 'read-only', 'keys'] as const) test(`previously retained target (${method}) is refused even with no remaining strings`, async t => {
+for (const method of ['set-remove', 'read-only', 'keys'] as const) test(`a target opened before (${method}) but holding no data accepts the update`, async t => {
   const { database } = await setup(t); const control = await seed(database);
   const target = database.bindStorage(registration({ version: next })).port;
   if (method === 'set-remove') { await target.set('former', 'saved'); await target.remove('former'); }
   else if (method === 'read-only') await target.get('absent');
-  else {
-    const other = database.bindApp(registration({ appId: 'other' })).port;
-    await other.selectInitialVersion(next); // Another owner does not retain our target.
-    await target.keys();
-  }
+  else await target.keys();
+  assert.equal((await control.acceptUpdate(update())).rowCount, 3);
+  assert.equal(await target.get('shared'), 'saved💫');
+});
+
+test('a target that holds data is refused and keeps it', async t => {
+  const { database } = await setup(t); const control = await seed(database);
+  const target = database.bindStorage(registration({ version: next })).port;
+  await target.set('former', 'saved');
   await assert.rejects(control.acceptUpdate(update()), assertCode('TARGET_RETAINED'));
-  assert.equal(await control.selectedVersion(), old); assert.equal(await control.receipt('accepted_update_1'), null); assert.deepEqual(await target.keys(), []);
+  assert.equal(await control.selectedVersion(), old); assert.equal(await control.receipt('accepted_update_1'), null);
+  assert.deepEqual(await target.keys(), ['former']);
 });
 
 for (const prefix of ['INSERT INTO saved_strings', 'UPDATE workspaces', 'UPDATE selected_versions', 'INSERT INTO update_receipts', 'COMMIT']) {

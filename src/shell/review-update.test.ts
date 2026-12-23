@@ -43,6 +43,23 @@ test('the update review says when the current version can read private messages'
   assert.ok(screen.text().includes(line));
 });
 
+test('the update review says what happens to saved data and asks when the new version already holds some', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const decisions: unknown[] = [];
+  const props = {title: 'Field notes', sessionId: 'notes', decide: (value: unknown) => decisions.push(value)};
+  const screen = await open(t, 'UpdateVersionReview', {...props, request});
+  assert.match(screen.text(), /Saved data is copied to the new version\. Settings you made in this napplet start again\./);
+  await screen.update({...props, request: {...request, savedData: {from: hex(6), bytes: 2048, ownBytes: 512}}});
+  assert.doesNotMatch(screen.text(), /Saved data is copied/);
+  const latest = 'Use my latest data. 2.0 KB in your current version', older = 'Use the older data. 512 B left from when you last used this version';
+  assert.deepEqual([screen.state(latest).checked, screen.state(older).checked], [true, false]);
+  await becomesReady(t, screen, 'Update', () => decisions.length);
+  await screen.press('Update');
+  await screen.press(older);
+  await screen.press('Update');
+  assert.deepEqual(decisions, [true, {ownData: true}]);
+});
+
 test('long release notes open in full', async t => {
   const notes = 'Fixes. '.repeat(40) + 'Last line.';
   const screen = await open(t, 'UpdateVersionReview', {title: 'Field notes', sessionId: 'notes', decide() {},

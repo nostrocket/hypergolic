@@ -183,10 +183,10 @@ delimiters. Prepared queries and serialized transactions enforce 1 KiB keys,
 Private keys and signer secrets do not enter this database.
 
 An explicitly accepted update revokes/freezes old generations and atomically
-copies saved strings into an empty same-owner version namespace with a receipt
-and selected version. Retain old data. Never overwrite retained target data
-blindly or copy across accounts, publishers or apps. Failure preserves the old
-selection. Native authority never runs guest migration code; byte continuity does
+moves saved strings to the new same-owner version with a receipt and selected
+version. If that version already holds different data, the person chooses which
+copy to use and the shell keeps the other. Never copy across accounts, publishers
+or apps. Failure preserves the old selection. Native authority never runs guest migration code; byte continuity does
 not promise schema compatibility. Persisted instance IDs survive restart;
 renderer generations do not. See [workspace storage](workspace-storage.md).
 

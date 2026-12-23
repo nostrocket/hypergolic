@@ -18,6 +18,7 @@ import type { NappletDescriptor } from '../shell/workspace';
 import type { NativeCapabilityEvent, PublishedRuntimeBinding, RuntimeOwner } from './runtime-owner';
 import { RuntimeContext } from './RuntimeContext';
 import type { NappletConsentReview } from '../napplets/first-open-consent';
+import { reviewAnswer, type ReviewAnswer } from '../napplets/saved-data-offer';
 import { useShellStyles, type ShellPalette, type ShellFonts } from '../shell/theme';
 
 export type HostEvent = { type: 'ready'; sessionId: string; generation?: string } | HostFailure | CloseCheckEvent;
@@ -211,12 +212,12 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     if (binding && !error) return () => audio?.clear(binding);
   }, [audio, binding, error]);
   const {checkpointCommand, isRestoring} = usePublishedCheckpoint(binding, ready, runtime, pinned, props, error, setError);
-  const decision = useRef<((accepted: boolean) => void) | null>(null);
+  const decision = useRef<((answer: ReviewAnswer) => void) | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let mounted = true;
     let opened: PublishedRuntimeBinding | null = null;
-    if (runtime) void runtime.openPublished(pinned, controller.signal, request => new Promise<boolean>(resolve => {
+    if (runtime) void runtime.openPublished(pinned, controller.signal, request => new Promise<ReviewAnswer>(resolve => {
       if (!mounted || controller.signal.aborted) { resolve(false); return; }
       decision.current = resolve;
       setReview(request);
@@ -235,8 +236,8 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
       opened?.revoke();
     };
   }, [attempt, runtime, pinned]);
-  const decide = useCallback((accepted: boolean) => {
-    decision.current?.(accepted);
+  const decide = useCallback((answer: ReviewAnswer) => {
+    decision.current?.(answer);
     decision.current = null;
     setReview(null);
   }, []);
@@ -290,7 +291,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
     </View>}
     {review && <PublishedLaunchReview target={{...review, requiredDomains: review.domains}}
       ids={{review: `published-review-${session.id}`, approve: `published-approve-${session.id}`, cancel: `published-reject-${session.id}`}}
-      changesAccess onAccept={() => decide(true)} onCancel={() => decide(false)} />}
+      changesAccess={!review.accessGranted} savedData={review.savedData} onAccept={ownData => decide(reviewAnswer(true, ownData))} onCancel={() => decide(false)} />}
   </View>;
 }
 

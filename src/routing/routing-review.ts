@@ -2,6 +2,7 @@ import type {PublishedUpdateReview} from '../napplets/published-session.ts';
 import { LinkOpenFeedback } from '../links/link-open-feedback.ts';
 import { ReviewBusyError, type ReviewSlot } from '../shell/review-slot.ts';
 import type { NappletDescriptor } from '../shell/workspace.ts';
+import type {SavedDataOffer} from '../storage/version-data.ts';
 import type { VerifiedLaunchMetadata } from '../napplets/verified-launch-metadata.ts';
 import type { NappletConsentReview } from '../napplets/first-open-consent.ts';
 import type { NativeRegistration } from '../runtime/capability-protocol.ts';
@@ -13,11 +14,11 @@ export type RoutingReviewRequest = Readonly<{ kind: 'intent'; origin: NativeRegi
   | Readonly<{ kind: 'topic'; origin: NativeRegistration; topic: string }>
   | Readonly<{ kind: 'channel'; origin: NativeRegistration; peer: NativeRegistration }>
   | Readonly<{ kind: 'permissions'; origin: NativeRegistration; consent: NappletConsentReview }>
-  | Readonly<{ kind: 'published-open'; origin: NativeRegistration; source: NappletDescriptor; changesAccess: boolean; legacyReadOnlyAvailable?: true;
+  | Readonly<{ kind: 'published-open'; origin: NativeRegistration; source: NappletDescriptor; changesAccess: boolean; legacyReadOnlyAvailable?: true; savedData?: SavedDataOffer;
       target: Readonly<{ publisher: string; appId: string; eventId: string; version: string; metadata: VerifiedLaunchMetadata;
         requiredDomains: readonly string[]; optionalDomains: readonly string[];
         unsupportedDomains: readonly string[]; unsupportedOptionalDomains: readonly string[] }> }>;
-export type RoutingDecision = Readonly<{ allow: boolean; selected?: CatalogHandler; remember?: boolean; legacyReadOnly?: true }>;
+export type RoutingDecision = Readonly<{ allow: boolean; selected?: CatalogHandler; remember?: boolean; legacyReadOnly?: true; ownData?: true }>;
 export type RoutingReviewItem = Readonly<{ id: string; request: RoutingReviewRequest }>;
 type Pending = RoutingReviewItem & { active(): void; mayReview(): boolean; resolve(value: RoutingDecision): void; reject(error: ReviewBusyError): void };
 const denied: RoutingDecision = Object.freeze({ allow: false });
@@ -99,7 +100,8 @@ export class RoutingReviewService {
         if (decision.legacyReadOnly && (entry.request.kind !== 'published-open' || entry.request.legacyReadOnlyAvailable !== true)) throw new Error('Legacy mode unavailable');
         if (entry.request.kind === 'published-open' && decision.allow === false) this.linkFeedback.pause(entry.request.origin);
         this.end(entry, Object.freeze({allow: decision.allow === true,
-          ...(decision.allow && decision.legacyReadOnly === true ? {legacyReadOnly: true as const} : {})}));
+          ...(decision.allow && decision.legacyReadOnly === true ? {legacyReadOnly: true as const} : {}),
+          ...(decision.allow && decision.ownData === true ? {ownData: true as const} : {})}));
       }
     } catch { this.end(entry, denied); }
     this.publish();
