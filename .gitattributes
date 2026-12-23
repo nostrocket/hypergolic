@@ -12,3 +12,6 @@ modules/signer-core/tests/bip340-test-vectors.csv -text
 modules/napplet-host/android/src/main/assets/shell-notices/*.txt -text
 modules/napplet-host/ios/Resources/shell-notices/*.txt -text
 modules/signer-core/android/src/main/assets/notices/*.txt -text
+
+# Both upload proofs compare this stored record byte for byte.
+tests/native/upload-authority/recovery-ledger.bin -text

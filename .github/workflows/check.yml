@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A new push replaces the pull request's earlier run, which frees scarce Mac
+# runners. Each commit on main keeps its own run, because releases need one.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   quality:
     runs-on: ubuntu-24.04
@@ -108,14 +113,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.20+101'
-      - name: Verify Android approval, artifact, capability and transport authority on the JVM
-        run: |
-          python3 -B tests/native/android-approval-authority/runner.py --output "$RUNNER_TEMP/approval-authority"
-          python3 -B tests/native/android-published-artifact-registry/runner.py --output "$RUNNER_TEMP/artifact-registry"
-          python3 -B tests/native/android-published-capability-binding/runner.py
-          python3 -B tests/native/android-published-https/runner.py
-          python3 -B tests/native/android-published-wss/runner.py
-          python3 -B tests/native/fixture-release/run.py --platform android
+      - name: Native proofs that run on Linux
+        run: node scripts/run-native-proofs.mjs linux
   exports:
     runs-on: ubuntu-24.04
     strategy:
@@ -431,8 +430,8 @@ jobs:
         run: |
           python3 tests/native/published-body/run.py
           python3 tests/native/published-https/run.py
-      - name: Verify the trusted fixture release authority on iOS
-        run: python3 -B tests/native/fixture-release/run.py --platform ios
+      - name: Native proofs that run on macOS
+        run: node scripts/run-native-proofs.mjs macos
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios
       - name: Install exactly the pods in the reviewed lockfile

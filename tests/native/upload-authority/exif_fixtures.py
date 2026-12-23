@@ -1,5 +1,13 @@
 """Independent TIFF recipes with primary orientation, GPS/date fields and a thumbnail directory."""
+import base64
 import struct
+
+# A real 2x1 JPEG, stored so that both platforms check the same bytes without a system encoder.
+THUMBNAIL = base64.b64decode(
+    '/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYn'
+    'KSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo'
+    'KCgoKCgoKCj/wAARCAABAAIDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAV'
+    'AQEBAAAAAAAAAAAAAAAAAAAGCP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ADoOUi//2Q==')
 
 
 def exif_profile(thumbnail, order='<', rotation=1, thumbnail_rotation=6):

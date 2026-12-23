@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual Java/Swift raw TLS PUTs to isolated servers; not SDK/native UI acceptance."""
+import argparse
 import base64
 import hashlib
 import json
@@ -7,7 +8,6 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -93,23 +93,32 @@ def serve(listener, cert, key, mode, observed, errors):
         listener.close()
 
 
+def selected_languages():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--platform', choices=['android', 'ios'], help='run one half; both run by default')
+    platform = parser.parse_args().platform
+    return {'android': ['Java'], 'ios': ['Swift']}.get(platform, ['Java', 'Swift'])
+
+
 def main():
+    languages = selected_languages()
     with tempfile.TemporaryDirectory(prefix='hypergolic-upload-tls-') as temporary:
         out = Path(temporary)
         good_key, good_pem, good_der = certificate(out, 'files.example.com')
         wrong_key, wrong_pem, wrong_der = certificate(out, 'other.example.com')
-        java_names = ['NativeSigningHold', 'UploadFileProfile', 'UploadPngProfile', 'UploadPngMetadata', 'NativeUploadAuthority', 'NativeBlossomPermit', 'NativeTransportTickets', 'PublishedHttpsRequestOwner',
-                      'PublishedHttpsTransport', 'PublishedHttpsResponseReader', 'PublicAddressPolicy', 'UploadPinnedHttpsTransport']
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(out),
-                        *[str(JAVA / (name + '.java')) for name in java_names], str(HERE/'UploadTLSProof.java')], check=True)
-        swift_names = ['UploadFileProfile', 'UploadPngProfile', 'UploadPngMetadata', 'NativeUploadAuthority', 'NativeBlossomPermit', 'PublishedHTTPResponse',
-                       'PublishedPinnedHTTPS', 'PublicAddressPolicy', 'UploadPinnedHTTPS']
-        subprocess.run(['swiftc', '-swift-version', '6', '-D', 'HYPERGOLIC_NETWORK_PROOF', '-warnings-as-errors',
-                        '-module-cache-path', str(out/'swift-cache'), *[str(SWIFT/(name+'.swift')) for name in swift_names],
-                        str(HERE/'UploadTLSProof.swift'), '-o', str(out/'swift-proof')], check=True)
+        if 'Java' in languages:
+            java_names = ['NativeSigningHold', 'UploadFileProfile', 'UploadPngProfile', 'UploadPngMetadata', 'NativeUploadAuthority', 'NativeBlossomPermit', 'NativeTransportTickets', 'PublishedHttpsRequestOwner',
+                          'PublishedHttpsTransport', 'PublishedHttpsResponseReader', 'PublicAddressPolicy', 'UploadPinnedHttpsTransport']
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(out),
+                            *[str(JAVA / (name + '.java')) for name in java_names], str(HERE/'UploadTLSProof.java')], check=True)
+        if 'Swift' in languages:
+            swift_names = ['UploadFileProfile', 'UploadPngProfile', 'UploadPngMetadata', 'NativeUploadAuthority', 'NativeBlossomPermit', 'PublishedHTTPResponse',
+                           'PublishedPinnedHTTPS', 'PublicAddressPolicy', 'UploadPinnedHTTPS']
+            subprocess.run(['swiftc', '-swift-version', '6', '-D', 'HYPERGOLIC_NETWORK_PROOF', '-warnings-as-errors',
+                            '-module-cache-path', str(out/'swift-cache'), *[str(SWIFT/(name+'.swift')) for name in swift_names],
+                            str(HERE/'UploadTLSProof.swift'), '-o', str(out/'swift-proof')], check=True)
         rows = []
-        for language in (sys.argv[1:] or ['Java', 'Swift']):
-            assert language in ['Java', 'Swift']
+        for language in languages:
             for mode in ['valid', 'existing', 'switch', 'denied', 'large', 'quota', 'redirect', 'loss-ack',
                          'cancel-before', 'cancel-after', 'mixed-dns', 'untrusted', 'wrong-host']:
                 key, pem, der = (wrong_key, wrong_pem, wrong_der) if mode == 'wrong-host' else (good_key, good_pem, good_der)

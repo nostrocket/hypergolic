@@ -1,0 +1,273 @@
+{
+  "comment": "Every script under tests/native that uses a compiler or a device tool. ci runs through scripts/run-native-proofs.mjs; workflow is called by its own step in check.yml or android-emulator.yml.",
+  "ci": {
+    "android-approval-authority/runner.py": {
+      "linux": ["--output", "{output}"]
+    },
+    "android-published-artifact-registry/runner.py": {
+      "linux": ["--output", "{output}"]
+    },
+    "android-published-capability-binding/runner.py": {
+      "linux": []
+    },
+    "android-published-https/runner.py": {
+      "linux": []
+    },
+    "android-published-wss/runner.py": {
+      "linux": []
+    },
+    "fixture-release/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "identity-list-access/run.py": {
+      "linux": ["--platform", "android", "--output", "{output}"],
+      "macos": ["--platform", "ios", "--output", "{output}"]
+    },
+    "links/unit.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "live-mp3/prove.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "mesh-framing/run.py": {
+      "linux": ["--out", "{output}"]
+    },
+    "mesh-tls/run.py": {
+      "linux": ["--output", "{output}"]
+    },
+    "presentation/wire.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "public-ip-classifier/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "resource/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "routing/unit.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "upload-authority/recovery_tls_run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "upload-authority/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "upload-authority/tls_run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "websocket-client-frames/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "websocket-frames/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
+    "websocket-handshake/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    }
+  },
+  "workflow": [
+    "android-published-https-bridge/runner.py",
+    "codecs/cpp-notices.cjs",
+    "finite-media/prove.py",
+    "home-frame-scheduler/run.py",
+    "launch_journey.py",
+    "outbox/publication/android_neighbor_receipt.py",
+    "outbox/publication/neighbor_receipt_run.py",
+    "published-body/run.py",
+    "published-https/run.py",
+    "upload-authority/neighbor_receipt.py"
+  ],
+  "manual": [
+    {
+      "reason": "Needs a running emulator, Simulator or phone, or builds the app for one.",
+      "scripts": [
+        "android-boundary/build.py",
+        "android-boundary/run.py",
+        "android-gamepad/run.py",
+        "android-identity-atrest/build.py",
+        "android-identity-atrest/run.py",
+        "android-published-transport-device/physical_runner.py",
+        "android-published-transport-device/runner.py",
+        "approval_publication.py",
+        "approval_review.py",
+        "changed_access_driver.py",
+        "driver.py",
+        "feed-query/android-matrix.py",
+        "feed-query/android-query.py",
+        "feed-subscription/android-matrix.py",
+        "feed-subscription/android-stream.py",
+        "identity-data/android-lists.py",
+        "identity-data/android-published.py",
+        "identity-data/android.py",
+        "identity-data/build.py",
+        "identity-data/ios-lists.py",
+        "identity-data/ios-published.py",
+        "identity-data/ios.py",
+        "identity-unit/ios-backup-panel/runner.py",
+        "identity_backup.py",
+        "identity_biometric.py",
+        "identity_deletion.py",
+        "identity_driver.py",
+        "identity_switch.py",
+        "ios-boundary/build.py",
+        "ios-driver.py",
+        "ios-file-policy/runner.py",
+        "ios-gamepad/runner.py",
+        "ios-published-transport-simulator/runner.py",
+        "ios-published-wss/tls_runner.py",
+        "links/android-published.py",
+        "links/android.py",
+        "links/build.py",
+        "links/ios-published.py",
+        "links/ios.py",
+        "live_published_driver.py",
+        "live_update_driver.py",
+        "motion_recording.py",
+        "network/relay-settings-physical-android.py",
+        "outbox/android-reads-stream.py",
+        "outbox/android-review.py",
+        "outbox/android.py",
+        "outbox/build.py",
+        "outbox/ios-reads-stream.py",
+        "outbox/ios-review.py",
+        "outbox/ios.py",
+        "outbox/publication/device_owning_tls_run.py",
+        "outbox/publication/device_plan_run.py",
+        "presentation/android.py",
+        "presentation/build-notify-observer.py",
+        "presentation/build-protected.py",
+        "presentation/build.py",
+        "presentation/checked-input-physical-android.py",
+        "presentation/config-android.py",
+        "presentation/config-ios.py",
+        "presentation/config-namespace-android.py",
+        "presentation/ios.py",
+        "presentation/lifecycle-android.py",
+        "presentation/lifecycle-ios.py",
+        "presentation/notify-expiry-physical-android.py",
+        "presentation/notify-physical-android.py",
+        "presentation/notify-publisher-physical-android.py",
+        "presentation/notify-version-physical-android.py",
+        "presentation/test-physical-navigation.py",
+        "published-https/tls_runner.py",
+        "published_host_driver.py",
+        "published_update_driver.py",
+        "relay-reuse/runner.py",
+        "resource/android-resource.py",
+        "routing/android.py",
+        "routing/build.py",
+        "routing/ios.py",
+        "routing/protocol.py",
+        "routing/settings.py",
+        "signer-core/android/bridge.py",
+        "signer-core/android/migration.py",
+        "signer-core/android/production.py",
+        "signer-core/android/run.py",
+        "signer-core/android/source-holds.py",
+        "signer-core/handoff/android/run.py",
+        "signer-core/ios/build-bridge.py",
+        "signer-core/ios/run-bridge.py",
+        "signer-core/ios/run-handoff.py",
+        "signer-core/ios/run-nip46.py",
+        "signer-core/ios/run-persistence.py",
+        "signer-core/ios/run.py",
+        "signer-core/launch-activation/android_lock_layout.py",
+        "signer-core/nip46/android/run.py",
+        "signer-core/nip55/android/production.py",
+        "signer-core/nip55/android/run-controller.py",
+        "state_close.py",
+        "state_storage.py",
+        "ui-style/android.py",
+        "upload-authority/photo-device.py",
+        "upload/android-attachments.py",
+        "upload/android-photos.py",
+        "upload/android-picker-denials.py",
+        "upload/android-picker.py",
+        "upload/android-published.py",
+        "upload/android-queue.py",
+        "upload/android-recovery.py",
+        "upload/android-transfer-matrix.py",
+        "upload/android-upload.py",
+        "upload/build-backpressure.py",
+        "upload/build-ui-dump.py",
+        "upload/build.py",
+        "upload/ios-picker-denials.py",
+        "upload/ios-published.py",
+        "upload/ios-queue.py",
+        "upload/ios-recovery.py",
+        "upload/ios-transfer-matrix.py",
+        "upload/ios-upload.py",
+        "workspace_driver.py",
+        "workspace_restart.py"
+      ]
+    },
+    {
+      "reason": "Needs Kotlin or Android libraries from a completed Gradle build.",
+      "scripts": [
+        "android-published-capability-binding/parser_runner.py",
+        "app-data-policy/run.py",
+        "capability-lease/defer_selector.py",
+        "common-social/run.py",
+        "cvm/android/run.py",
+        "legacy-readonly/run.py",
+        "mesh-authority/run.py",
+        "mesh-identity-store/run.py",
+        "mesh-store/run.py",
+        "outbox/publication/android_owning_tls_run.py",
+        "outbox/publication/run.py",
+        "outbox/publication/tls_run.py",
+        "securestore-config/run.py",
+        "signer-core/local-vault-lease/run.py",
+        "signer-core/nip46/android/run-transport.py",
+        "signer-core/nip55/build-provider.py",
+        "signer-core/panel-cancellation/run.py",
+        "signer-core/public-verification/run.py",
+        "signer-core/r8-transport/run.py",
+        "signer-core/remote-operation/run-boundaries.py",
+        "signer-core/remote-operation/run.py",
+        "signer-core/vault-durability/run.py"
+      ]
+    },
+    {
+      "reason": "Compiles on a Mac only and has not been tried on the CI Mac.",
+      "scripts": [
+        "approval-transport-unit/runner.py",
+        "approval-unit/runner.py",
+        "ios-nearby-invite/runner.py",
+        "ios-published-wss/runner.py",
+        "outbox/publication/direct_owning_tls_run.py",
+        "outbox/publication/owning_tls_run.py",
+        "published-artifact-host/runner.py",
+        "signer-core/action-timeout/run.py",
+        "signer-core/launch-activation/run.py",
+        "signer-core/operation-completion/run.py",
+        "signer-core/relay-expiry/run-pong.py",
+        "signer-core/relay-expiry/run.py",
+        "signer-core/relay-ordering/run.py",
+        "upload-authority/photo-imageio.py"
+      ]
+    },
+    {
+      "reason": "Prepares files for another proof and proves nothing by itself.",
+      "scripts": ["upload/create-attachments.py"]
+    },
+    {
+      "reason": "Tests a driver with stand-in device replies. The harness test step runs it.",
+      "scripts": ["test_identity_driver.py"]
+    }
+  ]
+}

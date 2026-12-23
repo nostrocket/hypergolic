@@ -211,6 +211,14 @@ pnpm run test:signer
 pnpm run test:quality
 ```
 
+`test:shell` includes the review screens: signing, routing, launch, update and
+list or message permissions. `tests/review-screens/harness.mts` compiles the
+shipped screens with the esbuild copy in `runtime/node_modules`, so run
+`pnpm run runtime:install` first. React Native's own renderer runs them, and
+`native.mjs` stands in for the platform. When a review screen changes, test what
+it shows, each decision, and that approval waits until the dialog is visible.
+These tests do not cover layout, native dialogs or screen readers.
+
 The root manifest also defines query, subscriptions, resources, uploads, identity,
 links, routing, presentation and Outbox suites. Browser runtime checks use:
 
@@ -293,6 +301,27 @@ node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 and
 SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
+
+A separate workflow, `android-emulator.yml`, installs the standalone development
+app on a disposable Android 15 emulator and runs one short journey: cold
+launch with a new identity, typing in UX Lab, saved napplet data, one declined and
+one approved signature, then a restart that must keep the identity and the data.
+It reports only, and `main` does not require it until it has proved stable. The
+`android-emulator-journey` artifact holds the screenshots and device log. To run
+the same journey on your own disposable emulator, cut the emulator off from the
+internet, install the app and run:
+
+```sh
+python3 -B tests/native/launch_journey.py --output "$(mktemp -d)"
+```
+
+The approved test note is a real signed event. The workflow therefore runs the
+emulator in a network namespace that has no route out, and the script refuses to
+start while the emulator can reach the internet. Airplane mode is not enough: an
+emulator stays connected.
+
+An emulator pass does not cover protected hardware keys, screen-capture blocking
+or anything else that needs a phone.
 
 ## Test a pre-release napplet in the installed development shell
 
