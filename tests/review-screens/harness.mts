@@ -21,8 +21,8 @@ type Device = {
 };
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
-  | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery' | 'SavedIdentities'
-  | 'WaitingInviteSheet';
+  | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
+  | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;
@@ -74,8 +74,9 @@ export async function open(t: Context, screen: Screen, props: Props) {
     await bundle.act(async () => { await work(); });
     if (failure) throw failure;
   };
-  const update = (next: Props) => act(() => bundle.render(bundle.createElement(bundle[screen], next), surface, null, true,
+  const replace = (name: Screen, next: Props) => act(() => bundle.render(bundle.createElement(bundle[name], next), surface, null, true,
     {onUncaughtError(error: unknown) { failure = error; }}));
+  const update = (next: Props) => replace(screen, next);
   device.reset();
   t.after(async () => { await act(() => bundle.stopSurface(surface)); device.reset(); });
   await update(props);
@@ -98,6 +99,8 @@ export async function open(t: Context, screen: Screen, props: Props) {
   };
   return {
     act, update,
+    /** Mounts another screen in place of this one. */
+    replace,
     /** act() for work that also returns something. */
     async run<T>(work: () => T): Promise<T> { let result!: T; await act(() => { result = work(); }); return result; },
     text: () => device.children.map(textOf).join('\n'),

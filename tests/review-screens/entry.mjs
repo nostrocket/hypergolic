@@ -13,4 +13,5 @@ export {FirstRun} from '../../src/shell/FirstRun';
 export {BackupReminder} from './backup-reminder';
 export {IdentityRecovery} from '../../src/shell/IdentityRecovery';
 export {SavedIdentities} from '../../src/shell/SavedIdentities';
+export {IdentityListSettings} from '../../src/shell/IdentityListSettings';
 export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';

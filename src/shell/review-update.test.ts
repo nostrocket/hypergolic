@@ -35,6 +35,14 @@ test('the update review warns when the release changed, uses an old format or ca
   assert.match(screen.text(), /Received through Kitchen/);
 });
 
+test('the update review says when the current version can read private messages', async t => {
+  const line = 'Can read your private messages now. The new version will have to ask.';
+  const screen = await open(t, 'UpdateVersionReview', {title: 'Field notes', sessionId: 'notes', decide() {}, request});
+  assert.ok(!screen.text().includes(line));
+  await screen.update({title: 'Field notes', sessionId: 'notes', decide() {}, request: {...request, readsMessages: true}});
+  assert.ok(screen.text().includes(line));
+});
+
 test('long release notes open in full', async t => {
   const notes = 'Fixes. '.repeat(40) + 'Last line.';
   const screen = await open(t, 'UpdateVersionReview', {title: 'Field notes', sessionId: 'notes', decide() {},
