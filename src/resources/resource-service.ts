@@ -30,6 +30,7 @@ export interface ResourceResolvers {
 }
 type Item = Readonly<{ url: string; ok: true; value: ResourceBytes }> |
   Readonly<{ url: string; ok: false; error: ResourceErrorCode }>;
+const WEB_CACHE_MS = 60_000;
 /** Only content that can change under the same address expires. */
 type CacheEntry = { value: ResourceBytes; used: number; storedAt?: number };
 type Active = (signal?: AbortSignal, authority?: ResourceAuthority) => void;
@@ -279,7 +280,7 @@ function createSessionCache(process: ResourceProcess) {
       if (entry.storedAt !== undefined) {
         const age = Date.now() - entry.storedAt;
         // A clock moved backwards cannot prove that the response is recent.
-        if (!(age >= 0 && age < RESOURCE_LIMITS.webCacheMs)) { drop(key); return; }
+        if (!(age >= 0 && age < WEB_CACHE_MS)) { drop(key); return; }
       }
       entries.delete(key); entry.used = ++process.revision; entries.set(key, entry);
       return entry.value;
