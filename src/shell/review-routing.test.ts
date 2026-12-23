@@ -16,7 +16,7 @@ const target = {publisher: hex(5), appId: 'field-notes', eventId: hex(8), versio
   requiredDomains: ['storage'], optionalDomains: [], unsupportedDomains: [], unsupportedOptionalDomains: []};
 const published: RoutingReviewRequest = {kind: 'published-open', origin, target, changesAccess: true, legacyReadOnlyAvailable: true,
   source: {id: 'caller-view', title: 'Catalog', publisher: origin.publisher, appId: 'caller', version: hex(4), source: 'published'}};
-const update: RoutingReviewRequest = {kind: 'published-update', origin,
+const update: Extract<RoutingReviewRequest, {kind: 'published-update'}> = {kind: 'published-update', origin,
   session: {id: 'notes', title: 'Field notes', publisher: hex(5), appId: 'field-notes', version: hex(6), source: 'published'},
   update: {publisher: hex(5), appId: 'field-notes', previousEventId: hex(8), nextEventId: hex(9), previousVersion: hex(6), nextVersion: hex(10),
     previousDomains: ['storage'], previousOptionalDomains: [], domains: ['storage'], optionalDomains: []}};
@@ -63,6 +63,31 @@ for (const [request, approve, refuse, shown] of reviews) {
     const left = await screen.run(() => ask(service, request));
     await screen.back();
     assert.deepEqual(left, [{allow: false}]);
+  });
+}
+
+const savedData = {from: hex(4), bytes: 2048, ownBytes: 0};
+for (const [request, approve, other] of [
+  [{kind: 'permissions', origin, consent: {...consent, savedData, accessGranted: true}}, 'Open', 'Start empty. The other version keeps its data'],
+  [{...published, changesAccess: false, savedData}, 'Open', 'Start empty. The other version keeps its data'],
+  [{...update, update: {...update.update, savedData: {...savedData, ownBytes: 512}}}, 'Update', 'Use the older data. 512 B left from when you last used this version'],
+] satisfies [RoutingReviewRequest, string, string][]) {
+  test(`the ${request.kind} review reports which saved data was chosen`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const service = new RoutingReviewService();
+    t.after(() => service.cancelAll());
+    const latest = ask(service, request);
+    const screen = await open(t, 'RoutingReview', {service});
+    assert.doesNotMatch(screen.text(), /Allow handler capabilities|Hypergolic saves available access/);
+    await becomesReady(t, screen, approve, () => latest.length);
+    await screen.press(approve);
+    assert.deepEqual(latest, [{allow: true}]);
+    const own = await screen.run(() => ask(service, request));
+    await screen.show();
+    await screen.act(() => t.mock.timers.tick(700));
+    await screen.press(other);
+    await screen.press(approve);
+    assert.deepEqual(own, [{allow: true, ownData: true}]);
   });
 }
 

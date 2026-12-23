@@ -2,6 +2,7 @@ import {defaultTasks, packagedChoices, taskActions, type PackagedChoice} from '.
 import {verifiedPublicationIdentity} from '../napplets/verified-publication-identity';
 import {publishedAppLabel} from '../napplets/published-identity';
 import type {NappletConsentReview} from '../napplets/first-open-consent';
+import {reviewAnswer, type ReviewAnswer} from '../napplets/saved-data-offer';
 import type {SettingsActions} from './Shell';
 import {PublishedLaunchReview} from './PublishedLaunchReview';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -81,7 +82,7 @@ export function RoutingSettings({service, open}: {service: RoutingSettingsServic
   const { styles } = useShellStyles(createStyles);
   const [state, setState] = useState<{snapshot: CatalogSnapshot | null; busy: boolean; status: string}>({snapshot: null, busy: true, status: ''});
   const [packages, setPackages] = useState<readonly PackagedChoice[]>([]);
-  const [review, setReview] = useState<{request: NappletConsentReview; decide(allow: boolean): void} | null>(null);
+  const [review, setReview] = useState<{request: NappletConsentReview; decide(answer: ReviewAnswer): void} | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [importing, setImporting] = useState<RoutingSettingsService | null>(null);
   const importOwner = useRef<RoutingSettingsService | null>(null);
@@ -123,12 +124,12 @@ export function RoutingSettings({service, open}: {service: RoutingSettingsServic
   }
   function launch(choice: PackagedChoice) {
     void update(async signal => {
-      await open(choice.address, signal, request => new Promise<boolean>(resolve => {
+      await open(choice.address, signal, request => new Promise<ReviewAnswer>(resolve => {
         if (signal.aborted || request.eventId !== choice.eventId) { resolve(false); return; }
-        const finish = (allow: boolean) => {
+        const finish = (answer: ReviewAnswer) => {
           signal.removeEventListener('abort', cancel);
           setReview(null);
-          resolve(allow);
+          resolve(answer);
         };
         const cancel = () => finish(false);
         signal.addEventListener('abort', cancel, {once:true});
@@ -150,8 +151,8 @@ export function RoutingSettings({service, open}: {service: RoutingSettingsServic
       disabled={busy || !state.snapshot} reserve={reserveImport} finish={finishImport} />}
     {state.snapshot && registered && <Registrations snapshot={state.snapshot} busy={busy}
       remove={value => {void update(signal => service.remove(value, {signal}), 'Registration removed. Saved data remains.');}} />}
-    {review && <PublishedLaunchReview target={{...review.request, requiredDomains:review.request.domains}} changesAccess
-      onAccept={() => review.decide(true)} onCancel={() => review.decide(false)} ids={packageIds}/>}
+    {review && <PublishedLaunchReview target={{...review.request, requiredDomains:review.request.domains}} changesAccess={!review.request.accessGranted}
+      savedData={review.request.savedData} onAccept={ownData => review.decide(reviewAnswer(true, ownData))} onCancel={() => review.decide(false)} ids={packageIds}/>}
   </View>;
 }
 const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.create({

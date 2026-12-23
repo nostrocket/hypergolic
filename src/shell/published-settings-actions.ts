@@ -1,6 +1,6 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { RuntimeOwner } from '../runtime/runtime-owner';
-import type { NappletConsentReview } from '../napplets/first-open-consent';
+import type { ConsentReview, ReviewAnswer } from '../napplets/saved-data-offer';
 import type { PublishedUpdateProgress, PublishedUpdateReview } from '../napplets/published-session';
 import { PublishedLoadError } from '../napplets/loader.ts';
 import { PublishedOpenError } from '../napplets/published-open-failure.ts';
@@ -48,15 +48,15 @@ export function publishedSettingsActions({ runtime, blocked, getWorkspace, posit
       if (!transferred) runtime.discardPublished(descriptor.id);
     }
   };
-  const openPublished = async (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void) => {
+  const openPublished = async (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) => {
     if (!runtime || blocked || signal.aborted) throw new PublishedOpenError('unavailable');
     if (getWorkspace().sessions.length >= 64) throw new PublishedOpenError('capacity');
     const descriptor = await runtime.openPublishedLink(link, signal, review, packagedEventId, waiting);
     await commit(descriptor, signal);
   };
   const checkPublishedUpdate = async (session: NappletDescriptor, signal: AbortSignal,
-    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly=false,
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+    reviewConsent: ConsentReview, nearbyOnly=false,
     source?: 'home' | 'discover', expectedEventId?: string, onProgress?: PublishedUpdateProgress) => {
     if (!runtime || blocked || signal.aborted) throw new Error('Published update unavailable');
     const descriptor = await runtime.preparePublishedUpdate(session, signal, reviewUpdate, reviewConsent,nearbyOnly,source,expectedEventId,onProgress);

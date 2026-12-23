@@ -51,7 +51,7 @@ import { usesGameControls, setGameControls, adjacentNapplet, closeNapplet, focus
 import { displayFontSize, useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { RuntimeContext } from '../runtime/RuntimeContext';
 import { ReviewFocus } from './ReviewFocus';
-import type { NappletConsentReview } from '../napplets/first-open-consent';
+import type { ConsentReview, ReviewAnswer } from '../napplets/saved-data-offer';
 import type { PublishedUpdateProgress, PublishedUpdateReview } from '../napplets/published-session';
 
 import { type BundledVariant } from './fixtures';
@@ -64,11 +64,11 @@ export interface SettingsActions {
   backHandler: RefObject<(() => void) | null>;
   openBundledTest: () => void;
   openStateLab: (variant: Exclude<BundledVariant, 'ux-lab'>) => void;
-  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void) => Promise<void>;
+  openPublished: (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) => Promise<void>;
   publishedSessions: readonly NappletDescriptor[];
   checkPublishedUpdate: (session: NappletDescriptor, signal: AbortSignal,
-    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean,
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+    reviewConsent: ConsentReview, nearbyOnly?:boolean,
     source?: 'home' | 'discover', expectedEventId?: string, onProgress?: PublishedUpdateProgress) => Promise<boolean>;
 }
 export interface ShellProps {

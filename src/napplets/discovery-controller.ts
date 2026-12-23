@@ -1,10 +1,10 @@
-import type { NappletConsentReview } from './first-open-consent.ts';
+import { accepted, type ConsentReview as Review, type ReviewAnswer } from './saved-data-offer.ts';
 import type { PublishedUpdateReview } from './published-session.ts';
 import type { NappletDescriptor, Workspace } from '../shell/workspace.ts';
 import { conflictsWithPublishedRevision, focusNapplet, openNapplet } from '../shell/workspace.ts';
 import { discoveryCoordinate, isDiscoveryEntry } from './discovery-entry.ts';
 
-type Review = (request: NappletConsentReview) => Promise<boolean>;
+
 export interface DiscoveryControllerPorts {
   readonly address: string | null;
   workspace(): Workspace;
@@ -13,7 +13,7 @@ export interface DiscoveryControllerPorts {
   commit(workspace: Workspace): void;
   openPublished(address: string, signal: AbortSignal, review: Review): Promise<NappletDescriptor>;
   updatePublished(session: NappletDescriptor, signal: AbortSignal,
-    reviewVersion: (request: PublishedUpdateReview) => Promise<boolean>, reviewAccess: Review): Promise<NappletDescriptor | null>;
+    reviewVersion: (request: PublishedUpdateReview) => Promise<ReviewAnswer>, reviewAccess: Review): Promise<NappletDescriptor | null>;
   commitUpdate(previous: NappletDescriptor, next: NappletDescriptor, active: () => void): Promise<void>;
   discard(sessionId: string): void;
   beforeClose?(session: NappletDescriptor): void;
@@ -86,11 +86,13 @@ export function createDiscoveryController(ports: DiscoveryControllerPorts) {
             (selected.source === 'published' && request.eventId !== reviewed.update?.nextEventId)) {
           throw new Error('Invalid catalog access review');
         }
+        // The catalog has no version choice, so it always continues with its latest data.
+        if (request.accessGranted) return true;
         const access = {eventId: request.eventId, approved: false};
         reviewed.access = access;
-        const accepted = await ports.review(request);
+        const answer = await ports.review(request);
         active();
-        access.approved = accepted === true;
+        access.approved = accepted(answer);
         return access.approved;
       };
       try {

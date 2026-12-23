@@ -71,3 +71,22 @@ test('large text keeps both launch decisions available', async t => {
   assert.deepEqual(calls, ['cancel']);
   assert.ok(screen.names().includes('Allow and open'));
 });
+
+test('the launch review asks which saved data to use and starts with the latest', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const answers: boolean[] = [];
+  const {props} = review({changesAccess: false, savedData: {from: hex(4), bytes: 2048, ownBytes: 0}, onAccept: (own: boolean) => answers.push(own)});
+  const screen = await open(t, 'PublishedLaunchReview', props);
+  const latest = 'Use my latest data. 2.0 KB from the version you used before', empty = 'Start empty. The other version keeps its data';
+  assert.deepEqual([screen.state(latest).checked, screen.state(empty).checked], [true, false]);
+  await becomesReady(t, screen, 'Open', () => answers.length);
+  await screen.press('Open');
+  await screen.press(empty);
+  assert.deepEqual([screen.state(latest).checked, screen.state(empty).checked], [false, true]);
+  await screen.press('Open');
+  assert.deepEqual(answers, [false, true]);
+  await screen.update({...props, savedData: {from: hex(4), bytes: 2048, ownBytes: 512}});
+  assert.match(screen.text(), /Use the older data\n512 B left from when you last used this version[\s\S]*Hypergolic keeps the copy you don’t choose\./);
+  await screen.update({...props, savedData: undefined});
+  assert.doesNotMatch(screen.text(), /Which saved data\?/);
+});

@@ -2,6 +2,7 @@ import { ReviewBusyError } from '../shell/review-slot.ts';
 import { assertVerifiedArtifact, type VerifiedNappletArtifact } from './verified-artifact.ts';
 import type { UpdateAccess } from '../storage/access-grants.ts';
 import type { AppStorageControl } from '../storage/database.ts';
+import type { SavedDataOffer } from '../storage/version-data.ts';
 import type { TrustedApp } from '../storage/ports.ts';
 import { REVIEWED_DATA_DOMAINS } from '../runtime/reviewed-data-access.ts';
 import { reviewedCapabilityCompatibility, type ReviewedSupportProfile } from '../runtime/support-report.ts';
@@ -26,6 +27,10 @@ export type NappletConsentReview = Readonly<{
   unsupportedDomains: readonly string[];
   optionalDomains: readonly string[];
   unsupportedOptionalDomains: readonly string[];
+  /** The version used until now holds different saved data. */
+  savedData?: SavedDataOffer;
+  /** Access was approved earlier. Only the saved data question is open. */
+  accessGranted?: true;
 }>;
 
 export type VerifiedNappletAdmission = Readonly<{
@@ -71,6 +76,19 @@ export function publishedCapabilityCompatibility(required: readonly string[], op
   });
 }
 
+/** Describes one verified napplet and the access it requests. */
+export function consentReview(artifact: VerifiedNappletArtifact, user: string): NappletConsentReview {
+  const publication = verifiedPublicationIdentity(artifact.manifest);
+  const domains = Object.freeze([...artifact.manifest.requiredDomains].sort());
+  const optionalDomains = Object.freeze([...artifact.manifest.optionalDomains].sort());
+  const {unsupportedDomains, unsupportedOptionalDomains} = publishedCapabilityCompatibility(domains, optionalDomains);
+  return Object.freeze({ user, publisher: artifact.manifest.pubkey, appId: publication.appId, eventId: artifact.manifest.eventId,
+    metadata: verifiedLaunchMetadata(artifact),
+    ...(publication.kind === 5129 && {snapshot:publication.snapshot}),
+    ...(publication.kind === 15129 && {root:publication.root}),
+    domains, unsupportedDomains, optionalDomains, unsupportedOptionalDomains });
+}
+
 /**
  * Admit a verifier-branded published artifact only after a trusted shell review
  * has accepted the exact publisher, signed d coordinate, and requested NAP capabilities.
@@ -99,7 +117,7 @@ export async function requestFirstOpenConsent(
       typeof user !== 'string' || typeof appId !== 'string') return fail();
   const requestedDomains = Object.freeze([...artifact.manifest.requiredDomains].sort());
   const optionalDomains = Object.freeze([...artifact.manifest.optionalDomains].sort());
-  const {domains, unsupportedDomains, unsupportedOptionalDomains, review: supportReview} =
+  const {domains, review: supportReview} =
     publishedCapabilityCompatibility(requestedDomains, optionalDomains);
   const identity = Object.freeze({ user, publisher: ownerPublisher, appId, check: ownerCheck });
   active(signal, owner, identity, assertActive);
@@ -127,13 +145,8 @@ export async function requestFirstOpenConsent(
   }
 
   if (!accepted || (mode === 'direct-open' && artifact.manifest.format === 'legacy-path')) {
-    const request = Object.freeze({ user, publisher, appId, eventId, metadata: verifiedLaunchMetadata(artifact),
-      ...(publication.kind === 5129 && {snapshot:publication.snapshot}),
-      ...(publication.kind === 15129 && {root:publication.root}),
-      domains: requestedDomains, unsupportedDomains,
-      optionalDomains, unsupportedOptionalDomains });
     let approved = false;
-    try { approved = await review(request) === true; }
+    try { approved = await review(consentReview(artifact, user)) === true; }
     catch (error) { if (error instanceof ReviewBusyError) throw error; return fail(); }
     active(signal, owner, identity, assertActive);
     if (!approved) return fail();

@@ -9,6 +9,7 @@ import type { SettingsActions } from './Shell';
 import type { NappletDescriptor } from './workspace';
 import { publishedCapabilityCompatibility, type NappletConsentReview } from '../napplets/first-open-consent';
 import type { PublishedUpdateReview, PublishedUpdateStage } from '../napplets/published-session';
+import type { ReviewAnswer } from '../napplets/saved-data-offer';
 import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { RuntimeContext } from '../runtime/RuntimeContext';
 import { snapshotEventId } from '../napplets/published-identity';
@@ -64,13 +65,13 @@ export function UpdatePublishedNapplet({ session, check, compact = false }: {
   const [review, setReview] = useState<Review | null>(null);
   const [status, setStatus] = useState('');
   const pending = useRef<AbortController | null>(null);
-  const decision = useRef<{review: Review; resolve(accepted: boolean): void} | null>(null);
+  const decision = useRef<{review: Review; resolve(answer: ReviewAnswer): void} | null>(null);
   useEffect(() => () => { pending.current?.abort(); decision.current?.resolve(false); decision.current = null; }, []);
-  const decide = (accepted: boolean) => {
+  const decide = (answer: ReviewAnswer) => {
     const selected = decision.current;
     if (!selected || selected.review !== review) return;
     decision.current = null;
-    selected.resolve(accepted);
+    selected.resolve(answer);
     setReview(null);
   };
   const start = () => {
@@ -85,11 +86,11 @@ export function UpdatePublishedNapplet({ session, check, compact = false }: {
       stage = next;
       setStatus(updateActivity[next]);
     };
-    const requestDecision = (next: Review) => new Promise<boolean>(resolve => {
+    const requestDecision = (next: Review) => new Promise<ReviewAnswer>(resolve => {
       if (controller.signal.aborted) { resolve(false); return; }
-      decision.current = {review: next, resolve(accepted) {
-        postponed = !accepted;
-        resolve(accepted);
+      decision.current = {review: next, resolve(answer) {
+        postponed = !answer;
+        resolve(answer);
       }};
       setReview(next);
     });
