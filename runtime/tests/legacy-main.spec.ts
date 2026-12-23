@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {naddrEncode} from 'nostr-tools/nip19';
 import {prepareLegacyFixtures} from '../tools/prepare-legacy-fixtures.mjs';
+import {skipUnavailable} from './external-fixture';
 const heldImageUrl = 'https://assets.example.com/held-test.png';
 const replacementImageUrl = 'https://assets.example.com/held-replacement.png';
 const generation = '12345678-1234-4234-8234-123456789abc';
@@ -18,9 +19,10 @@ const key=new Uint8Array(32);key[31]=11;
 const article=finalizeEvent({kind:30023,created_at:1700000000,content:'Real main runtime public content.',tags:[['d','main-read'],['title','Main runtime article'],['t','recipe'],['image','https://assets.example.com/recipe.png'],['ingredient','1','cup','Rice'],['step','1','Cook rice']]},key);
 const addressIdentifier='https://recipes.example/item#recipe';
 const addressArticle=finalizeEvent({kind:30023,created_at:1700000000,content:'Neutral public recipe text.',tags:[['d',addressIdentifier],['title','Selected public recipe'],['t','recipe']]},key);
-let host = '', document = '';
+let host = '', document = '', unavailable: Record<string, string> = {};
 test.beforeAll(async () => {
-  await prepareLegacyFixtures();
+  test.setTimeout(120_000);
+  unavailable = await prepareLegacyFixtures();
   const result:any=await build({configFile:false,logLevel:'silent',define:{__BUNDLED_FIXTURES__:'{}',__UX_HTML__:'""',__UX_SHA256__:'""',__UX_AGGREGATE__:'""'},build:{write:false,minify:true,target:'es2022',modulePreload:false,lib:{entry:'src/main.ts',formats:['iife'],name:'HypergolicRuntime'}}});
   host=(Array.isArray(result)?result[0]:result).output.find((item:any)=>item.type==='chunk').code;
   const builder=readFileSync('tools/build.mjs','utf8');
@@ -28,6 +30,7 @@ test.beforeAll(async () => {
 });
 type Mode='legacy'|'ordinary'|'bad-consent'|'wrong-pin'|'changed-context'|'synthetic-domain'|'restricted-relays'|'address-entry'|'image-hold'|'image-wide';
 async function open(page:Page,appId:keyof typeof pins,mode:Mode='legacy',event=article) {
+  skipUnavailable(appId, unavailable);
   const bytes=readFileSync(`.test-fixtures/legacy/${appId}.html`);const pin=pins[appId];
   expect(createHash('sha256').update(bytes).digest('hex')).toBe(pin.htmlHash);
   await page.route('**/assets/runtime/index.html?*',route=>route.fulfill({contentType:'text/html',body:document}));

@@ -22,6 +22,20 @@ those checks with a filename search or edit a manifest merely to make a changed
 dependency pass. A package's declared license does not enumerate every component
 inside its prebuilt binaries.
 
+### When dependency inputs change
+
+Both JavaScript notice manifests record the hash of `package.json` and
+`pnpm-lock.yaml`, so any edit to either file, including a script, needs this check:
+
+1. Run `pnpm run export:android` and `pnpm run export:ios` before and after the
+   change, and compare the SHA-256 of the exported bundles.
+2. If both bundles are identical, the shipped packages have not changed. Update
+   only the two input hashes in both manifests.
+3. If a bundle differs, review its package contributors and their licence files,
+   then update the whole profile.
+
+`pnpm run test:quality` fails while a recorded hash is out of date.
+
 For [Android NDK r27b](https://github.com/android/ndk/releases/tag/r27b)
 (`27.1.12297006`), the official `darwin-x86_64` and `linux-x86_64` archives
 contain identical bytes for all seven reviewed inputs and 1,022 pinned headers.

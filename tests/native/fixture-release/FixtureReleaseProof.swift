@@ -16,7 +16,9 @@ import Foundation
     check(!owner.synchronize(next,epoch:0,available:true))
     check(owner.prepare("feed-lab",bytes:bytes,expectedHash:String(repeating:"00",count:32),server:server,tags:"[]") == nil)
     var row=owner.prepare("feed-lab",bytes:bytes,expectedHash:hash,server:server,tags:"[]")!;check(row.review.mimeType == "text/html" && row.review.sha256 == hash)
-    check(UploadFileProfile.prepare(bytes) == nil) // Metadata persistence grants no guest HTML byte admission.
+    // Guest HTML uploads use the same classification and keep their exact bytes.
+    let guest=UploadFileProfile.prepare(bytes);check(guest?.mimeType == "text/html" && guest?.bytes == bytes)
+    check(UploadFileProfile.prepare(Data("<html><body>fixture</body></html>".utf8)) == nil)
     let store=Memory(), ledger=try UploadRecoveryLedger(store:store)
     let record=try UploadRecoveryLedger.Entry(uploadId:UUID().uuidString.lowercased(),identity:row.identity,publisher:row.identity,
       appId:row.fixture,destination:row.server,sha256:row.review.sha256,mimeType:row.review.mimeType,size:row.review.size,state:.unknown)
