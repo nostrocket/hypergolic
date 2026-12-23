@@ -13,7 +13,7 @@ function label(grant: IdentityListOwner): string {
   switch (grant.scope) {
     case 'zaps': return 'Zap receipts';
     case 'blocks': return 'Blocked accounts';
-    case 'relay-direct': return 'Encrypted relay messages';
+    case 'relay-direct': return 'Private messages';
     default: return 'Public lists';
   }
 }
@@ -25,9 +25,9 @@ function Available({service, user}: {service: IdentityListAccess; user: string})
     <Text accessibilityRole="header" style={styles.title}>{grants.some(grant => grant.scope) ? 'Account data permissions' : 'Public list permissions'}</Text>
     <Text style={styles.text}>Remembered permissions for the selected identity.</Text>
     {grants.length === 0 && <Text style={styles.text}>No remembered permissions.</Text>}
-    {grants.map(grant => <View key={JSON.stringify([grant.publisher, grant.appId, grant.scope])} style={styles.row}>
-      <Text selectable style={styles.text}>{publishedAppLabel(grant.appId)}</Text><Text style={styles.text}>{label(grant)}</Text><Text selectable style={styles.mono}>{formatNpub(grant.publisher)}</Text>
-      {state.denied.some(value => value.publisher === grant.publisher && value.appId === grant.appId && value.user === grant.user && value.scope === grant.scope) && <Text style={styles.text}>Access is denied in this session. Retry to save revocation.</Text>}
+    {grants.map(grant => <View key={JSON.stringify([grant.publisher, grant.appId, grant.scope, grant.version])} style={styles.row}>
+      <Text selectable style={styles.text}>{publishedAppLabel(grant.appId)}</Text><Text style={styles.text}>{label(grant)}{grant.version && ' · Only version ' + grant.version.slice(0, 8)}</Text><Text selectable style={styles.mono}>{formatNpub(grant.publisher)}</Text>
+      {state.denied.some(value => value.publisher === grant.publisher && value.appId === grant.appId && value.user === grant.user && value.scope === grant.scope && value.version === grant.version) && <Text style={styles.text}>Access is denied in this session. Retry to save revocation.</Text>}
       <Pressable accessibilityRole="button" accessibilityLabel={'Revoke ' + label(grant).toLowerCase() + ' for ' + publishedAppLabel(grant.appId)} accessibilityState={{disabled: state.busy}} disabled={state.busy} style={styles.button} onPress={() => {
         setFailure(''); void service.revoke(grant).catch(() => setFailure('List access could not be revoked.'));
       }}><Text style={styles.action}>Revoke {label(grant).toLowerCase()} access</Text></Pressable>

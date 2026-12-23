@@ -33,6 +33,7 @@ import {loadRoutingNativePort} from '../routing/routing-native';
 import {bindRoutingOwner, type NativeRoutingOwner} from '../routing/routing-owner';
 import {bindLinkOwner, type NativeLinkOwner} from '../links/link-owner';
 import {openIdentityListAccess, type IdentityListAccess} from '../identity/identity-permissions';
+import {bindMessageAccessOwner} from '../identity/message-access-owner';
 import {loadIdentityListNativePolicy} from '../identity/identity-permissions-native';
 import { openIdentityCache } from '../identity/identity-cache';
 import {createProfileAvatarReader} from '../identity/profile-avatar-image';
@@ -152,6 +153,15 @@ function createIdentityReaders(blockStorage: SQLiteStorage, transition: Identity
   return {hardBlocks, identityData, profileAvatar, publishedSource, launchReviewMedia};
 }
 
+async function openOwnerListAccess(platform: 'android' | 'ios', transition: IdentityTransition): Promise<IdentityListAccess> {
+  const access = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {
+    const state = transition.getSnapshot();
+    return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';
+  });
+  const release = bindMessageAccessOwner(transition, access);
+  return Object.freeze({...access, close() { release(); return access.close(); }});
+}
+
 function bindBackupReminders(reminders: BackupReminders, transition: IdentityTransition, shellUser: ReturnType<typeof createShellUserIdentity>) {
   reminders.bind(() => {
     const {vault, epoch} = transition.getSnapshot().session;
@@ -197,7 +207,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     bindBackupReminders(backupReminders, transition, shellUser);
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
-    try {listAccess = await openIdentityListAccess(SQLite, platform, loadIdentityListNativePolicy(), () => {const state = transition.getSnapshot(); return state.phase === 'ready' ? state.session.vault.selectedPubkey : '';});} catch {listAccess = null;}
+    listAccess = await openOwnerListAccess(platform, transition).catch(() => null);
     let runtime: RuntimeOwner | null = null;
     try { delivery = await openOwnerDelivery(SQLite, platform, database, transition, shellUser); }
     catch { delivery = null; }
@@ -228,6 +238,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     runtime = createRuntimeOwner(database, transition, capability,
       { service: approvals, bookmarks, direct, directReceiver, destinations: () => relaySettings?.getSettings().networkRelays ?? [], canSign: user => selectedSigner(vault, user), closeReview: id => slot.close(id) },
       { sqlite: SQLite, source: publishedSource, packaged: packagedEntries, backgroundSource: loadNativePublishedArtifactSource(false, 'background'), native: loadNativePublishedTransferPort(),
+        readsMessages: napplet => listAccess?.readsMessages(napplet) ?? false,
         neighborUpdates:bindNeighborUpdates(transition,SQLite,launchReviewMedia),
         lookupRelays: () => relaySettings?.getSettings().lookupRelays ?? [],
         networkRelays: () => relaySettings?.getSettings().networkRelays ?? [] },

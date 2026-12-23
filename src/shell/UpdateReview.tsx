@@ -145,6 +145,7 @@ export function UpdateVersionReview({title, request, ...decision}: Decision & Up
       <Versions request={request}/>
       <View style={styles.byline}>
         {changes.map(line => <Text key={line} style={styles.item}>{line}</Text>)}
+        {request.readsMessages && <Text style={styles.item}>Can read your private messages now. The new version will have to ask.</Text>}
         <Compatibility request={request}/>
       </View>
       <ReleaseNotes notes={request.proposedRelease?.notes}/>
