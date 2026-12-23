@@ -65,6 +65,12 @@ jobs:
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
+          # A Simulator keeps indexing for minutes after it starts, and napplets then start too slowly.
+          for _ in $(seq 30); do
+            [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt "$(sysctl -n hw.ncpu)" ] && break
+            sleep 10
+          done
+          uptime
       - name: Review, decline, leave, pause and approve with no way out to the internet
         timeout-minutes: 12
         run: |

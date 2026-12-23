@@ -25,11 +25,9 @@ final class SigningReviewTests: XCTestCase {
       throw Failure(description: "The Simulator can reach \(host). The approved test note would be published.")
     }
     app.launch()
-    try press("shell-settings", timeout: 90)
-    try press("settings-section-developer")
-    try press("settings-open-approval-lab")
+    try openApprovalLab()
 
-    try send("Send note")
+    try send("Send note", creating: 1)
     try review()
     capture("signing-review")
     try reveal(app.buttons["signer.details"], "Show details").tap()
@@ -40,7 +38,7 @@ final class SigningReviewTests: XCTestCase {
     try refused(1)
     capture("declined-request-is-refused")
 
-    try send("Send 3 notes")
+    try send("Send 3 notes", creating: 4)
     try review()
     XCUIDevice.shared.press(.home)
     try until("The app left the screen") { self.app.state != .runningForeground }
@@ -74,10 +72,37 @@ final class SigningReviewTests: XCTestCase {
     XCTAssertTrue(app.textViews.allElementsBoundByIndex.contains { $0.value as? String == Self.note }, "The review does not show the note")
   }
 
-  private func send(_ title: String) throws {
-    let buttons = app.webViews.buttons.matching(NSPredicate(format: "label == %@", title))
-    try until(title, timeout: 60) { buttons.firstMatch.exists && buttons.firstMatch.isEnabled }
-    try reveal(buttons.firstMatch, title).tap()
+  /// A shared Mac can be too slow to start a napplet within the app's limit. That is not what this test is about,
+  /// so it opens another copy, as a person would.
+  private func openApprovalLab() throws {
+    let send = napplet("Send note")
+    let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Runtime unavailable:")).firstMatch
+    for _ in 0..<3 {
+      try press("shell-settings", timeout: 90)
+      try press("settings-section-developer")
+      try press("settings-open-approval-lab")
+      try until("Approval Lab", timeout: 60) { send.exists && send.isEnabled || unavailable.exists }
+      if send.exists { return }
+      print("Approval Lab did not start in time: " + unavailable.label)
+    }
+    throw Failure(description: "Approval Lab did not start")
+  }
+
+  /// Approval Lab lists each request it makes, which separates a tap that did nothing from a review that never came.
+  private func send(_ title: String, creating last: Int) throws {
+    let button = napplet(title), request = app.webViews.staticTexts["Local request \(last)"].firstMatch
+    try until(title, timeout: 30) { button.exists && button.isEnabled }
+    for _ in 0..<3 {
+      try reveal(button, title).tap()
+      // An open review hides the napplet behind it.
+      if (try? until("The request", timeout: 15) { request.exists || self.app.buttons["signer.approve"].exists }) != nil { return }
+      print("The napplet did not react to " + title)
+    }
+    throw Failure(description: "The napplet never reacted to " + title)
+  }
+
+  private func napplet(_ title: String) -> XCUIElement {
+    app.webViews.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
   }
 
   private func refused(_ number: Int) throws {
