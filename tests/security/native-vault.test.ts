@@ -92,6 +92,15 @@ test('ordinary signing rejects missing source, upload source and reserved auth k
   assert.equal(calls.length, 0);
 });
 
+test('the native review gets what the shell adds, or null when the shell already showed its own', async () => {
+  const { vault, calls } = harness(); await vault.open();
+  const review = { napplet: 'Field notes', account: null, action: 'Publish a note', notes: [], details: [], confirmation: null };
+  await vault.signApproved(event, authority());
+  assert.equal(calls.filter(call => call.startsWith('review:')).length, 0);
+  await vault.signApproved(event, { ...authority(), review });
+  assert.deepEqual(calls.filter(call => call.startsWith('review:')), ['review:' + JSON.stringify(review)]);
+});
+
 test('mutated native signing result is independently rejected', async () => {
   const { vault, module } = harness(); await vault.open();
   module.reviewAndSignNativeEventAsync = async (_kind, _token, wire) => JSON.stringify(finalizeEvent({ ...JSON.parse(wire), content: 'substituted' }, secret));

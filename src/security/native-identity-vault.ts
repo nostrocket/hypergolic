@@ -40,7 +40,7 @@ const keyPattern = /^[0-9a-f]{64}$/;
 const handlePattern = /^[A-Za-z0-9_-]{16,128}$/;
 const recoverable = new Set<VaultErrorCode>(['VAULT_READ_UNAVAILABLE', 'INVALID_NSEC', 'LIMIT_REACHED', 'NOT_FOUND', 'DELETE_SELECTED', 'AUTHORIZATION_DENIED', ...SIGNER_FAILURE_CODES]);
 const knownErrors = new Set<VaultErrorCode>([...recoverable, 'INVALID_SECRET', 'CORRUPT_METADATA', 'STORAGE_FAILURE',
-  'READBACK_FAILED', 'RECOVERY_REQUIRED', 'NOT_READY', 'PENDING_DELETION']);
+  'READBACK_FAILED', 'RECOVERY_REQUIRED', 'NOT_READY', 'PENDING_DELETION', 'REVIEW_DECLINED', 'REVIEW_PAUSED']);
 function denied(): never { throw new VaultError('AUTHORIZATION_DENIED'); }
 function object(value: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -382,7 +382,8 @@ export class NativeIdentityVault implements IdentityVaultPort {
     authority.signal.addEventListener('abort', cancel, { once: true });
     try {
       const unsigned = { ...snapshot.event, pubkey: before.selectedPubkey };
-      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision);
+      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision,
+        authority.review ? JSON.stringify(authority.review) : null);
       try {
         await authority.awaitForeground?.();
         authority.assertActive();

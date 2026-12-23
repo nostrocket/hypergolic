@@ -3,6 +3,7 @@ export {render, stopSurface} from 'react-native/Libraries/Renderer/implementatio
 export {device, viewOf} from 'react-native';
 export {ApprovalSheet} from '../../src/shell/ApprovalSheet';
 export {ApprovalWorkspace} from '../../src/shell/ApprovalWorkspace';
+export {NativeReview} from '../../src/shell/NativeReview';
 export {RoutingReview} from '../../src/shell/RoutingReview';
 export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';

@@ -240,13 +240,15 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
 
 function createWorkspaceApprovals(vault: NativeIdentityVault, transition: IdentityTransition, runtime: () => RuntimeOwner | null,
   outbox: ReturnType<typeof loadNativeOutboxReadService>, delivery?: DurableDelivery) {
-  const port = loadNativeApprovalPort(async user => (await vault.getSigningMethods(user)).selectedMethod === 'local');
+  const signsLocally = async (user: string) => (await vault.getSigningMethods(user)).selectedMethod === 'local';
+  const port = loadNativeApprovalPort(signsLocally);
   const owner = createApprovalOwner(transition, (origin, domain) => {
     const current = runtime();
     if (!current) throw new Error('APPROVAL_DENIED');
     current.assertPublishedApproval(origin, domain);
   });
   return new ApprovalService(port, owner, {
+    reviewsNatively: signsLocally,
     currentLists: outbox.currentLists,
     handoffState: source => vault.signingHandoffState(source),
     sign: (snapshot, execution, privateMode) => privateMode === 'direct' ? vault.signApprovedDirectMessage(snapshot, execution) :

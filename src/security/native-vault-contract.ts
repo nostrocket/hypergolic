@@ -40,7 +40,7 @@ export interface NativeVaultModule {
   nativeRemotePreparationHandoffState(vaultId: string, revision: number, attemptId: string): NativeSigningHandoffState;
   cancelNativeVaultAction(): void;
   reviewAndSignNativeEventAsync(kind: NativeSigningSource['kind'], token: string,
-    unsignedJSON: string, vaultId: string, revision: number): Promise<string>;
+    unsignedJSON: string, vaultId: string, revision: number, reviewJSON: string | null): Promise<string>;
   decryptNativeBookmarksAsync?(pubkey: string, signedJSON: string, vaultId: string, revision: number): Promise<string>;
   decryptNativeDirectMessageAsync?(pubkey: string, eventJSON: string, vaultId: string, revision: number): Promise<string>;
   encryptNativeDirectMessageAsync?(pubkey: string, recipient: string, plaintext: string, legacy: boolean, vaultId: string, revision: number): Promise<string>;

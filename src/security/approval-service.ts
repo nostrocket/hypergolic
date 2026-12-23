@@ -24,11 +24,12 @@ import type {OutboxPublicationPlan} from '../outbox/publication-plan.ts';
 import {captureOutboxPublicationReceipt,type OutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
 import {assertSigningTime, captureEventSnapshot, type EventSnapshot} from './event-snapshot.ts';
 import {validateSignedEvent, type VerifiedSignedEvent} from './signed-event.ts';
+import {VaultError} from './identity-vault-model.ts';
 import {captureRelayOutcomes} from './relay-outcomes.ts';
 import type {RelayOutcome} from '../network/relay-service.ts';
-import { type ApprovalOrigin, type NativeApprovalLease, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, requiresListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
+import { type ApprovalOrigin, type NativeApprovalLease, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, type ApprovalReview, type NativeReviewContext, requiresListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
 export { requiresListConfirmation, requiresNewFollowListConfirmation } from './approval-contract.ts';
-export type { ApprovalOrigin, NativeApprovalLease, NativeTakenApproval, NativeApprovalLeasePort, EffectAuthority, ApprovalEffects, TrustedApprovalOwner, ApprovalItem, ApprovalSnapshot } from './approval-contract.ts';
+export type { ApprovalOrigin, NativeApprovalLease, NativeTakenApproval, NativeApprovalLeasePort, EffectAuthority, ApprovalEffects, ApprovalReview, TrustedApprovalOwner, ApprovalItem, ApprovalSnapshot } from './approval-contract.ts';
 
 type Entry = Omit<ApprovalItem, 'replacement'> & { replacement?: ListReplacement; listCheck?: AbortController; delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
 const PER_SESSION = 4, GLOBAL = 16;
@@ -250,24 +251,29 @@ export class ApprovalService {
     if (!this.foregroundState.active && this.handoffState(entry) !== 'resumed') denied();
     return this.foregroundState.wait(entry.controller!.signal);
   }
-  private authority(entry: Entry): EffectAuthority {
+  private authority(entry: Entry, review?: NativeReviewContext): EffectAuthority {
     const assertActive = () => {
       if (!this.foregroundState.active || (this.pause.active && this.handoffState(entry) !== 'resumed') || this.focusedSessionId !== entry.origin.sessionId || entry.controller?.signal.aborted || !this.entries.includes(entry)) denied();
       try { if (!this.native.isLive(entry.lease) || !this.native.isApproved(entry.lease)) denied(); } catch { denied(); }
       this.owner.assertActive(entry.origin,entry.common?'common':entry.outbox?'outbox':undefined);
       if(entry.appData)this.appDataPlanner!.assertCurrent(entry.appData);
     };
-    return Object.freeze({ assertActive, awaitForeground: () => this.awaitForeground(entry), signal: entry.controller!.signal, nativeSource: this.native.signingSource?.(entry.lease) });
+    return Object.freeze({ ...(review && {review}), assertActive, awaitForeground: () => this.awaitForeground(entry), signal: entry.controller!.signal, nativeSource: this.native.signingSource?.(entry.lease) });
   }
   private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority):Promise<OutboxPublicationReceipt>{
     if(!entry.outbox||!this.native.publishOutbox)denied();
     const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
     return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
-  async approve(id: string, confirmedListId?: string): Promise<readonly RelayOutcome[]> {
+  /** True when this account's signing method reviews the request itself, so the shell sheet would only repeat it. */
+  async reviewsNatively(item: ApprovalItem): Promise<boolean> {
+    if (item.conversation) return true;
+    try { return await this.effects.reviewsNatively?.(item.event.selectedPubkey) ?? false; } catch { return false; }
+  }
+  async approve(id: string, review: ApprovalReview = {}): Promise<readonly RelayOutcome[]> {
     this.refresh();
     const item = this.snapshot.current;
-    if (!item || item.id !== id || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && confirmedListId !== id)) denied();
+    if (!item || item.id !== id || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && review.confirmedListId !== id && !review.native?.confirmation)) denied();
     const entry = this.entries.find(candidate => candidate.id === id)!;
     let response: string | null = null;
     let publicationStarted = false;
@@ -296,7 +302,7 @@ export class ApprovalService {
       if (this.native.prepareSigning && !this.native.prepareSigning(entry.lease, entry.event)) denied();
       if (!this.native.mayReview(entry.lease) || !this.native.approveOnce(entry.lease)) denied();
       entry.controller = new AbortController(); this.publish();
-      const execution = this.authority(entry);
+      const execution = this.authority(entry, review.native);
       execution.assertActive();
       entry.signingPending = true;
       const signed = (entry.appData?this.appDataPlanner!.cached(entry.appData):null) ?? await this.effects.sign(entry.event, execution, entry.bookmarks ? true : entry.direct ? 'direct' : undefined);
@@ -400,6 +406,8 @@ export class ApprovalService {
       response = completedResponse;
       return captured;
     } catch (error) {
+      // Native code has already paused its own queue.
+      if (error instanceof VaultError && error.code === 'REVIEW_PAUSED') this.pause.choose();
       if (entry.delivery && !publicationStarted && error instanceof DurableDeliveryError) {
         try {this.native.failOutbox?.(entry.lease,error.message);}
         catch { /* Native terminal cleanup still runs. */ }

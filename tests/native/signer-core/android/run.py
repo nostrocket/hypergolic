@@ -71,7 +71,7 @@ run([cmake, '-S', ROOT / 'modules/signer-core/android/src/main/cpp', '-B', nativ
      '-DANDROID_PLATFORM=android-26', '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release'])
 run([cmake, '--build', native])
 src = ROOT / 'modules/signer-core/android/src/main/java/org/nostrocket/hypergolic/signercore'
-sources = [src / name for name in ['NativeSigningKey.java', 'NativeEvent.java', 'NativeSignerCore.java', 'NativeReviewPanel.java', 'NativeSecretBuffer.java', 'NativeTransportCrypto.java']]
+sources = [src / name for name in ['NativeSigningKey.java', 'NativeEvent.java', 'NativeSignerCore.java', 'NativeReviewPanel.java', 'NativeReviewContext.java', 'NativeReviewText.java', 'NativeReviewStyle.java', 'NativeEventSummary.java', 'NativeSecretBuffer.java', 'NativeTransportCrypto.java']]
 sources.append(Path(__file__).with_name('SignerProofActivity.java'))
 classes = out / 'classes'; classes.mkdir(exist_ok=True)
 run([java / 'javac', '--release', '11', '-cp', platform, '-d', classes, *sources])
@@ -130,22 +130,25 @@ try:
             (out / (name + '.xml')).write_text(xml)
             tree = ET.fromstring(xml)
             for node in tree.iter('node'):
-                if node.get('text', '').casefold() == label.casefold():
+                if node.get('text', '').casefold() == label.casefold() and node.get('enabled') == 'true':
                     bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
                     if bounds:
                         artifact(adb + ['exec-out', 'screencap', '-p'], out / (name + '.png'))
                         left, top, right, bottom = map(int, bounds.groups())
                         run(adb + ['shell', 'input', 'tap', str((left+right)//2), str((top+bottom)//2)])
                         return
-            time.sleep(0.2)
+            # The review scrolls, and a dump lists only what is on screen.
+            run(adb + ['shell', 'input', 'swipe', '500', '1200', '500', '500', '250'])
         raise RuntimeError('Native UI action absent: ' + label)
     tap('Approve once', 'approve-review')
     tap('Next page', 'reject-first-page')
     tap('Previous page', 'reject-second-page')
     second_page = ET.parse(out / 'reject-second-page.xml')
     if not any('Review tail before rejection.' in row.get('text', '') for row in second_page.iter('node')):
-        raise RuntimeError('Exact signer review tail missing from final page')
-    tap('Reject', 'reject-review')
+        raise RuntimeError('Signer review tail missing from final page')
+    tap('Show details', 'reject-details')
+    tap('Hide details', 'reject-exact-event')
+    tap('Decline', 'reject-review')
     deadline = time.monotonic() + 15
     receipt = None
     while time.monotonic() < deadline:

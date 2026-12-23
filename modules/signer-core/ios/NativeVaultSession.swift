@@ -431,8 +431,10 @@ import HypergolicNappletHost
     if expected.presentingViewController != nil { expected.dismiss(animated: true) { reply?.resume(returning: approved) } }
     else { reply?.resume(returning: approved) }
   }
-  func reviewAndSign(kind: String, token: String, unsignedJSON: String, vaultID: String, revision: UInt64) async throws -> String {
+  func reviewAndSign(kind: String, token: String, unsignedJSON: String, vaultID: String, revision: UInt64, reviewJSON: String?) async throws -> String {
     try idle(); let epoch = try activeEpoch()
+    let context: NativeReviewContext?
+    do { context = try NativeReviewContext.capture(reviewJSON) } catch { throw NativeVaultFailure.denied }
     let selected = try await core.selected(vaultID: vaultID, revision: revision, current: current(epoch))
     guard let source = NativeSigningSourceFacade.capture(kind: kind, token: token), source.identity == selected, source.isLive() else { throw NativeVaultFailure.denied }
     let event: ExactSignerEvent
@@ -459,8 +461,11 @@ import HypergolicNappletHost
       signIsExternal = remote
       signOperation = operation; signReply = reply; signSource = source; signKind = kind; signToken = token
       let panel = NativeSignerReviewPanel(event: event, requester: source.requester, destinations: source.destinations, method: remote ? "Remote signer (NIP-46)" : "Local key", signerRelays: remote ? ((info.remote?["relays"] as? [String]) ?? []) : [], signerPeer: remote ? info.remote?["peerPubkey"] as? String : nil) { [weak self] approved in
+        // Only a review that replaced the shell's own needs to say how the user refused it.
+        if !approved, context != nil { self?.refuseSigning(operation: operation); return }
         self?.decideSigning(approved, event: event, source: source, vaultID: vaultID, revision: revision, epoch: epoch, deadline: deadline, operation: operation)
       }
+      panel.context = context
       let scope = remote ? nil : source.conversationScope()
       offeredScope = scope
       rememberedScope = scope.flatMap { ConversationTrust.has($0) ? $0 : nil }
@@ -491,6 +496,12 @@ import HypergolicNappletHost
         self?.cancelSigning(operation: operation)
       }
     }
+  }
+  private func refuseSigning(operation: UUID) {
+    guard signOperation == operation else { return }
+    let pause = signPanel?.pauseRequested == true
+    if pause { NativeSigningSourceFacade.pauseReviews() }
+    cancelSigning(operation: operation, failure: pause ? .reviewPaused : .reviewDeclined)
   }
   private func decideSigning(_ approved: Bool, event: ExactSignerEvent, source: NativeSigningSourceCapture,
     vaultID: String, revision: UInt64, epoch: UInt64, deadline: ContinuousClock.Instant, operation: UUID) {
@@ -567,13 +578,13 @@ import HypergolicNappletHost
       panel.dismiss(animated: true, completion: deliver)
     } else { deliver() }
   }
-  func cancelSigning(kind: String? = nil, token: String? = nil, operation: UUID? = nil) {
+  func cancelSigning(kind: String? = nil, token: String? = nil, operation: UUID? = nil, failure: NativeVaultFailure = .denied) {
     if let operation, signOperation != operation { return }
     if let kind, let token, (signKind != kind || signToken != token) { NativeSigningSourceFacade.cancel(kind: kind, token: token); return }
     signSource?.cancel(); signSource = nil
     signTask?.cancel()
     if let currentOperation = signOperation {
-      finishSigning(.failure(signDispatchState?.possible == true ? NativeVaultFailure.signerUncertain : .denied), operation: currentOperation, checker: { false })
+      finishSigning(.failure(signDispatchState?.possible == true ? NativeVaultFailure.signerUncertain : failure), operation: currentOperation, checker: { false })
     }
   }
   private func cancelImport() {

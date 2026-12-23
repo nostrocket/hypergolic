@@ -17,13 +17,13 @@ const actions: Readonly<Record<number, string>> = Object.freeze({
   10003: 'Replace your bookmarks', 10004: 'Replace your communities list', 10005: 'Replace your public chats list',
   10006: 'Replace your blocked relays', 10007: 'Replace your search relays', 10009: 'Replace your groups list',
   10015: 'Replace your interests', 10030: 'Replace your emoji list', 10050: 'Replace your message relays',
-  10063: 'Replace your media servers', 30000: 'Save a follow set', 30002: 'Save a relay set', 30003: 'Save a bookmark set',
+  10063: 'Replace your media servers', 24242: 'Authorise a file upload', 30000: 'Save a follow set', 30002: 'Save a relay set', 30003: 'Save a bookmark set',
   30004: 'Save a curated list', 30008: 'Replace your profile badges', 30009: 'Save a badge', 30017: 'Save a shop',
   30018: 'Save a product', 30023: 'Publish an article', 30024: 'Save a draft article', 30030: 'Save an emoji set',
   30078: 'Save app data', 30267: 'Save a list of apps', 30311: 'Publish a live event', 30315: 'Update your status',
   30402: 'Publish a listing', 30818: 'Publish a wiki article', 31922: 'Publish a calendar event',
   31923: 'Publish a calendar event', 31924: 'Save a calendar', 31925: 'Answer a calendar invitation',
-  31989: 'Recommend an app', 34550: 'Save a community', 39089: 'Save a starter pack', 39701: 'Save a web bookmark',
+  31989: 'Recommend an app', 35129: 'Publish a napplet', 34550: 'Save a community', 39089: 'Save a starter pack', 39701: 'Save a web bookmark',
 });
 
 const parent = (event: SummaryEvent) => {
@@ -37,14 +37,20 @@ export function eventAction(event: SummaryEvent): string {
   if (event.kind === 1 && parent(event)) return 'Reply to a note';
   return actions[event.kind] ?? `Unrecognised action (kind ${event.kind})`;
 }
-/** Like and dislike already say everything their content does. */
-export function hasOwnContent(event: SummaryEvent): boolean {
-  return event.content !== '' && !(event.kind === 7 && (event.content === '+' || event.content === '-'));
+/** Profiles are JSON. Private messages and bookmarks are encrypted. */
+const encodedKinds = [0, 4, 10003];
+/** Null when the action already says everything the content does. */
+export function readableContent({kind, content}: SummaryEvent): Readonly<{label: string; text: string}> | null {
+  if (content === '' || kind === 7 && (content === '+' || content === '-')) return null;
+  if (encodedKinds.includes(kind)) return {label: 'Content', text: 'Encoded. The exact event shows it in full.'};
+  return {label: kind === 7 ? 'Reaction' : 'Content', text: content};
 }
 
 export type EventSubject = Readonly<{label: string; values: readonly string[]}>;
-const values = (event: SummaryEvent, names: readonly string[]) =>
-  event.tags.filter(tag => names.includes(tag[0]!) && tag[1]).map(tag => tag[1]!);
+const values = (event: SummaryEvent, names: readonly string[]) => {
+  const wanted = new Set<string | undefined>(names);
+  return event.tags.flatMap(([name, value]) => value && wanted.has(name) ? [value] : []);
+};
 /** The posts, accounts or relays this event acts on. */
 export function eventSubjects(event: SummaryEvent): readonly EventSubject[] {
   const rows: EventSubject[] = [];

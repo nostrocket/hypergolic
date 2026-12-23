@@ -121,6 +121,8 @@ private let nativeSecretSink: @convention(c) (UnsafeMutableRawPointer?, UnsafePo
 enum NativeVaultFailure: String, Error, Sendable {
   case unavailable, storage, readback, corrupt, recovery, denied, stale, busy, invalidInput, notFound, limitReached, deleteSelected
   case invalidSignerConnection, signerAlreadyConnected, signerUnavailable, signerRejected, signerExpired, signerResponseInvalid, signerUncertain, signerUnsupported, signerRelaysChanged, localKeyUnavailable
+  /// The user's own choice in a review that replaced the shell's.
+  case reviewDeclined, reviewPaused
   var bridgeCode: String {
     switch self {
     case .unavailable: "STORAGE_FAILURE"
@@ -145,6 +147,8 @@ enum NativeVaultFailure: String, Error, Sendable {
     case .signerUnsupported: "SIGNER_UNSUPPORTED"
     case .signerRelaysChanged: "SIGNER_RELAYS_CHANGED"
     case .localKeyUnavailable: "LOCAL_KEY_UNAVAILABLE"
+    case .reviewDeclined: "REVIEW_DECLINED"
+    case .reviewPaused: "REVIEW_PAUSED"
     }
   }
 }

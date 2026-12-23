@@ -17,7 +17,7 @@ type Device = {
   focused: object | null; accessibilityFocus: object | null; children: Node[];
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
-type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
+type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'NativeReview' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
@@ -39,6 +39,8 @@ async function compile(): Promise<Bundle> {
       plugins: [{name: 'test-only-native-boundary', setup(builder: any) {
         // React stays outside the bundle: its act() needs Node's own require, or it leaves a MessageChannel open.
         builder.onResolve({filter: /^react(\/jsx-runtime)?$/}, ({path}: {path: string}) => ({path: rootRequire.resolve(path), external: true}));
+        // Screens recognise a failure by its class, so tests must throw the same one.
+        builder.onResolve({filter: /\/identity-vault-model(\.ts)?$/}, () => ({path: join(root, 'src/security/identity-vault-model.ts'), external: true}));
         builder.onResolve({filter: nativePackage}, () => ({path: local('native.mjs')}));
         builder.onResolve({filter: /^expo-/}, () => ({path: local('unavailable.cjs')}));
         builder.onResolve({filter: /^\.\/Shell$/}, () => ({path: local('shell.mjs')}));

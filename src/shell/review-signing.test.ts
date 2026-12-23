@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {finalizeEvent, getPublicKey} from 'nostr-tools/pure';
-import {ApprovalService, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
+import {VaultError} from '../security/identity-vault-model.ts';
+import {ApprovalService, type EffectAuthority, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
 import {captureOutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
 import {compactPublisher, formatNpub} from '../security/public-identity.ts';
@@ -128,7 +129,7 @@ test('an encrypted message review shows the recipient and readable text, not the
   const screen = await open(t, 'ApprovalSheet', sheet({...item(), event,
     direct: {recipient, encryption: 'nip44', plaintext: 'See you there', event}}).props);
   assert.ok(screen.text().includes('Encrypted for\n' + recipient));
-  assert.match(screen.text(), /NIP-44 kind 4 message\nContent\nSee you there/);
+  assert.match(screen.text(), /NIP-44 message\nSee you there/);
   assert.doesNotMatch(screen.text(), /ciphertext/);
 });
 
@@ -196,11 +197,18 @@ class Leases implements NativeApprovalLeasePort {
   resume() {}
 }
 
-async function workspace(t: Parameters<typeof becomesReady>[0]) {
+type NativeAnswer = 'approve' | 'REVIEW_DECLINED' | 'REVIEW_PAUSED';
+type Native = {answer: NativeAnswer; reviews: EffectAuthority['review'][]};
+async function workspace(t: Parameters<typeof becomesReady>[0], native?: Native) {
   const secret = new Uint8Array(32).fill(3), owner = {...origin, user: getPublicKey(secret)};
   const signed: string[] = [], published: string[] = [];
   const service = new ApprovalService(new Leases(owner), {assertActive() {}}, {
-    async sign({event}) {
+    ...(native ? {reviewsNatively: async () => true} : {}),
+    async sign({event}, authority) {
+      if (native) {
+        native.reviews.push(authority.review);
+        if (native.answer !== 'approve') throw new VaultError(native.answer);
+      }
       signed.push(event.content);
       return JSON.parse(JSON.stringify(finalizeEvent({...event, tags: event.tags.map(tag => [...tag])}, secret)));
     },
@@ -212,7 +220,7 @@ async function workspace(t: Parameters<typeof becomesReady>[0]) {
   t.mock.timers.enable({apis: ['setTimeout']});
   service.focus(owner.sessionId);
   for (const token of ['First note', 'Second note']) assert.equal(service.enqueue(token, ['wss://one.example.org']), true);
-  const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, workspace: {sessions: [{id: owner.sessionId, title: 'Field notes'}]}});
+  const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, identity: {keyLabel: 'Matt'}, workspace: {sessions: [{id: owner.sessionId, title: 'Field notes'}]}});
   const wait = async () => { await screen.show(); await screen.act(() => t.mock.timers.tick(700)); };
   return {screen, service, signed, published, wait};
 }
@@ -281,6 +289,38 @@ test('leaving the app with nothing waiting does not hide the next request', asyn
   assert.match(screen.text(), /Requested by Field notes[\s\S]*Third note/);
 });
 
+const settle = (screen: Awaited<ReturnType<typeof open>>) => screen.act(() => new Promise(resolve => setImmediate(resolve)));
+
+test('a local key opens its native review straight away, with no sheet first', async t => {
+  const native: Native = {answer: 'approve', reviews: []};
+  const {screen, signed, published} = await workspace(t, native);
+  for (let turn = 0; turn < 4; turn++) await settle(screen);
+  assert.deepEqual([signed, published], [['First note', 'Second note'], ['First note', 'Second note']]);
+  assert.deepEqual(native.reviews[0], {napplet: 'Field notes', account: 'Matt', action: 'Publish a note', notes: [], details: [], confirmation: null});
+  assert.deepEqual(screen.names(), ['Published to 1 relay. Dismiss status']);
+});
+
+test('declining the native review shows no message and opens the next one', async t => {
+  const native: Native = {answer: 'REVIEW_DECLINED', reviews: []};
+  const {screen, service, signed} = await workspace(t, native);
+  for (let turn = 0; turn < 4; turn++) await settle(screen);
+  assert.equal(native.reviews.length, 2);
+  assert.deepEqual([signed, screen.names(), service.getSnapshot().pending], [[], [], 0]);
+});
+
+test('declining and pausing in the native review holds the rest until the user returns to them', async t => {
+  const native: Native = {answer: 'REVIEW_PAUSED', reviews: []};
+  const {screen, service, signed} = await workspace(t, native);
+  for (let turn = 0; turn < 4; turn++) await settle(screen);
+  assert.equal(native.reviews.length, 1);
+  assert.deepEqual(screen.names(), ['1 request waiting. Review']);
+  assert.equal(service.getSnapshot().pending, 1);
+  native.answer = 'approve';
+  await screen.press('1 request waiting. Review');
+  for (let turn = 0; turn < 2; turn++) await settle(screen);
+  assert.deepEqual(signed, ['Second note']);
+});
+
 const accounts = (count: number, first = 1) => Array.from({length: count}, (_, index) => (first + index).toString(16).padStart(64, '0'));
 const follows = (keys: readonly string[]) => snapshot({kind: 3, content: '', tags: keys.map(key => ['p', key])});
 const replacing = (event: ApprovalItem['event'], before: readonly string[] | null, names: Record<string, string> = {}): ApprovalItem => {
@@ -336,6 +376,30 @@ for (const [status, shown, confirmable] of [['checking', /Checking what this cha
   });
 }
 
+test('the native review waits for a list comparison, then carries its warning and confirmation', async t => {
+  const before = accounts(30), approvals: unknown[][] = [], declined: string[] = [];
+  const compared = replacing(follows(before.slice(0, 2)), before, {[before[2]!]: 'Ada'});
+  const checking: ApprovalItem = {...compared, replacement: {list: 'follows', next: compared.replacement!.next, status: 'checking'}};
+  let current = checking;
+  const props = {nappletTitle: 'Field notes', accountName: 'Matt', busy: false, blocked: false, mayApprove: () => true,
+    service: {getSnapshot: () => ({current})}, approve: (...args: unknown[]) => approvals.push(args), onDecline: (id: string) => declined.push(id)};
+  const screen = await open(t, 'NativeReview', {...props, item: checking});
+  assert.match(screen.text(), /Checking what this changes in your follow list…/);
+  await screen.press('Decline');
+  assert.deepEqual([approvals, declined], [[], ['request-1']]);
+
+  current = compared;
+  await screen.update({...props, item: compared});
+  await screen.update({...props, item: compared});
+  assert.equal(approvals.length, 1);
+  const {native} = approvals[0]![1] as {native: NonNullable<EffectAuthority['review']>};
+  assert.match(native.notes.map(note => note.text).join('\n'), /has 30 accounts now\. After this it has 2\./);
+  const removed = native.notes.find(note => note.label === 'Removed · 28')!;
+  assert.ok(removed.text.startsWith('Ada · ') && /and 8 more, listed under Show details$/.test(removed.text));
+  assert.ok(native.details.some(note => note.text.includes(formatNpub(before[29]!))));
+  assert.equal(native.confirmation?.label, 'Remove 28 of my 30 accounts');
+});
+
 for (const [statuses, shown] of [[['accepted', 'accepted'], 'Published to 2 relays.'], [['accepted', 'rejected'], null], [['rejected', 'rejected'], null]] as const) {
   test(`an Outbox publication that was ${statuses.join(' then ')} shows ${shown ? 'a short status' : 'the full results'}`, async t => {
     const secret = new Uint8Array(32).fill(3), relays = ['wss://one.example.org/', 'wss://two.example.org/'];
@@ -349,7 +413,7 @@ for (const [statuses, shown] of [[['accepted', 'accepted'], 'Published to 2 rela
     let snapshotNow = state;
     const listeners = new Set<() => void>();
     const service = {subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); }, getSnapshot: () => snapshotNow,
-      revisionChanged() {}, foreground() {}, background() {}, refresh() {}, outboxReceipt: () => receipt,
+      revisionChanged() {}, foreground() {}, background() {}, refresh() {}, outboxReceipt: () => receipt, reviewsNatively: async () => false,
       async approve() { snapshotNow = {...state, current: null, pending: 0, waiting: 0}; for (const listener of listeners) listener(); return outcomes; }};
     t.mock.timers.enable({apis: ['setTimeout']});
     const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, workspace: {sessions: [{id: origin.sessionId, title: 'Field notes'}]}});
