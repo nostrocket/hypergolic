@@ -43,8 +43,10 @@ export function hasOwnContent(event: SummaryEvent): boolean {
 }
 
 export type EventSubject = Readonly<{label: string; values: readonly string[]}>;
-const values = (event: SummaryEvent, names: readonly string[]) =>
-  event.tags.filter(tag => names.includes(tag[0]!) && tag[1]).map(tag => tag[1]!);
+const values = (event: SummaryEvent, names: readonly string[]) => {
+  const wanted = new Set<string | undefined>(names);
+  return event.tags.flatMap(([name, value]) => value && wanted.has(name) ? [value] : []);
+};
 /** The posts, accounts or relays this event acts on. */
 export function eventSubjects(event: SummaryEvent): readonly EventSubject[] {
   const rows: EventSubject[] = [];

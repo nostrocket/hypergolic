@@ -160,58 +160,106 @@ function ListChangeReview({list}: {list: NonNullable<ApprovalItem['bookmarks']>}
   </View>;
 }
 
-function EventReview({item, busy, confirmed, onConfirm}: {
-  item: ApprovalItem; busy: boolean; confirmed: boolean; onConfirm(): void;
-}) {
+function CommonDetails({common}: {common: NonNullable<ApprovalItem['common']>}) {
+  const {styles} = useShellStyles(createStyles);
+  return <>
+    <Text style={styles.label}>Targets</Text>
+    <Text selectable style={styles.mono}>{commonTargets(common)}</Text>
+    {common.request.type === 'common.report' && <>
+      <Text style={styles.label}>Report reason</Text>
+      <Text style={styles.value}>{signingReviewText(common.request.reason)}</Text>
+    </>}
+  </>;
+}
+
+function DirectDetails({direct}: {direct: NonNullable<ApprovalItem['direct']>}) {
+  const {styles} = useShellStyles(createStyles);
+  return <View>
+    <Text style={styles.label}>Encrypted for</Text>
+    <Text selectable style={styles.mono}>{direct.recipient}</Text>
+    <Text style={styles.value}>{direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
+  </View>;
+}
+
+function OwnContent({kind, content}: {kind: number; content: string}) {
+  const {styles} = useShellStyles(createStyles);
+  if (!hasOwnContent({kind, content, tags: []})) return null;
+  return <>
+    <Text style={styles.label}>{kind === 7 ? 'Reaction' : 'Content'}</Text>
+    <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
+  </>;
+}
+
+/** A request with its own details already names what it acts on. */
+function EventSubjects({item}: {item: ApprovalItem}) {
+  const {styles} = useShellStyles(createStyles);
+  if (item.common || item.bookmarks || item.recommendation || item.appData || item.replacement || item.direct) return null;
+  return eventSubjects(item.event.event).map(subject => <View key={subject.label} style={styles.field}>
+    <Text style={styles.label}>{subject.label}</Text>
+    <ReviewText style={styles.mono} text={subject.values.join('\n')}/>
+  </View>);
+}
+
+type ListReviewProps = Readonly<{item: ApprovalItem; busy: boolean; confirmed: boolean; onConfirm(): void}>;
+function ListReview({item, busy, confirmed, onConfirm}: ListReviewProps) {
+  return <>
+    {item.replacement && <ListReplacementReview replacement={item.replacement} confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
+    {item.bookmarks && <ListChangeReview list={item.bookmarks}/>}
+    {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
+  </>;
+}
+
+function EventReview({item, busy, confirmed, onConfirm}: ListReviewProps) {
   const {styles} = useShellStyles(createStyles);
   const record = item.appData?.record;
-  const content = item.direct?.plaintext ?? item.event.event.content;
-  const plain = !(item.common || item.bookmarks || item.recommendation || record || item.replacement || item.direct);
   if (item.event.event.kind === 0) return <PublicProfileContent content={item.event.event.content}/>;
   return <View style={styles.record}>
-    {item.replacement && <ListReplacementReview replacement={item.replacement} confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
+    <ListReview item={item} busy={busy} confirmed={confirmed} onConfirm={onConfirm}/>
     {item.recommendation && <RecommendationDetails item={item}/>}
     {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
-    {item.direct && <View>
-      <Text style={styles.label}>Encrypted for</Text>
-      <Text selectable style={styles.mono}>{item.direct.recipient}</Text>
-      <Text style={styles.value}>{item.direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
-    </View>}
-    {item.bookmarks && <ListChangeReview list={item.bookmarks}/>}
+    {item.direct && <DirectDetails direct={item.direct}/>}
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
-    {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
-    {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
-    {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
-    {plain && eventSubjects(item.event.event).map(subject => <View key={subject.label} style={styles.field}>
-      <Text style={styles.label}>{subject.label}</Text>
-      <ReviewText style={styles.mono} text={subject.values.join('\n')}/>
-    </View>)}
-    {hasOwnContent({...item.event.event, content}) && <>
-      <Text style={styles.label}>{item.event.event.kind === 7 ? 'Reaction' : 'Content'}</Text>
-      <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
-    </>}
+    {item.common && <CommonDetails common={item.common}/>}
+    <EventSubjects item={item}/>
+    <OwnContent kind={item.event.event.kind} content={item.direct?.plaintext ?? item.event.event.content}/>
   </View>;
 }
 
 const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined,
   {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 
+/** A confirmation covers only the comparison it was given for. */
+function useListConfirmation(item: ApprovalItem) {
+  const [confirmedChange, setConfirmedChange] = useState<unknown>(null);
+  const comparison = item.replacement?.status === 'compared' ? item.replacement.change : item.replacement?.status ?? item.id;
+  const confirmed = confirmedChange === comparison;
+  return {confirmed, toggle: () => setConfirmedChange(confirmed ? null : comparison),
+    outstanding: item.replacement?.status === 'checking' || requiresListConfirmation(item) && !confirmed};
+}
+
+function ExactEvent({item, busy}: {item: ApprovalItem; busy: boolean}) {
+  const {styles} = useShellStyles(createStyles);
+  const [details, setDetails] = useState(false);
+  return <>
+    <Pressable testID="approval-sheet-details" accessibilityRole="button" accessibilityState={{ expanded: details, disabled: busy }} disabled={busy} onPress={() => setDetails(value => !value)} style={({ pressed }) => [styles.details, pressed && styles.pressed]}>
+      <Text style={styles.detailsText}>{details ? 'Hide exact event' : 'Show exact event'}</Text>
+    </Pressable>
+    {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
+  </>;
+}
+
 function Review({ item, nappletTitle, accountName, busy, error, onApprove, onReject, onDismiss }: Omit<ApprovalSheetProps, 'item'> & { item: ApprovalItem }) {
   const { styles } = useShellStyles(createStyles);
   const control = useReviewControl(item.id);
   const reject = useRef<ViewInstance>(null);
-  const [details, setDetails] = useState(false);
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const wideFooter = width > height && fontScale <= 1.4;
   const scrollActions = height < 480 && fontScale > 1.4;
   const publisherNpub = formatNpub(item.origin.publisher);
   const manifestEventId = snapshotEventId(item.origin.appId);
-  // A confirmation covers only the comparison it was given for.
-  const [confirmedChange, setConfirmedChange] = useState<unknown>(null);
-  const comparison = item.replacement?.status === 'compared' ? item.replacement.change : item.replacement?.status ?? item.id;
-  const confirmed = confirmedChange === comparison;
-  const approveDisabled = busy || !control.ready || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && !confirmed);
+  const confirmation = useListConfirmation(item);
+  const approveDisabled = busy || !control.ready || confirmation.outstanding;
   const decline = () => { if (!busy) onReject(item.id); };
   const dismiss = () => { if (!busy) onDismiss(item.id); };
   const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
@@ -219,7 +267,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
     <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
       accessibilityLabel="Continue to signer" disabled={approveDisabled}
       style={wideFooter ? styles.actionLandscape : undefined}
-      onPress={() => onApprove(item.id, confirmed ? item.id : undefined)} />
+      onPress={() => onApprove(item.id, confirmation.confirmed ? item.id : undefined)} />
   </View>;
   return <Modal visible transparent animationType="none" onRequestClose={decline} onShow={() => {
     control.onShow();
@@ -239,8 +287,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
             {accountName && <Text testID="approval-sheet-account" style={styles.source}>{signingReviewText(accountName)}</Text>}
             <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
           </View>
-          <EventReview item={item} busy={busy} confirmed={confirmed}
-            onConfirm={() => setConfirmedChange(confirmed ? null : comparison)}/>
+          <EventReview item={item} busy={busy} confirmed={confirmation.confirmed} onConfirm={confirmation.toggle}/>
           <PublicationRoute item={item}/>
           <View style={styles.divider} />
           <Text style={styles.metadata}>Dated {localTime(item.event.event.created_at)}</Text>
@@ -248,10 +295,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
           {manifestEventId && <><Text style={styles.label}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{manifestEventId}</Text></>}
           <Text style={styles.label}>Napplet publisher</Text>
           <Text testID="approval-sheet-publisher" selectable style={styles.mono}>{item.origin.publisher}{'\n'}{publisherNpub}</Text>
-          <Pressable testID="approval-sheet-details" accessibilityRole="button" accessibilityState={{ expanded: details, disabled: busy }} disabled={busy} onPress={() => setDetails(value => !value)} style={({ pressed }) => [styles.details, pressed && styles.pressed]}>
-            <Text style={styles.detailsText}>{details ? 'Hide exact event' : 'Show exact event'}</Text>
-          </Pressable>
-          {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
+          <ExactEvent item={item} busy={busy}/>
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
           {scrollActions && actions}
         </ScrollView>
