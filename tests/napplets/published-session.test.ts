@@ -520,8 +520,9 @@ test('verified update is inert until explicit review and cannot roll back to an 
   const calls: string[] = [];
   let epoch = 1, latest = oldEvent;
   let readsMessages = true;
+  const refused: unknown[] = [];
   const service = createPublishedSessionCoordinator({ database, sqlite, native: native(calls),
-    readsMessages: ({user, version}) => readsMessages && user === USER && version === oldEvent.tags[1]![1],
+    readsMessages: ({user, version}) => readsMessages && user === USER && version === oldEvent.tags[2]![1],
     newInstanceId: (() => { let next = 0; return () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`; })(),
     lookupRelays: () => ['wss://relay.example.org'],
     identity: { sessionAuthority: () => ({ user: USER, epoch, assertActive: () => { if (epoch !== 1) throw new Error('stale'); } }),
@@ -534,7 +535,8 @@ test('verified update is inert until explicit review and cannot roll back to an 
   const oldPin = {...opened.descriptor, title: appId};
   latest = newEvent;
   await assert.rejects(service.prepareUpdate(oldPin, new AbortController().signal,
-    async request => { assert.equal(request.legacyManifest, true); assert.equal(request.readsMessages, true); assert.equal(request.nextEventId, newEvent.id); return false; }, async () => true));
+    async request => { refused.push([request.legacyManifest, request.readsMessages, request.nextEventId]); return false; }, async () => true));
+  assert.deepEqual(refused, [[true, true, newEvent.id]]);
   assert.equal(calls.length, count);
   const cancelled = new AbortController();
   await assert.rejects(service.prepareUpdate(opened.descriptor, cancelled.signal,
