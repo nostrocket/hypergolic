@@ -259,45 +259,59 @@ function readScopedResource(resolvers: ResourceResolvers, captured: NativeRegist
     return {...prepared, revalidate: body.revalidate};
   }, charge);
 }
+function createSessionCache(process: ResourceProcess) {
+  const entries = new Map<string, CacheEntry>();
+  let size = 0;
+  function drop(key: string | undefined): void {
+    const entry = key === undefined ? undefined : entries.get(key);
+    if (key === undefined || !entry) return;
+    entries.delete(key);
+    size -= entry.value.bytes.byteLength; process.cacheBytes -= entry.value.bytes.byteLength;
+  }
+  const evict = () => drop(entries.keys().next().value);
+  return {
+    evict,
+    oldest: () => entries.values().next().value?.used ?? Infinity,
+    clear() { process.cacheBytes -= size; size = 0; entries.clear(); },
+    reuse(key: string | null): ResourceBytes | undefined {
+      const entry = key === null ? undefined : entries.get(key);
+      if (key === null || !entry) return;
+      if (entry.storedAt !== undefined) {
+        const age = Date.now() - entry.storedAt;
+        // A clock moved backwards cannot prove that the response is recent.
+        if (!(age >= 0 && age < RESOURCE_LIMITS.webCacheMs)) { drop(key); return; }
+      }
+      entries.delete(key); entry.used = ++process.revision; entries.set(key, entry);
+      return entry.value;
+    },
+    store(key: string, value: ResourceBytes, expires: boolean): void {
+      drop(key);
+      // Wall time also advances while a sleeping device suspends the monotonic clock.
+      entries.set(key, { value, used: ++process.revision, ...(expires ? { storedAt: Date.now() } : {}) });
+      size += value.bytes.byteLength; process.cacheBytes += value.bytes.byteLength;
+      while (size > RESOURCE_LIMITS.sessionCacheBytes || entries.size > RESOURCE_LIMITS.cacheEntries) evict();
+      evictProcess(process);
+    },
+  };
+}
 function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProcess, registration: NativeRegistration, assertOwner: () => void) {
   const { sessions, now } = process;
       const captured = Object.freeze({ ...registration, domains: Object.freeze([...registration.domains]) });
-      const cache = new Map<string, CacheEntry>();
+      const cache = createSessionCache(process);
       const pending = new Map<string, AbortController>();
       const seen = new RequestHistory(1024);
       const admission = process.scheduler.bind();
-      let disposed = false, cacheBytes = 0;
+      let disposed = false;
       const {countURL, charge} = createSessionQuota(now);
       const active = (signal?: AbortSignal, authority?: ResourceAuthority): void => {
         if (disposed || signal?.aborted) throw new ResourceError('timeout');
         assertOwner(); authority?.assertActive();
       };
-      const drop = (key: string): number => {
-        const entry = cache.get(key);
-        if (!entry) return 0;
-        const length = entry.value.bytes.byteLength;
-        cache.delete(key); cacheBytes -= length; return length;
-      };
-      const evict = (): number => {
-        const key = cache.keys().next().value;
-        return key === undefined ? 0 : drop(key);
-      };
-      const reuse = (key: string | null): ResourceBytes | undefined => {
-        const entry = key === null ? undefined : cache.get(key);
-        if (key === null || !entry) return;
-        if (entry.storedAt !== undefined) {
-          const age = Date.now() - entry.storedAt;
-          // A clock moved backwards cannot prove that the response is recent.
-          if (!(age >= 0 && age < RESOURCE_LIMITS.webCacheMs)) { process.cacheBytes -= drop(key); return; }
-        }
-        cache.delete(key); entry.used = ++process.revision; cache.set(key, entry);
-        return entry.value;
-      };
       const lifetime = { destroy() {
         if (disposed) return;
         disposed = true; admission.close(); for (const value of pending.values()) value.abort(); pending.clear();
-        process.cacheBytes -= cacheBytes; cacheBytes = 0; cache.clear(); sessions.delete(lifetime);
-      }, evict, oldest: () => cache.values().next().value?.used ?? Infinity };
+        cache.clear(); sessions.delete(lifetime);
+      }, evict: cache.evict, oldest: cache.oldest };
       sessions.add(lifetime);
       async function bytes(request: ResourceTarget, signal: AbortSignal, authority: ResourceAuthority): Promise<ResourceBytes> {
         active(signal, authority); countURL();
@@ -319,7 +333,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           target.scheme === 'https' && new URL(target.url).pathname === '/.well-known/nostr.json';
         const key = fresh ? null
           : target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
-        const hit = reuse(key);
+        const hit = cache.reuse(key);
         if (hit) return charge(hit);
         const release = await admission.acquire(signal, () => active(signal, authority));
         try {
@@ -330,7 +344,7 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
               throw new ResourceError('blocked-by-policy');
             }
           }
-          const admittedHit = reuse(key);
+          const admittedHit = cache.reuse(key);
           if (admittedHit) { const value = charge(admittedHit); release(); return value; }
         } catch (error) { release(); throw error; }
         return readReservedResource(signal, authority, active, release,
@@ -343,24 +357,21 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           const result = charge(value);
           // Explicit feed refreshes must pick up newly published episodes.
           if (key === null || prepared.mime === 'application/rss+xml' || prepared.mime === 'application/atom+xml') return result;
-          process.cacheBytes -= drop(key);
-          // Wall time also advances while a sleeping device suspends the monotonic clock.
-          cache.set(key, { value, used: ++process.revision, ...(target.scheme === 'https' ? { storedAt: Date.now() } : {}) }); cacheBytes += value.bytes.byteLength; process.cacheBytes += value.bytes.byteLength;
-          while (cacheBytes > RESOURCE_LIMITS.sessionCacheBytes || cache.size > RESOURCE_LIMITS.cacheEntries) process.cacheBytes -= evict();
-          evictProcess(process); return result;
+          cache.store(key, value, target.scheme === 'https');
+          return result;
         });
       }
       return Object.freeze({ registration: captured, revoke: lifetime.destroy,
         execute: (request: ResourceRequest, authority: ResourceAuthority) => executeResource(request, authority, active, pending, seen, () => resourceInfo(resolvers.servers().length > 0, Boolean(resolvers.query), captured.resourceProfile === 'hashtree-read-v1' && Boolean(resolvers.decryptHashtree) && resolvers.servers().length > 0), now, bytes) });
 
 }
-type ResourceProcess = { sessions: Set<{ destroy(): void; evict(): number; oldest(): number }>; now: () => number;
+type ResourceProcess = { sessions: Set<{ destroy(): void; evict(): void; oldest(): number }>; now: () => number;
   scheduler: ReturnType<typeof createResourceScheduler>; cacheBytes: number; revision: number };
 function evictProcess(process: ResourceProcess): void {
   while (process.cacheBytes > RESOURCE_LIMITS.processCacheBytes) {
     const oldest = [...process.sessions].sort((a, b) => a.oldest() - b.oldest())[0];
     if (!oldest || oldest.oldest() === Infinity) throw new ResourceError('quota-exceeded');
-    process.cacheBytes -= oldest.evict();
+    oldest.evict();
   }
 }
 export function createResourceService(resolvers: ResourceResolvers) {
