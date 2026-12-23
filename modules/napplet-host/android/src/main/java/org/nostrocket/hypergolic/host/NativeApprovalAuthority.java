@@ -60,6 +60,8 @@ public final class NativeApprovalAuthority {
   private NativeSigningHold handoff;
   private boolean foreground;
   private boolean paused;
+  /** The user chose to pause. Only resumeReview may end it. */
+  private boolean pausedByUser;
   private boolean clockFailed;
   private long lastTime = -1;
 
@@ -150,12 +152,14 @@ public final class NativeApprovalAuthority {
     if (current == null || current.request != handle) return false;
     requests.remove(handle);
     paused = true;
+    pausedByUser = true;
     return true;
   }
   public synchronized boolean resumeReview() {
     prune();
     if (clockFailed || !foreground || !registered(focused) || handoffRetained()) return false;
     paused = false;
+    pausedByUser = false;
     return true;
   }
   public synchronized boolean contains(RequestHandle handle) { prune(); return requests.containsKey(handle); }
@@ -224,6 +228,8 @@ public final class NativeApprovalAuthority {
       }
     }
     if (handoff != null && !handoffRetained()) revokeApproved();
+    // Leaving the app holds back only the requests that were waiting.
+    if (paused && !pausedByUser && foreground && requests.isEmpty()) paused = false;
     return expired;
   }
 }

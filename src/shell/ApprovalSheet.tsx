@@ -222,15 +222,16 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
   const [confirmedNewList, setConfirmedNewList] = useState(false);
   const needsNewList = requiresNewFollowListConfirmation(item);
   const approveDisabled = busy || !control.ready || (needsNewList && !confirmedNewList);
+  const decline = () => { if (!busy) onReject(item.id); };
   const dismiss = () => { if (!busy) onDismiss(item.id); };
   const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
-    <SecondaryActions busy={busy} reject={reject} rejectItem={() => onReject(item.id)} dismiss={dismiss}/>
+    <SecondaryActions busy={busy} reject={reject} rejectItem={decline} dismiss={dismiss}/>
     <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
       accessibilityLabel="Continue to signer" disabled={approveDisabled}
       style={wideFooter ? styles.actionLandscape : undefined}
       onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
   </View>;
-  return <Modal visible transparent animationType="none" onRequestClose={dismiss} onShow={() => {
+  return <Modal visible transparent animationType="none" onRequestClose={decline} onShow={() => {
     control.onShow();
     reject.current?.focus();
     if (reject.current) AccessibilityInfo.sendAccessibilityEvent(reject.current, 'focus');
