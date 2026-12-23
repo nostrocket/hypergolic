@@ -59,6 +59,8 @@ final class SigningReviewTests: XCTestCase {
     RunLoop.current.run(until: Date().addingTimeInterval(3))
     try press("shell-napplet-menu")
     try press("shell-close")
+    RunLoop.current.run(until: Date().addingTimeInterval(5))
+    if app.buttons["close-confirm"].exists { app.buttons["close-confirm"].tap() }
     RunLoop.current.run(until: Date().addingTimeInterval(2))
     try openLab()
     try stopped("closing-the-napplet", log())

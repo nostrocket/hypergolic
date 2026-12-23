@@ -74,6 +74,10 @@ class Authority(base.Journey):
         time.sleep(3)
         self.press('shell-napplet-menu')
         self.press('shell-close')
+        nodes = self.driver.wait(lambda rows: base.find(rows, 'close-confirm') is not None or
+                                 base.find(rows, 'shell-settings') is not None, 'the close prompt or a closed napplet')[1]
+        if base.find(nodes, 'close-confirm') is not None:
+            self.press('close-confirm')
         time.sleep(2)
         self.open_lab('state-lab')
         self.stopped('closing-the-napplet-stops-held-reads', self.log())
