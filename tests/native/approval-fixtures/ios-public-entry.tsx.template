@@ -10,13 +10,14 @@ import { loadNativeCapabilityPort } from '../../src/runtime/native-capability-po
 import { createRuntimeOwner } from '../../src/runtime/runtime-owner';
 import { ApprovalService } from '../../src/security/approval-service';
 import { createApprovalOwner } from '../../src/security/approval-owner';
-import { formatNpub, publicKeyFromNsec } from '../../src/security/identity-crypto';
+import { formatNpub } from '../../src/security/public-identity';
 import { IdentityTransition } from '../../src/security/identity-transition';
-import { VaultError, type VaultSnapshot } from '../../src/security/identity-vault';
+import { VaultError, type VaultSnapshot } from '../../src/security/identity-vault-model';
 import type { TrustedIdentityOwner } from '../../src/security/trusted-identity-owner';
 import { assertBundledWorkspace, initialTestWorkspace } from '../../src/shell/fixtures';
 import { IdentityShell } from '../../src/shell/IdentityShell';
 import { openShellDatabase } from '../../src/storage/database';
+import { publicFixtureSigningMethods } from '../../tests/native/public-signing-methods';
 
 const PUBLIC_SCALAR_TWO = 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
 
@@ -31,20 +32,18 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
   const rows = await fixtureDatabase.getAllAsync<{ payload: string }>('SELECT payload FROM fixture WHERE id=1');
   if (rows.length !== 1) throw new Error('PUBLIC_FIXTURE_UNAVAILABLE');
   let current = Object.freeze(JSON.parse(rows[0]!.payload) as VaultSnapshot);
-  async function select(pubkey: string, add = false): Promise<VaultSnapshot> {
-    const known = current.identities.some(identity => identity.pubkey === pubkey);
-    if (!known && !add) throw new VaultError('NOT_FOUND');
-    const identities = known ? current.identities : Object.freeze([...current.identities,
-      Object.freeze({ pubkey, addedAt: Date.now(), origin: 'imported' as const, status: 'active' as const })]);
-    const next = Object.freeze({ ...current, identities, selectedPubkey: pubkey, revision: current.revision + 1 });
+  async function select(pubkey: string): Promise<VaultSnapshot> {
+    if (!current.identities.some(identity => identity.pubkey === pubkey)) throw new VaultError('NOT_FOUND');
+    const next = Object.freeze({ ...current, selectedPubkey: pubkey, revision: current.revision + 1 });
     await fixtureDatabase.runAsync('UPDATE fixture SET payload=? WHERE id=1', JSON.stringify(next));
     current = next;
     return current;
   }
-  const vault = Object.freeze({ getSnapshot: () => current, select,
-    importNsec: async (input: string) => select(publicKeyFromNsec(input), true) });
+  const vault = Object.freeze({ ...publicFixtureSigningMethods(() => current), getSnapshot: () => current, select,
+    prepareImport: async () => null, cancelImport: () => {},
+    commitImport: async (): Promise<VaultSnapshot> => { throw new VaultError('AUTHORIZATION_DENIED'); } });
   const database = await openShellDatabase(SQLite, 'ios');
-  const transition = await IdentityTransition.open({ vault, database, publicKeyFromNsec,
+  const transition = await IdentityTransition.open({ vault, database,
     seed: initialTestWorkspace, assertAvailable: assertBundledWorkspace });
   const approvals = new ApprovalService(loadNativeApprovalPort(), createApprovalOwner(transition), {
     sign: async () => { throw new Error('PUBLIC_FIXTURE_SIGNING_UNAVAILABLE'); },

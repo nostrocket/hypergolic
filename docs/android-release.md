@@ -71,13 +71,16 @@ before approving access to that environment.
 4. The final job gets repository-write access and creates a **draft** release
    named for the version, such as `v0.7.1`, containing the signed APK, `SHA256SUMS` and `build.json`. It cannot
    replace an existing release or reuse an existing tag. A draft is not an anonymous download channel.
-5. Test those exact bytes without Metro using the Android-applicable
-   [acceptance matrix](../tests/acceptance-matrix.json). Record the SHA-256,
-   device/OS coverage, first launch, identity recovery, Discover/opening,
-   permissions, data isolation/restart, Outbox and external signer results.
-   Include a same-key update with a higher versionCode and a 16 KB page-size
-   environment. Preserve identity-bearing installations.
-6. Finish release notes and notice review, then explicitly publish the accepted
+5. Test those exact bytes without Metro. Download `build.json` from the draft and run
+   `node scripts/release-record.mjs new build.json`. This creates a
+   [release record](releases/README.md) with the APK's SHA-256 and ten journeys.
+   Try each journey on a phone and fill in its result, device, OS and date.
+   Preserve identity-bearing installations. Merge the record into `main`.
+   `node scripts/release-record.mjs report build.json` lists what is still
+   missing. The workflow puts the same list in its summary and in the draft notes.
+   A journey without a result, or one that failed, does not block the workflow. The
+   maintainer decides whether to publish, and the record keeps that visible.
+6. Finish release notes and notice review, remove the journey list from the notes, then explicitly publish the accepted
    draft. Publication is a separate maintainer action. Distribute the same APK
    and checksum through all channels; never rebuild after acceptance.
 
