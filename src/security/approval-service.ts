@@ -2,6 +2,7 @@ import {DIRECT_PUBLISH} from '../relay/direct-contract.ts';
 import type {DirectReview} from '../relay/direct-publication.ts';
 import type {DeliveryRecord} from '../outbox/delivery-contract.ts';
 import {DurableDeliveryError, type DurableDelivery, type DeliveryReservation} from '../outbox/durable-delivery.ts';
+import {checkReplacement, replacedList, type ListReplacement} from '../lists/list-replacement.ts';
 import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
@@ -9,61 +10,27 @@ import {LIST_PUBLICATION_PREFIX} from '../lists/napplet-recommendations.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
 import type {CatalogRecommendationGuard} from '../napplets/catalog-recommendation.ts';
 import {AppDataApprovalPreparation} from '../app-data/app-data-preparation.ts';
-import {appDataFailure,type AppDataPlan,type AppDataPlanner} from '../app-data/app-data-plan.ts';
+import {appDataFailure, type AppDataPlanner} from '../app-data/app-data-plan.ts';
 import {claimsAppDataTemplate} from '../app-data/app-data-contract.ts';
 import {CommonApprovalPreparation} from '../common/social-preparation.ts';
-import type {CommonSocialPlanner,CommonSocialPlan} from '../common/social-plan.ts';
-import {CommonError,type CommonSocialRequest} from '../common/common-contract.ts';
+import type {CommonSocialPlanner} from '../common/social-plan.ts';
+import {CommonError} from '../common/common-contract.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
-import { ReviewPause } from './review-pause.ts';
-import { SigningForeground, signingHandoffState, type SigningHandoffReader } from './signing-handoff.ts';
+import {ReviewPause} from './review-pause.ts';
+import {SigningForeground, signingHandoffState} from './signing-handoff.ts';
 import {OutboxApprovalPreparation,type OutboxPublicationPlanner} from '../outbox/approval-preparation.ts';
-import {assertOutboxEventFrameFits, type OutboxPublishRequest} from '../outbox/publication-contract.ts';
+import {assertOutboxEventFrameFits} from '../outbox/publication-contract.ts';
 import type {OutboxPublicationPlan} from '../outbox/publication-plan.ts';
 import {captureOutboxPublicationReceipt,type OutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
-import { assertSigningTime, captureEventSnapshot, type EventSnapshot } from './event-snapshot.ts';
-import { validateSignedEvent, type VerifiedSignedEvent } from './signed-event.ts';
+import {assertSigningTime, captureEventSnapshot, type EventSnapshot} from './event-snapshot.ts';
+import {validateSignedEvent, type VerifiedSignedEvent} from './signed-event.ts';
 import {captureRelayOutcomes} from './relay-outcomes.ts';
-import type { NativeSigningSource } from './native-vault-contract.ts';
-import type { RelayOutcome } from '../network/relay-service.ts';
+import type {RelayOutcome} from '../network/relay-service.ts';
+import { type ApprovalOrigin, type NativeApprovalLease, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, requiresListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
+export { requiresListConfirmation, requiresNewFollowListConfirmation } from './approval-contract.ts';
+export type { ApprovalOrigin, NativeApprovalLease, NativeTakenApproval, NativeApprovalLeasePort, EffectAuthority, ApprovalEffects, TrustedApprovalOwner, ApprovalItem, ApprovalSnapshot } from './approval-contract.ts';
 
-export type ApprovalOrigin = Readonly<{ sessionId: string; generation: string; epoch: number; user: string; publisher: string; appId: string; version: string; instanceId: string }>;
-export type NativeApprovalLease = object;
-export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; privateBookmarks?: true; direct?: NativeRegistration; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
-export interface NativeApprovalLeasePort {
-  take(token: string): NativeTakenApproval | null;
-  prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
-  completeCommonNoop?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
-  failCommon?(lease:NativeApprovalLease,error:string):void;
-  bindNeighborDestination?(registration:NativeRegistration,address:string,assertRegistered:()=>void):Promise<void|string>;
-  prepareOutbox?(lease:NativeApprovalLease,plan:OutboxPublicationPlan):boolean;
-  failOutbox?(lease:NativeApprovalLease,error:string):void;
-  publishOutbox?(lease:NativeApprovalLease,group:'primary'|'relay-list',event:VerifiedSignedEvent,destinations:readonly string[],execution:EffectAuthority,settleAll?:true):Promise<readonly RelayOutcome[]>;
-  prepareSigning?(lease: NativeApprovalLease, snapshot: EventSnapshot): boolean;
-  signingSource?(lease: NativeApprovalLease): NativeSigningSource;
-  isLive(lease: NativeApprovalLease): boolean;
-  mayReview(lease: NativeApprovalLease): boolean;
-  approveOnce(lease: NativeApprovalLease): boolean;
-  isApproved(lease: NativeApprovalLease): boolean;
-  cancel(lease: NativeApprovalLease): void;
-  dismiss(lease: NativeApprovalLease): void;
-  resume(): void;
-  finish(lease: NativeApprovalLease, response?: string | null): void;
-}
-export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSignal; nativeSource?: NativeSigningSource; awaitForeground?(): Promise<void> }>;
-export interface ApprovalEffects extends SigningHandoffReader {
-  sign(snapshot: EventSnapshot, execution: EffectAuthority, privateMode?: true | 'direct'): Promise<unknown>;
-  publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
-}
-export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ durableDelivery?: true; direct?: DirectReview; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
-export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
-  return item.common?.request.type === 'common.follow' && item.common.basis === null;
-}
-
-/** `waiting` counts the focused session only; `pending` counts every session. */
-export type ApprovalSnapshot = Readonly<{ focusedSessionId: string | null; reviewPaused: boolean; current: ApprovalItem | null; pending: number; waiting: number; pendingSessionIds: readonly string[] }>;
-type Entry = ApprovalItem & { delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
+type Entry = Omit<ApprovalItem, 'replacement'> & { replacement?: ListReplacement; listCheck?: AbortController; delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
 const PER_SESSION = 4, GLOBAL = 16;
 let nextPresentationId = 0;
 
@@ -88,7 +55,7 @@ function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationG
 function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
   if (paused || focus === null) return null;
   const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.direct ? {direct:entry.direct} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation,recommendationAction:entry.recommendationAction} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
+  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.replacement ? {replacement: entry.replacement} : {}),...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.direct ? {direct:entry.direct} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation,recommendationAction:entry.recommendationAction} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
 }
 
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
@@ -126,6 +93,7 @@ export class ApprovalService {
     this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan,conversation,reservation)=>{
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER)denied();
       this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,...(conversation && {conversation}),...(reservation ? {delivery:reservation} : {}),lease:taken.lease,controller:null});
+      this.checkList(this.entries.at(-1)!);
     },()=>this.publish(),delivery);
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -141,9 +109,20 @@ export class ApprovalService {
     let shown: ApprovalItem | null = null;
     try { shown = current(this.entries, this.focusedSessionId, this.pause.active || !this.foregroundState.active, this.native); } catch { shown = null; }
     const next = Object.freeze({ focusedSessionId: this.focusedSessionId, reviewPaused: this.pause.active, current: shown, pending: origins.length, waiting: origins.filter(origin => origin.sessionId === this.focusedSessionId).length, pendingSessionIds: Object.freeze([...new Set(origins.map(origin => origin.sessionId))]) });
-    if (next.focusedSessionId === this.snapshot.focusedSessionId && next.reviewPaused === this.snapshot.reviewPaused && next.pending === this.snapshot.pending && next.waiting === this.snapshot.waiting && next.current?.id === this.snapshot.current?.id && next.pendingSessionIds.join() === this.snapshot.pendingSessionIds.join()) return;
+    if (next.focusedSessionId === this.snapshot.focusedSessionId && next.reviewPaused === this.snapshot.reviewPaused && next.pending === this.snapshot.pending && next.waiting === this.snapshot.waiting && next.current?.id === this.snapshot.current?.id && next.current?.replacement === this.snapshot.current?.replacement && next.pendingSessionIds.join() === this.snapshot.pendingSessionIds.join()) return;
     this.snapshot = next;
     for (const listener of this.listeners) try { listener(); } catch { /* UI observers never hold approval authority. */ }
+  }
+  /** Reads what a list replacement would remove. Approval waits for the answer. */
+  private checkList(entry: Entry) {
+    if (!replacedList(entry.event.event.kind)) return;
+    entry.listCheck?.abort();
+    const {signal} = entry.listCheck = new AbortController();
+    const active = () => { if (signal.aborted) denied(); this.owner.assertActive(entry.origin, entry.outbox ? 'outbox' : undefined); };
+    void checkReplacement(this.effects.currentLists, entry.origin.user, entry.event.event, signal, active, next => {
+      if (signal.aborted) return;
+      entry.replacement = next; this.publish();
+    });
   }
   private end(entry: Entry, cancel: boolean, response: string | null = null) {
     if (!this.entries.includes(entry)) return;
@@ -155,6 +134,7 @@ export class ApprovalService {
         ...(entry.deliveryRecord ? {eventId:entry.deliveryRecord.event.id} : {})});
     }
     this.entries = this.entries.filter(item => item !== entry);
+    entry.listCheck?.abort();
     entry.revalidateRecommendation?.release(!entry.publicationStarted);
     entry.bookmarks?.release();
     entry.delivery?.release();
@@ -215,6 +195,7 @@ export class ApprovalService {
         if (!this.native.prepareOutbox?.(taken.lease, plan)) denied();
       }
       this.entries.push({ ...(bookmarks ? {bookmarks} : {}), ...(direct ? {direct} : {}), recommendation, recommendationAction, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
+      this.checkList(this.entries.at(-1)!);
       this.publish(); return true;
     } catch {
       bookmarks?.release();
@@ -225,7 +206,11 @@ export class ApprovalService {
     }
   }
   focus(sessionId: string | null) { for (const entry of this.entries) if (entry.controller && entry.origin.sessionId === this.focusedSessionId && sessionId !== this.focusedSessionId) this.end(entry, true); this.focusedSessionId = sessionId; this.publish(); }
-  foreground() { this.foregroundState.setActive(true); this.publish(); }
+  foreground() {
+    this.foregroundState.setActive(true);
+    for (const entry of this.entries) if (entry.replacement?.status === 'unavailable' && !entry.controller) this.checkList(entry);
+    this.publish();
+  }
   resume() {
     if (this.foregroundState.active && this.focusedSessionId !== null) {
       try { this.native.resume(); this.pause.resume(); } catch { /* Native review stays unavailable. */ }
@@ -279,10 +264,10 @@ export class ApprovalService {
     const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
     return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
-  async approve(id: string, confirmedNewListId?: string): Promise<readonly RelayOutcome[]> {
+  async approve(id: string, confirmedListId?: string): Promise<readonly RelayOutcome[]> {
     this.refresh();
     const item = this.snapshot.current;
-    if (!item || item.id !== id || (requiresNewFollowListConfirmation(item) && confirmedNewListId !== id)) denied();
+    if (!item || item.id !== id || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && confirmedListId !== id)) denied();
     const entry = this.entries.find(candidate => candidate.id === id)!;
     let response: string | null = null;
     let publicationStarted = false;

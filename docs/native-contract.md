@@ -199,7 +199,7 @@ pin together. Legacy descriptors without valid pins fail closed. See the
 pnpm run runtime:install
 pnpm run runtime:test
 pnpm run prebuild:android
-NODE_ENV=development CI=true ./android/gradlew -p android assembleDebug --no-daemon -PreactNativeArchitectures=arm64-v8a --console=plain
+HYPERGOLIC_VARIANT=development NODE_ENV=development CI=true ./android/gradlew -p android assembleDebug --no-daemon -PreactNativeArchitectures=arm64-v8a --console=plain
 ```
 
 Runtime generation validates its manifest before copying host assets; native

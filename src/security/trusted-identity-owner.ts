@@ -247,6 +247,7 @@ function createWorkspaceApprovals(vault: NativeIdentityVault, transition: Identi
     current.assertPublishedApproval(origin, domain);
   });
   return new ApprovalService(port, owner, {
+    currentLists: outbox.currentLists,
     handoffState: source => vault.signingHandoffState(source),
     sign: (snapshot, execution, privateMode) => privateMode === 'direct' ? vault.signApprovedDirectMessage(snapshot, execution) :
       privateMode ? vault.signApprovedBookmarks(snapshot, execution) : vault.signApproved(snapshot, execution),
