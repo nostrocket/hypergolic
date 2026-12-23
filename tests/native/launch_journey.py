@@ -66,6 +66,14 @@ def signed_outcome(nodes):
     return text
 
 
+def summary(nodes):
+    """One line for each visible node that has text or an ID, so the job log alone explains a failure."""
+    return [f"{'web' if node.get('_webview-depth', 0) else 'app'} {node.get('class', '').rsplit('.', 1)[-1]} "
+            f"#{identifier(node)} {label(node)[:120]!r}"
+            for node in nodes if visible(node) and (identifier(node) or label(node)
+                                                    or node.get('class') == 'android.webkit.WebView')]
+
+
 class Journey:
     def __init__(self, driver):
         self.driver = driver
@@ -212,7 +220,7 @@ def main():
         # The hierarchy can be the thing that failed, so save the screen separately.
         try:
             (driver.out / 'failure.png').write_bytes(driver.adb_run('exec-out', 'screencap', '-p', binary=True))
-            driver.capture('failure-hierarchy')
+            print('On screen:\n' + '\n'.join(summary(driver.capture('failure-hierarchy'))), file=sys.stderr)
         except Exception as capture_error:
             driver.result['captureError'] = str(capture_error)
     finally:

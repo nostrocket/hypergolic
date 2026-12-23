@@ -88,7 +88,7 @@ jobs:
           timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 5000 > "$RUNNER_TEMP/journey/logcat.txt" || true
           cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/journey/" || true
           tail -n 40 "$RUNNER_TEMP/emulator.log" || true
-          grep -E 'AndroidRuntime|ReactNativeJS| [EF] ' "$RUNNER_TEMP/journey/logcat.txt" | tail -n 60 || true
+          grep -E 'FATAL|ReactNativeJS|chromium|WebViewFactory|org.nostrocket' "$RUNNER_TEMP/journey/logcat.txt" | tail -n 60 || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

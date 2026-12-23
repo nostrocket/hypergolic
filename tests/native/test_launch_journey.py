@@ -1,6 +1,6 @@
 import unittest
 
-from launch_journey import CheckFailed, dialog_button, find, selected_npub, signed_outcome
+from launch_journey import CheckFailed, dialog_button, find, selected_npub, signed_outcome, summary
 
 NPUB = 'npub1' + 'q' * 58
 
@@ -34,6 +34,11 @@ class LaunchJourneyTests(unittest.TestCase):
         button = node(text='APPROVE ONCE', **{'class': 'android.widget.Button'})
         self.assertIs(dialog_button([button], 'Approve once'), button)
         self.assertIsNone(dialog_button([button], 'Reject'))
+
+    def test_failure_summary_names_what_was_visible(self):
+        nodes = [node('ready', 'Starting…', depth=1, **{'class': 'android.widget.TextView'}),
+                 node('hidden', 'Hidden', bounds='[0,0][0,0]')]
+        self.assertEqual(summary(nodes), ["web TextView #ready 'Starting…'"])
 
 
 if __name__ == '__main__':
