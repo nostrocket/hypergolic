@@ -415,7 +415,7 @@ jobs:
         working-directory: ios
         run: |
           pod install
-          diff -u ../native/ios/Podfile.lock Podfile.lock || true
+          diff -uN ../native/ios/Podfile.lock Podfile.lock || true
       - name: Offer the resolved lockfile for review
         if: ${{ failure() && steps.pods.outcome == 'failure' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
