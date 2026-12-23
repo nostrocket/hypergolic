@@ -1,3 +1,4 @@
+import {authorityEvents} from '../../src/runtime/authority-events.ts';
 import assert from 'node:assert/strict';
 import {test,type TestContext} from 'node:test';
 import {finalizeEvent} from 'nostr-tools/pure';
@@ -28,23 +29,23 @@ test('Outbox one-use native capture requires exact identity, namespace and Outbo
   await flush();assert.equal(h.lookups(),0);assert.equal(h.calls.length,0);
   const token=h.admit();await flush();assert.equal(h.calls[0]?.token,token);h.broker.dispatch(token);await flush();assert.equal(h.calls.length,1);
 });
-test('native revocation winning before metadata dispatch prevents discovery without waiting for the watcher',async t=> {
+test('native revocation winning before metadata dispatch prevents discovery without waiting for an authority event',async t=> {
   const h=harness(t),token=h.admit();h.rows.get(token)!.active=false;await flush();assert.equal(h.lookups(),0);assert.equal(h.calls.length,0);
 });
 test('bounded delivery queue waits for native renderer capacity and preserves event order with private completion',async t=> {
   const h=harness(t);h.admit();await flush();h.setCapacity(false);h.event('one');h.event('two');h.eose();assert.equal(h.messages.length,0);
-  h.setCapacity(true);await flush(35);assert.deepEqual(h.messages.map(m=>m.type),['outbox.event','outbox.event','relay.eose']);assert.deepEqual(h.messages.slice(0,2).map(m=>m.result.event.content),['one','two']);
+  h.setCapacity(true);authorityEvents.changed();assert.deepEqual(h.messages.map(m=>m.type),['outbox.event','outbox.event','relay.eose']);assert.deepEqual(h.messages.slice(0,2).map(m=>m.result.event.content),['one','two']);
 });
 test('delivery overflow terminates explicitly after acknowledgements recover rather than growing or losing native authority',async t=> {
   const h=harness(t);h.admit();await flush();h.setCapacity(false);h.eose();for(let i=0;i<33;i++)h.event('live-'+i);
-  assert.equal(h.calls[0]!.stopped,1);assert.equal(h.messages.length,0);h.setCapacity(true);await flush(35);
+  assert.equal(h.calls[0]!.stopped,1);assert.equal(h.messages.length,0);h.setCapacity(true);authorityEvents.changed();
   assert.deepEqual(h.messages,[{type:'outbox.closed',subId:'live',reason:'outbox delivery limit'}]);
 });
 test('close and owner changes erase queued events and prohibit future reconnect',async t=> {
   for(const mode of ['close','owner']) {
     const h=harness(t);h.admit();await flush();h.setCapacity(false);h.event('pending');
     if(mode==='close')h.broker.close({type:'outbox.close',id:'original-close',subId:'live'});else h.setOwner(false);
-    await flush(35);h.setCapacity(true);await flush(35);assert.equal(h.messages.length,0);assert.equal(h.calls[0]!.stopped,1);
+    authorityEvents.changed();h.setCapacity(true);authorityEvents.changed();assert.equal(h.messages.length,0);assert.equal(h.calls[0]!.stopped,1);
     h.manager.setForeground(false);h.manager.setForeground(true);await flush();assert.equal(h.calls.length,1);
   }
 });

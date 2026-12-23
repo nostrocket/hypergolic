@@ -66,6 +66,7 @@ import { loadNativeRelayQuery } from '../network/native-relay-query-port';
 import { openNativeRelaySettings, type NativeRelaySettings } from '../network/relay-settings-native';
 import { Alert, Platform } from 'react-native';
 import { MAX_LOADED_VIEWS } from '../shell/workspace-activity';
+import {bindAuthorityEvents, type NativeAuthoritySource} from '../runtime/authority-events';
 import { createRuntimeOwner, type RuntimeOwner } from '../runtime/runtime-owner';
 import { loadNativeCapabilityPort } from '../runtime/native-capability-port';
 import { loadNativePublishedArtifactSource } from '../napplets/native-published-source-port';
@@ -187,6 +188,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
   let releaseAvatar: (() => void) | null = null;
   let releaseLinks: (() => void) | null = null;
   let releaseRouting: (() => void) | null = null;
+  let releaseAuthority: (() => void) | null = null;
   let routingCatalog: RoutingCatalog | null = null;
   let routingBroker: RoutingBroker | null = null;
   let notifyPermissions: NotifyPermissions | null = null;
@@ -211,6 +213,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const queries = loadNativeRelayQuery(() => relaySettings?.getSettings().networkRelays ?? []);
     const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
     const transition = await openOwnerTransition(vault, database, shellUser, backupReminders);
+    releaseAuthority = bindAuthorityEvents(transition, requireNativeModule<NativeAuthoritySource>('HypergolicNappletHost'));
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     listAccess = await openOwnerListAccess(platform, transition).catch(() => null);
@@ -256,7 +259,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     return { savedData: createSavedDataService({database, settings, identity: transition, native: routingNative}), eraseIdentityData: createIdentityDataEraser({database, settings, others: [listAccess, notifyPermissions, routingCatalog, ...delivery ? [delivery] : []]}), feedNotices, offlineSaves, cvm, profileAvatar, readSavedProfile, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     try { offlineSaves?.close(); } catch { /* Continue owner cleanup. */ }
-    cvm?.dispose(); releaseIcons?.(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
+    cvm?.dispose(); releaseIcons?.(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); releaseAuthority?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
     const stores = [notifyPermissions, routingCatalog, listAccess, outboxCache, identityCache, delivery,
       uploadSettings, resourceSettings, relaySettings, database];
     // Each store owns its SQLite connection. A close failure must preserve the original startup error.

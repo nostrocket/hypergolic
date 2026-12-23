@@ -89,17 +89,20 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
     lock.withLock {
       guard let entry = rows.first(where: { $0.value.generation == generation && $0.value.sequence == streamSequence }) else { return }
       var row = entry.value
+      let full = !hasCapacity(entry.key)
       guard registry.isActive(entry.key), delivery == row.acknowledged + 1,
         row.sizes.removeValue(forKey: delivery) != nil else { close(entry.key); return }
       row.acknowledged = delivery; row.payloads.removeValue(forKey: delivery); row.pushed.remove(delivery); row.sensitive.remove(delivery)
       rows[entry.key] = row
       if row.terminal && row.sizes.isEmpty { close(entry.key) }
+      else if full && hasCapacity(entry.key) { AuthorityEvents.shared.changed() }
     }
     RelayStreamBridgeOwner.shared.rendererAvailable(lock.withLock { rows.first(where: { $0.value.generation == generation && $0.value.sequence == streamSequence })?.key ?? "" })
   }
   func close(_ token: String) {
-    lock.withLock { registry.close(token); _ = rows.removeValue(forKey: token) }
+    let removed = lock.withLock { registry.close(token); return rows.removeValue(forKey: token) != nil }
     RelayStreamBridgeOwner.shared.cancelToken(token)
+    if removed { AuthorityEvents.shared.changed() }
   }
   func revoke(_ generation: String) {
     let tokens = lock.withLock { rows.filter { $0.value.generation == generation }.map(\.key) }
@@ -133,9 +136,10 @@ final class RelaySubscriptionTransportRegistry: @unchecked Sendable {
         if active { for delivery in row.payloads.keys.sorted() { dispatch(token, delivery: delivery) } }
       }
       lifecycleSink?(lifecycle())
+      AuthorityEvents.shared.changed()
     }
   }
-  func revokeAll() { lock.withLock { registry.revokeAll(); rows.removeAll() }; RelayStreamBridgeOwner.shared.revokeAll() }
+  func revokeAll() { lock.withLock { registry.revokeAll(); rows.removeAll() }; RelayStreamBridgeOwner.shared.revokeAll(); AuthorityEvents.shared.changed() }
 }
 enum RelaySubscriptionTransport {
   static let shared = RelaySubscriptionTransportRegistry(leases: CapabilityTransport.leases)

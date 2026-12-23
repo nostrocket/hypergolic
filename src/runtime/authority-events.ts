@@ -1,0 +1,58 @@
+import type {IdentityTransition} from '../security/identity-transition.ts';
+
+/** Slow repeat for a missed event. Code that produces an effect still checks authority itself. */
+export const AUTHORITY_FALLBACK_MS = 1000;
+
+/** Tells waiting work to check its authority again. It never grants or removes authority. */
+export function createAuthorityEvents(fallbackMs = AUTHORITY_FALLBACK_MS) {
+  const checks = new Set<() => void>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const changed = (): void => {
+    for (const check of [...checks]) {
+      if (!checks.has(check)) continue;
+      try {check();} catch { /* One owner's cleanup cannot stop another's check. */ }
+    }
+  };
+  return Object.freeze({
+    changed,
+    /** Runs `check` after each event until the returned function is called. */
+    watch(check: () => void): () => void {
+      const entry = () => check();
+      checks.add(entry);
+      timer ??= setInterval(changed, fallbackMs);
+      return () => {
+        checks.delete(entry);
+        if (checks.size || timer === null) return;
+        clearInterval(timer);
+        timer = null;
+      };
+    },
+    /** Aborts `controller` once `assertActive` rejects. */
+    abortWith(controller: AbortController, assertActive: () => void): () => void {
+      return this.watch(() => {try {assertActive();} catch {controller.abort();}});
+    },
+  });
+}
+export type AuthorityEvents = ReturnType<typeof createAuthorityEvents>;
+
+/** One set of checks and one fallback timer for the whole app process. */
+export const authorityEvents = createAuthorityEvents();
+
+export interface NativeAuthoritySource {
+  addListener(name: 'onAuthorityChanged', listener: () => void): {remove(): void};
+}
+
+/** Authority depends on the native leases, the account and the open cards. */
+export function bindAuthorityEvents(identity: Pick<IdentityTransition, 'getSnapshot' | 'subscribe'>,
+  native: NativeAuthoritySource, events: Pick<AuthorityEvents, 'changed'> = authorityEvents): () => void {
+  let detach: (() => void) | undefined;
+  const observe = () => {
+    detach?.();
+    detach = identity.getSnapshot().session.workspace.subscribe(events.changed);
+    events.changed();
+  };
+  const listener = native.addListener('onAuthorityChanged', () => events.changed());
+  const unsubscribe = identity.subscribe(observe);
+  observe();
+  return () => {listener.remove(); unsubscribe(); detach?.();};
+}
