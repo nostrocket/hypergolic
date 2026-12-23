@@ -74,6 +74,34 @@ final class NativeVaultKey: @unchecked Sendable {
       return output.bytes.withUnsafeBytes { Data($0) }
     }
   }
+  /// Encrypts the key with a password (NIP-49). Slow and memory-hungry, so never on the main actor.
+  func encryptBackup(password: Data) throws -> String {
+    try lock.withLock {
+      guard let pointer else { throw NativeVaultFailure.denied }
+      var crypto = hypergolic_nip44_crypto(hmac: nativeNip44HMAC, hmac_context: nil, entropy: nativeVaultEntropy, entropy_context: nil)
+      var text = [CChar](repeating: 0, count: Self.backupTextLength + 1)
+      let status = password.withUnsafeBytes { buffer in
+        hypergolic_nip49_encrypt(pointer, hypergolic_nip44_bytes(data: buffer.bindMemory(to: UInt8.self).baseAddress, length: password.count), &crypto, &text)
+      }
+      guard status == HYPERGOLIC_NIP49_OK else { throw NativeVaultFailure.storage }
+      return String(decoding: text.prefix(Self.backupTextLength).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+  }
+  /// Slow, like encryptBackup.
+  static func openBackup(text: Data, password: Data) throws -> NativeVaultKey {
+    var crypto = hypergolic_nip44_crypto(hmac: nativeNip44HMAC, hmac_context: nil, entropy: nativeVaultEntropy, entropy_context: nil)
+    var opened: OpaquePointer?
+    let status = text.withUnsafeBytes { textBuffer in
+      password.withUnsafeBytes { passwordBuffer in
+        hypergolic_nip49_decrypt(hypergolic_nip44_bytes(data: textBuffer.bindMemory(to: UInt8.self).baseAddress, length: text.count),
+          hypergolic_nip44_bytes(data: passwordBuffer.bindMemory(to: UInt8.self).baseAddress, length: password.count), &crypto, &opened)
+      }
+    }
+    guard status == HYPERGOLIC_NIP49_OK, let opened else { throw NativeBackupUnreadable(status: status) }
+    return NativeVaultKey(owned: opened)
+  }
+  static let backupTextLength = 162
+  private init(owned: OpaquePointer) { pointer = owned }
   func withNip04Key<T>(peer: String, use: (Data) throws -> T) throws -> T {
     try lock.withLock {
       guard let pointer, NativeVaultRecord.isPoint(peer), let peerBytes = Self.hexBytes(peer) else { throw NativeVaultFailure.denied }
@@ -104,6 +132,19 @@ final class NativeVaultKey: @unchecked Sendable {
         hypergolic_signer_public_key(pointer, &publicKey) == 1,
         hypergolic_signer_verify_digest(publicKey, digest, signature) == 1 else { throw NativeVaultFailure.corrupt }
       return event.signedJSON(signature: signature)
+    }
+  }
+}
+/// Why an encrypted backup could not be opened. A wrong password and a damaged file look the same.
+struct NativeBackupUnreadable: Error {
+  let explanation: String
+  init(status: hypergolic_nip49_status) {
+    explanation = switch status {
+    case HYPERGOLIC_NIP49_INVALID: "This is not a complete encrypted backup. Check that you copied all of it."
+    case HYPERGOLIC_NIP49_UNSUPPORTED_VERSION: "This backup uses a newer format that this version cannot read."
+    case HYPERGOLIC_NIP49_AUTH_FAILED: "The password is wrong, or the backup is damaged."
+    case HYPERGOLIC_NIP49_TOO_COSTLY: "This backup needs more memory than this app can safely use."
+    default: "The backup could not be opened. Close other apps and try again."
     }
   }
 }
@@ -151,8 +192,9 @@ enum NativeVaultFailure: String, Error, Sendable {
 
 // These callbacks remain inside synchronous C calls. CryptoKit owns its internal
 // SymmetricKey storage; mutable caller copies and C temporaries are explicitly cleared.
+private let nativeMaximumHMACKey = 1024 // The longest NIP-49 password.
 private let nativeNip44HMAC: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?) -> Int32 = { _, key, keyCount, message, messageCount, output in
-  guard let key, [8, 32].contains(keyCount), messageCount >= 0, let output,
+  guard let key, (1...nativeMaximumHMACKey).contains(keyCount), messageCount >= 0, let output,
     messageCount == 0 || message != nil else { return 0 }
   var keyBytes = Data(bytes: key, count: keyCount)
   defer { keyBytes.resetBytes(in: 0..<keyBytes.count) }

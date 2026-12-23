@@ -451,3 +451,43 @@ test('Settings background still cancels an active native deletion', async t => {
   assert.equal(vault.getSnapshot().identities.length, 2);
   assert.equal(transition.getSnapshot().phase, 'ready');
 });
+
+test('an encrypted backup stays native, and Settings keeps its review open until the backup is discarded', async () => {
+  const { vault, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  const request = { pubkey, selectedPubkey: pubkey, revision: 1 };
+  await assert.rejects(actions.deliverEncryptedBackup('copy'), { code: 'AUTHORIZATION_DENIED' });
+  await actions.beginSettings(request); calls.length = 0;
+  assert.equal(await actions.createEncryptedBackup(request), true);
+  assert.equal(actions.staysOpen(), true);
+  assert.equal(await actions.deliverEncryptedBackup('save'), true);
+  assert.deepEqual(calls, ['encrypt', 'deliver:save']);
+  actions.endSettings();
+  assert.deepEqual(calls.slice(2), ['discard', 'cancel-action']);
+  assert.equal(actions.staysOpen(), false);
+  await assert.rejects(actions.deliverEncryptedBackup('copy'), { code: 'AUTHORIZATION_DENIED' });
+});
+
+test('cancelling the password step holds nothing', async () => {
+  const { vault, module, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  module.createNativeEncryptedBackupAsync = async () => false;
+  const request = { pubkey, selectedPubkey: pubkey, revision: 1 };
+  await actions.beginSettings(request); calls.length = 0;
+  assert.equal(await actions.createEncryptedBackup(request), false);
+  assert.equal(actions.staysOpen(), false);
+  actions.endSettings(); assert.deepEqual(calls, ['cancel-action']);
+});
+
+test('confirming the screen lock keeps the review open while the app is in the background, then restarts the native session', async () => {
+  const { vault, module, calls } = harness(); await vault.open(); const actions = createNativeIdentityActions(vault);
+  let answer!: (value: boolean) => void, activations = 0;
+  module.activateNativeVault = () => { activations += 1; return true; };
+  module.confirmNativeDeviceAsync = async () => new Promise(resolve => { answer = resolve; });
+  const confirmed = actions.confirmDevice('removal');
+  assert.equal(actions.staysOpen(), true);
+  assert.equal(await actions.confirmDevice('removal'), false);
+  answer(true);
+  assert.equal(await confirmed, true);
+  assert.equal(activations, 1); assert.equal(actions.staysOpen(), false); assert.deepEqual(calls, []);
+  const refused = actions.confirmDevice('backup'); answer(false);
+  assert.equal(await refused, false); assert.equal(activations, 1);
+});

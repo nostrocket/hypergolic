@@ -10,6 +10,8 @@ export type NativeImportCandidate = Readonly<{ handle: string; pubkey: string }>
 export type NativeRemoteCandidate = Readonly<{ handle: string; pubkey: string }>;
 export type NativeAndroidSignerCandidate = Readonly<{ handle: string; pubkey: string }>;
 
+export type EncryptedBackupDelivery = 'save' | 'share' | 'copy';
+
 /** AppContext-bound, public-only Expo surface. Secret entry and approval are native UI. */
 export interface NativeVaultModule {
   activateNativeVault(): boolean;
@@ -22,6 +24,13 @@ export interface NativeVaultModule {
   selectNativeIdentityAsync(pubkey: string, vaultId: string, revision: number): Promise<string>;
   isNativeVaultAuthenticationAvailableAsync(): Promise<boolean>;
   showNativeBackupAsync(pubkey: string, vaultId: string, revision: number): Promise<void>;
+  /** Android 8 to 10 confirm the screen lock on a system page first. Newer systems return true at once. */
+  confirmNativeDeviceAsync(purpose: 'backup' | 'removal'): Promise<boolean>;
+  /** Native keeps the encrypted text. False means the person cancelled the password step. */
+  createNativeEncryptedBackupAsync(pubkey: string, vaultId: string, revision: number): Promise<boolean>;
+  /** False means the person closed the system screen without choosing. */
+  deliverNativeEncryptedBackupAsync(method: EncryptedBackupDelivery): Promise<boolean>;
+  discardNativeEncryptedBackup(): void;
   deleteNativeIdentityAsync(pubkey: string, vaultId: string, revision: number): Promise<string>;
   getNativeSigningMethodsAsync(pubkey: string, vaultId: string, revision: number): Promise<string>;
   prepareNativeRemoteConnectionAsync(vaultId: string, revision: number, attemptId: string): Promise<string | null>;

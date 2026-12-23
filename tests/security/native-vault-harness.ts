@@ -39,6 +39,10 @@ export function harness() {
     },
     isNativeVaultAuthenticationAvailableAsync: async () => true,
     showNativeBackupAsync: async () => { calls.push('backup'); },
+    confirmNativeDeviceAsync: async purpose => { calls.push(`confirm:${purpose}`); return true; },
+    createNativeEncryptedBackupAsync: async () => { calls.push('encrypt'); return true; },
+    deliverNativeEncryptedBackupAsync: async method => { calls.push(`deliver:${method}`); return true; },
+    discardNativeEncryptedBackup: () => { calls.push('discard'); },
     deleteNativeIdentityAsync: async target => {
       calls.push('delete'); saved = { ...saved, revision: saved.revision + 1, identities: saved.identities.filter(item => item.pubkey !== target) };
       return JSON.stringify(saved);

@@ -93,26 +93,46 @@ and account deletion use separate exact-action permits. Cancellation, lock,
 background/protected-data loss and replacement ownership revoke work. Late
 callbacks/cleanup affect only their own attempt.
 
-Android's current action adapter requires API 30+ and a device credential or
-strong biometric; no-lock/unavailable devices cannot enable the action. API
-26–29 action support remains a compatibility gap, not a new app minimum. Settings
-says that these versions need Android 11, because a screen lock would not help. Android
-authentication and reveal each have a 60-second bound. iOS uses fresh
+Every supported system can protect these actions, and a device without a screen lock is told to
+set one. Android 11 and later use one system prompt inside the action. Android 8 to 10
+confirm the screen lock on a separate system page, which pauses the app and ends native work,
+so that check runs first and leaves one native permit for the next action of the same kind. The
+permit lasts two minutes and ends if the app leaves the foreground again. iOS uses fresh
 `deviceOwnerAuthentication` with passcode fallback and no biometric reuse window;
 missing passcode or Face ID usage description leaves the action unavailable.
 
 iOS carries one absolute 60-second monotonic deadline through authentication,
-backup read/reveal and both deletion permits. Delayed timers cannot extend it.
+backup read and both deletion permits. Delayed timers cannot extend it.
 Protected action denial keeps known unchanged state; a failed/uncertain durable
 write requires recovery even if a later read returns expected bytes or absence.
 See [account transitions](identity-switching.md) for inactive deletion and workspace
 retention. Unsupported authentication leaves the action unavailable.
 
-## Manual backup
+## Encrypted backup
 
-Review names the selected local account's public key before explicit
-authentication. Native UI alone renders `nsec`; shared code receives completion
-only. No clipboard/share operation or secret bridge return is provided. Nsec
+An encrypted backup is the main choice. After authentication, a native panel asks for a new
+password twice. It needs at least 12 characters, and nobody can recover it. Native code then
+encrypts the key as [NIP-49](https://github.com/nostr-protocol/nips/blob/master/49.md)
+`ncryptsec` text, with scrypt at 64 MiB (`log_n` 16) and XChaCha20-Poly1305. The key is read only
+after the password is chosen. The password and key never reach shared code.
+
+Native code also keeps the encrypted text. Shared code asks it to save a file, open the share
+sheet or copy the text, and learns only whether that happened. The text survives the app
+leaving the foreground, because the file picker and share sheet can do that, and is dropped
+when the review closes, the identity changes or the app process ends. Android reads a saved file
+back before reporting success. The copied text is marked sensitive on Android and stays off other
+devices on iOS.
+
+The import panel accepts `nsec` and `ncryptsec`. For `ncryptsec` it asks for the password and
+decrypts natively. A wrong password and a damaged backup cannot be told apart. Backups that
+need more than 256 MiB are refused, because the system could end the app.
+
+## Showing the private key
+
+The key itself is an advanced option. Review names the selected local account's public key
+before explicit authentication. Native UI alone renders `nsec`; shared code receives completion
+only, and the panel has no copy or share action. The key hides one minute after it appears.
+"Keep showing" adds a minute each time, up to five minutes in all. Nsec
 uses [NIP-19 01e707b](https://github.com/nostr-protocol/nips/blob/01e707bacdc87cf262db80545aecaa8f17ac2a4f/19.md):
 ordinary Bech32, `nsec`, 32-byte nonzero secp256k1 scalar.
 

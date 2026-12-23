@@ -22,7 +22,9 @@ def main():
     codec = source.with_name("BackupNsec.java")
     backup_proof = proof.with_name("BackupAuthorityProof.java")
     codec_proof = proof.with_name("BackupNsecProof.java")
-    inputs = [source, registry, proof, codec, backup_proof, codec_proof, Path(__file__).resolve()]
+    ticket = source.with_name('DeviceConfirmationTicket.java')
+    password = source.with_name('NativeBackupPassword.java')
+    inputs = [ticket, password, source, registry, proof, codec, backup_proof, codec_proof, Path(__file__).resolve()]
     for path in inputs:
         if not path.is_file() or path.is_symlink():
             raise RuntimeError('Missing or redirected owning input')
@@ -30,7 +32,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     commands = [
-        ['javac', '-d', str(output / 'classes'), str(source), str(registry), str(proof), str(codec), str(backup_proof), str(codec_proof)],
+        ['javac', '-d', str(output / 'classes'), str(ticket), str(password), str(source), str(registry), str(proof), str(codec), str(backup_proof), str(codec_proof)],
         ['java', '-cp', str(output / 'classes'), 'org.nostrocket.hypergolic.identityowner.DeletionAuthorityProof'],
         ['java', '-cp', str(output / 'classes'), 'org.nostrocket.hypergolic.identityowner.BackupAuthorityProof'],
         ['java', '-cp', str(output / 'classes'), 'org.nostrocket.hypergolic.identityowner.BackupNsecProof'],

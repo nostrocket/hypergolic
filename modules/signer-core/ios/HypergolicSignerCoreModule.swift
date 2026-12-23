@@ -212,6 +212,20 @@ public final class HypergolicSignerCoreModule: Module {
         try await nativeVault.lease().session().backup(pubkey: pubkey, vaultID: vaultID, revision: revision)
       }
     }
+    // Android 8 to 10 confirm the screen lock before an action. Here each action authenticates itself.
+    AsyncFunction("confirmNativeDeviceAsync") { (_: String) async -> Bool in true }
+    AsyncFunction("createNativeEncryptedBackupAsync") { (pubkey: String, vaultID: String, revision: Double) async throws -> Bool in
+      try await nativeVaultResult {
+        let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID); try nativeVaultPubkey(pubkey)
+        return try await nativeVault.lease().session().createEncryptedBackup(pubkey: pubkey, vaultID: vaultID, revision: revision)
+      }
+    }
+    AsyncFunction("deliverNativeEncryptedBackupAsync") { (method: String) async throws -> Bool in
+      try await nativeVaultResult { try await nativeVault.lease().session().deliverBackup(method) }
+    }
+    Function("discardNativeEncryptedBackup") { () throws in
+      try nativeVaultResult { try nativeVault.lease().discardBackup() }
+    }
     AsyncFunction("listConversationTrustAsync") { (user: String, vaultID: String, value: Double) async throws -> String in
       try await nativeVaultResult {
         try await nativeVault.lease().session().conversationGrants(user:user,vaultID:vaultID,revision:nativeVaultRevision(value),revoke:nil)
