@@ -11,7 +11,7 @@ import {ResourceError} from '../../src/resources/resource-contract.ts';
 import {createRelaySubscriptions} from '../../src/network/relay-subscriptions.ts';
 import type {NativeRelaySubscriptionPort} from '../../src/runtime/relay-subscription-broker.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
-import { Integrated, pubkey } from '../security/harness.ts';
+import { NativeAccounts, account as pubkey } from '../security/native-vault-harness.ts';
 import { setup, deferred } from '../storage/harness.ts';
 import { bundledDescriptor, assertBundledWorkspace, assertWorkspaceAvailability, resolveBundledSession } from '../../src/shell/fixtures.ts';
 import { emptyWorkspace, openNapplet, closeNapplet, focusNapplet } from '../../src/shell/workspace.ts';
@@ -22,8 +22,7 @@ import { NativeLeases } from './native-leases.ts';
 import type { ApprovalService } from '../../src/security/approval-service.ts';
 
 async function start(t: TestContext, assertAvailable = assertBundledWorkspace) {
-  const protectedStore = new Integrated(); t.after(() => protectedStore.sqlite.cleanup());
-  const vaultOwner = await protectedStore.owner(); await vaultOwner.vault.open();
+  const vaultOwner = new NativeAccounts(); await vaultOwner.vault.open();
   const storage = await setup(t);
   const primary = bundledDescriptor('state-lab', 1), instance = bundledDescriptor('state-lab', 2),
     peer = bundledDescriptor('state-lab-peer', 1), publisher = bundledDescriptor('state-lab-other-publisher', 1);
