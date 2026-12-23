@@ -9,60 +9,26 @@ import {LIST_PUBLICATION_PREFIX} from '../lists/napplet-recommendations.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
 import type {CatalogRecommendationGuard} from '../napplets/catalog-recommendation.ts';
 import {AppDataApprovalPreparation} from '../app-data/app-data-preparation.ts';
-import {appDataFailure,type AppDataPlan,type AppDataPlanner} from '../app-data/app-data-plan.ts';
+import {appDataFailure, type AppDataPlanner} from '../app-data/app-data-plan.ts';
 import {claimsAppDataTemplate} from '../app-data/app-data-contract.ts';
 import {CommonApprovalPreparation} from '../common/social-preparation.ts';
-import type {CommonSocialPlanner,CommonSocialPlan} from '../common/social-plan.ts';
-import {CommonError,type CommonSocialRequest} from '../common/common-contract.ts';
+import type {CommonSocialPlanner} from '../common/social-plan.ts';
+import {CommonError} from '../common/common-contract.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
-import { ReviewPause } from './review-pause.ts';
-import { SigningForeground, signingHandoffState, type SigningHandoffReader } from './signing-handoff.ts';
+import {ReviewPause} from './review-pause.ts';
+import {SigningForeground, signingHandoffState} from './signing-handoff.ts';
 import {OutboxApprovalPreparation,type OutboxPublicationPlanner} from '../outbox/approval-preparation.ts';
-import {assertOutboxEventFrameFits, type OutboxPublishRequest} from '../outbox/publication-contract.ts';
+import {assertOutboxEventFrameFits} from '../outbox/publication-contract.ts';
 import type {OutboxPublicationPlan} from '../outbox/publication-plan.ts';
 import {captureOutboxPublicationReceipt,type OutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
-import { assertSigningTime, captureEventSnapshot, type EventSnapshot } from './event-snapshot.ts';
-import { validateSignedEvent, type VerifiedSignedEvent } from './signed-event.ts';
+import {assertSigningTime, captureEventSnapshot, type EventSnapshot} from './event-snapshot.ts';
+import {validateSignedEvent, type VerifiedSignedEvent} from './signed-event.ts';
 import {captureRelayOutcomes} from './relay-outcomes.ts';
-import type { NativeSigningSource } from './native-vault-contract.ts';
-import type { RelayOutcome } from '../network/relay-service.ts';
+import type {RelayOutcome} from '../network/relay-service.ts';
+import { type ApprovalOrigin, type NativeApprovalLease, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, requiresNewFollowListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
+export { requiresNewFollowListConfirmation } from './approval-contract.ts';
+export type { ApprovalOrigin, NativeApprovalLease, NativeTakenApproval, NativeApprovalLeasePort, EffectAuthority, ApprovalEffects, TrustedApprovalOwner, ApprovalItem, ApprovalSnapshot } from './approval-contract.ts';
 
-export type ApprovalOrigin = Readonly<{ sessionId: string; generation: string; epoch: number; user: string; publisher: string; appId: string; version: string; instanceId: string }>;
-export type NativeApprovalLease = object;
-export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; privateBookmarks?: true; direct?: NativeRegistration; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
-export interface NativeApprovalLeasePort {
-  take(token: string): NativeTakenApproval | null;
-  prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
-  completeCommonNoop?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
-  failCommon?(lease:NativeApprovalLease,error:string):void;
-  bindNeighborDestination?(registration:NativeRegistration,address:string,assertRegistered:()=>void):Promise<void|string>;
-  prepareOutbox?(lease:NativeApprovalLease,plan:OutboxPublicationPlan):boolean;
-  failOutbox?(lease:NativeApprovalLease,error:string):void;
-  publishOutbox?(lease:NativeApprovalLease,group:'primary'|'relay-list',event:VerifiedSignedEvent,destinations:readonly string[],execution:EffectAuthority,settleAll?:true):Promise<readonly RelayOutcome[]>;
-  prepareSigning?(lease: NativeApprovalLease, snapshot: EventSnapshot): boolean;
-  signingSource?(lease: NativeApprovalLease): NativeSigningSource;
-  isLive(lease: NativeApprovalLease): boolean;
-  mayReview(lease: NativeApprovalLease): boolean;
-  approveOnce(lease: NativeApprovalLease): boolean;
-  isApproved(lease: NativeApprovalLease): boolean;
-  cancel(lease: NativeApprovalLease): void;
-  dismiss(lease: NativeApprovalLease): void;
-  resume(): void;
-  finish(lease: NativeApprovalLease, response?: string | null): void;
-}
-export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSignal; nativeSource?: NativeSigningSource; awaitForeground?(): Promise<void> }>;
-export interface ApprovalEffects extends SigningHandoffReader {
-  sign(snapshot: EventSnapshot, execution: EffectAuthority, privateMode?: true | 'direct'): Promise<unknown>;
-  publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
-}
-export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ durableDelivery?: true; direct?: DirectReview; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
-export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
-  return item.common?.request.type === 'common.follow' && item.common.basis === null;
-}
-
-/** `waiting` counts the focused session only; `pending` counts every session. */
-export type ApprovalSnapshot = Readonly<{ focusedSessionId: string | null; reviewPaused: boolean; current: ApprovalItem | null; pending: number; waiting: number; pendingSessionIds: readonly string[] }>;
 type Entry = ApprovalItem & { delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
 const PER_SESSION = 4, GLOBAL = 16;
 let nextPresentationId = 0;
