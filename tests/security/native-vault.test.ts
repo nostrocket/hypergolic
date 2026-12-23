@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { captureUploadSnapshot } from '../../src/uploads/upload-snapshot.ts';
 import { secret, pubkey, second, first, candidate, harness, event, authority } from './native-vault-harness.ts';
 import { finalizeEvent } from 'nostr-tools/pure';
 import { captureNativeVaultSnapshot } from '../../src/security/native-identity-vault.ts';
@@ -99,6 +101,21 @@ test('the native review gets what the shell adds, or null when the shell already
   assert.equal(calls.filter(call => call.startsWith('review:')).length, 0);
   await vault.signApproved(event, { ...authority(), review });
   assert.deepEqual(calls.filter(call => call.startsWith('review:')), ['review:' + JSON.stringify(review)]);
+});
+
+test('upload signing sends only a captured upload snapshot from an upload source', async () => {
+  const { vault, calls } = harness(); await vault.open();
+  const upload = await captureUploadSnapshot(new Uint8Array([1, 2, 3]), pubkey, 'https://files.example.org',
+    'application/octet-stream', 1, async bytes => createHash('sha256').update(bytes).digest('hex'));
+  const source = () => ({ ...authority(), nativeSource: { kind: 'upload' as const, token: 'native_upload_token_0001' } });
+  for (const forged of [{ ...upload }, { ...upload, destination: 'https://other.example.org' }]) {
+    await assert.rejects(async () => vault.signApprovedUpload(forged, source()));
+  }
+  await assert.rejects(vault.signApprovedUpload(upload, authority()), { code: 'AUTHORIZATION_DENIED' });
+  assert.deepEqual(calls, []);
+  const signed = await vault.signApprovedUpload(upload, source());
+  assert.equal(signed.pubkey, pubkey); assert.deepEqual(signed.tags, upload.authorization.tags);
+  assert.deepEqual(calls, ['sign:upload:native_upload_token_0001']);
 });
 
 test('mutated native signing result is independently rejected', async () => {
