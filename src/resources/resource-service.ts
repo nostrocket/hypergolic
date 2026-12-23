@@ -30,7 +30,8 @@ export interface ResourceResolvers {
 }
 type Item = Readonly<{ url: string; ok: true; value: ResourceBytes }> |
   Readonly<{ url: string; ok: false; error: ResourceErrorCode }>;
-type CacheEntry = { value: ResourceBytes; used: number };
+/** Only content that can change under the same address expires. */
+type CacheEntry = { value: ResourceBytes; used: number; storedAt?: number };
 type Active = (signal?: AbortSignal, authority?: ResourceAuthority) => void;
 async function executeResource(request: ResourceRequest, authority: ResourceAuthority, active: Active,
   pending: Map<string, AbortController>, seen: RequestHistory, info: () => ReturnType<typeof resourceInfo>,
@@ -271,13 +272,26 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         if (disposed || signal?.aborted) throw new ResourceError('timeout');
         assertOwner(); authority?.assertActive();
       };
-      const evict = (): number => {
-        const key = cache.keys().next().value;
-        if (key === undefined) return 0;
+      const drop = (key: string): number => {
         const entry = cache.get(key);
         if (!entry) return 0;
         const length = entry.value.bytes.byteLength;
         cache.delete(key); cacheBytes -= length; return length;
+      };
+      const evict = (): number => {
+        const key = cache.keys().next().value;
+        return key === undefined ? 0 : drop(key);
+      };
+      const reuse = (key: string | null): ResourceBytes | undefined => {
+        const entry = key === null ? undefined : cache.get(key);
+        if (key === null || !entry) return;
+        if (entry.storedAt !== undefined) {
+          const age = Date.now() - entry.storedAt;
+          // A clock moved backwards cannot prove that the response is recent.
+          if (!(age >= 0 && age < RESOURCE_LIMITS.webCacheMs)) { process.cacheBytes -= drop(key); return; }
+        }
+        cache.delete(key); entry.used = ++process.revision; cache.set(key, entry);
+        return entry.value;
       };
       const lifetime = { destroy() {
         if (disposed) return;
@@ -299,13 +313,14 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
         if (usesStorageServers && (!Array.isArray(configured) || configured.length === 0 || configured.length > RESOURCE_LIMITS.blossomServers)) {
           throw new ResourceError('blocked-by-policy');
         }
-        // Never reuse a mutable pointer or a previous NIP-05 name binding.
+        // Never reuse a mutable pointer, a replaceable event or a previous NIP-05 name binding.
         const fresh = target.scheme === 'htree' && target.kind === 'mutable' ||
+          target.scheme === 'nostr' && target.reference.startsWith('naddr1') ||
           target.scheme === 'https' && new URL(target.url).pathname === '/.well-known/nostr.json';
         const key = fresh ? null
           : target.scheme === 'blossom' ? 'blossom:sha256:' + target.hash : request.url;
-        const hit = key === null ? undefined : cache.get(key);
-        if (key !== null && hit) { cache.delete(key); hit.used = ++process.revision; cache.set(key, hit); return charge(hit.value); }
+        const hit = reuse(key);
+        if (hit) return charge(hit);
         const release = await admission.acquire(signal, () => active(signal, authority));
         try {
           active(signal, authority);
@@ -315,11 +330,8 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
               throw new ResourceError('blocked-by-policy');
             }
           }
-          const admittedHit = key === null ? undefined : cache.get(key);
-          if (key !== null && admittedHit) {
-            cache.delete(key); admittedHit.used = ++process.revision; cache.set(key, admittedHit);
-            const value = charge(admittedHit.value); release(); return value;
-          }
+          const admittedHit = reuse(key);
+          if (admittedHit) { const value = charge(admittedHit); release(); return value; }
         } catch (error) { release(); throw error; }
         return readReservedResource(signal, authority, active, release,
           async scoped => {
@@ -331,9 +343,9 @@ function bindResourceSession(resolvers: ResourceResolvers, process: ResourceProc
           const result = charge(value);
           // Explicit feed refreshes must pick up newly published episodes.
           if (key === null || prepared.mime === 'application/rss+xml' || prepared.mime === 'application/atom+xml') return result;
-          const previous = cache.get(key);
-          if (previous) { cacheBytes -= previous.value.bytes.length; process.cacheBytes -= previous.value.bytes.length; cache.delete(key); }
-          cache.set(key, { value, used: ++process.revision }); cacheBytes += value.bytes.byteLength; process.cacheBytes += value.bytes.byteLength;
+          process.cacheBytes -= drop(key);
+          // Wall time also advances while a sleeping device suspends the monotonic clock.
+          cache.set(key, { value, used: ++process.revision, ...(target.scheme === 'https' ? { storedAt: Date.now() } : {}) }); cacheBytes += value.bytes.byteLength; process.cacheBytes += value.bytes.byteLength;
           while (cacheBytes > RESOURCE_LIMITS.sessionCacheBytes || cache.size > RESOURCE_LIMITS.cacheEntries) process.cacheBytes -= evict();
           evictProcess(process); return result;
         });

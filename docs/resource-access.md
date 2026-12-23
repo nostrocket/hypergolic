@@ -76,6 +76,7 @@ Resource response headers never reach guests. Repeated informational headers, su
 | URL attempts per realm per minute, including cache hits | 60 |
 | Memory cache per realm / process | 30 MiB / 50 MiB |
 | Cached entries per realm | 64, exact URL or verified Blossom hash, LRU eviction |
+| Reuse of an ordinary `https:` response | 60 seconds after it was stored |
 | Cumulative delivered bytes per loaded realm | 50 MiB, monotonic until revocation |
 | Root / requested URL deadline, including all Blossom mirrors | 20 seconds / 15 seconds |
 | Private carrier chunk / transfer lifetime | 256 KiB / 15 seconds |
@@ -136,6 +137,8 @@ Each read retains its own cancellation and native authority, receives a separate
 byte copy, and consumes the existing rate and delivered-byte budgets. In-flight
 requests do not share authority or cancellation; failed or aborted fetches cannot
 populate this cache.
+
+Ordinary `https:` responses are reused for up to 60 seconds. The next read after that fetches the address again, and a failed refresh returns the error instead of the old bytes. A device clock moved backwards also ends reuse. `nostr:naddr…` reads always query the relays, because their author can replace the event. RSS, Atom, NIP-05 and mutable Hashtree reads are never reused either. Content that cannot change under its address stays cached for the realm: Blossom files, immutable Hashtree files, `nostr:note…`, `nostr:nevent…` and `data:`.
 
 Cache and Object URLs live only while that napplet realm is loaded. Equivalent Blossom references share verified bytes by hash. Disabling Blossom blocks cached Blossom delivery too. Switching preserves its cache and place; cold launch refetches. Revocation clears the cache and private transfers. SDK URL helpers revoke on release, including revocation before asynchronous readiness; late completion cannot allocate a fresh URL.
 

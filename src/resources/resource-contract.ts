@@ -6,7 +6,7 @@ export const RESOURCE_SPEC = 'ae5b9c64ab8a4d8909f288829a01e99d6bd713bc';
 export const RESOURCE_LIMITS = Object.freeze({ fileBytes: 10 * 1024 * 1024, urls: 8, urlBytes: 8192,
   dataUrlBytes: 64 * 1024, blossomServers: 4, blossomHints: 16, blossomHintBytes: 512, sessionConcurrent: 2, processConcurrent: 4, perMinute: 60,
   sessionCacheBytes: 30 * 1024 * 1024, processCacheBytes: 50 * 1024 * 1024,
-  deliveredBytes: 50 * 1024 * 1024, cacheEntries: 64, requestMs: 20_000, urlMs: 15_000,
+  deliveredBytes: 50 * 1024 * 1024, cacheEntries: 64, webCacheMs: 60_000, requestMs: 20_000, urlMs: 15_000,
   chunkBytes: 256 * 1024 });
 export const RESOURCE_ERRORS = ['invalid-request', 'not-found', 'blocked-by-policy', 'timeout',
   'too-large', 'unsupported-scheme', 'decode-failed', 'network-error', 'quota-exceeded'] as const;
