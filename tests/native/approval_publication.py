@@ -197,8 +197,8 @@ class Publication:
         self.assert_publication(receipt, sequence, mode)
         if expect_success:
             self.wait_success(sequence)
-            self.wait_outcome("Published to 3 of 3 relays.")
-            self.driver.check("sdk-success-and-truthful-native-outcome", {"sequence": sequence, "outcome": "Published to 3 of 3 relays."})
+            self.wait_outcome("Published to 3 relays.")
+            self.driver.check("sdk-success-and-truthful-native-outcome", {"sequence": sequence, "outcome": "Published to 3 relays."})
         else:
             expected = "Publication could not be confirmed." if mode == "close-after-send" else "No relay accepted the event."
             self.review.wait_sdk_denial(sequence, NOTE)

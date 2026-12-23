@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {ActivityIndicator, StyleSheet, Text} from 'react-native';
 import type {IdentitySession, IdentityTransition} from '../security/identity-transition';
 import type {IdentitySettingsActions} from '../security/native-identity-actions';
+import {deviceAuthenticationAdvice} from './device-authentication-copy';
 import {SettingsForm} from './SettingsForm';
 import {ShellPressable as Pressable} from './ShellPressable';
 import {useShellStyles, type ShellFonts, type ShellPalette} from './theme';
@@ -27,7 +28,8 @@ export function DeleteIdentity({ review, transition, actions, npub, busy, onClos
   }, [actions]);
   const confirm = () => {
     if (available !== true || busy) return;
-    void transition.deleteInactive(review.pubkey, review.session).catch(() => undefined).finally(() => {
+    void actions.confirmDevice('removal').then(confirmed =>
+      confirmed ? transition.deleteInactive(review.pubkey, review.session) : undefined).catch(() => undefined).finally(() => {
       try { actions.endSettings(); } catch { /* Native authority also checks its lifetime. */ }
       onClose();
     });
@@ -41,7 +43,7 @@ export function DeleteIdentity({ review, transition, actions, npub, busy, onClos
       <Action title="Cancel deletion" testID="identity-delete-cancel-auth" onPress={() => { transition.cancelDeletion(review.session); try { actions.cancelDeletion(); } catch { /* Revoked locally before native cleanup. */ } }} />
     </> : <>
       <Action title="Keep identity" testID="identity-delete-cancel" onPress={onClose} />
-      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : 'Device authentication is unavailable. Enable a device passcode or supported biometric authentication to delete an identity.'}</Text>}
+      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : deviceAuthenticationAdvice('delete an identity')}</Text>}
     </>}
   </SettingsForm>;
 }

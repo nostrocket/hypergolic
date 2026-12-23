@@ -31,15 +31,17 @@ add an automatic signing fallback as an incidental fix.
 
 ## Check the work
 
-Run `pnpm run check` and the focused suites for your change. The root
-`package.json` lists shared tests by area; the [native harnesses](tests/native/README.md)
+Run `pnpm run verify` for types, shared tests and Linux native proofs, and
+`pnpm run check` for quality scores and advisories. The root `package.json` lists
+shared tests by area; the [native harnesses](tests/native/README.md)
 and their local READMEs describe platform-specific prerequisites and effects.
 For runtime changes, use `pnpm run runtime:test`; for native/config-plugin changes,
 regenerate and compile each affected platform. Documentation-only changes need
 link, command, whitespace and privacy checks.
 
 The final quality requirement is React Doctor and aislop at 100/100 without
-hiding findings. A local React Doctor run with scoring disabled does not provide
+hiding findings. The aislop score excludes Python files, and `pnpm run audit`
+reports dependency advisories separately. A local React Doctor run with scoring disabled does not provide
 that numeric result. Report blocked or unrun checks explicitly. Compilation,
 browser fixtures and Simulator results each have a narrower scope than complete
 Android/iOS acceptance.

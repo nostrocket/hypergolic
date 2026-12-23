@@ -8,10 +8,13 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.nostrocket.hypergolic.identityowner.DeviceCredentialConfirmation
 import org.nostrocket.hypergolic.identityowner.NativeIdentityOwnerAccess
 import org.nostrocket.hypergolic.identityowner.NativeKeyEncoding
 import org.nostrocket.hypergolic.identityowner.NativeVaultIdentityActions
@@ -30,6 +33,8 @@ class SignerCoreModule : Module() {
   private var vault: NativeVault? = null
   private var actions: NativeVaultIdentityActions? = null
   private val importer = NativeImportPanel()
+  private val credential = DeviceCredentialConfirmation()
+  private val encryptedBackup = EncryptedBackupDelivery()
   private var connections: NativeConnectionActions? = null
   private val confirmation = NativeConfirmationPanel()
   private var importExpiry: Runnable? = null
@@ -134,6 +139,16 @@ class SignerCoreModule : Module() {
         try { NativeKeyEncoding.encode(scalar) } finally { scalar.fill(0) }
       }
 
+      override fun sealer(pubkey: String, vault: String, revision: Long): NativeVaultIdentityActions.Sealer = synchronized(session.lock) {
+        session.requireAction(expectedEpoch, ::active)
+        val scalar = vaultOwned().backupScalar(appContext, pubkey, vault, revision)
+        val key = try { NativeSigningKey.importScalar(scalar) } finally { scalar.fill(0) }
+        object : NativeVaultIdentityActions.Sealer {
+          override fun seal(password: ByteArray): String = key.encryptBackup(password)
+          override fun close() = key.close()
+        }
+      }
+
       override fun erase(pubkey: String, vault: String, revision: Long) {
         synchronized(session.lock) {
           session.requireAction(expectedEpoch, ::active)
@@ -143,7 +158,7 @@ class SignerCoreModule : Module() {
           else vaultOwned().delete(appContext, pubkey, vault, revision)
         }
       }
-    })
+    }, credential)
     actions = next
     return next
   }
@@ -360,6 +375,15 @@ class SignerCoreModule : Module() {
       }
     } }
 
+    AsyncFunction("createNativeIdentityAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
+      val records = synchronized(session.lock) { vaultOwned() }
+      mutationAction(records) {
+        withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
+          vaultData(current) { records.create(appContext, vaultId, revision(value)) }
+        } }
+      }
+    } }
+
     AsyncFunction("prepareNativeImportAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
       withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
         val expected = revision(value)
@@ -396,8 +420,10 @@ class SignerCoreModule : Module() {
         val expected = revision(value)
         val selected = vaultData(current) { records.importIdentity(appContext, handle, vaultId, expected) }
         val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
-        val accepted = confirmation.confirm(activity, "Import this identity?",
-          "Public key:\n$selected\n\nUse its local key for signing. Your active identity will change. Pending requests will be cancelled.") {
+        val first = vaultData(current) { records.fresh(appContext, vaultId, expected) }
+        val accepted = confirmation.confirm(activity, if (first) "Use this identity?" else "Import this identity?",
+          "Public key:\n$selected\n\n" + if (first) "Its private key will be kept on this device."
+          else "Use its local key for signing. Your active identity will change. Pending requests will be cancelled.") {
           active() && session.activated && session.epoch == current && records.importActive(appContext, handle, vaultId, expected)
         }
         if (!accepted) {
@@ -628,6 +654,39 @@ class SignerCoreModule : Module() {
         val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
         actionsFor(current).backup(activity, pubkey, vaultId, revision(value))
       } }
+    } }
+
+    // Android 8 to 10 only. Newer versions authenticate inside each action, without leaving the app.
+    AsyncFunction("confirmNativeDeviceAsync") Coroutine { purpose: String -> vaultAction {
+      withContext(Dispatchers.Main.immediate) {
+        claimedOwner()
+        if (purpose != "backup" && purpose != "removal") throw NativeVault.Error("AUTHORIZATION_DENIED")
+        if (!credential.applies()) true else {
+          val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
+          credential.request(activity, purpose == "backup") &&
+            withTimeoutOrNull(5_000) { while (!active()) delay(50); true } == true
+        }
+      }
+    } }
+
+    AsyncFunction("createNativeEncryptedBackupAsync") Coroutine { pubkey: String, vaultId: String, value: Double -> vaultAction {
+      withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
+        vaultOwned()
+        encryptedBackup.discard()
+        val activity = appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED")
+        val text = actionsFor(current).encryptedBackup(activity, pubkey, vaultId, revision(value))
+        if (text != null) encryptedBackup.hold(text, pubkey)
+        text != null
+      } }
+    } }
+    AsyncFunction("deliverNativeEncryptedBackupAsync") Coroutine { method: String -> vaultAction {
+      claimedOwner()
+      encryptedBackup.deliver(appContext.currentActivity ?: throw NativeVault.Error("AUTHORIZATION_DENIED"), method)
+    } }
+    Function("discardNativeEncryptedBackup") { vaultAction {
+      claimedOwner()
+      main.post { encryptedBackup.discard() }
+      Unit
     } }
 
     AsyncFunction("listConversationTrustAsync") Coroutine { user: String, vaultId: String, revision: Double -> vaultAction {
@@ -892,12 +951,14 @@ class SignerCoreModule : Module() {
       androidSigners?.foreground(true)
       handoffs.foreground()
     }
-    OnActivityEntersBackground { cvmSessions.foreground(false); publicVerification.foreground(false); background(); androidSigners?.foreground(false) }
+    OnActivityEntersBackground { credential.background(); cvmSessions.foreground(false); publicVerification.foreground(false); background(); androidSigners?.foreground(false) }
     OnUserLeavesActivity { cvmSessions.foreground(false); publicVerification.foreground(false); background() }
     OnActivityResult { activity, result ->
+      credential.result(result.requestCode, result.resultCode)
+      encryptedBackup.result(result.requestCode, result.resultCode, result.data)
       androidSigners?.result(activity, result.requestCode, result.resultCode, result.data)
     }
     OnActivityDestroys { cvmSessions.close(); publicVerification.close(); retire() }
-    OnDestroy { cvmSessions.close(); publicVerification.close(); retire() }
+    OnDestroy { main.post { encryptedBackup.discard() }; cvmSessions.close(); publicVerification.close(); retire() }
   }
 }

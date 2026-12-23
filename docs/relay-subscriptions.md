@@ -25,6 +25,10 @@ filter starts matching live events only after its relay connection sends EOSE.
 The coordinator supplies that phase privately to the runtime because other relays
 may still be sending stored history. The runtime omits the phase from the guest
 reply. Fresh seven-field hash/signature/filter checks run at both boundaries.
+A repeat of an event already delivered on the same subscription is dropped after
+its fields, filter and hash are checked, without verifying its signature again.
+The hash covers every field except the signature. An altered copy fails that
+check, and the repeat itself never reaches the napplet.
 The public feed refuses explicit requests for encrypted kinds 4, 13 and 1059. On a broader subscription, it verifies and skips encrypted events and continues delivering public posts.
 
 ## Authority and bounds

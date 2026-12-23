@@ -39,13 +39,14 @@ internal class NativeConnectionPanel {
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         hint = "Bunker connection URL"
         isSaveEnabled = false
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        // A password field: screen readers announce the hint and masked characters, never the entered text.
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (Build.VERSION.SDK_INT >= 29) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         filters = arrayOf(android.text.InputFilter.LengthFilter(8192))
       }
       layout.addView(entry)
-      val error = TextView(activity)
+      val error = TextView(activity).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
       layout.addView(error)
       val dialog = AlertDialog.Builder(activity)
         .setTitle("Connect remote signer")

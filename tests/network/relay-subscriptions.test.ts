@@ -196,6 +196,42 @@ test('signed long video tags leave history and live delivery intact, while a bad
   assert.equal(h.calls[0]?.stopped,1);
 });
 
+test('a repeated event is dropped after its hash check without verifying its signature again', () => {
+  const relays = ['wss://one.example.org', 'wss://two.example.org'];
+  const known = signed(), resigned = {...known, sig: '0'.repeat(128)};
+  const h = harness(relays);
+  h.session.subscribe(request(), h.send);
+  h.event(0, known);
+  // A bad signature is only visible to code that verifies it.
+  h.event(1, resigned); h.eose(0); h.eose(1); h.event(1, resigned);
+  assert.deepEqual(h.messages, [{type: 'relay.event', subId: 'caller', result: {event: known}}, {type: 'relay.eose', subId: 'caller'}]);
+  assert.equal(h.calls[1]!.stopped, 0);
+  const next = signed('next');
+  h.event(1, next);
+  assert.deepEqual(h.messages.at(-1), {type: 'relay.event', subId: 'caller', result: {event: next}});
+  // Reusing a known ID for different fields still ends that connection.
+  h.event(1, {...known, content: 'altered'});
+  assert.equal(h.calls[1]!.stopped, 1);
+  assert.equal(h.calls[0]!.stopped, 0);
+  assert.equal(h.messages.length, 3);
+  h.session.revoke();
+});
+test('an ID is only known on its own subscription and after a verified delivery', () => {
+  const h = harness(['wss://one.example.org', 'wss://two.example.org']);
+  const known = signed(), forged = {...known, sig: '0'.repeat(128)};
+  h.session.subscribe(request('first'), h.send);
+  h.event(0, forged);
+  assert.equal(h.calls[0]!.stopped, 1);
+  assert.deepEqual(h.messages, []);
+  h.event(1, known);
+  assert.deepEqual(h.messages, [{type: 'relay.event', subId: 'first', result: {event: known}}]);
+  h.session.subscribe(request('second'), h.send);
+  h.event(2, forged);
+  assert.equal(h.calls[2]!.stopped, 1);
+  assert.equal(h.messages.length, 1);
+  h.session.revoke();
+});
+
 test('explicit close invalidates callbacks before stopping and rejects caller-ID reuse',()=> {
   const h=harness();h.session.subscribe(request(),h.send);h.session.close(close());
   h.event();h.eose();h.calls[0]!.failed();assert.deepEqual(h.messages,[]);assert.equal(h.calls[0]!.stopped,1);

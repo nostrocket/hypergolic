@@ -63,6 +63,15 @@ private func snapshot(_ raw: String) throws -> (id: String, revision: UInt64, se
   check(identities.allSatisfy { Set($0.keys) == Set(["pubkey", "addedAt", "origin", "status"]) })
   return (object["vaultId"] as! String, (object["revision"] as! NSNumber).uint64Value, object["selectedPubkey"] as! String, identities.count)
 }
+private extension NativeVaultCore {
+  /// The first identity of a new installation is created on request, never by opening.
+  func start(authority: any NativeSignerStorageAuthority, current: @Sendable () -> Bool) async throws -> String {
+    let opened = try await open(authority: authority, current: current)
+    let object = try JSONSerialization.jsonObject(with: Data(opened.utf8)) as! [String: Any]
+    guard (object["identities"] as! [Any]).isEmpty else { return opened }
+    return try await create(vaultID: object["vaultId"] as! String, revision: 1, authority: authority, current: current)
+  }
+}
 private func storage(_ ports: Ports) -> NativeSignerVaultStorage { .init(keychain: ports, files: ports, entropy: SystemEntropy()) }
 private func scalar(_ byte: UInt8) -> Data { var value = Data(count: 32); value[31] = byte; return value }
 
@@ -70,7 +79,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   override func tearDown() { print("VAULT_PERSISTENCE_ASSERTIONS=\(assertionCount.withLock { let count = $0; $0 = 0; return count })"); super.tearDown() }
   func testPublicIdentityHasNoSigningAuthorityPersistsAndPreservesOriginalKey() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let publicKey = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9", revocations = Mutex(0)
     await denied { _ = try await core.addPublicIdentity(pubkey: String(repeating: "0", count: 64), vaultID: first.id, revision: 1,
       authority: permit, current: { permit.current() }) }
@@ -98,15 +107,31 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testGeneratedRecordColdOpenAndPublicInventory() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try await core.open(authority: permit, current: { permit.current() })
+    let first = try await core.start(authority: permit, current: { permit.current() })
     let initial = try snapshot(first); check(initial.count == 1 && initial.revision == 1)
     check(ports.adds == 2 && ports.writes == 1)
     let reopened = try await NativeVaultCore(testingStorage: storage(ports)).open(authority: permit, current: { permit.current() })
     check(first == reopened); check(ports.writes == 1); check(ports.bytes?.starts(with: Data("HGSV1".utf8)) == true)
   }
+  func testNewInstallationStoresNothingUntilAnIdentityIsChosen() async throws {
+    let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
+    let opened = try await core.open(authority: permit, current: { permit.current() })
+    let empty = try JSONSerialization.jsonObject(with: Data(opened.utf8)) as! [String: Any], id = empty["vaultId"] as! String
+    check(empty["selectedPubkey"] is NSNull && (empty["identities"] as! [Any]).isEmpty)
+    check(try await core.open(authority: permit, current: { permit.current() }) == opened)
+    check(ports.adds == 0 && ports.writes == 0 && ports.bytes == nil)
+    await denied { _ = try await core.create(vaultID: id, revision: 2, authority: permit, current: { permit.current() }) }
+    let key = try NativeVaultKey(secret: scalar(5)); defer { key.destroy() }
+    let imported = try snapshot(await core.commitImport(key: key, vaultID: id, revision: 1, authority: permit, current: { permit.current() }))
+    let expected = try key.publicKey()
+    check(imported.id == id && imported.count == 1 && imported.revision == 2 && imported.selected == expected)
+    await denied { _ = try await core.create(vaultID: id, revision: 2, authority: permit, current: { permit.current() }) }
+    let cold = try snapshot(await NativeVaultCore(testingStorage: storage(ports)).open(authority: permit, current: { permit.current() }))
+    check(cold.selected == imported.selected && cold.count == 1)
+  }
   func testImportSelectAndDeletePersistAfterColdOpen() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let key = try NativeVaultKey(secret: scalar(1)); defer { key.destroy() }
     let imported = try snapshot(await core.commitImport(key: key, vaultID: first.id, revision: first.revision, authority: permit, current: { permit.current() }))
     let importedPubkey = try key.publicKey(); check(imported.count == 2 && imported.revision == 2 && imported.selected == importedPubkey)
@@ -119,7 +144,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testPersistedKeySignsExactEventAndNativeOnlyBackup() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let key = try NativeVaultKey(secret: scalar(2)); defer { key.destroy() }
     let imported = try snapshot(await core.commitImport(key: key, vaultID: first.id, revision: 1, authority: permit, current: { permit.current() }))
     let json = "{\"pubkey\":\"\(imported.selected)\",\"created_at\":1791979200,\"kind\":1,\"tags\":[[\"r\",\"wss://example.com\"]],\"content\":\(ExactSignerEvent.quote("iOS native exact event 🛰️ /\u{2028}\u{2029}\n\t"))}"
@@ -134,7 +159,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testPostWriteCancellationClosesCacheAndColdOpenShowsCommit() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let key = try NativeVaultKey(secret: scalar(1)); defer { key.destroy() }; let importedPubkey = try key.publicKey()
     do {
       _ = try await core.commitImport(key: key, vaultID: first.id, revision: 1, authority: permit,
@@ -147,7 +172,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testStaleRevisionWrongVaultAndSelectedDeletionDoNotWrite() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() })); let saved = ports.bytes
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() })); let saved = ports.bytes
     await denied { _ = try await core.select(pubkey: first.selected, vaultID: first.id, revision: 2, authority: permit, current: { permit.current() }) }
     await denied { _ = try await core.select(pubkey: first.selected, vaultID: "wrong-vault-00000000", revision: 1, authority: permit, current: { permit.current() }) }
     await denied { _ = try await core.delete(pubkey: first.selected, vaultID: first.id, revision: 1, authority: permit, current: { permit.current() }) }
@@ -168,19 +193,19 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testCorruptionAndMissingRecordNeverRegenerate() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    _ = try await core.open(authority: permit, current: { permit.current() }); ports.corrupt()
-    await denied { _ = try await core.open(authority: permit, current: { permit.current() }) }; check(ports.writes == 1 && ports.adds == 2)
+    _ = try await core.start(authority: permit, current: { permit.current() }); ports.corrupt()
+    await denied { _ = try await core.start(authority: permit, current: { permit.current() }) }; check(ports.writes == 1 && ports.adds == 2)
     ports.removeRecord()
-    await denied { _ = try await core.open(authority: permit, current: { permit.current() }) }; check(ports.writes == 1 && ports.adds == 2)
+    await denied { _ = try await core.start(authority: permit, current: { permit.current() }) }; check(ports.writes == 1 && ports.adds == 2)
   }
   func testReinstallWithIsolatedKeychainMetadataStartsFresh() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { true }))
+    let first = try snapshot(await core.start(authority: permit, current: { true }))
     ports.simulateReinstall()
     let installed = NativeVaultCore(testingStorage: storage(ports))
-    let next = try snapshot(await installed.open(authority: permit, current: { true }))
+    let next = try snapshot(await installed.start(authority: permit, current: { true }))
     check(next.id != first.id && next.selected != first.selected && next.count == 1)
-    check(try snapshot(await installed.open(authority: permit, current: { true })).selected == next.selected)
+    check(try snapshot(await installed.start(authority: permit, current: { true })).selected == next.selected)
   }
   func testFailedInitialWriteCanResumeWithoutReplacingCiphertext() async throws {
     let ports = Ports(), permit = Permit(), store = storage(ports); ports.failNextWrite()
@@ -304,7 +329,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
     legacy.append(contentsOf: pubkey.utf8); legacy.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 1]); legacy.append(1); legacy.append(scalar(1))
     defer { legacy.resetBytes(in: 0..<legacy.count) }
     try await store.initialize(vaultID: id, plaintext: legacy, authority: permit)
-    let core = NativeVaultCore(testingStorage: store), first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let core = NativeVaultCore(testingStorage: store), first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     check(first.selected == pubkey && ports.writes == 1)
     let methods = try JSONSerialization.jsonObject(with: Data(await core.methods(pubkey: pubkey, vaultID: id, revision: 1, current: { permit.current() }).utf8)) as! [String: Any]
     check(methods["selectedMethod"] as? String == "local"); check((methods["methods"] as? [[String: String]]) == [["kind": "local"]])
@@ -335,7 +360,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testReadOnlyMethodQueryPreservesPreparedImportHandle() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports)), pool = NativeVaultCandidatePool()
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let key = try NativeVaultKey(secret: scalar(1))
     let prepared = try JSONSerialization.jsonObject(with: Data(pool.prepare(key: key, vaultID: first.id, revision: 1, epoch: 1).utf8)) as! [String: String]
     _ = try await core.methods(pubkey: first.selected, vaultID: first.id, revision: 1, current: { permit.current() })
@@ -344,7 +369,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testRemoteMethodsMutateOneRevisionAndNeverFallback() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let peer = try NativeVaultKey(secret: scalar(3)), client = try NativeVaultKey(secret: scalar(2))
     defer { peer.destroy(); client.destroy() }; let revocations = Mutex(0)
     let revoke: @Sendable () -> Void = { revocations.withLock { $0 += 1 } }
@@ -378,7 +403,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   private func verifyRemoteFailureDoesNotUseLocalKey(at failurePoint: RemoteFailurePoint) async throws {
     let ports = Ports(), permit = Permit()
     let setup = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await setup.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await setup.start(authority: permit, current: { permit.current() }))
     let peer = try NativeVaultKey(secret: scalar(3))
     let client = try NativeVaultKey(secret: scalar(2))
     defer { peer.destroy(); client.destroy() }
@@ -488,7 +513,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testRemoteOnlyAccountLinksLocalWithoutDuplicateAndDeletionRetainsAccount() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let user = try NativeVaultKey(secret: scalar(1)), peer = try NativeVaultKey(secret: scalar(3)), client = try NativeVaultKey(secret: scalar(2))
     defer { user.destroy(); peer.destroy(); client.destroy() }; let pubkey = try user.publicKey()
     let remote = try snapshot(await core.commitRemote(pubkey: pubkey, peerPubkey: peer.publicKey(), relays: ["wss://example.com"], clientKey: client,
@@ -507,7 +532,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testMethodMutationPostWriteCancellationRequiresReadbackRecovery() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     do {
       _ = try await core.deleteLocalKey(pubkey: first.selected, vaultID: first.id, revision: 1, authority: permit,
         current: { permit.current() && ports.writes < 2 }, revokePending: {})
@@ -520,7 +545,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testRefreshPersistsOnlyRelaysAndPreservesClientMethodAccountAfterColdOpen() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let peer = try NativeVaultKey(secret: scalar(3)), client = try NativeVaultKey(secret: scalar(2)); defer { peer.destroy(); client.destroy() }
     _ = try await core.commitRemote(pubkey: first.selected, peerPubkey: peer.publicKey(), relays: ["wss://old.example.org"], clientKey: client,
       vaultID: first.id, revision: 1, authority: permit, current: { permit.current() }, revokePending: {})
@@ -545,7 +570,7 @@ final class SignerCoreTests: XCTestCase, @unchecked Sendable {
   }
   func testRefreshWrongCapabilityAndPreWriteCancelKeepStorageButLateCancelClosesCache() async throws {
     let ports = Ports(), permit = Permit(), core = NativeVaultCore(testingStorage: storage(ports))
-    let first = try snapshot(await core.open(authority: permit, current: { permit.current() }))
+    let first = try snapshot(await core.start(authority: permit, current: { permit.current() }))
     let peer = try NativeVaultKey(secret: scalar(3)), client = try NativeVaultKey(secret: scalar(2)), wrong = try NativeVaultKey(secret: scalar(4)); defer { peer.destroy(); client.destroy(); wrong.destroy() }
     _ = try await core.commitRemote(pubkey: first.selected, peerPubkey: peer.publicKey(), relays: ["wss://old.example.org"], clientKey: client,
       vaultID: first.id, revision: 1, authority: permit, current: { permit.current() }, revokePending: {})

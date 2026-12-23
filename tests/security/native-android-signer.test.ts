@@ -6,7 +6,7 @@ import { IdentityTransition } from '../../src/security/identity-transition.ts';
 import { backgroundIdentitySettings } from '../../src/shell/identity-settings-lifecycle.ts';
 import { initialTestWorkspace, assertBundledWorkspace } from '../../src/shell/fixtures.ts';
 import { VaultError } from '../../src/security/identity-vault-model.ts';
-import { captureNativeVaultSnapshot } from '../../src/security/native-identity-vault.ts';
+import { captureNativeVaultSnapshot } from '../../src/security/native-vault-wire.ts';
 import { setup, deferred, registration } from '../storage/harness.ts';
 import { harness, first, pubkey, second, candidate, event, authority } from './native-vault-harness.ts';
 

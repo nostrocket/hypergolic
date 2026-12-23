@@ -47,13 +47,17 @@ test('Saved data says when there is nothing and when it cannot be read', async t
 
 test('deleting an identity says that its napplet data is deleted too, and what stays', async t => {
   const calls: string[] = [];
+  let confirmed = false;
   const session = {}, props = {review: {pubkey: hex(4), session}, npub: 'npub1test', busy: false, onClose: () => calls.push('close'),
-    transition: {deleteInactive: async (pubkey: string) => { calls.push(pubkey); }}, actions: {isDeletionAvailable: async () => true, endSettings() {}}};
+    transition: {deleteInactive: async (pubkey: string) => { calls.push(pubkey); }}, actions: {isDeletionAvailable: async () => true, confirmDevice: async () => confirmed, endSettings() {}}};
   const screen = await open(t, 'DeleteIdentity', props);
   assert.match(screen.text(), /permanently deletes this account’s local key, saved signer connections and napplet data from this device/);
   assert.match(screen.text(), /includes saved files, settings and permissions, but not offline audio/);
   await screen.press('Keep identity');
   assert.deepEqual(calls, ['close']);
   await screen.press('Authenticate and delete');
-  assert.deepEqual(calls, ['close', hex(4), 'close']);
+  assert.deepEqual(calls, ['close', 'close']);
+  confirmed = true;
+  await screen.press('Authenticate and delete');
+  assert.deepEqual(calls, ['close', 'close', hex(4), 'close']);
 });

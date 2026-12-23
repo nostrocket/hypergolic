@@ -19,6 +19,7 @@ export function harness() {
     activateNativeVault: () => true,
     isNativeVaultAvailableAsync: async () => true,
     openNativeVaultAsync: async () => JSON.stringify(saved),
+    createNativeIdentityAsync: async () => { calls.push('create'); saved = first; return JSON.stringify(saved); },
     prepareNativeImportAsync: async () => JSON.stringify(candidate),
     cancelNativeImport: handle => { calls.push(`cancel:${handle}`); },
     commitNativeImportAsync: async () => {
@@ -39,6 +40,10 @@ export function harness() {
     },
     isNativeVaultAuthenticationAvailableAsync: async () => true,
     showNativeBackupAsync: async () => { calls.push('backup'); },
+    confirmNativeDeviceAsync: async purpose => { calls.push(`confirm:${purpose}`); return true; },
+    createNativeEncryptedBackupAsync: async () => { calls.push('encrypt'); return true; },
+    deliverNativeEncryptedBackupAsync: async method => { calls.push(`deliver:${method}`); return true; },
+    discardNativeEncryptedBackup: () => { calls.push('discard'); },
     deleteNativeIdentityAsync: async target => {
       calls.push('delete'); saved = { ...saved, revision: saved.revision + 1, identities: saved.identities.filter(item => item.pubkey !== target) };
       return JSON.stringify(saved);
@@ -68,6 +73,70 @@ export function harness() {
     cancelNativeSigning: (kind, token) => { calls.push(`cancel-sign:${kind}:${token}`); },
   };
   return { module, calls, vault: new NativeIdentityVault(module) };
+}
+
+/** Public keys used only as account names. No secret for them exists in these tests. */
+export const account = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
+/** Accounts kept by the native side of the bridge. Reopening a vault reads the same saved inventory. */
+export class NativeAccounts {
+  saved: VaultSnapshot = { vaultId: 'native_accounts_test_0001', revision: 1, selectedPubkey: account(1),
+    identities: [{ pubkey: account(1), addedAt: 1, origin: 'generated', status: 'active' }], pendingDeletion: null };
+  /** Completed durable writes, in order. */
+  writes: string[] = [];
+  authCalls = 0;
+  authActive = true;
+  /** Runs while native-owned data for a deleted account is marked, before device authentication. */
+  onPrepareErasure: (() => void) | null = null;
+  private importTarget = 2;
+  private sequence = 0;
+  private readonly candidates = new Map<string, string>();
+  readonly module: NativeVaultModule = {
+    ...harness().module,
+    openNativeVaultAsync: async () => JSON.stringify(this.saved),
+    prepareNativeImportAsync: async (vaultId, revision) => {
+      this.expect(vaultId, revision);
+      if (this.importTarget < 1) throw { code: 'INVALID_NSEC' };
+      const handle = `native_accounts_import_${++this.sequence}`, selected = account(this.importTarget);
+      this.candidates.set(handle, selected);
+      return JSON.stringify({ handle, pubkey: selected });
+    },
+    cancelNativeImport: handle => { this.candidates.delete(handle); },
+    commitNativeImportAsync: async (handle, vaultId, revision) => {
+      this.expect(vaultId, revision);
+      const selected = this.candidates.get(handle);
+      if (!selected) throw { code: 'AUTHORIZATION_DENIED' };
+      this.candidates.delete(handle);
+      return this.write('import', { selectedPubkey: selected, identities: [...this.saved.identities,
+        { pubkey: selected, addedAt: this.saved.revision + 1, origin: 'imported', status: 'active' }] });
+    },
+    selectNativeIdentityAsync: async (selected, vaultId, revision) => {
+      this.expect(vaultId, revision);
+      return this.write('select', { selectedPubkey: selected });
+    },
+    deleteNativeIdentityAsync: async (target, vaultId, revision) => {
+      this.expect(vaultId, revision);
+      this.authCalls++;
+      if (!this.authActive) throw { code: 'AUTHORIZATION_DENIED' };
+      return this.write('delete', { identities: this.saved.identities.filter(item => item.pubkey !== target) });
+    },
+    getNativeSigningMethodsAsync: async (selected, vaultId, revision) => {
+      this.expect(vaultId, revision);
+      return JSON.stringify({ vaultId, revision, pubkey: selected, selectedMethod: 'local', methods: [{ kind: 'local' }] });
+    },
+  };
+  readonly vault = new NativeIdentityVault(this.module, {
+    prepare: async () => { this.onPrepareErasure?.(); },
+    reconcile: async () => {},
+  });
+  setImportTarget(value: number): void { this.importTarget = value; }
+  private expect(vaultId: string, revision: number): void {
+    assert.equal(vaultId, this.saved.vaultId); assert.equal(revision, this.saved.revision);
+  }
+  private write(kind: string, changes: Partial<VaultSnapshot>): string {
+    this.saved = { ...this.saved, ...changes, revision: this.saved.revision + 1 };
+    this.writes.push(kind);
+    return JSON.stringify(this.saved);
+  }
 }
 export const event = captureEventSnapshot({ kind: 1, created_at: 1_790_000_000, tags: [['t', 'native-vault']], content: 'Exact reviewed content' }, pubkey, ['wss://relay.damus.io/']);
 export function authority(controller = new AbortController()): EffectAuthority {

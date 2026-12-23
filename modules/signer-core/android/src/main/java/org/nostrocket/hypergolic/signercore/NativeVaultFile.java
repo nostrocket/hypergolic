@@ -79,7 +79,11 @@ final class NativeVaultFile {
   synchronized byte[] read() {
     byte[] encoded = null;
     try {
-      if (!exists()) return null;
+      if (!exists()) {
+        // The wrapping key outlives its record only when an established record has gone missing.
+        if (keystore.containsAlias(ALIAS)) throw new NativeVault.Error("RECOVERY_REQUIRED");
+        return null;
+      }
       try (java.io.FileInputStream input = file.openRead(); NativeSecretBuffer bytes = new NativeSecretBuffer(MAX_CLEAR_BYTES + 34)) {
         byte[] chunk = new byte[1024]; int count;
         while ((count=input.read(chunk)) != -1) {
@@ -101,6 +105,12 @@ final class NativeVaultFile {
     catch (android.security.keystore.KeyPermanentlyInvalidatedException lost) { throw new NativeVault.Error("RECOVERY_REQUIRED"); }
     catch (Exception unavailable) { throw new NativeVault.Error("VAULT_READ_UNAVAILABLE"); }
     finally { if (encoded != null) Arrays.fill(encoded, (byte)0); }
+  }
+  /** A first save that stored nothing must not leave a wrapping key that looks like a lost record. */
+  private void abandon(FileOutputStream stream, boolean initialize) {
+    if (stream != null) file.failWrite(stream);
+    if (!initialize) return;
+    try { if (!exists()) keystore.deleteEntry(ALIAS); } catch (Exception kept) { /* The next open asks for recovery. */ }
   }
   synchronized void write(byte[] clear, boolean initialize) {
     byte[] encrypted = null, encoded = null, readback = null;
@@ -125,8 +135,8 @@ final class NativeVaultFile {
       try { readback = read(); }
       catch (NativeVault.Error unreadable) { throw new NativeVault.Error("READBACK_FAILED"); }
       if (!Arrays.equals(clear, readback)) throw new NativeVault.Error("READBACK_FAILED");
-    } catch (NativeVault.Error error) { if (stream != null) file.failWrite(stream); throw error; }
-    catch (Exception failure) { if (stream != null) file.failWrite(stream); throw new NativeVault.Error("STORAGE_FAILURE"); }
+    } catch (NativeVault.Error error) { abandon(stream, initialize); throw error; }
+    catch (Exception failure) { abandon(stream, initialize); throw new NativeVault.Error("STORAGE_FAILURE"); }
     finally {
       if (encrypted != null) Arrays.fill(encrypted, (byte)0);
       if (encoded != null) Arrays.fill(encoded, (byte)0);

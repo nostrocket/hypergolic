@@ -18,12 +18,14 @@ changes in app configuration, config plugins and modules.
 | iOS | Mac with full Xcode and CocoaPods; deployment target iOS 18.4 |
 
 The manifests, lockfiles and config plugins own package and native dependency
-versions. CI uses Xcode 27.1. Local `.tools/` helpers are optional and absent from
+versions. CI uses Xcode 27.1 on `main` and Xcode 26.6 on pull requests. Local `.tools/` helpers are optional and absent from
 a fresh clone. Configure `JAVA_HOME`, `ANDROID_HOME` and `PATH` for your installed tools.
 
-Development commands use a separate application identifier. Set
-`HYPERGOLIC_VARIANT=development` before using direct Expo, CocoaPods or
-Gradle commands for a development installation.
+The `start`, `android`, `ios`, `prebuild:android` and `prebuild:ios` scripts build
+the development app, which has a separate application identifier. Direct Expo,
+CocoaPods and Gradle commands default to production, so set
+`HYPERGOLIC_VARIANT=development` for them too. Use `prebuild:android:production`
+or `prebuild:ios:production` only for release work.
 
 ## Install
 
@@ -34,6 +36,11 @@ pnpm install --frozen-lockfile
 pnpm run runtime:install
 pnpm run quality:install
 ```
+
+In a Linux cloud container, `scripts/setup-cloud.sh` installs Node, JDK 17, these
+dependencies and the Android SDK. Add `--no-android` to skip the SDK. It writes the
+paths to `~/.hypergolic-env`; load that file in each shell. It does not install the
+Rust toolchain for [Nearby](../native/fips/README.md).
 
 The root, runtime, quality tools and individual lab projects use separate
 lockfiles. Install each lab in its own directory before running its tests.
@@ -53,9 +60,10 @@ pnpm run prebuild:android
 pnpm run android
 ```
 
-The Debug app needs Metro. For an unsigned standalone ARM64 build:
+The Debug app needs Metro. For an unsigned standalone ARM64 development build:
 
 ```sh
+export HYPERGOLIC_VARIANT=development
 pnpm run prebuild:android
 cd android
 ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
@@ -67,17 +75,54 @@ On Windows, use `gradlew.bat`. The output is
 JavaScript and must be signed before installation. Local Android builds do not
 require EAS or an Expo account; Gradle and package registries remain dependencies.
 
+### Android library checksums
+
+Prebuild copies `native/gradle/verification-metadata.xml` into `android/gradle/`,
+pins the checksum of the Gradle download and removes the JitPack repository.
+Gradle then stops when a library, plugin or metadata file is missing from that list
+or its bytes differ. A mismatch on an unchanged version may mean a tampered file.
+Do not regenerate the list to clear it before you know the cause.
+
+After changing Expo, React Native, a native library or the Android Gradle Plugin,
+start from the reviewed list and add the new files:
+
+```sh
+pnpm run prebuild:android
+cd android
+./gradlew --write-verification-metadata sha256 assembleRelease assembleDebug \
+  -PreactNativeArchitectures=arm64-v8a,x86_64
+cp gradle/verification-metadata.xml ../native/gradle/
+cd ..
+```
+
+The Gradle Plugin Portal and Maven Central publish different descriptions of a few
+Kotlin plugins, so those entries have an `also-trust` checksum. Review the diff, and delete the entries for versions that are no longer used. Gradle
+records only your own system's `aapt2` file, so add the `linux`, `osx` and `windows`
+checksums that [Google Maven](https://maven.google.com/web/index.html#com.android.tools.build:aapt2)
+publishes for the same version. For a new Gradle version, take the binary checksum
+from [Gradle's release checksums](https://gradle.org/release-checksums/) and update
+`plugins/withVerifiedGradle.cjs`. See Gradle's
+[dependency verification guide](https://docs.gradle.org/current/userguide/dependency_verification.html).
+
 ## iOS development
 
 Select full Xcode and generate the native project:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export HYPERGOLIC_VARIANT=development
 pnpm run prebuild:ios
 cd ios
 pod install
 cd ..
 ```
+
+Prebuild copies the reviewed `native/ios/Podfile.lock` into `ios/`, so `pod install`
+uses its versions. CI runs `pod install --deployment`, which stops if the result would
+differ from that file. After changing Expo, React Native, a pod or a podspec, let the
+`ios-compile` job fail once. It resolves the pods again, shows the difference and
+uploads `resolved-podfile-lock`. Review it and commit it as `native/ios/Podfile.lock`.
+The lockfile checks podspecs. It does not checksum the source archives they point to.
 
 Run CocoaPods from `ios/`: the autolinker resolves
 `Podfile.properties.json` relative to its working directory. App configuration
@@ -89,7 +134,7 @@ development team for the Hypergolic target in `ios/Hypergolic.xcworkspace`.
 Then run:
 
 ```sh
-pnpm exec expo run:ios --device
+pnpm run ios --device
 ```
 
 Keep Metro running and reachable from the phone for a Debug build. The normal
@@ -181,28 +226,29 @@ pnpm run export:android
 pnpm run export:ios
 ```
 
-`check` runs TypeScript, pinned-SDK compatibility and Expo Doctor, React Doctor, aislop and dependency audits
-for the root, runtime and quality-tool lockfiles. High/critical audit findings
-block the gate. A successful export is a JavaScript bundle, not an installable
+`check` runs TypeScript, pinned-SDK compatibility and Expo Doctor, React Doctor, aislop and an audit of
+every tracked pnpm lockfile. An audit finding can come from a new advisory rather
+than your change; the output names the package and the fixed version. A successful export is a JavaScript bundle, not an installable
 native build. Report each result and any blocked or skipped stage separately.
 
 Both final React Doctor and aislop scores must reach 100/100 without hiding
 findings. The standard local React Doctor command disables telemetry and its
 scoring service; clean local diagnostics do not provide a numeric score.
-CI obtains numeric scores and audits every tracked pnpm lockfile. See the
+CI obtains numeric scores. The aislop score excludes Python files, because aislop
+lints them only on machines that have `ruff`. See the
 [patch and exception record](dependency-patches.md).
 
-`check` does not run every behavioral test. Run the suites relevant to the change,
-for example:
+`check` does not run behavioral tests. `pnpm run verify` runs the typecheck, every
+`test:*` suite that needs no device and the native proofs that run on Linux. Name
+checks to run fewer:
 
 ```sh
-pnpm run test:shell
-pnpm run test:security
-pnpm run test:storage
-pnpm run test:capabilities
-pnpm run test:signer
-pnpm run test:quality
+pnpm run verify
+pnpm run verify test:shell test:security
 ```
+
+Its last lines list what passed, failed and did not run. CI's `shared-behavior` job
+runs the same command.
 
 `test:shell` includes the review screens: signing, routing, launch, update and
 list or message permissions. `tests/review-screens/harness.mts` compiles the
@@ -212,8 +258,7 @@ shipped screens with the esbuild copy in `runtime/node_modules`, so run
 it shows, each decision, and that approval waits until the dialog is visible.
 These tests do not cover layout, native dialogs or screen readers.
 
-The root manifest also defines query, subscriptions, resources, uploads, identity,
-links, routing, presentation and Outbox suites. Browser runtime checks use:
+Browser runtime checks use:
 
 ```sh
 pnpm --dir runtime exec playwright install chromium webkit
@@ -273,7 +318,7 @@ The [dependency notices](native-dependency-notices.md) and
 ## Continuous integration
 
 The checked-in workflow runs on pushes, pull requests and manual dispatch. It
-checks shared behavior separately from quality/audits, builds both JavaScript
+checks shared behavior, code quality and dependency advisories in separate jobs, builds both JavaScript
 exports, compiles unsigned Android and iPhoneOS Release products, and checks the
 runtime plus all seven independently locked labs. Browser and conformance coverage
 vary by lab; see their manifests.
@@ -282,8 +327,8 @@ The README’s Tests badge combines the shared, runtime and seven lab jobs on
 `main`. The score badges read a completed measurement for that commit from
 the public Actions checks. The linked run lists each measurement and rerun. A
 complete scan can report a score below 100. An incomplete scan shows
-`unavailable`. CI requires both scores to reach 100, zero findings and a clean
-audit for every lockfile. To run the same scans locally after installing the
+`unavailable`. The `quality` job requires both scores to reach 100 with zero
+findings. The `advisories` job audits every lockfile and lists what it finds. To run the same scans locally after installing the
 root, runtime and quality dependencies, use a fresh evidence file outside the
 checkout.
 
@@ -291,9 +336,33 @@ checkout.
 node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 ```
 
-The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 and
-SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
+The iOS compile verifies its Xcode and SDK versions before compiling the unsigned
+iPhoneOS Release build. On `main` it uses the `xcode-27` preview runner with Xcode
+27.1. Those runners are scarce, so pull requests run the same steps on
+`macos-26-intel` with Xcode 26.6. A problem that only Xcode 27.1 reports therefore
+appears on `main`: check that run after merging native iOS changes. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
+
+A separate workflow, `android-emulator.yml`, installs the standalone development
+app on a disposable Android 15 emulator and runs one short journey: cold
+launch with a new identity, typing in UX Lab, saved napplet data, one declined and
+one approved signature, then a restart that must keep the identity and the data.
+It reports only, and `main` does not require it until it has proved stable. The
+`android-emulator-journey` artifact holds the screenshots and device log. To run
+the same journey on your own disposable emulator, cut the emulator off from the
+internet, install the app and run:
+
+```sh
+python3 -B tests/native/launch_journey.py --output "$(mktemp -d)"
+```
+
+The approved test note is a real signed event. The workflow therefore runs the
+emulator in a network namespace that has no route out, and the script refuses to
+start while the emulator can reach the internet. Airplane mode is not enough: an
+emulator stays connected.
+
+An emulator pass does not cover protected hardware keys, screen-capture blocking
+or anything else that needs a phone.
 
 ## Test a pre-release napplet in the installed development shell
 

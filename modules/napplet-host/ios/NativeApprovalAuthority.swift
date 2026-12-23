@@ -71,6 +71,8 @@ final class NativeApprovalAuthority: @unchecked Sendable {
     var current: NativeApprovalRequestHandle?
     var foreground = false
     var paused = false
+    /// The user chose to pause. Only resumeReview may end it.
+    var pausedByUser = false
     var nextHandle: UInt64 = 0
     var nextOrder: UInt64 = 0
     var lastNow: Duration?
@@ -275,6 +277,7 @@ final class NativeApprovalAuthority: @unchecked Sendable {
       $0.requests.removeValue(forKey: request)
       $0.current = nil
       $0.paused = true
+      $0.pausedByUser = true
       return true
     }
   }
@@ -284,6 +287,7 @@ final class NativeApprovalAuthority: @unchecked Sendable {
       _ = prune(&$0)
       guard !$0.clockFailed, $0.foreground, let focused = $0.focused, $0.sessions[focused] != nil else { return false }
       $0.paused = false
+      $0.pausedByUser = false
       return true
     }
   }
@@ -326,6 +330,8 @@ final class NativeApprovalAuthority: @unchecked Sendable {
       state.requests.removeValue(forKey: handle)
       if state.current == handle { state.current = nil }
     }
+    // Leaving the app holds back only the requests that were waiting.
+    if state.paused, !state.pausedByUser, state.foreground, state.requests.isEmpty { state.paused = false }
     return expired
   }
 
