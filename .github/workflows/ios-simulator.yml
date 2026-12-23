@@ -80,9 +80,10 @@ jobs:
           done
           xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj \
             -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
-            -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" &
+            -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" \
+            -collect-test-diagnostics never &
           test=$!
-          ( sleep 420; kill "$test" ) 2>/dev/null &
+          ( sleep 480; kill "$test" ) 2>/dev/null &
           wait "$test"
       - name: Collect the screenshots
         if: ${{ !cancelled() }}

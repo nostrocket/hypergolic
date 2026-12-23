@@ -14,7 +14,11 @@ final class SigningReviewTests: XCTestCase {
   private var captures = 0
 
   override func setUp() async throws { continueAfterFailure = false }
-  override func tearDown() async throws { capture("final") }
+  override func tearDown() async throws {
+    capture("final")
+    // The job log alone should explain a failure.
+    if testRun?.hasSucceeded == false { print("On screen:\n" + app.debugDescription) }
+  }
 
   func testReviewDeclineLeavePauseApprove() async throws {
     for host in Self.outside where await Self.reaches(host) {
