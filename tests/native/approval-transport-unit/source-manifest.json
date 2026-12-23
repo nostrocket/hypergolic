@@ -3,14 +3,14 @@
   "productionSources": {
     "modules/napplet-host/ios/NativeCanonicalJSON.swift": "782f7815be69c649958417bcd76c8a32c4780cbc0a930d41c00ef77af0d5ad7d",
     "modules/napplet-host/ios/NativeAppDataPolicy.swift": "95e323bf2b2d145663614fa65bf6722f1a85490243130722d279852ebd35f36f",
-    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "f9ac9dc4e0cb9986b7fb6f51bd8e1758084f76854566773fe6a07bb71e4b863d",
+    "modules/napplet-host/ios/NativeApprovalAuthority.swift": "bec6c842714dd4cd4d3543a309b71da31bd351b7d57c054bbd574cea4dbee11f",
     "modules/napplet-host/ios/NativeOutboxPlan.swift": "474b5c70ddcbd40b83d9fd96a0cdb14ebd977c53f523428479099053f6ee6392",
     "modules/napplet-host/ios/NativeCommonPlan.swift": "25be204953dfeedd5575e5022e005148ce572e3ea4156863ad54cabe4c9eb672",
     "modules/napplet-host/ios/NativeCommonNpub.swift": "d74c599eb1129b560e7ba23e9ab6eadb5c93efa6dc5cfb36660f5ccc608affad",
     "modules/napplet-host/ios/PublishedRelayWebSocketClientFrames.swift": "8bc1af1653d83f2756f582f059d782fae16e1b2f69d4de36fbdebb755bedbed7",
     "modules/napplet-host/ios/CapabilityLeaseRegistry.swift": "6003897789665ccb38f2b74f3822434f880afec4d76e5bef6344c4e6ae2b15eb",
     "modules/napplet-host/ios/CapabilityTransport.swift": "c499470bf2dff632029b4dec93b5913d95aad2db3a705fb7dfadb96ec75a477e",
-    "modules/napplet-host/ios/ApprovalTransport.swift": "76ef786e0d312e5c237910108ebf4bdfe27cd807abb8136658a40d50b2a86482",
+    "modules/napplet-host/ios/ApprovalTransport.swift": "7642bd59c47d5d02d9efcfe090482eb505e06700bc6b21887e9aea1ed6ee7a8f",
     "modules/napplet-host/ios/LegacyReadOnlyContext.swift": "d22e3d6b1133e3fd946ff4d17d78298a08ae16114056df13e814b2b8f6b07300"
   },
   "testSources": {

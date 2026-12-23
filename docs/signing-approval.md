@@ -20,6 +20,32 @@ the automatic nearby neighborhood, and external signers use their regular
 review paths. The host checks the current room binding and the signer checks
 the grant again when signing.
 
+## Which review the user sees
+
+A request signed by a key in this app has one review: the native panel that
+authorizes the signature. It opens as soon as the request is ready. Requests for
+an external signer keep the shell's own sheet, because the signer app or relay
+signs outside Hypergolic.
+
+The native panel leads with a plain summary: the action, the requesting napplet,
+the account, what the event names, its content and its relays. Native code reads
+the action, targets, account and relays from the event it will sign.
+`tests/native/event-summary` checks that both platforms and the shell give
+every kind the same name. The shell adds only what native code cannot know: the
+napplet's title, the account's name, a list comparison and decoded text. Its
+action is shown beside the native one, never instead of it. The shell cannot add
+an approval, and context that cannot be read refuses the signature.
+
+“Show details” reveals the exact event, its ID, the full source and the signing
+method. When the shell asks for a separate confirmation, native approval stays
+off until the user gives it. Approval also waits a moment after the panel
+appears, because a request can open it. The queue refuses a list replacement that
+needs confirmation unless the native review carried that confirmation.
+
+“Decline” moves on to the next request. “Decline and pause” also holds the rest
+until Resume. Leaving the app while the native panel is open declines that
+request; the requests behind it wait for Resume.
+
 ## Exact event and native authority
 
 The native transport captures original request/registration after source, frame,
@@ -69,7 +95,7 @@ profiles and the user's own list; the exact keys stay available.
 
 Review is FIFO within focused eligibility; unfocused requests wait and appear
 in overview. Reject and system Back decline the current request and advance to
-the next. “Decline and pause reviews” also pauses the queue globally until
+the next. “Decline and pause” also pauses the queue globally until
 explicit Resume; changing focus, an app switch or an empty queue cannot resume
 it. The Resume control names how many requests the focused napplet has waiting.
 It sits below the shell header and reserves space above guest content, with a

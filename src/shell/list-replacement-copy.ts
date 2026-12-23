@@ -19,8 +19,12 @@ function summary(list: ListReplacement['list'], change: ListChange): string {
   return `Your ${listNames[list]} has ${count(list, change.before)} now. After this it has ${change.after}.`;
 }
 
+type ConfirmationCopy = Readonly<{title: string; detail?: string; label: string}>;
+export const newFollowListCopy: ConfirmationCopy = {title: 'Create a new follow list?',
+  detail: 'Your configured relays returned no follow list. Publishing this list may replace an existing one held by other relays.',
+  label: 'Create a list using only the accounts shown here'};
 /** Every sentence about the change, separate from its layout so both can be tested. */
-export function listReplacementCopy(replacement: ListReplacement) {
+export function listReplacementCopy(replacement: ListReplacement): Readonly<{summary: string; groups: readonly ListGroup[]; confirm: ConfirmationCopy | null}> {
   const {list, next} = replacement, name = listNames[list];
   if (replacement.status === 'checking') return {summary: `Checking what this changes in your ${name}…`, groups: [], confirm: null};
   const only = `Replace my ${name} with only the ${nouns[list][1]} in this request`;

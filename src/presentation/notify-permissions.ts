@@ -1,5 +1,6 @@
 import { createConnection, type Access } from '../storage/connection.ts';
 import { publicKey } from '../storage/codec.ts';
+import { eraseUserRows } from '../storage/erase.ts';
 import { configure } from '../storage/schema.ts';
 import { fail, type SQLiteModule, type TrustedApp, type TrustedUser } from '../storage/ports.ts';
 import { routingText } from '../routing/routing-contract.ts';
@@ -10,6 +11,7 @@ export interface NotifyPermissions {
   grant(owner: TrustedApp, channel: string): Promise<void>;
   list(owner: TrustedUser): Promise<readonly NotifyPermission[]>;
   revoke(owner: TrustedApp, channel: string): Promise<void>;
+  eraseUser(user: string): Promise<void>;
   close(): Promise<void>;
 }
 export async function openNotifyPermissions(sqlite: SQLiteModule, platform: 'android' | 'ios'): Promise<NotifyPermissions> {
@@ -45,6 +47,7 @@ export async function openNotifyPermissions(sqlite: SQLiteModule, platform: 'and
       return Object.freeze(rows.map(row => Object.freeze({publisher: publicKey(row.publisher), appId: routingText(row.app_id, 1024), channel: row.channel === '' ? '' : routingText(row.channel, 128)})));
     }),
     revoke: (owner: TrustedApp, channel: string) => { const key = scope(owner, channel); return request(owner, async (io, user) => { await io.run('DELETE FROM notify_permissions WHERE user = ? AND publisher = ? AND app_id = ? AND channel = ?', user, key.publisher, key.appId, key.channel); }); },
+    eraseUser: (user: string) => eraseUserRows(connection, user, ['notify_permissions']),
     close: () => connection.close(),
   });
 }

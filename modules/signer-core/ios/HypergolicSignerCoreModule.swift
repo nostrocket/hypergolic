@@ -254,10 +254,10 @@ public final class HypergolicSignerCoreModule: Module {
     Function("cancelNativeVaultAction") { () throws in
       try nativeVaultResult { try nativeVault.lease().cancelActions() }
     }
-    AsyncFunction("reviewAndSignNativeEventAsync") { (kind: String, token: String, json: String, vaultID: String, revision: Double) async throws -> String in
+    AsyncFunction("reviewAndSignNativeEventAsync") { (kind: String, token: String, json: String, vaultID: String, revision: Double, review: String?) async throws -> String in
       try await nativeVaultResult {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID)
-        return try await nativeVault.lease().session().reviewAndSign(kind: kind, token: token, unsignedJSON: json, vaultID: vaultID, revision: revision)
+        return try await nativeVault.lease().session().reviewAndSign(kind: kind, token: token, unsignedJSON: json, vaultID: vaultID, revision: revision, reviewJSON: review)
       }
     }
     Function("cancelNativeSigning") { (kind: String, token: String) throws in

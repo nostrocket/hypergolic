@@ -16,18 +16,27 @@ import Synchronization
     signerAssertTrue(app.buttons["signer.approve"].waitForExistence(timeout: 5))
     return app
   }
+  /// Approval waits until the review has been visible for a moment.
+  private func approve(_ app: XCUIApplication) {
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: app.buttons["signer.approve"])
+    signerAssertTrue(XCTWaiter.wait(for: [ready], timeout: 5) == .completed)
+    app.buttons["signer.approve"].tap()
+  }
   func testApprovalSignsExactNativeReview() {
     let app = ready()
     signerAssertTrue(app.staticTexts["Review disposable signature"].exists)
-    signerAssertTrue(app.textViews["signer.exactEvent"].exists)
+    signerAssertTrue(app.staticTexts["Publish a note"].exists)
+    signerAssertFalse(app.textViews["signer.exactEvent"].exists)
+    app.buttons["signer.details"].tap()
+    signerAssertTrue(app.textViews["signer.exactEvent"].waitForExistence(timeout: 5))
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "native-exact-event-review"; screenshot.lifetime = .keepAlways; add(screenshot)
-    app.buttons["signer.approve"].tap()
+    approve(app)
     signerAssertTrue(app.staticTexts["Signed exact event once"].waitForExistence(timeout: 5))
     signerAssertFalse(app.buttons["signer.approve"].exists)
     app.buttons["probe.review"].tap()
     signerAssertTrue(app.buttons["signer.approve"].waitForExistence(timeout: 5))
-    app.buttons["signer.approve"].tap()
+    approve(app)
     signerAssertTrue(app.staticTexts["Signed exact event once"].waitForExistence(timeout: 5))
   }
   func testRejectReturnsNoSignature() {
@@ -35,7 +44,8 @@ import Synchronization
     signerAssertTrue(app.staticTexts["Page 1 of 2"].exists)
     app.buttons["Next page"].tap()
     signerAssertTrue(app.staticTexts["Page 2 of 2"].exists)
-    signerAssertTrue((app.textViews["signer.exactEvent"].value as? String)?.contains("iOS native exact event") == true)
+    let tail = NSPredicate(format: "value CONTAINS %@", "iOS native exact event")
+    signerAssertTrue(app.textViews.matching(tail).firstMatch.exists)
     app.buttons["Previous page"].tap()
     signerAssertTrue(app.staticTexts["Page 1 of 2"].exists)
     app.buttons["signer.reject"].tap()

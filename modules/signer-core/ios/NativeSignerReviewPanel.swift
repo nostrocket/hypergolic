@@ -27,7 +27,10 @@ import UIKit
 }
 
 /// Native controls hold the private handle. Neither approval nor handles cross Expo.
+/// The summary is read from the event. The exact event is behind Show details.
 @MainActor final class NativeSignerReviewPanel: UIViewController {
+  /// A request can open this review by itself, so approval waits until the user can have seen it.
+  private static let arming: Duration = .milliseconds(700)
   private let event: ExactSignerEvent
   private let requester: String
   private let destinations: [String]
@@ -36,9 +39,19 @@ import UIKit
   private let signerPeer: String?
   private let reviewTitle: String
   private let decide: (Bool) -> Void
+  /// Set before presentation when this review replaces the shell's own.
+  var context: NativeReviewContext?
   var conversationDescription: String?
   private(set) var rememberConversation = false
+  /// The user declined and asked to hold the remaining reviews.
+  private(set) var pauseRequested = false
   private var decided = false
+  private var armed = false
+  private var confirmed = false
+  private let approve = UIButton(type: .system)
+  private let trust = UIButton(type: .system)
+  private let details = UIStackView()
+
   init(review: SignerReview, decide: @escaping (Bool) -> Void) {
     event = review.event; requester = review.requester; destinations = []; method = "Disposable native key"
     signerRelays = []; signerPeer = nil; reviewTitle = "Review disposable signature"; self.decide = decide
@@ -48,80 +61,35 @@ import UIKit
   init(event: ExactSignerEvent, requester: String, destinations: [String], method: String, signerRelays: [String] = [], signerPeer: String? = nil,
     decide: @escaping (Bool) -> Void) {
     self.event = event; self.requester = requester; self.destinations = destinations; self.method = method; self.signerRelays = signerRelays; self.signerPeer = signerPeer
-    reviewTitle = "Review signature"; self.decide = decide
+    reviewTitle = "Review signing request"; self.decide = decide
     super.init(nibName: nil, bundle: nil); isModalInPresentation = true
   }
-  private func decideOnce(_ approved: Bool) {
-    guard !decided else { return }; decided = true; decide(approved)
-  }
   required init?(coder: NSCoder) { nil }
+
+  private func decideOnce(_ approved: Bool) {
+    guard !decided, !approved || armed && confirmed else { return }
+    decided = true; decide(approved)
+  }
+  private func refresh() {
+    approve.isEnabled = armed && confirmed
+    trust.isEnabled = armed && confirmed
+  }
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    Task { [weak self] in
+      try? await Task.sleep(for: Self.arming)
+      self?.armed = true; self?.refresh()
+    }
+  }
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = UIColor(named: "ShellBackground") ?? .systemBackground
     view.tintColor = UIColor(named: "ShellAccent") ?? .systemOrange
-    let title = UILabel()
-    title.text = reviewTitle
-    title.font = UIFont.preferredFont(forTextStyle: .title2)
-    title.adjustsFontForContentSizeCategory = true
-    title.numberOfLines = 0
-    let identity = UILabel()
-    identity.text = "\(requester)\nSigning method: \(method)\nAction: Sign this exact event once." + (destinations.isEmpty ? " No publication is requested." : "\nDestinations:\n" + destinations.joined(separator: "\n")) + (signerRelays.isEmpty ? "" : "\nSigner peer:\n" + (signerPeer ?? "") + "\nSigner relays (private signing request):\n" + signerRelays.joined(separator: "\n"))
-    identity.numberOfLines = 0
-    identity.font = UIFont.preferredFont(forTextStyle: .body)
-    identity.adjustsFontForContentSizeCategory = true
-    let account = UILabel()
-    account.text = "Account: " + event.pubkey
-    account.numberOfLines = 0
-    account.lineBreakMode = .byCharWrapping
-    account.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.monospacedSystemFont(ofSize: 15, weight: .regular))
-    account.adjustsFontForContentSizeCategory = true
-    account.accessibilityIdentifier = "signer.account"
-    let details = SignerEventPages(event.canonical)
-    let reject = UIButton(type: .system)
-    reject.setTitle("Reject", for: .normal)
-    reject.accessibilityIdentifier = "signer.reject"
-    reject.addAction(UIAction { [weak self] _ in self?.decideOnce(false) }, for: .touchUpInside)
-    let approve = UIButton(type: .system)
-    approve.setTitle("Approve once", for: .normal)
-    approve.accessibilityIdentifier = "signer.approve"
-    approve.addAction(UIAction { [weak self] _ in self?.decideOnce(true) }, for: .touchUpInside)
-    for button in [reject, approve] {
-      button.titleLabel?.font = UIFont.preferredFont(forTextStyle: .headline)
-      button.titleLabel?.adjustsFontForContentSizeCategory = true
-      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
-    }
-    var primary = UIButton.Configuration.filled()
-    primary.title = approve.currentTitle
-    primary.baseBackgroundColor = view.tintColor
-    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
-    primary.titleLineBreakMode = .byWordWrapping
-    primary.cornerStyle = .medium
-    approve.configuration = primary
-    let actions = UIStackView(arrangedSubviews: [reject, approve])
-    actions.axis = .vertical; actions.distribution = .fillEqually; actions.spacing = 12
-    let header = UIStackView(arrangedSubviews: [title, account, identity])
-    header.axis = .vertical; header.spacing = 16
-    if let conversationDescription {
-      let trust = UIButton(type: .system)
-      trust.setTitle("Trust this conversation", for: .normal)
-      trust.accessibilityIdentifier = "signer.trust"
-      let explanation = UILabel()
-      explanation.text = displayReviewText(conversationDescription, isJSON: false)
-      explanation.numberOfLines = 0
-      explanation.font = .preferredFont(forTextStyle: .body)
-      explanation.adjustsFontForContentSizeCategory = true
-      trust.addAction(UIAction { [weak self] _ in
-        guard let self, !decided else { return }
-        rememberConversation = true
-        decideOnce(true)
-      }, for: .touchUpInside)
-      header.addArrangedSubview(explanation)
-      header.addArrangedSubview(trust)
-    }
-    let content = UIStackView(arrangedSubviews: [header, details])
-    content.axis = .vertical; content.spacing = 20; content.translatesAutoresizingMaskIntoConstraints = false
-    let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
-    actions.translatesAutoresizingMaskIntoConstraints = false
+    confirmed = context?.confirmation == nil
+    let content = ReviewLayout.column(summary() + decisions() + [detailsToggle(), exactDetails()], spacing: 20)
+    let actions = actionButtons()
+    let scroll = UIScrollView()
+    for view in [content, scroll, actions] { view.translatesAutoresizingMaskIntoConstraints = false }
     scroll.addSubview(content); view.addSubview(scroll); view.addSubview(actions)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
@@ -137,6 +105,185 @@ import UIKit
       actions.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
       actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
     ])
+    refresh()
+  }
+
+  /// Everything the user needs to decide, most important first.
+  private func summary() -> [UIView] {
+    let summary = NativeEventSummary(kind: event.kind, content: event.content, tags: event.tags)
+    var heading = [ReviewLayout.label(reviewTitle, .subheadline, muted: true), ReviewLayout.heading(summary.action, .title1)]
+    if let context {
+      if context.action != summary.action { heading.append(ReviewLayout.label(context.action, .headline)) }
+      heading.append(ReviewLayout.label("Requested by " + context.napplet, .body, muted: true))
+    }
+    let key = ReviewLayout.label(NativeEventSummary.npub(event.pubkey), .footnote, exact: true)
+    key.accessibilityIdentifier = "signer.account"
+    let account = [ReviewLayout.label("Signing as", .subheadline, muted: true)]
+      + (context?.account.map { [ReviewLayout.label($0, .headline)] } ?? []) + [key]
+    var rows = (context?.notes ?? []).map { ReviewLayout.note($0.label, $0.text, exact: $0.exact == true) }
+    rows += summary.rows.map { ReviewLayout.note($0.label, $0.text, exact: $0.label != "Content" && $0.label != "Reaction") }
+    rows.append(destinationNote())
+    // The shell names the napplet in its own words above. This is what native code admitted.
+    rows.append(ReviewLayout.note("Source", context == nil ? requester : shortSource, exact: context != nil))
+    if context == nil { rows.append(methodNote()) }
+    let dated = Date(timeIntervalSince1970: TimeInterval(event.createdAt)).formatted(date: .abbreviated, time: .shortened)
+    return [ReviewLayout.column(heading, spacing: 4), ReviewLayout.card(account, border: "ShellBorder")] + rows
+      + [ReviewLayout.label("Dated " + dated, .subheadline, muted: true)]
+  }
+  private func destinationNote() -> UIView {
+    guard !destinations.isEmpty else { return ReviewLayout.note("", "Nothing will be published.", exact: false) }
+    let title = context == nil ? "Destinations" : destinations.count == 1 ? "Publish to 1 relay" : "Publish to \(destinations.count) relays"
+    return ReviewLayout.note(title, destinations.joined(separator: "\n"), exact: true)
+  }
+  /// Version and session only matter to someone tracing a request.
+  private var shortSource: String {
+    requester.split(separator: "\n").filter { !$0.hasPrefix("Version: ") && !$0.hasPrefix("Session: ") }.joined(separator: "\n")
+  }
+  private func methodNote() -> UIView {
+    let relays = signerRelays.isEmpty ? "" : "\nSigner peer:\n" + (signerPeer ?? "") + "\nSigner relays (private signing request):\n" + signerRelays.joined(separator: "\n")
+    return ReviewLayout.note("Signing method", method + relays, exact: false)
+  }
+
+  /// Choices that change what approval means.
+  private func decisions() -> [UIView] {
+    var views: [UIView] = []
+    if let conversationDescription {
+      trust.configuration = ReviewLayout.link("Trust this conversation")
+      trust.accessibilityIdentifier = "signer.trust"
+      trust.addAction(UIAction { [weak self] _ in
+        guard let self, !decided, armed, confirmed else { return }
+        rememberConversation = true
+        decideOnce(true)
+      }, for: .touchUpInside)
+      views.append(ReviewLayout.column([ReviewLayout.label(conversationDescription, .body), trust], spacing: 4))
+    }
+    if let confirmation = context?.confirmation {
+      let toggle = UISwitch()
+      toggle.accessibilityLabel = confirmation.label
+      toggle.accessibilityIdentifier = "signer.confirm"
+      toggle.onTintColor = view.tintColor
+      toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+      toggle.addAction(UIAction { [weak self, weak toggle] _ in
+        self?.confirmed = toggle?.isOn == true; self?.refresh()
+      }, for: .valueChanged)
+      let choice = UIStackView(arrangedSubviews: [ReviewLayout.label(confirmation.label, .body), toggle])
+      choice.spacing = 12; choice.alignment = .center
+      let detail: [UIView] = confirmation.detail.isEmpty ? [] : [ReviewLayout.label(confirmation.detail, .body)]
+      views.append(ReviewLayout.card([ReviewLayout.heading(confirmation.title, .headline)] + detail + [choice], border: "ShellAccent"))
+    }
+    return views
+  }
+
+  private func exactDetails() -> UIView {
+    if let context {
+      details.addArrangedSubview(ReviewLayout.note("Full source", requester, exact: true))
+      details.addArrangedSubview(methodNote())
+      for note in context.details { details.addArrangedSubview(ReviewLayout.note(note.label, note.text, exact: note.exact == true)) }
+    }
+    details.addArrangedSubview(ReviewLayout.note("Event ID", event.digest.hex, exact: true))
+    let exact = SignerReviewText(event.canonical, json: true, exact: true)
+    exact.textIdentifier = "signer.exactEvent"
+    details.addArrangedSubview(ReviewLayout.column([ReviewLayout.label("Exact event", .subheadline, muted: true), exact], spacing: 4))
+    details.axis = .vertical; details.spacing = 20; details.isHidden = true
+    return details
+  }
+  private func detailsToggle() -> UIView {
+    let toggle = UIButton(type: .system)
+    toggle.configuration = ReviewLayout.link("Show details")
+    toggle.accessibilityIdentifier = "signer.details"
+    toggle.contentHorizontalAlignment = .leading
+    toggle.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    toggle.addAction(UIAction { [weak self, weak toggle] _ in
+      guard let self else { return }
+      details.isHidden.toggle()
+      toggle?.configuration = ReviewLayout.link(details.isHidden ? "Show details" : "Hide details")
+    }, for: .touchUpInside)
+    return toggle
+  }
+
+  private func actionButtons() -> UIStackView {
+    var primary = UIButton.Configuration.filled()
+    primary.title = "Approve once"
+    primary.baseBackgroundColor = view.tintColor
+    primary.baseForegroundColor = UIColor(named: "ShellOnAccent") ?? .label
+    primary.titleLineBreakMode = .byWordWrapping
+    primary.cornerStyle = .medium
+    approve.configuration = primary
+    approve.accessibilityIdentifier = "signer.approve"
+    approve.addAction(UIAction { [weak self] _ in self?.decideOnce(true) }, for: .touchUpInside)
+    let decline = refusal("Decline", identifier: "signer.reject") { [weak self] in self?.decideOnce(false) }
+    var buttons = [approve, decline]
+    if context != nil {
+      buttons.append(refusal("Decline and pause", identifier: "signer.pause") { [weak self] in
+        self?.pauseRequested = true; self?.decideOnce(false)
+      })
+    }
+    for button in buttons { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true }
+    let refusals = UIStackView(arrangedSubviews: Array(buttons.dropFirst()))
+    refusals.spacing = 8; refusals.distribution = .fillEqually
+    // Side by side, these would truncate at accessibility text sizes.
+    refusals.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+    return ReviewLayout.column([approve, refusals], spacing: 8)
+  }
+  private func refusal(_ title: String, identifier: String, action: @escaping @MainActor () -> Void) -> UIButton {
+    var style = UIButton.Configuration.bordered()
+    style.title = title
+    style.titleLineBreakMode = .byWordWrapping
+    style.cornerStyle = .medium
+    style.baseForegroundColor = UIColor(named: "ShellText") ?? .label
+    let button = UIButton(type: .system)
+    button.configuration = style
+    button.accessibilityIdentifier = identifier
+    button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+    return button
+  }
+}
+
+/// The shell's look for native reviews.
+@MainActor private enum ReviewLayout {
+  static func column(_ views: [UIView], spacing: CGFloat) -> UIStackView {
+    let column = UIStackView(arrangedSubviews: views)
+    column.axis = .vertical; column.spacing = spacing
+    return column
+  }
+  static func card(_ views: [UIView], border: String) -> UIView {
+    let card = column(views, spacing: 6)
+    card.isLayoutMarginsRelativeArrangement = true
+    card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+    card.backgroundColor = UIColor(named: "ShellSurface") ?? .secondarySystemBackground
+    card.layer.cornerRadius = 12
+    card.layer.borderWidth = 1
+    card.layer.borderColor = (UIColor(named: border) ?? .separator).cgColor
+    return card
+  }
+  static func label(_ text: String, _ style: UIFont.TextStyle, muted: Bool = false, exact: Bool = false) -> UILabel {
+    let label = UILabel()
+    label.text = displayReviewText(text, isJSON: false)
+    label.font = font(style, exact: exact)
+    label.textColor = muted ? UIColor(named: "ShellMuted") ?? .secondaryLabel : UIColor(named: "ShellText") ?? .label
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    if exact { label.lineBreakMode = .byCharWrapping }
+    return label
+  }
+  static func heading(_ text: String, _ style: UIFont.TextStyle) -> UILabel {
+    let heading = label(text, style)
+    heading.accessibilityTraits.insert(.header)
+    return heading
+  }
+  static func note(_ title: String, _ text: String, exact: Bool) -> UIView {
+    let body = SignerReviewText(text, json: false, exact: exact)
+    return column(title.isEmpty ? [body] : [label(title, .subheadline, muted: true), body], spacing: 3)
+  }
+  static func font(_ style: UIFont.TextStyle, exact: Bool) -> UIFont {
+    guard exact else { return .preferredFont(forTextStyle: style) }
+    return UIFontMetrics(forTextStyle: style).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
+  }
+  static func link(_ title: String) -> UIButton.Configuration {
+    var link = UIButton.Configuration.plain()
+    link.title = title
+    link.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+    return link
   }
 }
 
@@ -153,9 +300,11 @@ private func displayReviewText(_ value: String, isJSON: Bool) -> String {
   return display
 }
 
-@MainActor private final class SignerEventPages: UIStackView {
+/// Exact text in pages, so long content can always be read to its end.
+@MainActor private final class SignerReviewText: UIStackView {
   private static let pageSize = 4096
   private let text: NSString
+  private let json: Bool
   private let count: Int
   private let event = UITextView()
   private let label = UILabel()
@@ -163,8 +312,14 @@ private func displayReviewText(_ value: String, isJSON: Bool) -> String {
   private let nextButton = UIButton(type: .system)
   private var page = 0
 
-  init(_ value: String) {
+  var textIdentifier: String? {
+    get { event.accessibilityIdentifier }
+    set { event.accessibilityIdentifier = newValue }
+  }
+
+  init(_ value: String, json: Bool, exact: Bool) {
     text = value as NSString
+    self.json = json
     count = max(1, (text.length + Self.pageSize - 1) / Self.pageSize)
     super.init(frame: .zero)
     axis = .vertical
@@ -186,10 +341,12 @@ private func displayReviewText(_ value: String, isJSON: Bool) -> String {
     }
     event.isEditable = false
     event.isScrollEnabled = false
-    event.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 15, weight: .regular))
+    event.font = ReviewLayout.font(exact ? .footnote : .body, exact: exact)
+    event.textColor = UIColor(named: "ShellText") ?? .label
+    event.textContainerInset = .zero
+    event.textContainer.lineFragmentPadding = 0
     event.adjustsFontForContentSizeCategory = true
-    event.backgroundColor = .secondarySystemBackground
-    event.accessibilityIdentifier = "signer.exactEvent"
+    event.backgroundColor = .clear
     addArrangedSubview(event)
     showPage()
   }
@@ -197,7 +354,7 @@ private func displayReviewText(_ value: String, isJSON: Bool) -> String {
 
   private func boundary(_ offset: Int) -> Int {
     guard offset < text.length else { return text.length }
-    if text.character(at: offset) == 0x5C {
+    if json, text.character(at: offset) == 0x5C {
       var start = offset
       while start > 0 && text.character(at: start - 1) == 0x5C { start -= 1 }
       return offset - (offset - start) % 2
@@ -213,7 +370,7 @@ private func displayReviewText(_ value: String, isJSON: Bool) -> String {
     let start = boundary(page * Self.pageSize)
     let end = boundary((page + 1) * Self.pageSize)
     let slice = text.substring(with: NSRange(location: start, length: end - start))
-    event.text = displayReviewText(slice, isJSON: true)
+    event.text = displayReviewText(slice, isJSON: json)
     label.text = "Page \(page + 1) of \(count)"
     previousButton.isEnabled = page > 0
     nextButton.isEnabled = page + 1 < count

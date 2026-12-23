@@ -282,6 +282,15 @@ final class NativeApprovalAuthority: @unchecked Sendable {
     }
   }
 
+  /// Holds every review until resumeReview. An approval in progress stops being valid.
+  func pauseReview() {
+    withState {
+      _ = prune(&$0)
+      $0.paused = true
+      $0.pausedByUser = true
+    }
+  }
+
   @discardableResult func resumeReview() -> Bool {
     withState {
       _ = prune(&$0)

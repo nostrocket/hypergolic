@@ -1,11 +1,11 @@
 import { reviewStyles } from './review-styles';
 import {signingReviewText} from './review-text-page';
-import {eventAction, eventSubjects, hasOwnContent} from '../security/event-summary.ts';
+import {requestedAction, reviewContent, reviewNotes, reviewSubjects, type ReviewNote} from './review-notes';
+import {newFollowListCopy} from './list-replacement-copy';
 import {ReviewText} from './ReviewText';
 import {ListConfirmation, ListReplacementReview} from './ListReplacementReview';
 import {useReviewControl} from './useReviewControl';
 import { ThumbAction } from './ThumbAction';
-import { publicProfileRows } from './public-profile-review';
 import { TrustedBand } from './TrustedBand';
 import {OutboxReview} from './OutboxReview';
 import { useRef, useState } from 'react';
@@ -29,79 +29,6 @@ export type ApprovalSheetProps = Readonly<{
   onReject: (id: string) => void;
   onDismiss: (id: string) => void;
 }>;
-
-function commonAction(common:NonNullable<ApprovalItem['common']>):string{
-  const request=common.request;
-  if(request.type==='common.follow')return 'Follow people';
-  if(request.type==='common.unfollow')return 'Unfollow people';
-  if(request.type==='common.react')return eventAction(common.publication!.event.event);
-  return request.target.type==='event'?'Report event':'Report account';
-}
-
-function commonTargets(common:NonNullable<ApprovalItem['common']>):string{
-  const request=common.request;
-  if(request.type==='common.follow'||request.type==='common.unfollow')return [...new Set(request.pubkeys)].join('\n');
-  const rows:string[]=[];
-  if(request.type==='common.react')rows.push('Event: '+request.targetEventId);
-  else if(request.target.type==='pubkey')rows.push('Public key: '+request.target.pubkey);
-  else rows.push('Event: '+request.target.id);
-  if(common.target)rows.push('Author: '+common.target.pubkey);
-  return rows.join('\n');
-}
-
-function requestedAction(item: ApprovalItem): string {
-  if (item.bookmarks?.members) {
-    const list = item.bookmarks.members.kind === 10000 ? 'mute list' : item.bookmarks.members.kind === 30000 ? 'follow set' : 'starter pack';
-    return item.bookmarks.action === 'add' ? 'Add public keys to ' + list : 'Remove public keys from ' + list;
-  }
-  if (item.bookmarks) return item.bookmarks.action === 'add' ? 'Save private bookmarks' : 'Remove private bookmarks';
-  if (item.recommendation) return item.recommendationAction==='remove' ? 'Remove recommendations' : 'Recommend publicly';
-  if (item.appData) {
-    const body = item.appData.record.body;
-    if (body.deleted) return 'Unpublish public record';
-    return body.previous ? 'Update public record' : 'Publish public record';
-  }
-  return item.common ? commonAction(item.common) : eventAction(item.event.event);
-}
-
-function AppDataRecordReview({record, content}: {record: NonNullable<ApprovalItem['appData']>['record']; content: string}) {
-  const { styles } = useShellStyles(createStyles);
-  return <View testID="app-data-approval-record" style={styles.record}>
-    <Text style={styles.label}>Record title</Text><Text selectable style={styles.value}>{signingReviewText(record.body.title)}</Text>
-    <Text style={styles.value}>{record.body.deleted
-      ? 'This publishes a public deletion marker. Older copies and linked files may remain available.'
-      : 'Anyone may read and copy this record, including its links.'}</Text>
-    <Text style={styles.label}>Record format</Text><Text selectable style={styles.mono}>{signingReviewText(record.body.schema)} · version {record.body.version}</Text>
-    <Text style={styles.label}>Collection / record ID</Text><Text selectable style={styles.mono}>{signingReviewText(record.collection)} / {signingReviewText(record.id)}</Text>
-    <Text style={styles.value}>{new TextEncoder().encode(content).byteLength} bytes · All listed relays must accept this change.</Text>
-    <Text style={styles.label}>Exact record content</Text>
-  </View>;
-}
-
-function NewFollowListConsent(props: {confirmed: boolean; busy: boolean; onChange(): void}) {
-  return <ListConfirmation {...props} testID="confirm-new-follow-list" title="Create a new follow list?"
-    detail="Your configured relays returned no follow list. Publishing this list may replace an existing one held by other relays."
-    label="Create a list using only the accounts shown here"/>;
-}
-
-function RecommendationDetails({item}: {item: ApprovalItem}) {
-  const {styles} = useShellStyles(createStyles);
-  const action = item.recommendationAction === 'remove' ? 'Remove from your public recommendations' : 'Add to your public recommendations';
-  const relays = item.recommendationExcludedRelays;
-  const destination = relays ? 'the reachable Network relays for this request only.' : 'the selected Network relays.';
-  return (
-    <>
-      <Text style={styles.value}>{action} on {destination}</Text>
-      <Text selectable style={styles.mono}>{signingReviewText(item.recommendation ?? '')}</Text>
-      {relays && <View testID="approval-recommendation-limited" style={styles.record}>
-        <Text style={styles.value}>The excluded relays could hold a newer list. This replacement may miss changes that were not returned by the reachable relays.</Text>
-        <Text style={styles.value}>This approval applies only to this publication. Your Network relay settings stay unchanged.</Text>
-        <Text style={styles.label}>Excluded from this publication</Text>
-        <Text testID="approval-recommendation-excluded" selectable style={styles.destination}>{relays.join('\n')}</Text>
-      </View>}
-    </>
-  );
-}
 
 function SecondaryActions({busy, reject, rejectItem, dismiss}: {
   busy: boolean; reject: React.RefObject<ViewInstance | null>; rejectItem(): void; dismiss(): void;
@@ -129,99 +56,24 @@ function PublicationRoute({item}: {item: ApprovalItem}) {
   </View>;
 }
 
-function PublicProfileContent({content}: {content: string}) {
+function Note({note, testID}: {note: ReviewNote; testID?: string}) {
   const {styles} = useShellStyles(createStyles);
-  const rows = publicProfileRows(content);
+  return <View style={styles.note}>
+    {note.label !== '' && <Text style={styles.label}>{note.label}</Text>}
+    <ReviewText testID={testID} style={note.exact ? styles.mono : styles.content} text={note.text}/>
+  </View>;
+}
+
+function EventReview({item, busy, confirmed, onConfirm}: {
+  item: ApprovalItem; busy: boolean; confirmed: boolean; onConfirm(): void;
+}) {
+  const {styles} = useShellStyles(createStyles);
+  const content = reviewContent(item);
   return <View style={styles.record}>
-    <Text style={styles.sectionTitle} accessibilityRole="header">What becomes public</Text>
-    <Text style={styles.value}>This replaces the profile for the signing identity above. Fields left out of the new profile are removed.</Text>
-    {rows === null ? <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
-      : rows.length === 0 ? <Text style={styles.value}>The new profile has no fields.</Text>
-      : rows.map(row => <View key={row.label} style={styles.field}>
-          <Text style={styles.label}>{row.label}</Text>
-          <Text selectable style={styles.content}>{signingReviewText(row.value)}</Text>
-        </View>)}
-  </View>;
-}
-
-function ListChangeReview({list}: {list: NonNullable<ApprovalItem['bookmarks']>}) {
-  const {styles} = useShellStyles(createStyles);
-  if (!list.members) return <View>
-    <Text style={styles.value}>Your selected relays receive the encrypted bookmark list.</Text>
-    <Text style={styles.label}>Event references</Text>
-    <Text selectable style={styles.mono}>{list.items.join('\n')}</Text>
-  </View>;
-  return <View>
-    <Text style={styles.value}>Your selected relays receive the updated list. Membership is public.</Text>
-    {list.title && <Text selectable style={styles.value}>New public title · {signingReviewText(list.title)}</Text>}
-    {list.members.identifier && <Text selectable style={styles.mono}>{signingReviewText(list.members.identifier)}</Text>}
-    <Text style={styles.label}>Changed public keys</Text>
-    <Text selectable style={styles.mono}>{list.items.join('\n')}</Text>
-  </View>;
-}
-
-function CommonDetails({common}: {common: NonNullable<ApprovalItem['common']>}) {
-  const {styles} = useShellStyles(createStyles);
-  return <>
-    <Text style={styles.label}>Targets</Text>
-    <Text selectable style={styles.mono}>{commonTargets(common)}</Text>
-    {common.request.type === 'common.report' && <>
-      <Text style={styles.label}>Report reason</Text>
-      <Text style={styles.value}>{signingReviewText(common.request.reason)}</Text>
-    </>}
-  </>;
-}
-
-function DirectDetails({direct}: {direct: NonNullable<ApprovalItem['direct']>}) {
-  const {styles} = useShellStyles(createStyles);
-  return <View>
-    <Text style={styles.label}>Encrypted for</Text>
-    <Text selectable style={styles.mono}>{direct.recipient}</Text>
-    <Text style={styles.value}>{direct.encryption === 'nip04' ? 'NIP-04' : 'NIP-44'} kind 4 message</Text>
-  </View>;
-}
-
-function OwnContent({kind, content}: {kind: number; content: string}) {
-  const {styles} = useShellStyles(createStyles);
-  if (!hasOwnContent({kind, content, tags: []})) return null;
-  return <>
-    <Text style={styles.label}>{kind === 7 ? 'Reaction' : 'Content'}</Text>
-    <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
-  </>;
-}
-
-/** A request with its own details already names what it acts on. */
-function EventSubjects({item}: {item: ApprovalItem}) {
-  const {styles} = useShellStyles(createStyles);
-  if (item.common || item.bookmarks || item.recommendation || item.appData || item.replacement || item.direct) return null;
-  return eventSubjects(item.event.event).map(subject => <View key={subject.label} style={styles.field}>
-    <Text style={styles.label}>{subject.label}</Text>
-    <ReviewText style={styles.mono} text={subject.values.join('\n')}/>
-  </View>);
-}
-
-type ListReviewProps = Readonly<{item: ApprovalItem; busy: boolean; confirmed: boolean; onConfirm(): void}>;
-function ListReview({item, busy, confirmed, onConfirm}: ListReviewProps) {
-  return <>
     {item.replacement && <ListReplacementReview replacement={item.replacement} confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
-    {item.bookmarks && <ListChangeReview list={item.bookmarks}/>}
-    {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
-  </>;
-}
-
-function EventReview({item, busy, confirmed, onConfirm}: ListReviewProps) {
-  const {styles} = useShellStyles(createStyles);
-  const record = item.appData?.record;
-  if (item.event.event.kind === 0) return <PublicProfileContent content={item.event.event.content}/>;
-  return <View style={styles.record}>
-    <ListReview item={item} busy={busy} confirmed={confirmed} onConfirm={onConfirm}/>
-    {item.recommendation && <RecommendationDetails item={item}/>}
-    {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
-    {item.direct && <DirectDetails direct={item.direct}/>}
-    {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
-    {item.common && <CommonDetails common={item.common}/>}
-    <EventSubjects item={item}/>
-    <OwnContent kind={item.event.event.kind} content={item.direct?.plaintext ?? item.event.event.content}/>
+    {[...reviewNotes(item), ...reviewSubjects(item)].map(note => <Note key={note.label + note.text} note={note}/>)}
+    {requiresNewFollowListConfirmation(item) && <ListConfirmation {...newFollowListCopy} testID="confirm-new-follow-list" confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
+    {content && <Note note={content} testID="approval-sheet-content"/>}
   </View>;
 }
 
@@ -322,11 +174,9 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   title: { fontFamily: fonts.strong, color: colors.text, fontSize: 30, letterSpacing: 0.2 },
   content: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
   record: { gap: 8 },
-  sectionTitle: { fontFamily: fonts.strong, color: colors.text, fontSize: 20 },
-  field: { gap: 3, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  note: { gap: 3 },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: 2 },
   label: { fontFamily: fonts.medium, color: colors.muted, fontSize: 15 },
-  value: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
   mono: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   destination: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   details: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },

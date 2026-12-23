@@ -16,6 +16,10 @@
     "android-published-wss/runner.py": {
       "linux": []
     },
+    "event-summary/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
     "fixture-release/run.py": {
       "linux": ["--platform", "android"],
       "macos": ["--platform", "ios"]

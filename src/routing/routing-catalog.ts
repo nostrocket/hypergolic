@@ -1,5 +1,6 @@
 import { createConnection, type Access } from '../storage/connection.ts';
 import { publicKey, utf8Bytes } from '../storage/codec.ts';
+import { eraseUserRows } from '../storage/erase.ts';
 import { configure } from '../storage/schema.ts';
 import { fail, type RequestOptions, type SQLiteModule, type TrustedUser } from '../storage/ports.ts';
 import { assertVerifiedArtifact, MAX_MANIFEST_BYTES, verifyManifest, type VerifiedNappletArtifact, type VerifiedNappletManifest } from '../napplets/verified-artifact.ts';
@@ -30,6 +31,7 @@ export interface RoutingCatalog {
   prefer(owner: TrustedUser, archetype: string, handler: Readonly<{ publisher: string; appId: string; eventId?: string }> | null, options?: RequestOptions): Promise<void>;
   importDefault(owner: TrustedUser, reviewed: ReviewedDefaultImport, options?: RequestOptions): Promise<void>;
   remove(owner: TrustedUser, handler: Readonly<{ publisher: string; appId: string }>, options?: RequestOptions): Promise<void>;
+  eraseUser(user: string): Promise<void>;
   close(): Promise<void>;
 }
 function legacyRoles(manifest: VerifiedNappletManifest): readonly HandlerRole[] {
@@ -358,6 +360,7 @@ export async function openRoutingCatalog(sqlite: SQLiteModule, platform: 'androi
         if ((await io.all('SELECT 1 FROM routing_catalog WHERE user = ? AND publisher = ? AND app_id = ?', user, captured.publisher, captured.appId)).length || (await io.all('SELECT 1 FROM routing_defaults WHERE user = ? AND publisher = ? AND app_id = ?', user, captured.publisher, captured.appId)).length) return fail('STORAGE_FAILURE');
       });
     },
+    eraseUser: (user: string) => eraseUserRows(connection, user, ['routing_defaults', 'routing_catalog']),
     close: () => connection.close(),
   });
 }
