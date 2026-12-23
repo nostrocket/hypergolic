@@ -1,10 +1,12 @@
-import { registerRootComponent } from 'expo';
+import { registerRootComponent, requireNativeModule } from 'expo';
 import * as SQLite from 'expo-sqlite';
 import { useEffect, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import defaults from '../../src/config/default-relays.json';
+import type { NativeShellUserPort } from '../../src/identity/shell-user';
+import { identityFailure } from '../../src/runtime/capability-protocol';
 import { loadNativeApprovalPort } from '../../src/runtime/native-approval-port';
 import { loadNativeCapabilityPort } from '../../src/runtime/native-capability-port';
 import { createRuntimeOwner } from '../../src/runtime/runtime-owner';
@@ -43,14 +45,19 @@ async function openPublicFixture(): Promise<TrustedIdentityOwner> {
     prepareImport: async () => null, cancelImport: () => {},
     commitImport: async (): Promise<VaultSnapshot> => { throw new VaultError('AUTHORIZATION_DENIED'); } });
   const database = await openShellDatabase(SQLite, 'ios');
+  // Napplets are told that an account is connected, as with an external signer, so they can ask for a signature.
+  const shellUser = requireNativeModule<NativeShellUserPort>('HypergolicNappletHost');
   const transition = await IdentityTransition.open({ vault, database,
-    seed: initialTestWorkspace, assertAvailable: assertBundledWorkspace });
+    seed: initialTestWorkspace, assertAvailable: assertBundledWorkspace,
+    synchronizeShellUser: (selected, epoch) => shellUser.synchronizeShellUser(selected.selectedPubkey, epoch, true) });
   const approvals = new ApprovalService(loadNativeApprovalPort(), createApprovalOwner(transition), {
     sign: async () => { throw new Error('PUBLIC_FIXTURE_SIGNING_UNAVAILABLE'); },
     publishEvent: async () => { throw new Error('PUBLIC_FIXTURE_PUBLICATION_UNAVAILABLE'); },
   });
   const runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(),
-    { service: approvals, destinations: () => defaults.networkRelays });
+    { service: approvals, destinations: () => defaults.networkRelays },
+    undefined, undefined, undefined, undefined, undefined,
+    { publicKey: user => user, read: async request => identityFailure(request, 'identity data unavailable') });
   return Object.freeze({ transition, formatNpub, approvals, runtime, relaySettings: null, resourceSettings: null });
 }
 

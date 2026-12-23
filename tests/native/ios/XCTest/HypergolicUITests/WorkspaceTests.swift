@@ -1710,11 +1710,15 @@ final class WorkspaceTests: XCTestCase {
       thenDragTo: origin.withOffset(CGVector(dx: end.x - host.frame.minX, dy: end.y - host.frame.minY)), withVelocity: .slow, thenHoldForDuration: 0.05)
   }
   private func verifyClear(_ point: CGPoint, within host: XCUIElement) throws {
-    let grips = try [handle("left"), handle("right")]
+    let grips = edgeHandles()
     guard host.frame.contains(point), !grips.contains(where: { $0.frame.contains(point) }),
           !app.keyboards.allElementsBoundByIndex.contains(where: { $0.exists && $0.frame.contains(point) }) else { throw Failure.invalid("No clear gesture point away from handles/keyboard") }
   }
-  private func handleAttributes() -> [[String: Any]] { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "handle-left", "handle-right")).allElementsBoundByIndex.filter { $0.exists }.map(attributes) }
+  /// A full-width portrait napplet has no edge handles.
+  private func edgeHandles() -> [XCUIElement] {
+    app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "handle-left", "handle-right")).allElementsBoundByIndex.filter { $0.exists }
+  }
+  private func handleAttributes() -> [[String: Any]] { edgeHandles().map(attributes) }
   private func pointJSON(_ point: CGPoint) -> [String: Double] { ["x": point.x, "y": point.y] }
   private func one(_ query: XCUIElementQuery, _ description: String, visible: Bool = true) throws -> XCUIElement {
     let found = query.allElementsBoundByIndex.filter { $0.exists && (!visible || $0.isHittable) }
