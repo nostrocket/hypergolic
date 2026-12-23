@@ -80,7 +80,7 @@ export function createSavedDataService({database, settings, identity, native}: S
 }
 
 /** Deletes everything napplets saved for an identity that has left the vault. Safe to repeat after an interruption. */
-export function createIdentityDataEraser({database, settings, others}: Stores & Readonly<{others: readonly (IdentityRows | null)[]}>) {
+export function createIdentityDataEraser({database, settings, others, caches}: Stores & Readonly<{others: readonly (IdentityRows | null)[]; caches: readonly IdentityRows[]}>) {
   return async (user: string): Promise<void> => {
     const owner: TrustedUser = {user, assertActive() {}};
     const stores = others.filter(store => store !== null);
@@ -96,8 +96,10 @@ export function createIdentityDataEraser({database, settings, others}: Stores & 
       const published = [...record?.snapshot.sessions ?? [], ...record?.snapshot.pins ?? [], ...record?.snapshot.closed ?? []].filter(item => item.source === 'published');
       await clearSettings(settings, owner, [...versions, ...published, ...builtInSettings]);
       await inTurn(stores, store => store.eraseUser(user));
-      // The database goes last because it records which settings exist.
+      // The database goes after the settings because it records which ones exist.
       await database.eraseUser(user);
+      // A damaged cache must not keep any of the data above. The recorded deletion still waits for it.
+      await inTurn(caches, cache => cache.eraseUser(user));
     } finally { data.revoke(); saved.revoke(); }
   };
 }

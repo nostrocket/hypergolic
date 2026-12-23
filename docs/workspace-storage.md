@@ -110,8 +110,9 @@ choice. See [napplet settings](notifications-configuration.md#settings-and-updat
   waits until the napplet's cards are closed. Permissions, offline audio and the
   Home shortcut stay.
 - **Deleting an identity** also deletes its workspace, grants, saved strings,
-  documents, settings, remembered permissions, default napplets and queued
-  deliveries. See [identity transitions](identity-switching.md#inactive-identity-deletion-transition).
+  documents, settings, remembered permissions, default napplets, queued
+  deliveries, downloaded copies of napplets, update history and cached public
+  profile and relay lists. See [identity transitions](identity-switching.md#inactive-identity-deletion-transition).
 
 Opening another version from a link does not delete anything. Those copies stay
 until the next update or **Remove data**.

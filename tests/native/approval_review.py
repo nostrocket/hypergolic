@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Android Approval Lab rejection and queue-lifecycle journey.
+"""Android Approval Lab journey through the one signing review a local key gets.
 
 This driver targets only the isolated identity fixture. It never imports an
 identity, approves a request, signs an event, or opens a relay connection.
@@ -20,12 +20,11 @@ import time
 
 HERE = Path(__file__).resolve().parent
 from identity_driver import source_snapshot
+from launch_journey import NOTE, Journey, app_text, dialog_button, find
 NPUB = re.compile(r"npub1[023456789acdefghjklmnpqrstuvwxyz]{58}")
 APK = re.compile(r"[a-f0-9]{64}")
-PUBLIC_PUBLISHER = "f" * 64
-PUBLIC_PUBLISHER_NPUB = "npub1lllllllllllllllllllllllllllllllllllllllllllllllllllsq7lrjw"
+SOURCE = "Napplet: approval-lab\nPublisher: " + "f" * 64
 DESTINATIONS = ("wss://relay.ditto.pub/", "wss://nos.lol/", "wss://relay.damus.io/")
-PUBLIC_FIXTURE_NOTE = "Approval Lab test note"
 
 
 def sha256(path: Path) -> str:
@@ -38,51 +37,20 @@ def public_npub(value: str) -> str:
     return value
 
 
-def id_matches(row: dict, identifier: str) -> bool:
-    resource = row.get("resource-id", "")
-    return resource != "android:id/content" and resource.split("/")[-1] == identifier
+def exact_review(nodes: list[dict], npub: str) -> dict[str, str]:
+    """What the user must be able to read before deciding. A napplet's own text never counts."""
+    expected = {"action": "Publish a note", "identity": npub, "content": NOTE,
+                "destinations": "\n".join(DESTINATIONS), "source": SOURCE}
+    for field, text in expected.items():
+        if app_text(lambda shown, wanted=text: shown == wanted)(nodes) is None:
+            raise RuntimeError(f"The signing review does not show the exact {field}")
+    return expected
 
 
-def has_area(row: dict) -> bool:
-    match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", row.get("bounds", ""))
-    return bool(match and int(match[3]) > int(match[1]) and int(match[4]) > int(match[2]))
-
-
-def descriptor(rows: list[dict], identifier: str, package: str, native_only: bool = True) -> dict:
-    found = [row for row in rows if id_matches(row, identifier)
-             and row.get("package") == package and has_area(row)
-             and (not native_only or row.get("_webview-depth") == 0)]
-    if len(found) != 1:
-        raise RuntimeError(f"{identifier}: expected one observed native control")
-    row = found[0]
-    bounds = row.get("bounds", "")
-    if row.get("enabled") != "true":
-        raise RuntimeError(f"{identifier}: observed control is unavailable")
-    return row
-
-
-def text_by_id(rows: list[dict], identifier: str, package: str) -> str:
-    return descriptor(rows, identifier, package).get("text", "")
-
-
-def publisher_observation(value: str) -> dict[str, str]:
-    lines = [line for line in value.splitlines() if line]
-    if lines != [PUBLIC_PUBLISHER, PUBLIC_PUBLISHER_NPUB]:
-        raise RuntimeError("Approval sheet publisher differs from the bundled public publisher")
-    return {"hex": lines[0], "npub": lines[1]}
-
-
-def destination_observations(rows: list[dict], package: str) -> list[str]:
-    # Destination Text nodes have no testID and may be emitted as one
-    # newline-separated native Text value. Select only visible package text.
-    found = []
-    for row in rows:
-        if row.get("package") != package or row.get("_webview-depth") != 0:
-            continue
-        found.extend(line for line in row.get("text", "").splitlines() if line in DESTINATIONS)
-    if sorted(found) != sorted(DESTINATIONS) or len(found) != len(DESTINATIONS):
-        raise RuntimeError("Approval sheet destinations differ from the reviewed relay configuration")
-    return found
+def shows_request(number: int):
+    """Approval Lab numbers its requests in the event, which the review shows in full under Show details."""
+    tag = f'["test-sequence","{number}"]'
+    return app_text(lambda text: tag in "".join(text.split()))
 
 
 class ApprovalReview:
@@ -92,187 +60,71 @@ class ApprovalReview:
         self.driver = driver
         self.package = driver.args.package
         self.selected_npub = public_npub(driver.args.selected_npub)
-        self.actions = driver.result.setdefault("actions", [])
-        self.marker = "ApprovalLabNativeReject"
-        self.next_sequence = 1
-
-    def adb(self, *arguments, **kwargs):
-        self.actions.append({"operation": "adb", "arguments": list(arguments)})
-        return self.driver.adb_run(*arguments, **kwargs)
-
-    def tap(self, row, name):
-        self.actions.append({"operation": "native-tap", "control": name, "bounds": row["bounds"]})
-        self.driver.tap(row)
-
-    def control(self, identifier):
-        for _ in range(8):
-            rows = self.rows()
-            try:
-                return descriptor(rows, identifier, self.package)
-            except RuntimeError:
-                if not identifier.startswith("settings-"):
-                    raise
-                scrolls = [row for row in rows if row.get("package") == self.package
-                           and row.get("_webview-depth") == 0
-                           and row.get("class") == "android.widget.ScrollView"
-                           and row.get("scrollable") == "true"]
-                if len(scrolls) != 1:
-                    raise RuntimeError("Settings control is not visible and no unique observed native ScrollView exists")
-                bounds = scrolls[0].get("bounds", "")
-                match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", bounds)
-                if not match:
-                    raise RuntimeError("Observed Settings ScrollView has invalid bounds")
-                x1, y1, x2, y2 = map(int, match.groups())
-                if x2 <= x1 or y2 <= y1:
-                    raise RuntimeError("Observed Settings ScrollView has no visible area")
-                self.adb("shell", "input", "swipe", str((x1 + x2) // 2),
-                         str(y1 + (y2 - y1) * 4 // 5), str((x1 + x2) // 2),
-                         str(y1 + (y2 - y1) // 4), "350")
-        raise RuntimeError("Timed out observing " + identifier)
-
-    def press(self, identifier):
-        self.tap(self.control(identifier), identifier)
-
-    def rows(self):
-        return self.driver.nodes()[1]
-
-    def wait_control(self, identifier):
-        native_only = identifier not in {"content", "send", "send-three"}
-        def visible(rows):
-            try:
-                descriptor(rows, identifier, self.package, native_only=native_only)
-                return True
-            except RuntimeError:
-                return False
-        return self.driver.wait(visible, identifier)[1]
-
-    def absent(self, identifier):
-        deadline = time.monotonic() + self.driver.args.timeout
-        while time.monotonic() < deadline:
-            rows = self.rows()
-            if not any(id_matches(row, identifier)
-                       and row.get("package") == self.package and row.get("_webview-depth") == 0 for row in rows):
-                return
-            time.sleep(0.2)
-        raise RuntimeError(f"{identifier} remained visible")
-
-    def open_settings(self):
-        self.press("shell-settings")
-        rows = self.wait_control("settings-full-npub")
-        observed = text_by_id(rows, "settings-full-npub", self.package)
-        if observed != self.selected_npub:
-            raise RuntimeError("Installed isolated fixture has a different selected public npub")
-        self.driver.check("selected-public-identity", {"npub": observed})
+        self.journey = Journey(driver)
 
     def open_approval_lab(self):
-        self.press("settings-open-approval-lab")
-        self.wait_control("content")
-        self.driver.check("approval-lab-opened", "Observed Settings action opened the SDK Approval Lab")
+        npub, _seconds = self.journey.launch()
+        if npub != self.selected_npub:
+            raise RuntimeError("Installed isolated fixture has a different selected public npub")
+        self.driver.check("selected-public-identity", {"npub": npub})
+        self.journey.open_lab("approval-lab")
 
-    def public_input(self, _requested_marker: str) -> str:
-        rows = self.wait_control("content")
-        input_node = descriptor(rows, "content", self.package, native_only=False)
-        initial = input_node.get("text", "")
-        if initial != PUBLIC_FIXTURE_NOTE:
-            raise RuntimeError("Approval Lab default public note changed unexpectedly")
-        self.actions.append({"operation": "native-text-observation", "publicFixture": True,
-                             "content": initial, "inputChanged": False})
-        return initial
+    def review(self, number: int):
+        """Wait until the review can be approved, then check the exact request it shows."""
+        nodes = self.driver.wait(lambda rows: dialog_button(rows, "Approve once") is not None,
+                                 "a signing review that can be approved")[1]
+        shown = exact_review(nodes, self.selected_npub)
+        self.driver.tap(self.journey.reveal(lambda rows: dialog_button(rows, "Show details"), "Show details", "ScrollView"))
+        self.journey.reveal(shows_request(number), f"the exact event of request {number}", "ScrollView")
+        self.driver.check(f"exact-review-of-request-{number}", shown)
 
-    def send_one(self):
-        content = self.public_input(self.marker)
-        self.tap_webview("send", "approval-lab-send")
-        sequence = self.next_sequence
-        self.next_sequence += 1
-        return sequence, content
-
-    def tap_webview(self, identifier: str, name: str):
-        rows = self.wait_control(identifier)
-        self.tap(descriptor(rows, identifier, self.package, native_only=False), name)
-
-    def review_sheet(self, expected_content: str):
-        rows = self.wait_control("approval-sheet")
-        content = text_by_id(rows, "approval-sheet-content", self.package)
-        if content != expected_content:
-            raise RuntimeError("Approval sheet content differs from the actual SDK request note")
-        publisher = publisher_observation(text_by_id(rows, "approval-sheet-publisher", self.package))
-        identity = text_by_id(rows, "approval-sheet-identity", self.package)
-        if identity != self.selected_npub:
-            raise RuntimeError("Approval sheet selected identity differs from the explicit public identity")
-        destinations = destination_observations(rows, self.package)
-        self.driver.check("exact-native-approval-review", {"content": content, "publisher": publisher,
-                          "selectedNpub": identity, "destinations": destinations})
-        return rows
-
-    def wait_sdk_denial(self, sequence: int, expected_content: str):
-        def denied(rows):
-            text = " ".join(row.get("text", "") for row in rows if row.get("package") == self.package)
-            lowered = text.casefold()
-            return (f"request {sequence} failed." in lowered and expected_content in text)
-        self.driver.wait(denied, f"SDK rejection result for request {sequence}")
-
-    def reject(self, check_name: str, expected_content: str, sequence: int, last: bool):
-        self.review_sheet(expected_content)
-        self.press("approval-sheet-reject")
-        if last:
-            self.absent("approval-sheet")
-            self.wait_sdk_denial(sequence, expected_content)
-        self.driver.check(check_name, {"sdkDenied": last, "nativeRejected": True,
-                          "networkEffect": "not exercised; no approval input"})
+    def nothing_to_review(self):
+        nodes = self.driver.nodes()[1]
+        if dialog_button(nodes, "Decline") is not None or find(nodes, "approval-resume") is not None:
+            raise RuntimeError("A review is still open or waiting")
 
     def run(self):
         if self.package != "org.nostrocket.hypergolic.identityfixture":
             raise RuntimeError("Requires the isolated identity fixture package")
-        self.driver.result["scope"] = "Isolated Android Approval Lab UI and native rejection lifecycle; no approval, signing, relay or external publication."
+        self.driver.result["scope"] = "Isolated Android Approval Lab signing review and refusal; no approval, signing, relay or external publication."
         self.driver.result["limitations"] = [
             "Public selected npub, public fixture publisher and public relay destinations only.",
             "UIAutomator and SDK-visible denial are observed on the supplied APK; this is not signing or relay acceptance proof.",
+            "The sheet shown before an external signer is not covered.",
             "No physical-device, release-hardening, iOS or Android API 26-29 claim.",
         ]
-        self.driver.result["firstLaunch"] = self.cold_launch()
-        self.open_settings()
+        journey = self.journey
         self.open_approval_lab()
-        single_sequence, single_content = self.send_one()
+        journey.press_in_napplet("Send note")
+        self.review(1)
         self.driver.capture("01-exact-review")
-        self.reject("single-sdk-request-rejected-without-publication", single_content, single_sequence, last=True)
+        journey.choose("Decline")
+        journey.expect_refused(1)
+        self.driver.check("declined-request-is-refused", {"request": 1})
 
-        queue_marker = "ApprovalLabQueueReject"
-        queue_content = self.public_input(queue_marker)
-        self.tap_webview("send-three", "approval-lab-send-three")
-        queue_sequences = tuple(range(self.next_sequence, self.next_sequence + 3))
-        self.next_sequence += 3
-        self.review_sheet(queue_content)
-        self.press("approval-sheet-dismiss")
-        self.absent("approval-sheet")
-        self.wait_control("approval-resume")
+        journey.press_in_napplet("Send 3 notes")
+        self.review(2)
+        journey.choose("Decline and pause")
+        journey.wait("approval-resume")
+        journey.expect_refused(2)
         self.driver.capture("02-paused-queue")
-        self.driver.check("dismiss-pauses-review-with-requests-pending", {"resumeRequired": True, "pending": 2})
-        self.press("approval-resume")
-        self.reject("resumed-queued-request-1-rejected", queue_content, queue_sequences[1], last=False)
-        self.reject("resumed-queued-request-2-rejected", queue_content, queue_sequences[2], last=True)
+        self.driver.check("decline-and-pause-holds-the-remaining-requests", {"refused": 2, "waiting": 2})
+        journey.press("approval-resume")
+        for number in (3, 4):
+            self.review(number)
+            journey.choose("Decline")
+        journey.expect_refused(4)
+        self.nothing_to_review()
+        self.driver.check("resumed-requests-are-refused-in-order", {"refused": [3, 4]})
 
-        background_marker = "ApprovalLabBackgroundReject"
-        background_content = self.public_input(background_marker)
-        self.tap_webview("send", "approval-lab-send-background")
-        background_sequence = self.next_sequence
-        self.next_sequence += 1
-        self.review_sheet(background_content)
-        self.adb("shell", "input", "keyevent", "3")
-        self.adb("shell", "am", "start", "-W", "-n", self.package + "/" + self.driver.args.activity)
-        self.wait_control("approval-resume")
-        self.absent("approval-sheet")
-        self.driver.capture("03-background-paused")
-        self.driver.check("background-preserves-pending-review-without-autoprompt", {"paused": True, "autoPrompt": False})
-        self.press("approval-resume")
-        self.reject("explicit-resume-rejects-backgrounded-request", background_content, background_sequence, last=True)
-        self.press("shell-settings")
-        self.press("settings-done")
-        self.driver.result["finalPid"] = self.adb("shell", "pidof", self.package)
-
-    def cold_launch(self):
-        self.adb("shell", "am", "force-stop", self.package)
-        self.adb("shell", "am", "start", "-W", "-n", self.package + "/" + self.driver.args.activity)
-        return {"dataCleared": False, "reason": "Explicit process restart before the public approval journey"}
+        journey.press_in_napplet("Send note")
+        self.review(5)
+        journey.leave_and_return()
+        journey.expect_refused(5)
+        self.nothing_to_review()
+        self.driver.capture("03-left-the-app")
+        self.driver.check("leaving-the-app-declines-the-open-review", {"request": 5})
+        self.driver.result["finalPid"] = self.driver.adb_run("shell", "pidof", self.package)
 
 
 def main(argv=None):
@@ -305,7 +157,7 @@ def main(argv=None):
     try:
         active = base.Driver(args)
         active.result["sourceBefore"] = source_snapshot(args.source)
-        active.result["harnessBefore"] = {"approval_review.py": sha256(HERE / "approval_review.py")}
+        active.result["harnessBefore"] = {name: sha256(HERE / name) for name in ("approval_review.py", "launch_journey.py")}
         active.metadata()
         if active.result["app"]["installedBaseApkSha256"] != args.expected_apk_sha256:
             raise RuntimeError("Installed APK differs from explicit handoff hash")
@@ -314,7 +166,7 @@ def main(argv=None):
         if active.result["app"]["installedBaseApkSha256"] != args.expected_apk_sha256:
             raise RuntimeError("Installed APK changed during journey")
         active.result["sourceAfter"] = source_snapshot(args.source)
-        active.result["harnessAfter"] = {"approval_review.py": sha256(HERE / "approval_review.py")}
+        active.result["harnessAfter"] = {name: sha256(HERE / name) for name in ("approval_review.py", "launch_journey.py")}
         if active.result["sourceBefore"] != active.result["sourceAfter"] or active.result["harnessBefore"] != active.result["harnessAfter"]:
             raise RuntimeError("Application source or test driver changed during journey")
         active.result["status"] = "passed"; status = 0
