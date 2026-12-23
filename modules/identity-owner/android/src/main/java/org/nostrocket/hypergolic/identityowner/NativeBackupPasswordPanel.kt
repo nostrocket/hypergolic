@@ -31,7 +31,7 @@ internal class NativeBackupPasswordPanel {
       isSaveEnabled = false
       importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
       importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-      if (Build.VERSION.SDK_INT >= 29) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+      if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
       filters = arrayOf(android.text.InputFilter.LengthFilter(NativeBackupPassword.MAX_CHARACTERS))
     }
   }

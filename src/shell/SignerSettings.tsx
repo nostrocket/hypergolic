@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { ShellPressable } from './ShellPressable';
 import { IdentityBackup } from './IdentityBackup';
 import { useShellStyles, type ShellFonts, type ShellPalette } from './theme';
@@ -57,9 +57,16 @@ function Methods({ transition, session, actions, format, onBackup, onCloseBackup
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    let active = true;
-    void transition.getSigningMethods().then(value => { if (active) setMethods(value); }).catch(() => { if (active) setLoadFailed(true); });
-    return () => { active = false; transition.cancelRemotePreparation(); };
+    let active = true, reading = false;
+    const read = () => {
+      // Leaving the app can open this room behind it, where native storage refuses every read.
+      if (reading || AppState.currentState !== 'active') return;
+      reading = true;
+      void transition.getSigningMethods().then(value => { if (active) setMethods(value); }).catch(() => { if (active) setLoadFailed(true); });
+    };
+    const subscription = AppState.addEventListener('change', read);
+    read();
+    return () => { active = false; subscription.remove(); transition.cancelRemotePreparation(); };
   }, [transition]);
   const prepare = (kind: 'connect' | 'refresh' | 'android') => {
     if (connecting) return;

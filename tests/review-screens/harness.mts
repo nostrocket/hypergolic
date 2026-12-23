@@ -21,7 +21,7 @@ type Device = {
 };
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'NativeReview' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
-  | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
+  | 'IdentityBackup' | 'SignerSettings' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
   | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
