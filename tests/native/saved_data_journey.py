@@ -146,6 +146,7 @@ class SavedData(Journey):
             self.adb('shell', 'input', 'keyevent', '4')
         self.press('identity-public-review')
         self.press('identity-change-confirm')
+        self.choose('Use public identity')
         self.driver.wait(lambda found: selected_npub(found) not in (None, first), 'the second identity')
         second = selected_npub(self.driver.nodes()[1])
         self.lab_write('SecondOwner')
