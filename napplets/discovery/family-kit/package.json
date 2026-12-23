@@ -1,0 +1,12 @@
+{
+  "name": "@napplets/family-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./family.css": "./src/family.css",
+    "./theme": "./src/theme.ts",
+    "./icons": "./src/icons.ts",
+    "./testing": "./src/testing.ts"
+  }
+}

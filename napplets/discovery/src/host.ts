@@ -1,3 +1,4 @@
+import { applyTheme } from '@napplets/family-kit/theme';
 import { linkOpen, outboxQuery, relay, type NostrFilter, themeGet, themeOnChanged, type Theme } from '@napplet/sdk';
 import type { Publication } from './catalog.ts';
 import { PAGE_DEADLINE_MS, type Preview } from './pager.ts';
@@ -88,12 +89,10 @@ export async function openPublication(publication: Publication): Promise<string>
 
 function setTheme(theme: Theme): boolean {
   const background = theme?.colors?.background;
-  if (typeof background !== 'string' || !/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(background)) return false;
-  const hex = background.length === 4 ? background.slice(1).replace(/./g, '$&$&') : background.slice(1);
-  const red = parseInt(hex.slice(0, 2), 16);
-  const green = parseInt(hex.slice(2, 4), 16);
-  const blue = parseInt(hex.slice(4, 6), 16);
-  document.documentElement.dataset.theme = 0.2126 * red + 0.7152 * green + 0.0722 * blue >= 140 ? 'light' : 'dark';
+  if (typeof background !== 'string' || !CSS.supports('color', background)) return false;
+  const root = document.documentElement;
+  applyTheme(theme);
+  root.dataset.theme = root.classList.contains('appearance-dark') ? 'dark' : 'light';
   return true;
 }
 

@@ -70,8 +70,11 @@ offers an explicit retry. If the one-shot read times out after a verified
 preview arrived, Discover keeps the rows and marks coverage partial. An
 optional Outbox query can also indicate incomplete coverage. A plain Relay
 query cannot distinguish an empty response from a reachable subset, so the
-empty state names reachable relays and offers Refresh. Search covers the
-publications loaded so far. [Relay query](relay-query.md) · [Outbox routing](outbox-routing.md)
+empty state names reachable relays and offers Refresh.
+
+A search or category with fewer than five matches reads older pages by itself.
+It stops at five matches or at the existing window limits. Search more looks for
+further matches, or resumes after a failed read. [Relay query](relay-query.md) · [Outbox routing](outbox-routing.md)
 
 ## Details and public recommendations
 

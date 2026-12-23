@@ -2,8 +2,8 @@
 export const DISCOVERY_BUNDLE = Object.freeze({
   "title": "Discover",
   "appId": "napplet-discovery",
-  "sha256": "c3e3e7fcacdbb28f4f871832a3d78627015638ea2ccab8446734662763f9b85d",
-  "aggregateHash": "53ec892d92d3dd61689f834cd413d24867e226a555ef4644183cd96f33455e4b",
+  "sha256": "dcda4fc8efe82c70cbcadc53691df075d33e5c64285e1019bd20f1f80a50ae9b",
+  "aggregateHash": "e64e82f03c7d0808b337ffd3cffa1d9c6b31c2ca9d2dc0afd12a9b38175d1822",
   "domains": Object.freeze([
     "relay",
     "resource",
