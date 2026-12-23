@@ -80,22 +80,38 @@ function EventReview({item, busy, confirmed, onConfirm}: {
 const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined,
   {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 
+/** A confirmation covers only the comparison it was given for. */
+function useListConfirmation(item: ApprovalItem) {
+  const [confirmedChange, setConfirmedChange] = useState<unknown>(null);
+  const comparison = item.replacement?.status === 'compared' ? item.replacement.change : item.replacement?.status ?? item.id;
+  const confirmed = confirmedChange === comparison;
+  return {confirmed, toggle: () => setConfirmedChange(confirmed ? null : comparison),
+    outstanding: item.replacement?.status === 'checking' || requiresListConfirmation(item) && !confirmed};
+}
+
+function ExactEvent({item, busy}: {item: ApprovalItem; busy: boolean}) {
+  const {styles} = useShellStyles(createStyles);
+  const [details, setDetails] = useState(false);
+  return <>
+    <Pressable testID="approval-sheet-details" accessibilityRole="button" accessibilityState={{ expanded: details, disabled: busy }} disabled={busy} onPress={() => setDetails(value => !value)} style={({ pressed }) => [styles.details, pressed && styles.pressed]}>
+      <Text style={styles.detailsText}>{details ? 'Hide exact event' : 'Show exact event'}</Text>
+    </Pressable>
+    {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
+  </>;
+}
+
 function Review({ item, nappletTitle, accountName, busy, error, onApprove, onReject, onDismiss }: Omit<ApprovalSheetProps, 'item'> & { item: ApprovalItem }) {
   const { styles } = useShellStyles(createStyles);
   const control = useReviewControl(item.id);
   const reject = useRef<ViewInstance>(null);
-  const [details, setDetails] = useState(false);
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const wideFooter = width > height && fontScale <= 1.4;
   const scrollActions = height < 480 && fontScale > 1.4;
   const publisherNpub = formatNpub(item.origin.publisher);
   const manifestEventId = snapshotEventId(item.origin.appId);
-  // A confirmation covers only the comparison it was given for.
-  const [confirmedChange, setConfirmedChange] = useState<unknown>(null);
-  const comparison = item.replacement?.status === 'compared' ? item.replacement.change : item.replacement?.status ?? item.id;
-  const confirmed = confirmedChange === comparison;
-  const approveDisabled = busy || !control.ready || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && !confirmed);
+  const confirmation = useListConfirmation(item);
+  const approveDisabled = busy || !control.ready || confirmation.outstanding;
   const decline = () => { if (!busy) onReject(item.id); };
   const dismiss = () => { if (!busy) onDismiss(item.id); };
   const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
@@ -103,7 +119,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
     <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
       accessibilityLabel="Continue to signer" disabled={approveDisabled}
       style={wideFooter ? styles.actionLandscape : undefined}
-      onPress={() => onApprove(item.id, confirmed ? item.id : undefined)} />
+      onPress={() => onApprove(item.id, confirmation.confirmed ? item.id : undefined)} />
   </View>;
   return <Modal visible transparent animationType="none" onRequestClose={decline} onShow={() => {
     control.onShow();
@@ -123,8 +139,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
             {accountName && <Text testID="approval-sheet-account" style={styles.source}>{signingReviewText(accountName)}</Text>}
             <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
           </View>
-          <EventReview item={item} busy={busy} confirmed={confirmed}
-            onConfirm={() => setConfirmedChange(confirmed ? null : comparison)}/>
+          <EventReview item={item} busy={busy} confirmed={confirmation.confirmed} onConfirm={confirmation.toggle}/>
           <PublicationRoute item={item}/>
           <View style={styles.divider} />
           <Text style={styles.metadata}>Dated {localTime(item.event.event.created_at)}</Text>
@@ -132,10 +147,7 @@ function Review({ item, nappletTitle, accountName, busy, error, onApprove, onRej
           {manifestEventId && <><Text style={styles.label}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{manifestEventId}</Text></>}
           <Text style={styles.label}>Napplet publisher</Text>
           <Text testID="approval-sheet-publisher" selectable style={styles.mono}>{item.origin.publisher}{'\n'}{publisherNpub}</Text>
-          <Pressable testID="approval-sheet-details" accessibilityRole="button" accessibilityState={{ expanded: details, disabled: busy }} disabled={busy} onPress={() => setDetails(value => !value)} style={({ pressed }) => [styles.details, pressed && styles.pressed]}>
-            <Text style={styles.detailsText}>{details ? 'Hide exact event' : 'Show exact event'}</Text>
-          </Pressable>
-          {details && <ReviewText format="json" style={styles.json} text={JSON.stringify({ event: item.event.event, hash: item.event.hash }, null, 2)}/>}
+          <ExactEvent item={item} busy={busy}/>
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
           {scrollActions && actions}
         </ScrollView>

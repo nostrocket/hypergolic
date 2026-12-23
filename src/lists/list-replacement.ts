@@ -46,12 +46,15 @@ export function listEntries(event: ListEvent): readonly string[] {
 }
 export function compareLists({event: current, partial}: CurrentList, next: ListEvent): ListChange {
   const before = current ? entries(current) : new Map<string, string>(), after = entries(next);
+  const added: string[] = [], changed: string[] = [];
+  for (const [key, role] of after) {
+    const earlier = before.get(key);
+    if (earlier === undefined) added.push(key);
+    else if (earlier !== role) changed.push(`${key}: ${earlier} → ${role}`);
+  }
   return Object.freeze({
     current, partial, before: before.size, after: after.size,
-    added: Object.freeze([...after.keys()].filter(key => !before.has(key))),
-    removed: Object.freeze([...before.keys()].filter(key => !after.has(key))),
-    changed: Object.freeze([...after].filter(([key, role]) => before.has(key) && before.get(key) !== role)
-      .map(([key, role]) => `${key}: ${before.get(key)} → ${role}`)),
+    added: Object.freeze(added), removed: Object.freeze([...before.keys()].filter(key => !after.has(key))), changed: Object.freeze(changed),
   });
 }
 /** Ten or more entries, a quarter of the list, or all of it. Losing one entry of several is an ordinary edit. */
