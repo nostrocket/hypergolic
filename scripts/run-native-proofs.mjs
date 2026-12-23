@@ -14,11 +14,13 @@ export function selectProofs(registry, host) {
 }
 
 function run({ script, args }, scratch, index) {
+  // Proofs talk to loopback servers and compare output, so drop a machine-wide Java proxy.
+  const env = { ...process.env, JAVA_TOOL_OPTIONS: undefined, _JAVA_OPTIONS: undefined };
   return new Promise(resolve => {
     const output = join(scratch, String(index));
     const command = ['-B', join(root, 'tests/native', script), ...args.map(arg => arg.replace('{output}', output))];
     const started = Date.now();
-    const child = spawn('python3', command, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs });
+    const child = spawn('python3', command, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs });
     const log = [];
     child.stdout.on('data', bytes => log.push(bytes));
     child.stderr.on('data', bytes => log.push(bytes));

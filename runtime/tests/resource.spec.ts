@@ -149,6 +149,8 @@ for (const mode of ['one', 'all']) test(`SDK ${mode} object URL revocation befor
     (window as any).pendingURL = handle;
     if (mode === 'one') handle.revoke(); else resource.revokeAllObjectURLs();
   }, mode);
+  // The request crosses frames asynchronously. Releasing before it arrives would leave its response held.
+  await expect.poll(() => page.evaluate(() => (window as any).resourceCalls.some((call: any) => call.type === 'resource.bytes'))).toBe(true);
   await page.evaluate(() => (window as any).releaseResourceResponses());
   expect(await guest.evaluate(async () => {
     const handle = (window as any).pendingURL;

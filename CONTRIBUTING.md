@@ -31,8 +31,9 @@ add an automatic signing fallback as an incidental fix.
 
 ## Check the work
 
-Run `pnpm run check` and the focused suites for your change. The root
-`package.json` lists shared tests by area; the [native harnesses](tests/native/README.md)
+Run `pnpm run verify` for types, shared tests and Linux native proofs, and
+`pnpm run check` for quality scores and advisories. The root `package.json` lists
+shared tests by area; the [native harnesses](tests/native/README.md)
 and their local READMEs describe platform-specific prerequisites and effects.
 For runtime changes, use `pnpm run runtime:test`; for native/config-plugin changes,
 regenerate and compile each affected platform. Documentation-only changes need

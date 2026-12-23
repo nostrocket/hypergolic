@@ -1,0 +1,11 @@
+// Used by scripts/setup-cloud.sh: replaces Maven Central with Google's public mirror of it.
+def M='https://maven-central.storage-download.googleapis.com/maven2/'
+def fix={ r -> if(r instanceof MavenArtifactRepository && r.url.toString() ==~ 'https://repo1?\\.maven\\.(apache\\.)?org/maven2/?') r.url=uri(M) }
+beforeSettings { s ->
+  s.pluginManagement.repositories { maven { name='CentralMirror'; url=M }; google(); gradlePluginPortal() }
+  s.pluginManagement.repositories.all(fix); s.dependencyResolutionManagement.repositories.all(fix)
+}
+beforeProject { p ->
+  p.buildscript.repositories { maven { name='CentralMirror'; url=M } }; p.repositories { maven { name='CentralMirror'; url=M } }
+  p.buildscript.repositories.all(fix); p.repositories.all(fix)
+}
