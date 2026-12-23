@@ -98,6 +98,29 @@ bytes do not guarantee schema compatibility.
 An update also carries the napplet's settings, with saved secrets as a separate
 choice. See [napplet settings](notifications-configuration.md#settings-and-updates).
 
+### When saved data is deleted
+
+- **An update** keeps the installed version and the one it replaced. Saved
+  strings and receipts of older versions are deleted in the same transaction.
+  Their settings are deleted after the commit. A deletion that fails is tried
+  again after the next update.
+- **Settings > Saved data** lists each napplet with the size of its saved
+  strings, in every version, and its documents. Settings have no listed size.
+  **Remove data** permanently deletes all three for the selected identity. It
+  waits until the napplet's cards are closed. Permissions, offline audio and the
+  Home shortcut stay.
+- **Deleting an identity** also deletes its workspace, grants, saved strings,
+  documents, settings, remembered permissions, default napplets and queued
+  deliveries. See [identity transitions](identity-switching.md#inactive-identity-deletion-transition).
+
+Opening another version from a link does not delete anything. Those copies stay
+until the next update or **Remove data**.
+
+`app_versions` records every version opened with Storage or Configuration
+access. It is how settings are found, because the secure store cannot list its
+records. Settings from an earlier release for a napplet that was closed, unpinned
+and never opened again cannot be found.
+
 ## Published descriptors and grants
 
 A published descriptor retains coordinate owner, content version and exact signed

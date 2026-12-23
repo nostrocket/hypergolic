@@ -39,9 +39,11 @@ export async function offerSavedData(storage: Pick<AppStorageControl, 'openingOf
       return this.ask(review)({...consentReview(artifact, user), accessGranted: true});
     },
     async settle(database: ShellDatabase, owner: TrustedApp, domains: readonly string[]) {
-      if (!domains.includes('storage')) return;
       const control = database.bindApp(owner);
-      try { await control.port.selectOpened(aggregateHash, offer && !own ? offer.from : null, {signal}); }
+      try {
+        if (domains.includes('storage')) await control.port.selectOpened(aggregateHash, offer && !own ? offer.from : null, {signal});
+        else if (domains.includes('config')) await control.port.recordVersion(aggregateHash, {signal});
+      }
       finally { control.revoke(); }
     },
   };

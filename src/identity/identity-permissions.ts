@@ -1,4 +1,5 @@
 import {createConnection} from '../storage/connection.ts';
+import {eraseUserRows} from '../storage/erase.ts';
 import {configure} from '../storage/schema.ts';
 import {fail, type SQLiteModule, type SQLiteConnection} from '../storage/ports.ts';
 import {decodeNativeRegistration, type NativeRegistration} from '../runtime/capability-protocol.ts';
@@ -30,6 +31,8 @@ export interface IdentityListAccess extends IdentityPermissionPort {
   synchronize(open: OpenNapplets | null): void;
   revoke(owner: IdentityListOwner): Promise<void>;
   dismissPending(): void;
+  /** Forgets every permission of an identity that no longer exists. */
+  eraseUser(user: string): Promise<void>;
   close(): Promise<void>;
 }
 async function readPermissions(connection: ReturnType<typeof createConnection>, check: () => void): Promise<readonly IdentityListOwner[]> {
@@ -165,6 +168,7 @@ function createGrantLedger(native: IdentityListNativePolicy, stored: readonly Id
   const settle = (next: readonly IdentityListOwner[], value: IdentityListOwner) => {grants = next; denied.delete(key(value));};
   return Object.freeze({
     stores, mirror, settle, temporary,
+    load: (next: readonly IdentityListOwner[]) => {grants = next;},
     view: () => ({grants, denied: Object.freeze(grants.filter(value => denied.has(key(value))))}),
     deny: (value: IdentityListOwner) => {denied.add(key(value));},
     holds: (value: IdentityListOwner, origin: Origin) => permitted().some(row => key(row) === key(value)) || temporary.holds(value, origin),
@@ -173,6 +177,15 @@ function createGrantLedger(native: IdentityListNativePolicy, stored: readonly Id
     assertRoom(value: IdentityListOwner) {
       if (grants.length + temporary.owners().length >= MAX_PERMISSIONS && !stores(value)) throw new IdentityDataError('public list permission limit');
     },
+  });
+}
+async function forgetIdentity(unavailable: boolean, user: string, connection: PermissionConnection, ledger: ReturnType<typeof createGrantLedger>,
+  change: (work: (lease: PermissionLease) => Promise<void>) => Promise<void>): Promise<void> {
+  if (unavailable) throw new IdentityDataError('public list revocation unavailable');
+  await change(async lease => {
+    await eraseUserRows(connection, user, ['identity_list_access', 'identity_sensitive_access', 'identity_message_access']);
+    ledger.load(await lease.submit(undefined, check => readPermissions(connection, check)));
+    ledger.mirror();
   });
 }
 /** No guest receives this service, SQL connection, native mirror, decision or revocation method. */
@@ -190,8 +203,7 @@ export async function openIdentityListAccess(sqlite: SQLiteModule, platform: 'an
     permissionGuard(readers, value, signal, onRevoke, activeOwner, () => revision, () => ledger.holds(value, origin));
   /** One stored change at a time. Requests that arrive meanwhile are refused as busy. */
   const change = async (active: () => void, work: (lease: PermissionLease) => Promise<void>) => {
-    busy = true; publish();
-    const lease = connection.lease(active);
+    busy = true; publish(); const lease = connection.lease(active);
     try {await work(lease);} finally {lease.revoke(); busy = false; publish();}
   };
   const forgetReplaced = async (): Promise<void> => {
@@ -260,6 +272,7 @@ export async function openIdentityListAccess(sqlite: SQLiteModule, platform: 'an
         throw new IdentityDataError('public list revocation unavailable');
       });
     },
+    eraseUser: (user: string) => forgetIdentity(closed || busy || currentUser() === user, user, connection, ledger, work => change(() => connection.assertOpen(), work)),
     dismissPending() {reviews.dismiss('public list review dismissed');},
     async close() {closed = true; revision++; ledger.temporary.clear(); native.replace([]); eachSnapshot(readers, stop => stop()); readers.clear(); reviews.dismiss('public list access closed'); listeners.clear(); await connection.close();},
   });

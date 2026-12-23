@@ -10,6 +10,8 @@ export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
+export {SavedDataSettings} from '../../src/shell/SavedDataSettings';
+export {DeleteIdentity} from '../../src/shell/DeleteIdentity';
 export {IdentityBackup} from '../../src/shell/IdentityBackup';
 export {SignerSettings} from '../../src/shell/SignerSettings';
 export {FirstRun} from '../../src/shell/FirstRun';
