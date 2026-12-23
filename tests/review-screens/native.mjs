@@ -21,9 +21,11 @@ export const device = {
 };
 
 // The public react-native surface used by the screens.
-export const View = 'View', Text = 'RCTText', Modal = 'Modal', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
+export const View = 'View', Text = 'RCTText', ScrollView = 'ScrollView', StatusBar = 'StatusBar';
 export const ActivityIndicator = 'ActivityIndicator', TextInput = 'AndroidTextInput', Switch = 'Switch';
 export const Image = 'Image', FlatList = 'FlatList', KeyboardAvoidingView = 'KeyboardAvoidingView';
+/** Like React Native, a hidden dialog renders nothing. */
+export const Modal = props => props.visible === false ? null : createElement('Modal', props);
 export const Pressable = forwardRef(function Pressable({children, style, ...props}, ref) {
   const state = {pressed: false};
   return createElement('Pressable', {...props, ref, style: typeof style === 'function' ? style(state) : style},

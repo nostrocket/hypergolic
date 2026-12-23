@@ -168,14 +168,21 @@ test('known precommit validation failure keeps the same mounted session and perm
   transition.sessionAuthority().assertActive();
 });
 
-test('source persistence failure stops before identity mutation and preserves saved data', async t => {
+test('an unsaved workspace stops the change before identity mutation and stays usable', async t => {
   const { transition, sqlite, native } = await start(t);
   sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' });
-  transition.getSnapshot().session.workspace.change(emptyWorkspace());
-  await assert.rejects(transition.confirm(await request(transition)), { code: 'RECOVERY_REQUIRED' });
+  const before = transition.getSnapshot().session;
+  before.workspace.change(emptyWorkspace());
+  await assert.rejects(transition.confirm(await request(transition)), { code: 'UNSAVED_WORKSPACE' });
   assert.equal(native.vault.getSnapshot().selectedPubkey, pubkey(1));
-  assert.equal(transition.getSnapshot().phase, 'recovery');
-  assert.throws(transition.sessionAuthority().assertActive, IdentityChangeError);
+  assert.deepEqual([transition.getSnapshot().phase, transition.getSnapshot().failure], ['ready', 'UNSAVED_WORKSPACE']);
+  assert.equal(transition.getSnapshot().session, before);
+  assert.equal(before.workspace.getSnapshot().unsaved, 'failed');
+  transition.sessionAuthority().assertActive();
+  // The next attempt saves the workspace first, so it can go ahead.
+  await transition.confirm(await request(transition));
+  assert.equal(native.vault.getSnapshot().selectedPubkey, pubkey(2));
+  assert.equal(transition.getSnapshot().session.workspace.getSnapshot().workspace.sessions.length, 0);
 });
 
 test('lost destination commit acknowledgement requires restart; no old identity is exposed under the new selection', async t => {
@@ -264,10 +271,28 @@ test('failed workspace persistence stops deletion before authentication or key r
   const routing:{available:boolean}={available:true};
   t.after(bindRoutingOwner(transition,{synchronizeRoutingOwner(_user,_epoch,available){routing.available=available;}}));
   sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' }); before.workspace.change(emptyWorkspace());
-  await assert.rejects(transition.deleteInactive(pubkey(1), before), { code: 'RECOVERY_REQUIRED' });
-  assert.equal(routing.available,false);
+  await assert.rejects(transition.deleteInactive(pubkey(1), before), { code: 'UNSAVED_WORKSPACE' });
+  assert.equal(routing.available,true);
   assert.equal(native.authCalls, 0); assert.equal(native.vault.getSnapshot().identities.length, 2);
-  assert.equal(transition.getSnapshot().phase, 'recovery');
+  assert.equal(transition.getSnapshot().phase, 'ready');
+  before.workspace.change(initialTestWorkspace()); await before.workspace.flush();
+  assert.equal(before.workspace.getSnapshot().unsaved, null, 'Editing resumes');
+});
+
+test('an unsaved workspace after a completed switch opens the new account with its changes still unsaved', async t => {
+  const { transition, sqlite, native } = await start(t);
+  await transition.confirm(await request(transition));
+  const back = transition.prepareSelect(pubkey(1)); assert(back);
+  const source = transition.getSnapshot().session.workspace;
+  source.change(emptyWorkspace()); await source.flush();
+  sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' });
+  await transition.confirm(back);
+  const { phase, session } = transition.getSnapshot();
+  assert.deepEqual([phase, native.vault.getSnapshot().selectedPubkey], ['ready', pubkey(1)]);
+  assert.equal(session.workspace.getSnapshot().unsaved, 'failed');
+  assert.equal(source.getSnapshot().error, 'REVOKED');
+  session.workspace.retry(); await session.workspace.flush();
+  assert.equal(session.workspace.getSnapshot().unsaved, null);
 });
 
 test('unexpected inventory changes and uncertain delete outcomes revoke the live session', async t => {
@@ -392,7 +417,7 @@ test('failed workspace flush retires its prepared native candidate before any im
   ports.vault.cancelImport = candidate => { cancellations++; cancel(candidate); };
   transition.getSnapshot().session.workspace.change(emptyWorkspace());
   sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' });
-  await assert.rejects(transition.confirm(await request(transition)), { code: 'RECOVERY_REQUIRED' });
+  await assert.rejects(transition.confirm(await request(transition)), { code: 'UNSAVED_WORKSPACE' });
   assert.equal(commits, 0); assert.equal(cancellations, 1);
 });
 
@@ -436,8 +461,8 @@ test('failed workspace flush stops method selection before native review or muta
   ports.vault.selectSigningMethod = async () => { mutations++; throw new Error('must not dispatch'); };
   transition.getSnapshot().session.workspace.change(emptyWorkspace());
   sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' });
-  await assert.rejects(transition.confirm(transition.prepareSigningMethod('nip46')), { code: 'RECOVERY_REQUIRED' });
-  assert.equal(mutations, 0); assert.equal(transition.getSnapshot().phase, 'recovery');
+  await assert.rejects(transition.confirm(transition.prepareSigningMethod('nip46')), { code: 'UNSAVED_WORKSPACE' });
+  assert.equal(mutations, 0); assert.equal(transition.getSnapshot().phase, 'ready');
 });
 
 test('remote connection to the selected key still commits and restarts the same account', async t => {

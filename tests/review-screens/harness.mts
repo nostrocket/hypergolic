@@ -18,7 +18,7 @@ type Device = {
   focused: object | null; accessibilityFocus: object | null; children: Node[];
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
-type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
+type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
   | 'IdentityBackup' | 'WaitingInviteSheet' | 'IdentityListSettings';
 type Bundle = Record<Screen, unknown> & {
