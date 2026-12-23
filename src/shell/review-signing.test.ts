@@ -1,0 +1,245 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {finalizeEvent, getPublicKey} from 'nostr-tools/pure';
+import {ApprovalService, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
+import {captureEventSnapshot} from '../security/event-snapshot.ts';
+import {formatNpub} from '../security/public-identity.ts';
+import {becomesReady, device, hex, open} from '../../tests/review-screens/harness.mts';
+
+const APPROVE = 'Continue to signer', DECLINE = 'Decline', PAUSE = 'Decline and pause reviews';
+const user = hex(0x22), publisher = hex(0x11);
+const origin = {sessionId: 'notes-view', generation: 'one', epoch: 1, user, publisher, appId: 'notes', version: hex(0x44), instanceId: 'one'};
+type Template = {kind?: number; content?: string; tags?: string[][]};
+const snapshot = ({kind = 1, content = 'Meet at noon', tags = []}: Template = {}) =>
+  captureEventSnapshot({kind, content, tags, created_at: 1_700_000_000}, user, ['wss://one.example.org', 'wss://two.example.org']);
+const item = (template?: Template, extra: Partial<ApprovalItem> = {}): ApprovalItem => ({id: 'request-1', origin, event: snapshot(template), ...extra});
+
+function sheet(value: ApprovalItem | null, extra: object = {}) {
+  const calls: unknown[][] = [];
+  const props = {item: value, nappletTitle: 'Field notes', busy: false, error: null,
+    onApprove: (...args: unknown[]) => calls.push(['approve', ...args]),
+    onReject: (...args: unknown[]) => calls.push(['decline', ...args]),
+    onDismiss: (...args: unknown[]) => calls.push(['pause', ...args]), ...extra};
+  return {calls, props};
+}
+
+test('the signing sheet shows what will be signed, by whom, for whom and where it goes', async t => {
+  const request = item({content: 'Meet at noon \u202egnp.exe', tags: [['t', 'plans']]});
+  const screen = await open(t, 'ApprovalSheet', sheet(request).props);
+  const text = screen.text();
+  for (const shown of ['Publish a note', 'Requested by Field notes', formatNpub(user), 'Meet at noon \\u202Egnp.exe',
+    'wss://one.example.org/\nwss://two.example.org/', 'Kind 1 · 1 tags', publisher, formatNpub(publisher)]) assert.ok(text.includes(shown), shown);
+  assert.ok(!text.includes('\u202e'));
+
+  assert.ok(!text.includes(request.event.hash));
+  await screen.press('Show exact event');
+  assert.ok(screen.text().includes(request.event.hash));
+  assert.match(screen.text(), /"plans"/);
+  await screen.press('Hide exact event');
+  assert.ok(!screen.text().includes(request.event.hash));
+});
+
+test('the signing sheet arms Continue only after it has been visible, and starts on Decline', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const {calls, props} = sheet(item());
+  const screen = await open(t, 'ApprovalSheet', props);
+  await becomesReady(t, screen, APPROVE, () => calls.length);
+  assert.equal(screen.focused(), DECLINE);
+  assert.equal(screen.announced(), DECLINE);
+
+  // A following request replaces the sheet and must be read for itself.
+  await screen.update({...props, item: {...item({content: 'Second request'}), id: 'request-2'}});
+  assert.match(screen.text(), /Second request/);
+  await becomesReady(t, screen, APPROVE, () => calls.length);
+  await screen.press(APPROVE);
+  assert.deepEqual(calls, [['approve', 'request-2', undefined]]);
+});
+
+for (const [control, expected] of [[APPROVE, ['approve', 'request-1', undefined]], [DECLINE, ['decline', 'request-1']], [PAUSE, ['pause', 'request-1']]] as const) {
+  test(`${control} reports only its own decision for the visible request`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const {calls, props} = sheet(item());
+    const screen = await open(t, 'ApprovalSheet', props);
+    await screen.show();
+    await screen.act(() => t.mock.timers.tick(700));
+    await screen.press(control);
+    assert.deepEqual(calls, [expected]);
+  });
+}
+
+test('declining needs no delay, and a busy signing sheet accepts no decision', async t => {
+  const {calls, props} = sheet(item());
+  const screen = await open(t, 'ApprovalSheet', props);
+  assert.equal(screen.disabled(DECLINE), false);
+  assert.equal(screen.disabled(PAUSE), false);
+
+  await screen.update({...props, busy: true});
+  assert.match(screen.text(), /Signing and publishing…/);
+  for (const name of [APPROVE, DECLINE, PAUSE]) assert.equal(screen.disabled(name), true, name);
+  await screen.back();
+  assert.deepEqual(calls, []);
+
+  await screen.update({...props, error: 'The signer did not answer.'});
+  assert.match(screen.text(), /The signer did not answer\./);
+  await screen.update({...props, item: null});
+  assert.equal(screen.text(), '');
+});
+
+for (const [shape, window] of [['landscape', {width: 844, height: 390, scale: 3, fontScale: 1}],
+  ['large text on a short screen', {width: 844, height: 390, scale: 3, fontScale: 2}]] as const) {
+  test(`every signing decision stays available in ${shape}`, async t => {
+    const {props} = sheet(null);
+    const screen = await open(t, 'ApprovalSheet', props);
+    device.window = window;
+    await screen.update({...props, item: item()});
+    assert.deepEqual(screen.names(), ['Show exact event', DECLINE, PAUSE, APPROVE]);
+  });
+}
+
+test('long content is paged without hiding its end', async t => {
+  const screen = await open(t, 'ApprovalSheet', sheet(item({content: 'a'.repeat(5000) + 'THE END'})).props);
+  assert.match(screen.text(), /Page 1 of 2/);
+  assert.ok(!screen.text().includes('THE END'));
+  assert.equal(screen.disabled('Previous page'), true);
+  await screen.press('Next page');
+  assert.match(screen.text(), /Page 2 of 2[\s\S]*THE END/);
+  assert.equal(screen.disabled('Next page'), true);
+});
+
+test('an encrypted message review shows the recipient and readable text, not the ciphertext', async t => {
+  const recipient = hex(0x55), event = snapshot({kind: 4, content: 'ciphertext', tags: [['p', recipient]]});
+  const screen = await open(t, 'ApprovalSheet', sheet({...item(), event,
+    direct: {recipient, encryption: 'nip44', plaintext: 'See you there', event}}).props);
+  assert.ok(screen.text().includes('Encrypted for\n' + recipient));
+  assert.match(screen.text(), /NIP-44 kind 4 message\nSee you there/);
+  assert.doesNotMatch(screen.text(), /ciphertext/);
+});
+
+test('a profile review lists the public fields and says missing fields are removed', async t => {
+  const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 0, content: JSON.stringify({name: 'Ada', about: 'Engines'})})).props);
+  assert.match(screen.text(), /Update your public profile\?/);
+  assert.match(screen.text(), /Fields left out of the new profile are removed\./);
+  assert.match(screen.text(), /Ada/);
+  assert.match(screen.text(), /Engines/);
+});
+
+test('an Outbox review lists each destination with the reason it was chosen', async t => {
+  const author = hex(0x66), event = snapshot();
+  const screen = await open(t, 'ApprovalSheet', sheet({...item(), event, outbox: {requestId: 'wire', event, ancillary: null, ownSource: 'nip65',
+    requiredInboxes: ['wss://two.example.org/'], destinations: [{relay: 'wss://one.example.org/', sources: [{kind: 'own', author: user}]},
+      {relay: 'wss://two.example.org/', sources: [{kind: 'inbox', author}, {kind: 'explicit'}]}]}}).props);
+  assert.ok(screen.text().includes('wss://one.example.org/\nYour write relays'));
+  assert.ok(screen.text().includes(`wss://two.example.org/\nRequired inbox for ${author} · Explicit destination`));
+});
+
+test('a new follow list needs its own confirmation, which never carries to another request', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const followed = hex(0x77), event = snapshot({kind: 3, content: '', tags: [['p', followed]]});
+  const common = {request: {type: 'common.follow', id: 'wire', pubkeys: [followed]}, basis: null, target: null} as unknown as NonNullable<ApprovalItem['common']>;
+  const request = {...item(), event, common};
+  const {calls, props} = sheet(request);
+  const screen = await open(t, 'ApprovalSheet', props);
+  const wait = async () => { await screen.show(); await screen.act(() => t.mock.timers.tick(700)); };
+  const confirm = (mark: string) => mark + ' Create a list using only the accounts shown here';
+  assert.ok(screen.text().includes('Targets\n' + followed));
+
+  await wait();
+  assert.equal(screen.disabled(APPROVE), true);
+  await screen.press(confirm('□'));
+  assert.equal(screen.state(confirm('✓')).checked, true);
+  assert.equal(screen.disabled(APPROVE), false);
+  await screen.press(APPROVE);
+  assert.deepEqual(calls, [['approve', 'request-1', 'request-1']]);
+
+  await screen.update({...props, item: {...request, id: 'request-2'}});
+  await wait();
+  assert.equal(screen.state(confirm('□')).checked, false);
+  assert.equal(screen.disabled(APPROVE), true);
+});
+
+/** Native approval leases for two requests from one open napplet. */
+class Leases implements NativeApprovalLeasePort {
+  private readonly requests = new Map<string, NativeApprovalLease>();
+  private readonly live = new Set<NativeApprovalLease>();
+  private readonly approved = new Set<NativeApprovalLease>();
+  private readonly owner: ApprovalOrigin;
+  constructor(owner: ApprovalOrigin) { this.owner = owner; }
+  take(token: string) {
+    const lease = {}; this.requests.set(token, lease); this.live.add(lease);
+    return {lease, origin: this.owner, requestId: 'wire-' + token, event: {kind: 1, content: token, tags: [], created_at: 1_700_000_000}};
+  }
+  signingSource() { return {kind: 'approval' as const, token: 'token'}; }
+  isLive(lease: NativeApprovalLease) { return this.live.has(lease); }
+  mayReview(lease: NativeApprovalLease) { return this.live.has(lease) && !this.approved.has(lease); }
+  approveOnce(lease: NativeApprovalLease) { return this.mayReview(lease) && !!this.approved.add(lease); }
+  isApproved(lease: NativeApprovalLease) { return this.live.has(lease) && this.approved.has(lease); }
+  cancel(lease: NativeApprovalLease) { this.live.delete(lease); }
+  dismiss(lease: NativeApprovalLease) { this.live.delete(lease); }
+  finish(lease: NativeApprovalLease) { this.live.delete(lease); }
+  resume() {}
+}
+
+async function workspace(t: Parameters<typeof becomesReady>[0]) {
+  const secret = new Uint8Array(32).fill(3), owner = {...origin, user: getPublicKey(secret)};
+  const signed: string[] = [], published: string[] = [];
+  const service = new ApprovalService(new Leases(owner), {assertActive() {}}, {
+    async sign({event}) {
+      signed.push(event.content);
+      return JSON.parse(JSON.stringify(finalizeEvent({...event, tags: event.tags.map(tag => [...tag])}, secret)));
+    },
+    async publishEvent(event, destinations) {
+      published.push(event.content);
+      return destinations.map(relay => ({relay, eventId: event.id, status: 'accepted' as const, reason: ''}));
+    },
+  });
+  t.mock.timers.enable({apis: ['setTimeout']});
+  service.focus(owner.sessionId);
+  for (const token of ['First note', 'Second note']) assert.equal(service.enqueue(token, ['wss://one.example.org']), true);
+  const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, workspace: {sessions: [{id: owner.sessionId, title: 'Field notes'}]}});
+  const wait = async () => { await screen.show(); await screen.act(() => t.mock.timers.tick(700)); };
+  return {screen, service, signed, published, wait};
+}
+
+test('approving signs and publishes exactly the reviewed note, then reviews the next one', async t => {
+  const {screen, signed, published, wait} = await workspace(t);
+  assert.match(screen.text(), /Requested by Field notes[\s\S]*First note/);
+  await wait();
+  await screen.press(APPROVE);
+  await screen.act(() => new Promise(resolve => setImmediate(resolve)));
+  assert.deepEqual([signed, published], [['First note'], ['First note']]);
+  assert.match(screen.text(), /Second note/);
+  assert.equal(screen.disabled(APPROVE), true);
+});
+
+test('declining signs nothing and moves to the next request', async t => {
+  const {screen, service, signed, wait} = await workspace(t);
+  await wait();
+  await screen.press(DECLINE);
+  assert.match(screen.text(), /Second note/);
+  assert.equal(service.getSnapshot().pending, 1);
+  assert.deepEqual(signed, []);
+});
+
+for (const [route, leave] of [['the pause button', 'press'], ['the system back gesture', 'back']] as const) {
+  test(`${route} declines one request and holds the rest until the user resumes`, async t => {
+    const {screen, service, signed} = await workspace(t);
+    await (leave === 'press' ? screen.press(PAUSE) : screen.back());
+    assert.deepEqual(screen.names(), ['Resume approvals']);
+    assert.equal(service.getSnapshot().pending, 1);
+    await screen.press('Resume approvals');
+    assert.match(screen.text(), /Second note/);
+    assert.deepEqual(signed, []);
+  });
+}
+
+test('leaving the app hides an unanswered signing request until the user resumes it', async t => {
+  const {screen, signed} = await workspace(t);
+  await screen.act(() => device.setAppState('background'));
+  assert.doesNotMatch(screen.text(), /First note/);
+  await screen.act(() => device.setAppState('active'));
+  assert.deepEqual(screen.names(), ['Resume approvals']);
+  await screen.press('Resume approvals');
+  assert.match(screen.text(), /First note/);
+  assert.equal(screen.disabled(APPROVE), true);
+  assert.deepEqual(signed, []);
+});

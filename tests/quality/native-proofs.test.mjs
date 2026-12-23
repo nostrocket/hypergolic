@@ -6,6 +6,7 @@ import { planChecks } from '../../scripts/verify.mjs';
 
 const registry = JSON.parse(readFileSync('tests/native/proofs.json', 'utf8'));
 const workflow = readFileSync('.github/workflows/check.yml', 'utf8');
+const emulator = readFileSync('.github/workflows/android-emulator.yml', 'utf8');
 const nativeTool = /\b(?:javac|swiftc|kotlinc|xcodebuild|gradlew|clang|cmake|adb|simctl)\b/;
 const manual = registry.manual.flatMap(group => group.scripts);
 const listed = [...Object.keys(registry.ci), ...registry.workflow, ...manual];
@@ -27,7 +28,7 @@ test('CI runs each proof it is said to run', () => {
   for (const [script, hosts] of Object.entries(registry.ci)) {
     assert.ok(Object.keys(hosts).length && Object.keys(hosts).every(host => ['linux', 'macos'].includes(host)), script);
   }
-  assert.deepEqual(registry.workflow.filter(file => !workflow.includes(`tests/native/${file}`)), []);
+  assert.deepEqual(registry.workflow.filter(file => !`${workflow}\n${emulator}`.includes(`tests/native/${file}`)), []);
 });
 
 test('a proof that compiles both languages runs each half on its own host', () => {
