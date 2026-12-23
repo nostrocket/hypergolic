@@ -10,6 +10,7 @@ type Presentation=Readonly<{service:ApprovalService;epoch:number;id:string;sessi
 function publicationStatus(results:readonly RelayOutcome[]):string {
  let accepted=0,unknown=0;
  for(const row of results){if(row.status==='accepted')accepted++;if(row.status==='unknown')unknown++;}
+ if(results.length>0&&accepted===results.length)return `Published to ${accepted} ${accepted===1?'relay':'relays'}.`;
  if(accepted>0)return `Published to ${accepted} of ${results.length} relays.${unknown?' Other delivery could not be confirmed.':''}`;
  return unknown?'Publication could not be confirmed.':'No relay accepted the event.';
 }
@@ -27,12 +28,14 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
   const pending:Presentation={service,epoch,id:item.id,sessionId:item.origin.sessionId,held:item,busy:true,receipt:null,outcome:null};setStored(pending);
   void service.approve(item.id,confirmedListId).then(results=>{
    const report=service.outboxReceipt(results);
+   const complete=results.length>0&&results.every(row=>row.status==='accepted');
    if (item.conversation && report?.primary.ok) {
     reviewSlot?.releaseApproval(item.id);
     setStored(current=>current===pending?null:current);
     return;
    }
-   const receipt=report,outcome=receipt?null:item.appData?appDataPublicationStatus(results):publicationStatus(results);
+   // Every relay accepted: the short status says it all. Anything less keeps the full results.
+   const receipt=complete?null:report,outcome=receipt?null:item.appData?appDataPublicationStatus(results):publicationStatus(results);
    if(!receipt)reviewSlot?.releaseApproval(item.id);
    setStored(current=>current===pending?{...pending,held:null,busy:false,receipt,outcome}:current);
   }).catch(error=>{

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {finalizeEvent, getPublicKey} from 'nostr-tools/pure';
 import {ApprovalService, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
+import {captureOutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
 import {compactPublisher, formatNpub} from '../security/public-identity.ts';
 import {compareLists, listEntries} from '../lists/list-replacement.ts';
 import {becomesReady, device, hex, open} from '../../tests/review-screens/harness.mts';
@@ -26,10 +27,10 @@ function sheet(value: ApprovalItem | null, extra: object = {}) {
 
 test('the signing sheet shows what will be signed, by whom, for whom and where it goes', async t => {
   const request = item({content: 'Meet at noon \u202egnp.exe', tags: [['t', 'plans']]});
-  const screen = await open(t, 'ApprovalSheet', sheet(request).props);
+  const screen = await open(t, 'ApprovalSheet', sheet(request, {accountName: 'Matt'}).props);
   const text = screen.text();
   for (const shown of ['Publish a note', 'Requested by Field notes', formatNpub(user), 'Meet at noon \\u202Egnp.exe',
-    'wss://one.example.org/\nwss://two.example.org/', 'Kind 1 · 1 tags', publisher, formatNpub(publisher)]) assert.ok(text.includes(shown), shown);
+    'wss://one.example.org/\nwss://two.example.org/', 'Signing as\nMatt\n' + formatNpub(user), 'Event kind 1 · 1 tag', publisher, formatNpub(publisher)]) assert.ok(text.includes(shown), shown);
   assert.ok(!text.includes('\u202e'));
 
   assert.ok(!text.includes(request.event.hash));
@@ -107,18 +108,33 @@ test('long content is paged without hiding its end', async t => {
   assert.equal(screen.disabled('Next page'), true);
 });
 
+test('a like says so, names its post and shows no bare plus sign', async t => {
+  const post = hex(0x61), author = hex(0x62);
+  const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 7, content: '+', tags: [['e', hex(0x60)], ['e', post], ['p', author]]})).props);
+  assert.match(screen.text(), /^[\s\S]*Like a post\nRequested by/);
+  assert.ok(screen.text().includes(`Post\n${post}\nAuthor\n${author}`));
+  assert.doesNotMatch(screen.text(), /\n\+\n|Content|Reaction/);
+});
+
+test('an unknown event kind is named as unrecognised and dated in local time', async t => {
+  const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 7777, content: 'x'})).props);
+  assert.match(screen.text(), /Unrecognised action \(kind 7777\)/);
+  const local = new Date(1_700_000_000_000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  assert.ok(screen.text().includes('Dated ' + local));
+});
+
 test('an encrypted message review shows the recipient and readable text, not the ciphertext', async t => {
   const recipient = hex(0x55), event = snapshot({kind: 4, content: 'ciphertext', tags: [['p', recipient]]});
   const screen = await open(t, 'ApprovalSheet', sheet({...item(), event,
     direct: {recipient, encryption: 'nip44', plaintext: 'See you there', event}}).props);
   assert.ok(screen.text().includes('Encrypted for\n' + recipient));
-  assert.match(screen.text(), /NIP-44 kind 4 message\nSee you there/);
+  assert.match(screen.text(), /NIP-44 kind 4 message\nContent\nSee you there/);
   assert.doesNotMatch(screen.text(), /ciphertext/);
 });
 
 test('a profile review lists the public fields and says missing fields are removed', async t => {
   const screen = await open(t, 'ApprovalSheet', sheet(item({kind: 0, content: JSON.stringify({name: 'Ada', about: 'Engines'})})).props);
-  assert.match(screen.text(), /Update your public profile\?/);
+  assert.match(screen.text(), /Update your public profile/);
   assert.match(screen.text(), /Fields left out of the new profile are removed\./);
   assert.match(screen.text(), /Ada/);
   assert.match(screen.text(), /Engines/);
@@ -280,7 +296,7 @@ test('replacing a follow list shows the counts and who is removed, and needs its
   await screen.show(); await screen.act(() => t.mock.timers.tick(700));
   assert.match(screen.text(), /Your follow list has 30 accounts now\. After this it has 2\./);
   assert.ok(screen.text().includes(`Removed · 28\nAda · ${compactPublisher(before[2]!)}`));
-  assert.ok(!screen.text().includes('Event content'));
+  assert.ok(!/Content/.test(screen.text()));
   assert.ok(!screen.text().includes(formatNpub(before[29]!)));
   await screen.press('Show 8 more');
   assert.ok(screen.text().includes(formatNpub(before[29]!)));
@@ -317,5 +333,30 @@ for (const [status, shown, confirmable] of [['checking', /Checking what this cha
     const confirm = '□ Replace my follow list with only the accounts in this request';
     assert.equal(screen.names().includes(confirm), confirmable);
     if (confirmable) { await screen.press(confirm); assert.equal(screen.disabled(APPROVE), false); }
+  });
+}
+
+for (const [statuses, shown] of [[['accepted', 'accepted'], 'Published to 2 relays.'], [['accepted', 'rejected'], null], [['rejected', 'rejected'], null]] as const) {
+  test(`an Outbox publication that was ${statuses.join(' then ')} shows ${shown ? 'a short status' : 'the full results'}`, async t => {
+    const secret = new Uint8Array(32).fill(3), relays = ['wss://one.example.org/', 'wss://two.example.org/'];
+    const event = captureEventSnapshot({kind: 1, content: 'Hello', tags: [], created_at: 1_700_000_000}, getPublicKey(secret), relays);
+    const signed = JSON.parse(JSON.stringify(finalizeEvent({...event.event, tags: []}, secret)));
+    const plan = {requestId: 'wire', event, ancillary: null, ownSource: 'skipped' as const, requiredInboxes: [],
+      destinations: event.destinations.map(relay => ({relay, sources: [{kind: 'explicit' as const}]}))};
+    const outcomes = event.destinations.map((relay, index) => ({relay, eventId: signed.id, status: statuses[index]!, reason: ''}));
+    const receipt = captureOutboxPublicationReceipt(plan, signed, outcomes), request = {...item(), event, outbox: plan};
+    const state = {focusedSessionId: origin.sessionId, reviewPaused: false, current: request as ApprovalItem | null, pending: 1, waiting: 1, pendingSessionIds: []};
+    let snapshotNow = state;
+    const listeners = new Set<() => void>();
+    const service = {subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); }, getSnapshot: () => snapshotNow,
+      revisionChanged() {}, foreground() {}, background() {}, refresh() {}, outboxReceipt: () => receipt,
+      async approve() { snapshotNow = {...state, current: null, pending: 0, waiting: 0}; for (const listener of listeners) listener(); return outcomes; }};
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, workspace: {sessions: [{id: origin.sessionId, title: 'Field notes'}]}});
+    await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+    await screen.press(APPROVE);
+    await screen.act(() => new Promise(resolve => setImmediate(resolve)));
+    if (shown) assert.deepEqual(screen.names(), [shown + ' Dismiss status']);
+    else assert.match(screen.text(), /Publication results[\s\S]*Rejected/);
   });
 }

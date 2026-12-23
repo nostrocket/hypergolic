@@ -1,5 +1,6 @@
 import { reviewStyles } from './review-styles';
 import {signingReviewText} from './review-text-page';
+import {eventAction, eventSubjects, hasOwnContent} from '../security/event-summary.ts';
 import {ReviewText} from './ReviewText';
 import {ListConfirmation, ListReplacementReview} from './ListReplacementReview';
 import {useReviewControl} from './useReviewControl';
@@ -20,6 +21,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export type ApprovalSheetProps = Readonly<{
   item: ApprovalItem | null;
   nappletTitle: string;
+  /** The name the user knows this identity by, when there is one. */
+  accountName?: string;
   busy: boolean;
   error: string | null;
   onApprove: (id: string, confirmedListId?: string) => void;
@@ -27,16 +30,11 @@ export type ApprovalSheetProps = Readonly<{
   onDismiss: (id: string) => void;
 }>;
 
-const eventKinds = new Map([
-  [0, 'Update your public profile?'], [1, 'Publish a note'], [3, 'Replace your follow list'],
-  [5, 'Request event deletion'], [10002, 'Replace your public relay list'],
-]);
-
 function commonAction(common:NonNullable<ApprovalItem['common']>):string{
   const request=common.request;
   if(request.type==='common.follow')return 'Follow people';
   if(request.type==='common.unfollow')return 'Unfollow people';
-  if(request.type==='common.react')return 'React to event';
+  if(request.type==='common.react')return eventAction(common.publication!.event.event);
   return request.target.type==='event'?'Report event':'Report account';
 }
 
@@ -63,7 +61,7 @@ function requestedAction(item: ApprovalItem): string {
     if (body.deleted) return 'Unpublish public record';
     return body.previous ? 'Update public record' : 'Publish public record';
   }
-  return item.common ? commonAction(item.common) : eventKinds.get(item.event.event.kind) ?? `Event kind ${item.event.event.kind}`;
+  return item.common ? commonAction(item.common) : eventAction(item.event.event);
 }
 
 function AppDataRecordReview({record, content}: {record: NonNullable<ApprovalItem['appData']>['record']; content: string}) {
@@ -168,10 +166,10 @@ function EventReview({item, busy, confirmed, onConfirm}: {
   const {styles} = useShellStyles(createStyles);
   const record = item.appData?.record;
   const content = item.direct?.plaintext ?? item.event.event.content;
+  const plain = !(item.common || item.bookmarks || item.recommendation || record || item.replacement || item.direct);
   if (item.event.event.kind === 0) return <PublicProfileContent content={item.event.event.content}/>;
   return <View style={styles.record}>
     {item.replacement && <ListReplacementReview replacement={item.replacement} confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
-    {(!item.replacement || content !== '') && <Text style={styles.label}>Event content</Text>}
     {item.recommendation && <RecommendationDetails item={item}/>}
     {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
     {item.direct && <View>
@@ -184,11 +182,21 @@ function EventReview({item, busy, confirmed, onConfirm}: {
     {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
     {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
-    <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
+    {plain && eventSubjects(item.event.event).map(subject => <View key={subject.label} style={styles.field}>
+      <Text style={styles.label}>{subject.label}</Text>
+      <ReviewText style={styles.mono} text={subject.values.join('\n')}/>
+    </View>)}
+    {hasOwnContent({...item.event.event, content}) && <>
+      <Text style={styles.label}>{item.event.event.kind === 7 ? 'Reaction' : 'Content'}</Text>
+      <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
+    </>}
   </View>;
 }
 
-function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismiss }: Omit<ApprovalSheetProps, 'item'> & { item: ApprovalItem }) {
+const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined,
+  {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+
+function Review({ item, nappletTitle, accountName, busy, error, onApprove, onReject, onDismiss }: Omit<ApprovalSheetProps, 'item'> & { item: ApprovalItem }) {
   const { styles } = useShellStyles(createStyles);
   const control = useReviewControl(item.id);
   const reject = useRef<ViewInstance>(null);
@@ -227,15 +235,16 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
             <Text style={styles.requester}>Requested by <Text style={styles.source}>{signingReviewText(nappletTitle)}</Text></Text>
           </View>
           <View style={styles.route}>
-            <Text style={styles.label}>Your signing identity</Text>
+            <Text style={styles.label}>Signing as</Text>
+            {accountName && <Text testID="approval-sheet-account" style={styles.source}>{signingReviewText(accountName)}</Text>}
             <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
           </View>
           <EventReview item={item} busy={busy} confirmed={confirmed}
             onConfirm={() => setConfirmedChange(confirmed ? null : comparison)}/>
           <PublicationRoute item={item}/>
           <View style={styles.divider} />
-          <Text style={styles.metadata}>Kind {item.event.event.kind} · {item.event.event.tags.length} tags</Text>
-          <Text style={styles.metadata}>Event time · {new Date(item.event.event.created_at * 1000).toISOString()}</Text>
+          <Text style={styles.metadata}>Dated {localTime(item.event.event.created_at)}</Text>
+          <Text style={styles.metadata}>Event kind {item.event.event.kind} · {item.event.event.tags.length} {item.event.event.tags.length === 1 ? 'tag' : 'tags'}</Text>
           {manifestEventId && <><Text style={styles.label}>Snapshot (kind 5129)</Text><Text selectable style={styles.mono}>{manifestEventId}</Text></>}
           <Text style={styles.label}>Napplet publisher</Text>
           <Text testID="approval-sheet-publisher" selectable style={styles.mono}>{item.origin.publisher}{'\n'}{publisherNpub}</Text>
@@ -263,7 +272,7 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   scroll: { gap: 14, paddingHorizontal: 20, paddingVertical: 16 },
   heading: { gap: 5 },
   requester: { fontFamily: fonts.body, fontSize: 16, color: colors.muted },
-  source: { fontFamily: fonts.strong, color: colors.text },
+  source: { fontFamily: fonts.strong, color: colors.text, fontSize: 16 },
   route: { backgroundColor: colors.raised, padding: 14, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   metadata: { fontFamily: fonts.body, color: colors.muted, fontSize: 14 },
   title: { fontFamily: fonts.strong, color: colors.text, fontSize: 30, letterSpacing: 0.2 },
