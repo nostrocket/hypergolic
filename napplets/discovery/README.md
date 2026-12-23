@@ -16,6 +16,8 @@ pnpm --filter @napplets/discovery exec playwright install chromium webkit
 pnpm --filter @napplets/discovery verify
 ```
 
+The build inlines the [Studio family kit](https://github.com/macro88/napplets/blob/main/packages/family-kit/README.md), copied unchanged into `family-kit/src`, before the directory styles. A shell can supply Theme colours or leave the guest on the system appearance. Search stays at the top of the directory. Only the selected publication’s Open action uses a solid accent, or Search more when a search has found nothing yet.
+
 The build writes `dist/index.html` and `dist/.nip5a-manifest.json`. The unsigned kind-35129 template declares the identifier `napplet-discovery`, the HTML hash, required Relay access and the optional domains below. CI retains both files as `discover-unsigned`. The browser tests use signed fixtures in Chromium and WebKit.
 
 ## Bundling and updates
@@ -39,6 +41,6 @@ The first page opens one standard Relay subscription for early signed rows and a
 
 The initial window starts at refresh time. Load more queries progressively older publications, with up to 20 successful queries per window and bounds of 250 signed events and 4 MiB of verified metadata. The catalog reports a gap if a timestamp boundary saturates the relay limit. When offered, standard Outbox queries report incomplete coverage. Load more retries an incomplete window once before continuing with reachable results. Standard Relay queries can omit unreachable relays without reporting which relays responded. Neither path provides independent cursors for each configured relay.
 
-Search covers loaded titles, descriptions, topics, identifiers and fetched publisher names. It accepts exact signing keys, npubs, named addresses and event IDs. Profile reads prioritize the first 12 matching rows and the detail selection. Search also looks up publisher names for up to 24 loaded rows, within a session-wide limit of 48 publishers. Games, Tools and Creative use signed `t` tags. All also includes publications with unrecognized or missing topics.
+Search covers loaded titles, descriptions, topics, identifiers and fetched publisher names. When a search or category has fewer than five matches, Discover reads older pages by itself until it has five or reaches the window limits above. If a read fails first, it says “Not found yet” and Search more resumes. Search more also looks for further matches after the first five. It accepts exact signing keys, npubs, named addresses and event IDs. Profile reads prioritize the first 12 matching rows and the detail selection. Search also looks up publisher names for up to 24 loaded rows, within a session-wide limit of 48 publishers. Games, Tools and Creative use signed `t` tags. All also includes publications with unrecognized or missing topics.
 
 Verified results stay in memory for this guest session. A failed refresh marks the last results stale and pauses Open until refresh succeeds. A bounded revision record prevents older versions seen on partial relays from replacing versions already observed in this session. The directory does not track NIP-09 deletions, so it has no durable offline index. Release acceptance on Android and iOS requires a separate Hypergolic run.

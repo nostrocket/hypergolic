@@ -13,7 +13,7 @@ The selected listing’s Open button shows a spinner until Hypergolic returns a 
 The portable guest is authored in the separate `napplets` repository. This
 checkout includes its build source, tests and scoped lockfile in
 [`napplets/discovery`](../napplets/discovery). The source corresponds to
-`apps/discovery` at authoring commit `8ccebf091111a304390c9dc45ede7048225a5558`.
+`apps/discovery` at authoring commit `6fe547f5fa82431193e8ad4bd1dec4f88ac157a8`.
 Use Node.js 24.20.0 and pnpm 10.34.5 to reproduce the shipped HTML.
 
 ```sh
@@ -22,7 +22,7 @@ pnpm --dir napplets/discovery run build
 node scripts/import-discovery.mjs --check napplets/discovery/dist/index.html
 ```
 
-For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/8ccebf091111a304390c9dc45ede7048225a5558/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
+For an intentional update, change Discover in the [Studio source](https://github.com/macro88/napplets/tree/6fe547f5fa82431193e8ad4bd1dec4f88ac157a8/apps/discovery). Pin the reviewed Studio commit in the runtime-browser CI job below its portable catalog check. Sync its source and exact
 dependencies, run the guest tests, then import the new build and regenerate
 the native runtime. The importer records the HTML SHA-256 and aggregate version.
 
@@ -70,8 +70,11 @@ offers an explicit retry. If the one-shot read times out after a verified
 preview arrived, Discover keeps the rows and marks coverage partial. An
 optional Outbox query can also indicate incomplete coverage. A plain Relay
 query cannot distinguish an empty response from a reachable subset, so the
-empty state names reachable relays and offers Refresh. Search covers the
-publications loaded so far. [Relay query](relay-query.md) · [Outbox routing](outbox-routing.md)
+empty state names reachable relays and offers Refresh.
+
+A search or category with fewer than five matches reads older pages by itself.
+It stops at five matches or at the existing window limits. Search more looks for
+further matches, or resumes after a failed read. [Relay query](relay-query.md) · [Outbox routing](outbox-routing.md)
 
 ## Details and public recommendations
 
