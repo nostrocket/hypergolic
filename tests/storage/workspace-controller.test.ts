@@ -58,29 +58,134 @@ test('rapid changes retain only the newest pending save without stale revision o
   assert.equal(saved.revision, 2); assert.deepEqual(saved.snapshot, snapshotWorkspace(emptyWorkspace()));
 });
 
-test('failed save stops later writes and retains the current live workspace for recovery', async t => {
+type Disk = Awaited<ReturnType<typeof setup>>['sqlite'];
+const stored = async (database: Awaited<ReturnType<typeof setup>>['database']) => (await database.bindWorkspace(registration()).port.load())!;
+/** Every save fails until `works()` is called. */
+function brokenSaves(sqlite: Disk, message = 'TEST ONLY raw diagnostic') {
+  let attempts = 0;
+  sqlite.onStep = sql => { if (sql.startsWith('UPDATE workspaces')) { attempts++; throw Error(message); } };
+  return {attempts: () => attempts, works: () => { sqlite.onStep = undefined; }};
+}
+
+test('a failed save keeps the workspace usable and unsaved until Retry saves the newest state', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  const disk = brokenSaves(sqlite);
+  controller.change(focusNapplet(seed(), 'one')); await controller.flush();
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().error, controller.getSnapshot().saving], ['failed', null, false]);
+  assert.equal(controller.getSnapshot().workspace.focusedId, 'one');
+  assert.equal(controller.admitView('one'), true);
+  controller.change(emptyWorkspace()); await controller.flush();
+  assert.deepEqual(controller.getSnapshot().workspace, emptyWorkspace());
+  assert.equal(controller.getSnapshot().unsaved, 'failed');
+  controller.retry();
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().saving], ['failed', true]);
+  await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, 'failed');
+  assert.equal(disk.attempts(), 3, 'One attempt for each change and each Retry, and none in between');
+  assert.equal((await stored(database)).snapshot.lastActiveId, 'two');
+  disk.works(); controller.retry(); await controller.flush();
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().saving], [null, false]);
+  assert.deepEqual((await stored(database)).snapshot, snapshotWorkspace(emptyWorkspace()));
+});
+
+test('the next change saves everything after a failed save, without Retry', async t => {
   const { database, sqlite } = await setup(t);
   const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
   sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' });
-  const next = focusNapplet(seed(), 'one');
-  controller.change(next); await controller.flush();
-  assert.equal(controller.getSnapshot().error, 'STORAGE_FAILURE');
-  assert.deepEqual(controller.getSnapshot().workspace, next);
-  const calls = sqlite.calls.length;
+  controller.change(focusNapplet(seed(), 'one')); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, 'failed');
   controller.change(emptyWorkspace()); await controller.flush();
-  assert.equal(sqlite.calls.length, calls);
-  assert.equal((await database.bindWorkspace(registration()).port.load())!.snapshot.lastActiveId, 'two');
+  assert.equal(controller.getSnapshot().unsaved, null);
+  assert.deepEqual((await stored(database)).snapshot, snapshotWorkspace(emptyWorkspace()));
 });
 
-test('lost commit acknowledgement remains indeterminate and restart reads committed state without reseeding', async t => {
+test('a change made during a failing save gets its own attempt', async t => {
   const { database, sqlite } = await setup(t);
   const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  const entered = deferred(), release = deferred(); let failures = 0;
+  sqlite.onStep = async sql => {
+    if (!sql.startsWith('UPDATE workspaces') || failures++) return;
+    entered.resolve(); await release.promise; throw Error('TEST ONLY raw diagnostic');
+  };
+  controller.change(focusNapplet(seed(), 'one')); await entered.promise;
+  controller.change(emptyWorkspace()); release.resolve(); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, null);
+  assert.deepEqual((await stored(database)).snapshot, snapshotWorkspace(emptyWorkspace()));
+});
+
+test('a full disk is named, and saving works again once there is room', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  // SQLite itself refuses to grow the file, with the same error as a full device.
+  const connection = [...sqlite.connections][0]!;
+  const limit = (pages: number) => connection.exec(`PRAGMA max_page_count = ${pages}`);
+  limit(1);
+  const many = Array.from({length: 40}, (_, index) => descriptor('card-' + index)).reduce(openNapplet, emptyWorkspace());
+  controller.change(many); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, 'disk-full');
+  limit(100_000); controller.retry(); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, null);
+  assert.equal((await stored(database)).snapshot.sessions.length, 40);
+});
+
+test('a lost commit acknowledgement is settled by reading the database, not by writing again', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  const writes = () => sqlite.calls.filter(call => call.sql.startsWith('UPDATE workspaces')).length;
+  const before = writes();
   sqlite.faults.push({ prefix: 'COMMIT', mode: 'after' });
   controller.change(emptyWorkspace()); await controller.flush();
-  assert.equal(controller.getSnapshot().error, 'STORAGE_INDETERMINATE'); await database.close();
-  const reopened = await openShellDatabase(sqlite, 'ios');
-  const actual = await openWorkspaceController(reopened.bindWorkspace(registration()), () => { throw Error('no replacement'); }, accept);
-  assert.deepEqual(actual.getSnapshot().workspace, emptyWorkspace());
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().error], [null, null]);
+  assert.equal(writes(), before + 1);
+  controller.change(seed()); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, null);
+  assert.equal((await stored(database)).snapshot.lastActiveId, 'two');
+});
+
+test('an uncertain save stays unsaved while the database cannot be read, then settles on Retry', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  sqlite.faults.push({ prefix: 'COMMIT', mode: 'after' }, { prefix: 'SELECT revision, payload FROM workspaces', mode: 'before', nth: 2 });
+  controller.change(emptyWorkspace()); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, 'failed');
+  controller.retry(); await controller.flush();
+  assert.equal(controller.getSnapshot().unsaved, null);
+  assert.deepEqual((await stored(database)).snapshot, snapshotWorkspace(emptyWorkspace()));
+});
+
+test('a workspace changed by another writer is never overwritten, and the live one stays usable', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  const other = database.bindWorkspace(registration()).port;
+  await other.save(snapshotWorkspace(emptyWorkspace()), (await other.load())!.revision);
+  controller.change(focusNapplet(seed(), 'one')); await controller.flush();
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().error], ['restart', null]);
+  const calls = sqlite.calls.length;
+  controller.retry(); controller.change(focusNapplet(seed(), 'two')); await controller.flush();
+  assert.equal(sqlite.calls.length, calls, 'Nothing more is written');
+  assert.deepEqual([controller.getSnapshot().workspace.focusedId, controller.getSnapshot().saving], ['two', false]);
+  assert.deepEqual((await other.load())!.snapshot, snapshotWorkspace(emptyWorkspace()));
+});
+
+test('a connection that had to be closed asks for a restart and keeps the workspace', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  sqlite.faults.push({ prefix: 'UPDATE workspaces', mode: 'before' }, { prefix: 'IS_TRANSACTION', mode: 'before' });
+  controller.change(focusNapplet(seed(), 'one')); await controller.flush();
+  assert.deepEqual([controller.getSnapshot().unsaved, controller.getSnapshot().error], ['restart', null]);
+  assert.equal(controller.getSnapshot().workspace.focusedId, 'one');
+});
+
+test('an update is refused while the workspace cannot be saved', async t => {
+  const { database, sqlite } = await setup(t);
+  const controller = await openWorkspaceController(database.bindWorkspace(registration()), seed, accept);
+  brokenSaves(sqlite);
+  controller.change(focusNapplet(seed(), 'one')); await controller.flush();
+  const previous = controller.getSnapshot().workspace.sessions[0]!;
+  const next = {...descriptor('next'), version: '05'.repeat(32), eventId: '06'.repeat(32)};
+  await assert.rejects(controller.acceptUpdate({previous, next, assertActive() {}}), assertCode('STORAGE_FAILURE'));
+  assert.equal(controller.getSnapshot().workspace.sessions[0], previous);
 });
 
 test('revocation while a write awaits prevents completion and all queued writes', async t => {

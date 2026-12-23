@@ -85,6 +85,8 @@ export interface ShellProps {
   pendingApprovals?: ReadonlySet<string>;
   canCloseWithoutWarning?: (sessionId: string) => boolean;
   reviewBanner?: ReactNode;
+  /** Tells the person that the workspace is not saved. Shown on every workspace screen, including full screen. */
+  saveNotice?: ReactNode;
   footer?: ReactNode;
   onBeforeClose?: (session: NappletDescriptor) => void;
   onHostEvent?: (event: HostEvent) => void;
@@ -131,7 +133,7 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
-export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
+export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, saveNotice, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
   const owner = useContext(OwnerContext);
@@ -271,6 +273,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
         <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} onAudioOpen={focusSession} />
+        {saveNotice}
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <FeedNotice workspace={workspace} hidden={stageBlocked} />

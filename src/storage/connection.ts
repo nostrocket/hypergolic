@@ -1,4 +1,4 @@
-import { fail, LIMITS, sanitize, ShellStorageError, type RequestOptions, type SQLiteConnection, type SQLiteValue } from './ports.ts';
+import { fail, indeterminate, LIMITS, sanitize, ShellStorageError, type RequestOptions, type SQLiteConnection, type SQLiteValue } from './ports.ts';
 export type Params = SQLiteValue[];
 export type Check = () => void;
 export interface Access {
@@ -28,8 +28,8 @@ export function createConnection(db: SQLiteConnection) {
       if (committed) return fail('STORAGE_INDETERMINATE');
       let active: boolean;
       try { active = await db.isInTransactionAsync(); if (active) await db.execAsync('ROLLBACK'); }
-      catch { await poison(); return fail('STORAGE_INDETERMINATE'); }
-      if (attemptedCommit && !committed && !active) return fail('STORAGE_INDETERMINATE');
+      catch { await poison(); throw indeterminate(error); }
+      if (attemptedCommit && !committed && !active) throw indeterminate(error);
       throw sanitize(error);
     }
   }

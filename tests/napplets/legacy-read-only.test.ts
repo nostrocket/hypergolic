@@ -130,9 +130,9 @@ test('discovered installed unmounted pins persist their newly prepared descripto
   const artifact = await loadEmbeddedTestArtifact();
   const saved = descriptorForPublishedArtifact(artifact, id), next = {...saved, title: 'Reviewed prepared title'};
   let workspace = openNapplet(openNapplet(emptyWorkspace(), saved), source), mounted = false, held = true;
-  const controller: WorkspaceController = {views: new WorkspaceViews(workspace), getSnapshot: () => ({workspace, saving: false, error: null}),
+  const controller: WorkspaceController = {views: new WorkspaceViews(workspace), getSnapshot: () => ({workspace, saving: false, unsaved: null, error: null}),
     canLoadView: () => true, admitView: () => true,
-    subscribe: () => () => {}, change: value => {workspace = value;}, acceptUpdate: async () => { throw Error('Unexpected update'); }, flush: async () => {}, freeze() {}, resume() {}, revoke() {}};
+    subscribe: () => () => {}, change: value => {workspace = value;}, acceptUpdate: async () => { throw Error('Unexpected update'); }, flush: async () => {}, retry() {}, freeze() {}, resume() {}, revoke() {}};
   const transition = {phase: 'ready', session: {workspace: controller, epoch: 1, vault: {selectedPubkey: user}}} as TransitionSnapshot;
   const reviews = new RoutingReviewService();
   const message = {type: 'link.open', id: 'guest-open', url: 'nostr:' + naddrEncode(EMBEDDED_TEST_COORDINATE)};
