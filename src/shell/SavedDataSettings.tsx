@@ -54,8 +54,11 @@ export function SavedDataSettings({service}: {service: SavedDataService}) {
   const remove = (row: SavedNapplet) => run(signal => service.remove(row, {signal}), `Data removed for ${row.title}.`,
     'The data may not be fully removed. Try again.');
   const {rows, busy, status} = state;
+  const [proof, setProof] = useState("");
   return <View style={styles.group}>
     <Text style={styles.detail}>What each napplet saved for this identity on this device. An update keeps one previous copy, which counts towards the size.</Text>
+    {service.proof && <ShellPressable testID="update-proof" accessibilityRole="button" onPress={() => { void service.proof!().then(setProof, error => setProof("FAILED " + String(error))); }} style={styles.button}><Text style={styles.action}>Run update proof</Text></ShellPressable>}
+    {proof !== "" && <Text testID="update-proof-result" style={styles.detail}>{proof}</Text>}
     {rows?.map(row => <Row key={idOf(row)} row={row} busy={busy} remove={remove}/>)}
     {rows?.length === 0 && <Text testID="saved-data-empty" style={styles.detail}>No napplet has saved anything for this identity.</Text>}
     {status !== '' && <Text testID="saved-data-status" accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>}

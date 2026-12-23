@@ -12,6 +12,7 @@ import {publishedAppLabel} from './published-identity.ts';
 type Stores = Readonly<{database: Pick<ShellDatabase, 'bindSavedData' | 'bindWorkspace' | 'eraseUser'>; settings: ConfigStore}>;
 export type SavedNapplet = SavedApp & Readonly<{title: string; bytes: number; openCards: number}>;
 export interface SavedDataService {
+  proof?(): Promise<string>;
   list(options?: RequestOptions): Promise<readonly SavedNapplet[]>;
   /** Permanently deletes the napplet's saved data, files and settings. Its permissions and shortcut stay. */
   remove(napplet: SavedApp, options?: RequestOptions): Promise<readonly SavedNapplet[]>;
