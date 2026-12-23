@@ -289,9 +289,27 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @napplets/discovery build
           node ../scripts/import-discovery.mjs --check apps/discovery/dist/index.html
+      # Publisher pages come from outside hosts. Every restored byte is still checked against its pin.
+      - name: Restore pinned publisher pages
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: &guest-pages |
+            runtime/.test-fixtures/legacy/*.html
+            runtime/.test-fixtures/presentation/*.html
+          key: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-newest
+          restore-keys: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-
       - name: Build the runtime and run its SDK suites on Chromium and WebKit
         id: runtime-verification
         run: pnpm verify
+      - name: Count tests skipped for unavailable pages
+        if: ${{ !cancelled() && steps.runtime-verification.outcome != 'skipped' }}
+        run: test ! -f test-results/results.json || node tools/report-unavailable-fixtures.mjs
+      - name: Save newly fetched publisher pages
+        if: ${{ !cancelled() && hashFiles('runtime/.test-fixtures/legacy/*.html', 'runtime/.test-fixtures/presentation/*.html') != '' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: *guest-pages
+          key: guest-pages-${{ hashFiles('runtime/fixtures/legacy-manifest.json', 'runtime/fixtures/reviewed-presentation-manifest.json') }}-${{ hashFiles('runtime/.test-fixtures/legacy/*.html', 'runtime/.test-fixtures/presentation/*.html') }}
       - name: Run the NIP-5D and NAP conformance gate
         if: ${{ !cancelled() && (steps.runtime-verification.outcome == 'success' || steps.runtime-verification.outcome == 'failure') }}
         working-directory: .
