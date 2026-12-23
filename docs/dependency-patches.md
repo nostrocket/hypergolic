@@ -51,9 +51,9 @@ duplicates when that field was absent.
 ## Scoped overrides
 
 Root overrides pin compatible security or tooling updates for fast-uri,
-ip-address, brace-expansion, source-map-js, proxy-addr, compression, shell-quote,
-MCP SDK, Hono, Zod, qs, body-parser, Hono's Node server, Fallow, xcode's uuid,
-plist, node-forge, minimatch, Terser and ws.
+brace-expansion, source-map-js, compression, shell-quote, Zod, xcode's uuid,
+plist, node-forge, minimatch, Terser and ws. The quality tools have their own
+overrides, including the MCP SDK and Hono.
 The manifests are the version authority. Runtime and lab projects have separate
 lockfiles and pins; review all installed projects when auditing the repository.
 
@@ -69,8 +69,8 @@ Expo's Xcode project reader uses `plist@5.2.2` through `simple-plist` to address
 GHSA-rwwr-mcmf-whxp. This crosses the declared major range: plist 5 is an ES
 module, which the pinned Node loads from CommonJS. `pnpm run test:quality` checks
 that the consumer still reads and writes XML and binary property lists. The
-quality tools pin `es-toolkit@1.53.1` to address GHSA-mc5p-3gj7-h877, and both
-projects pin `hono@4.13.26` to address GHSA-fchq-xxfc-3c5m.
+quality tools pin `es-toolkit@1.53.1` to address GHSA-mc5p-3gj7-h877, and
+`hono@4.13.26` to address GHSA-fchq-xxfc-3c5m.
 
 The Expo 58.0.24 update retains the Config merge and Metro workspace patches on
 58.0.12 and 58.0.22. SecureStore 58.0.3 adds SwiftPM packaging; its native bridge

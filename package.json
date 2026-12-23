@@ -19,7 +19,6 @@
     "quality:install": "pnpm --dir tools/quality install --frozen-lockfile",
     "audit": "pnpm audit --audit-level=high && pnpm --dir runtime audit --audit-level=high && pnpm --dir tools/quality audit --audit-level=high",
     "check": "pnpm run typecheck && pnpm run doctor:expo && pnpm run doctor:react && pnpm run doctor:slop && pnpm run audit",
-    "gsd:install": "gsd-core --codex --local",
     "runtime:install": "pnpm --dir runtime install --frozen-lockfile",
     "runtime:build": "node scripts/build-runtime.mjs",
     "runtime:test": "pnpm --dir runtime verify",
@@ -88,7 +87,6 @@
     "rxjs": "7.8.2"
   },
   "devDependencies": {
-    "@opengsd/gsd-core": "1.13.0",
     "@types/node": "26.5.0",
     "@types/react": "19.3.0",
     "expo-doctor": "1.20.4",
@@ -99,21 +97,13 @@
   "pnpm": {
     "overrides": {
       "fast-uri@3.1.7": "3.1.9",
-      "ip-address@10.7.0": "10.7.4",
       "brace-expansion@5.0.9": "5.0.12",
       "xcode>uuid": "11.1.1",
       "source-map-js": "1.2.2",
-      "proxy-addr": "2.0.8",
       "compression": "1.8.2",
       "cross-spawn@7": "7.1.2",
       "shell-quote@1.10.0": "1.11.0",
-      "@modelcontextprotocol/sdk@1.30.0": "1.32.0",
-      "hono@4": "4.13.26",
       "zod@4": "4.6.6",
-      "qs@6.16.0": "6.16.1",
-      "body-parser@2.3.0": "2.4.0",
-      "@hono/node-server@2.1.1": "2.1.6",
-      "@opengsd/gsd-core@1.13.0>fallow": "3.34.0",
       "@babel/core@7.29.7>semver": "7.8.6",
       "@babel/helper-compilation-targets@7.29.7>semver": "7.8.6",
       "@babel/helper-create-class-features-plugin@7.29.7>semver": "7.8.6",
