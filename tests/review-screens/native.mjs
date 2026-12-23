@@ -44,10 +44,12 @@ export const AppState = {
   },
 };
 export const AccessibilityInfo = {
+  announceForAccessibility() {},
   sendAccessibilityEvent(target) { device.accessibilityFocus = target; },
   isReduceMotionEnabled: async () => true,
   addEventListener: () => ({remove() {}}),
 };
+export const Alert = {alert() { throw Error('TEST: alert shown'); }};
 export const Keyboard = {dismiss() {}, addListener: () => ({remove() {}})};
 export const BackHandler = {addEventListener: () => ({remove() {}})};
 export const PermissionsAndroid = {requestMultiple: async () => { throw Error('TEST: permission requested'); }};

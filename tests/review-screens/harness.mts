@@ -21,7 +21,7 @@ type Device = {
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
   | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'WaitingInviteSheet'
-  | 'IdentityListSettings';
+  | 'IdentityListSettings' | 'Home';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;

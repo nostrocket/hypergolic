@@ -108,7 +108,7 @@ function assertPublishedSession(session: NappletDescriptor): void {
 
 /** Validate only the durable source claims; published rows are not verified artifacts until reopened. */
 export function assertWorkspaceAvailability(workspace: Workspace): void {
-  for (const session of [...workspace.sessions, ...(workspace.pins ?? [])]) {
+  for (const session of [...workspace.sessions, ...(workspace.pins ?? []), ...(workspace.closed ?? [])]) {
     if (session.source === 'published') assertPublishedSession(session);
     else {
       try { resolveBundledSession(session); }
