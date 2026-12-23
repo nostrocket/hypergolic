@@ -152,6 +152,9 @@ public final class HypergolicSignerCoreModule: Module {
       guard let revision = try? nativeVaultRevision(revision) else { return nil }
       return try nativeVaultResult { try nativeVault.lease().handoffs.preparationState(vaultID: vaultID, revision: revision, attemptID: attemptID) }
     }
+    AsyncFunction("recoverNativeVaultAsync") { () async throws -> String in
+      try await nativeVaultResult { try await nativeVault.lease().session().recover() }
+    }
     AsyncFunction("createNativeIdentityAsync") { (vaultID: String, revision: Double) async throws -> String in
       try await nativeVaultResult {
         let revision = try nativeVaultRevision(revision); try nativeVaultID(vaultID)

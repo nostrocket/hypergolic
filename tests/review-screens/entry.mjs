@@ -11,3 +11,4 @@ export {IdentityListReview} from '../../src/shell/IdentityListReview';
 export {IdentityBackup} from '../../src/shell/IdentityBackup';
 export {FirstRun} from '../../src/shell/FirstRun';
 export {BackupReminder} from './backup-reminder';
+export {IdentityRecovery} from '../../src/shell/IdentityRecovery';

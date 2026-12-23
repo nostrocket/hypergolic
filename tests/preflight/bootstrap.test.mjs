@@ -15,8 +15,9 @@ async function settled(module) {
  await completed;
 }
 function recoveryText(module) {
- const screen = module.IdentityEntry();
- return textOf(screen.type(screen.props));
+ let screen = module.IdentityEntry();
+ while (typeof screen.type === 'function') screen = screen.type(screen.props);
+ return textOf(screen);
 }
 function textOf(element) {
  if(element===null||element===undefined||typeof element==='boolean') return '';
@@ -47,7 +48,7 @@ test('actual state/entry renders device-required and repeated starts never retry
 for(const value of [null,undefined,0,1,'false','true']) test(`malformed availability ${String(value)} stays recovery-required before metadata`,async()=>{
  const module=await fresh(); module.fixture.available=value;
  await settled(module);
- assert.deepEqual(module.getIdentityState(),{status:'recovery-required'});
+ assert.deepEqual(module.getIdentityState(),{status:'recovery-required',code:'STORAGE_FAILURE'});
  assert.match(recoveryText(module),/Your identity needs attention/);
  noIdentityEffects(module.fixture.calls);
 });

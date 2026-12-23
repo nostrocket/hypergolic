@@ -16,11 +16,12 @@ type Device = {
   window: {width: number; height: number; scale: number; fontScale: number};
   platform: {OS: string; Version: string | number};
   focused: object | null; accessibilityFocus: object | null; children: Node[];
+  modules: Record<string, object>;
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview' | 'IdentityBackup'
-  | 'FirstRun' | 'BackupReminder';
+  | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;

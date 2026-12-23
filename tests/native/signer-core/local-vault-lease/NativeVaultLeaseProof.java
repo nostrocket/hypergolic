@@ -307,6 +307,70 @@ public final class NativeVaultLeaseProof {
       }
     }
   }
+  private static Path kept(Path dir) { return dir.resolve("native-signer-damaged-1/vault.bin"); }
+  private static JSONObject restore(Owner owner, JSONObject empty) {
+    String handle = new JSONObject(owner.vault.prepareImport(owner.identity, key(9), id(empty), rev(empty))).getString("handle");
+    return new JSONObject(owner.vault.commitImport(owner.identity, handle, id(empty), rev(empty)));
+  }
+  /** A record that cannot be opened survives a restore byte for byte, whatever happens to the restore. */
+  private static void recovery(Path dir, String damage) throws Exception {
+    Path file = dir.resolve("native-signer/vault.bin");
+    try (Owner owner = new Owner(dir)) {
+      owner.open();
+      denied(() -> owner.vault.recover(owner.identity), "healthy vault entered recovery");
+    }
+    byte[] healthy = Files.readAllBytes(file);
+    if (damage.equals("tag")) {
+      byte[] changed = healthy.clone(); changed[changed.length - 1] ^= 1; Files.write(file, changed);
+    } else if (damage.equals("missing")) Files.delete(file);
+    else KeyStoreProvider.keys.clear();
+    byte[] stored = Files.exists(file) ? Files.readAllBytes(file) : null;
+    try (Owner owner = new Owner(dir)) {
+      denied(() -> owner.vault.recover(owner.identity), "recovery started before a failed open");
+      denied(() -> owner.vault.open(owner.identity), damage + " vault opened");
+      denied(() -> owner.vault.recover(new Object()), "foreign owner started recovery");
+      JSONObject empty = new JSONObject(owner.vault.recover(owner.identity));
+      check(empty.getJSONArray("identities").length() == 0, "recovery starts without an identity");
+      denied(() -> owner.vault.create(owner.identity, id(empty), rev(empty)), "recovery created a new identity");
+      String abandoned = new JSONObject(owner.vault.prepareImport(owner.identity, key(9), id(empty), rev(empty))).getString("handle");
+      owner.vault.cancelImport(owner.identity, abandoned);
+      check(!Files.exists(kept(dir)) && (stored == null || Arrays.equals(stored, Files.readAllBytes(file))), "an abandoned restore moves nothing");
+      if (damage.equals("tag")) {
+        Files.write(file, healthy);
+        denied(() -> restore(owner, empty), "a record that opens again was set aside");
+        check(Arrays.equals(healthy, Files.readAllBytes(file)) && !Files.exists(kept(dir)), "a readable record stays in place");
+        Files.write(file, stored);
+      }
+    }
+    try (Owner owner = new Owner(dir)) {
+      denied(() -> owner.vault.open(owner.identity), "damaged vault opened after a restart");
+      JSONObject empty = new JSONObject(owner.vault.recover(owner.identity));
+      AtomicFile.failWrite = true;
+      try { denied(() -> restore(owner, empty), "failed restore reported success"); }
+      finally { AtomicFile.reset(); }
+      check(!Files.exists(file) && (stored == null || Arrays.equals(stored, Files.readAllBytes(kept(dir)))), "a failed restore keeps the damaged record");
+      check(damage.equals("key") || !KeyStoreProvider.keys.isEmpty(), "a failed restore keeps the wrapping key");
+    }
+    JSONObject restored;
+    try (Owner owner = new Owner(dir)) {
+      denied(() -> owner.vault.open(owner.identity), "an interrupted restore looked like a new installation");
+      restored = restore(owner, new JSONObject(owner.vault.recover(owner.identity)));
+      check(restored.getJSONArray("identities").length() == 1 && restored.getJSONArray("identities").getJSONObject(0).getString("origin").equals("imported"), "restore stores the backed up identity");
+      denied(() -> owner.vault.recover(owner.identity), "a restored vault entered recovery");
+    }
+    try (Owner cold = new Owner(dir)) {
+      check(new JSONObject(cold.vault.open(cold.identity)).toString().equals(restored.toString()), "restored identity survives a restart");
+    }
+    check(stored == null || Arrays.equals(stored, Files.readAllBytes(kept(dir))), "the damaged record is unchanged");
+    if (damage.equals("tag")) {
+      Files.write(file, stored);
+      try (Owner owner = new Owner(dir)) {
+        denied(() -> owner.vault.open(owner.identity), "second damaged vault opened");
+        restore(owner, new JSONObject(owner.vault.recover(owner.identity)));
+      }
+      check(Files.exists(dir.resolve("native-signer-damaged-2/vault.bin")) && Arrays.equals(stored, Files.readAllBytes(kept(dir))), "a second restore keeps both records");
+    }
+  }
   private static void failedFirstWrite(Path dir) throws Exception {
     try (Owner owner = new Owner(dir)) {
       JSONObject empty = new JSONObject(owner.vault.open(owner.identity));
@@ -332,6 +396,10 @@ public final class NativeVaultLeaseProof {
     }
     failedFirstWrite(Files.createDirectory(root.resolve("first-failure")));
     KeyStoreProvider.keys.clear();
+    for (String damage : new String[]{"tag", "missing", "key"}) {
+      recovery(Files.createDirectory(root.resolve("recovery-" + damage)), damage);
+      KeyStoreProvider.keys.clear();
+    }
     selectionAndLifecycle(Files.createDirectory(root.resolve("selection")));
     KeyStoreProvider.keys.clear();
     candidateExpiry(Files.createDirectory(root.resolve("expiry")));

@@ -74,7 +74,7 @@ import { createNativeIdentityActions, type IdentitySettingsActions } from './nat
 import type { NativeVaultModule } from './native-vault-contract';
 import { VaultError } from './identity-vault-model';
 import { IdentityDeviceRequired } from './identity-device-required';
-import { NativeIdentityVault, type IdentitySetup } from './native-identity-vault';
+import { NativeIdentityVault, type IdentityRecovery, type IdentitySetup } from './native-identity-vault';
 import { formatNpub } from './public-identity';
 import { openShellDatabase } from '../storage/database';
 import { IdentityTransition } from './identity-transition';
@@ -278,7 +278,8 @@ function createWorkspaceUploads(vault:NativeIdentityVault,transition:IdentityTra
 }
 
 /** Dynamically imported only after the native process claim succeeds. */
-export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise<void>, presentSetup?: (setup: IdentitySetup) => void): Promise<TrustedIdentityOwner> {
+export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise<void>, presentSetup?: (setup: IdentitySetup) => void,
+  presentRecovery?: (recovery: IdentityRecovery) => void): Promise<TrustedIdentityOwner> {
   const platform = Platform.OS;
   if (platform !== 'android' && platform !== 'ios') throw new VaultError('STORAGE_FAILURE');
   const native = requireNativeModule<NativeVaultModule>('HypergolicSignerCore');
@@ -293,18 +294,18 @@ export async function openTrustedIdentityOwner(waitForVaultRetry?: () => Promise
   const blockStorage = new SQLiteStorage('hypergolic-hard-blocks-v1.db');
   const vault = new NativeIdentityVault(native, {
     prepare: async (vaultId,account) => (await getNeighborCatalog()).markIdentityErasure(vaultId,account),
-    reconcile: async snapshot => {
+    reconcile: async (snapshot, restored) => {
       await (await getNeighborCatalog()).reconcileIdentityErasures(snapshot.vaultId,
         snapshot.identities.map(i=>i.pubkey),snapshot.pendingDeletion,neighborLink.deleteIdentity);
       // A display preference must never prevent reopening a healthy vault. Reconcile again on the next open.
-      await keyNames.reconcile(snapshot).catch(() => undefined);
+      await keyNames.reconcile(snapshot, restored).catch(() => undefined);
       await backupReminders.reconcile(snapshot).catch(() => undefined);
-      try { reconcileHardBlocks(blockStorage, snapshot); } catch { /* Retry when the vault is reopened. */ }
+      try { reconcileHardBlocks(blockStorage, snapshot, restored); } catch { /* Retry when the vault is reopened. */ }
     },
   });
   const actions = createNativeIdentityActions(vault, () => { void backupReminders.backedUp().catch(() => undefined); });
   try {
-    await vault.open(waitForVaultRetry, presentSetup);
+    await vault.open(waitForVaultRetry, presentSetup, presentRecovery);
     return Object.freeze({ ...await openOwnerWorkspace(vault, platform, blockStorage, backupReminders), formatNpub, actions, keyNames, backupReminders });
   } catch (error) {
     await Promise.allSettled([nameStorage.closeAsync(), reminderStorage.closeAsync(), blockStorage.closeAsync()]);

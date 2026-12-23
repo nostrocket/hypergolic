@@ -1,6 +1,7 @@
 import type {IdentitySession} from '../security/identity-transition.ts';
-import type {Identity, VaultSnapshot} from '../security/identity-vault-model.ts';
+import type {VaultSnapshot} from '../security/identity-vault-model.ts';
 import {publicKey} from '../storage/codec.ts';
+import {identityRecord, sortIdentityRecords} from './vault-records.ts';
 
 type Storage = {
   getItemSync(key: string): string | null;
@@ -10,14 +11,14 @@ type Storage = {
 const EMPTY: readonly string[] = Object.freeze([]);
 const LIMIT = 256;
 
-function record(vault: VaultSnapshot, identity: Identity) {
-  return [vault.vaultId, identity.pubkey, identity.addedAt].join(':');
-}
-
-export function reconcileHardBlocks(storage: {getAllKeysSync(): string[]; removeItemSync(key: string): boolean}, vault: VaultSnapshot) {
-  const live = new Set<string>();
-  for (const identity of vault.identities) if (identity.status === 'active') live.add(record(vault, identity));
-  for (const key of storage.getAllKeysSync()) if (!live.has(key)) storage.removeItemSync(key);
+export function reconcileHardBlocks(storage: Storage & {getAllKeysSync(): string[]; removeItemSync(key: string): boolean}, vault: VaultSnapshot, restored = false) {
+  const {moves, stale} = sortIdentityRecords(storage.getAllKeysSync(), vault, restored);
+  for (const [from, to] of moves) {
+    const value = storage.getItemSync(from);
+    if (value !== null) storage.setItemSync(to, value);
+    storage.removeItemSync(from);
+  }
+  for (const key of stale) storage.removeItemSync(key);
 }
 
 type BlockOwner = Pick<IdentitySession, 'vault' | 'epoch'>;
@@ -26,7 +27,7 @@ function accountKey(session: BlockOwner) {
   const {vault} = session;
   const identity = vault.identities.find(row => row.pubkey === vault.selectedPubkey && row.status === 'active');
   if (!identity) throw Error('Identity unavailable');
-  return record(vault, identity);
+  return identityRecord(vault, identity);
 }
 
 export function createHardBlocks(storage: Storage, selected: () => BlockOwner | null) {

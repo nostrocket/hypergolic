@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { secret, pubkey, second, first, candidate, harness, event, authority } from './native-vault-harness.ts';
 import { finalizeEvent } from 'nostr-tools/pure';
-import { captureNativeVaultSnapshot, type IdentitySetup } from '../../src/security/native-identity-vault.ts';
+import { captureNativeVaultSnapshot } from '../../src/security/native-vault-wire.ts';
+import { NativeIdentityVault, type IdentityRecovery, type IdentitySetup } from '../../src/security/native-identity-vault.ts';
 import { createNativeIdentityActions } from '../../src/security/native-identity-actions.ts';
 import { captureSigningMethods } from '../../src/security/signing-methods.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
@@ -584,4 +585,64 @@ test('only a delivered or written backup is reported as a backup', async () => {
   assert.equal(reported, 1);
   actions.confirmWrittenBackup();
   assert.equal(reported, 2);
+});
+
+/** Opens an installation whose vault is damaged and waits for the recovery screen's actions. */
+async function damagedInstallation(code: string) {
+  const { vault, module, calls } = harness();
+  module.openNativeVaultAsync = async () => { throw { code }; };
+  module.recoverNativeVaultAsync = async () => { calls.push('recover'); return empty; };
+  let show!: (recovery: IdentityRecovery) => void;
+  const shown = new Promise<IdentityRecovery>(resolve => { show = resolve; });
+  const opening = vault.open(undefined, () => assert.fail('choices shown'), show);
+  opening.catch(() => undefined);
+  return { vault, module, calls, opening, recovery: await shown };
+}
+const restoredOnly = JSON.stringify({ ...first, revision: 2, selectedPubkey: second,
+  identities: [{ pubkey: second, addedAt: 2, origin: 'imported', status: 'active' }] });
+
+test('a damaged vault is replaced only by an identity the person restores', async () => {
+  for (const code of ['RECOVERY_REQUIRED', 'CORRUPT_METADATA']) {
+    const { module, calls, opening, recovery } = await damagedInstallation(code);
+    assert.equal(recovery.code, code);
+    assert.deepEqual(calls, []);
+    module.prepareNativeImportAsync = async () => null;
+    assert.equal(await recovery.restore(), false);
+    module.prepareNativeImportAsync = async () => JSON.stringify(candidate);
+    module.commitNativeImportAsync = async () => restoredOnly;
+    assert.equal(await recovery.restore(), true);
+    assert.deepEqual(calls, ['recover']);
+    assert.deepEqual((await opening).identities.map(identity => identity.pubkey), [second]);
+  }
+});
+
+test('a temporary read failure never offers to replace the vault', async () => {
+  for (const code of ['VAULT_READ_UNAVAILABLE', 'STORAGE_FAILURE', 'AUTHORIZATION_DENIED']) {
+    const { vault, module } = harness();
+    module.openNativeVaultAsync = async () => { throw { code }; };
+    await assert.rejects(vault.open(undefined, undefined, () => assert.fail('recovery shown')), { code });
+  }
+});
+
+test('a restore that cannot be saved, or a vault that opens again, needs a restart', async () => {
+  const unsaved = await damagedInstallation('CORRUPT_METADATA');
+  unsaved.module.commitNativeImportAsync = async () => { throw { code: 'STORAGE_FAILURE' }; };
+  await assert.rejects(unsaved.recovery.restore(), { code: 'STORAGE_FAILURE' });
+  await assert.rejects(unsaved.opening, { code: 'STORAGE_FAILURE' });
+  const healthy = await damagedInstallation('RECOVERY_REQUIRED');
+  healthy.module.recoverNativeVaultAsync = async () => { throw { code: 'READBACK_FAILED' }; };
+  await assert.rejects(healthy.recovery.restore(), { code: 'READBACK_FAILED' });
+  await assert.rejects(healthy.opening, { code: 'READBACK_FAILED' });
+});
+
+test('only a restore tells the stores to carry records over', async () => {
+  const seen: boolean[] = [];
+  const stores = { prepare: async () => undefined, reconcile: async (_snapshot: unknown, restored: boolean) => { seen.push(restored); } };
+  await new NativeIdentityVault(harness().module, stores).open();
+  const { module } = harness();
+  module.openNativeVaultAsync = async () => { throw { code: 'RECOVERY_REQUIRED' }; };
+  module.recoverNativeVaultAsync = async () => empty;
+  module.commitNativeImportAsync = async () => restoredOnly;
+  await new NativeIdentityVault(module, stores).open(undefined, undefined, recovery => { void recovery.restore(); });
+  assert.deepEqual(seen, [false, true]);
 });

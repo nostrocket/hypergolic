@@ -8,6 +8,7 @@ export const device = {
   focused: null,
   accessibilityFocus: null,
   children: [],
+  modules: {},
   setAppState(next) {
     AppState.currentState = next;
     for (const listener of [...appListeners]) listener(next);
@@ -16,7 +17,7 @@ export const device = {
     AppState.currentState = 'active';
     appListeners.clear();
     nodes = new WeakMap();
-    Object.assign(device, {window: {width: 390, height: 844, scale: 3, fontScale: 1}, focused: null, accessibilityFocus: null, children: []});
+    Object.assign(device, {window: {width: 390, height: 844, scale: 3, fontScale: 1}, focused: null, accessibilityFocus: null, children: [], modules: {}});
   },
 };
 
@@ -95,5 +96,8 @@ export const useSharedValue = value => ({get: () => value, set: next => { value 
 export const useAnimatedStyle = style => style();
 export const withTiming = identity;
 export const requireOptionalNativeModule = () => null;
-export const requireNativeModule = name => { throw Error('TEST: native module ' + name); };
+export const requireNativeModule = name => {
+  if (!device.modules[name]) throw Error('TEST: native module ' + name);
+  return device.modules[name];
+};
 export const requireNativeView = identity;

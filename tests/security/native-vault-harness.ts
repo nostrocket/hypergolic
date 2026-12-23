@@ -19,6 +19,7 @@ export function harness() {
     activateNativeVault: () => true,
     isNativeVaultAvailableAsync: async () => true,
     openNativeVaultAsync: async () => JSON.stringify(saved),
+    recoverNativeVaultAsync: async () => { throw { code: 'AUTHORIZATION_DENIED' }; },
     createNativeIdentityAsync: async () => { calls.push('create'); saved = first; return JSON.stringify(saved); },
     prepareNativeImportAsync: async () => JSON.stringify(candidate),
     cancelNativeImport: handle => { calls.push(`cancel:${handle}`); },

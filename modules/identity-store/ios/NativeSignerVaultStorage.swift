@@ -28,6 +28,11 @@ public actor NativeSignerVaultStorage {
       files: try ExcludedAtomicFiles.applicationSignerStore(), entropy: SystemEntropy())
   }
   public static var isSupportedEnvironment: Bool { IdentityStoreAvailability.isSupportedEnvironment }
+  /// Nothing stored means a new installation, unless a damaged record was set aside and never replaced.
+  private func absent() throws -> Context? {
+    guard try !files.hasSetAside() else { throw StoreFailure.recoveryRequired }
+    return nil
+  }
   private func context() throws -> Context? {
     guard try !keychain.hasLegacyStage() else { throw StoreFailure.recoveryRequired }
     var bytes = try keychain.read(.wrappingKey)
@@ -35,15 +40,15 @@ public actor NativeSignerVaultStorage {
     let guardRecord = try keychain.read(.receipt)
     if guardRecord == nil {
       guard bytes == nil || bytes?.count == 32, try !files.hasArtifacts() else { throw StoreFailure.recoveryRequired }
-      return nil
+      return try absent()
     }
     guard let key = bytes, key.count == 32, let guardRecord, guardRecord.count <= 128,
       let fields = try? JSONSerialization.jsonObject(with: guardRecord) as? [String], fields.count == 2,
       ["HGSV1", "HGSV1-pending"].contains(fields[0]), Receipt.isID(fields[1]) else { throw StoreFailure.recoveryRequired }
     // Reinstall removes the entire protected directory. A missing file inside an
     // established directory is a different condition and still requires recovery.
-    if try !files.directoryExists() { return nil }
-    if fields[0] == "HGSV1-pending", try !files.hasArtifacts() { return nil }
+    if try !files.directoryExists() { return try absent() }
+    if fields[0] == "HGSV1-pending", try !files.hasArtifacts() { return try absent() }
     return Context(vaultID: fields[1], key: SymmetricKey(data: key))
   }
   private func decrypt(_ encrypted: Data, context: Context) throws -> Data {
@@ -66,8 +71,24 @@ public actor NativeSignerVaultStorage {
     try authority.performMutation { try initializeCurrent(vaultID: vaultID, plaintext: plaintext) }
   }
   private func initializeCurrent(vaultID: String, plaintext: Data) throws {
-    guard Receipt.isID(vaultID), try context() == nil,
-      !plaintext.isEmpty, plaintext.count <= Self.maximumBytes - magic.count - 28 else { throw StoreFailure.itemConflict }
+    guard try context() == nil else { throw StoreFailure.itemConflict }
+    try storeFirst(vaultID: vaultID, plaintext: plaintext)
+  }
+  /// Keeps a record that cannot be opened and stores a new one. The caller has just confirmed the damage.
+  /// The wrapping key is reused, so the kept record stays readable to anyone who can later repair it.
+  public func replaceDamaged(vaultID: String, plaintext: Data, authority: any NativeSignerStorageAuthority) throws {
+    try authority.performMutation {
+      guard try !keychain.hasLegacyStage() else { throw StoreFailure.recoveryRequired }
+      let receipt = try keychain.read(.receipt).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] }
+      let former = receipt.flatMap { $0.count == 2 && Receipt.isID($0[1]) ? $0[1] : nil }
+      // A retry after an interrupted restore has already kept the record and has nothing more to move.
+      if try files.hasArtifacts() || !files.hasSetAside() { try files.setAside(label: former ?? "unknown-vault-id") }
+      try storeFirst(vaultID: vaultID, plaintext: plaintext)
+    }
+  }
+  private func storeFirst(vaultID: String, plaintext: Data) throws {
+    guard Receipt.isID(vaultID), !plaintext.isEmpty,
+      plaintext.count <= Self.maximumBytes - magic.count - 28 else { throw StoreFailure.itemConflict }
     var wrapping = try keychain.read(.wrappingKey) ?? Data()
     let needsKey = wrapping.isEmpty
     if needsKey { wrapping = try entropy.bytes(count: 32) }
