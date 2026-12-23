@@ -17,7 +17,7 @@ const template = find<HTMLTemplateElement>('directory-template');
 find('catalog').replaceChildren(template.content);
 template.remove();
 
-const listing = find('listing'), detail = find('detail'), heading = find('heading');
+const listing = find('listing'), detail = find('detail'), searchHeader = find('search-header');
 const search = find<HTMLInputElement>('query'), back = find<HTMLButtonElement>('search-back');
 const clear = find<HTMLButtonElement>('clear');
 const browseControls = find('browse-controls'), feedHeading = find('feed-heading');
@@ -26,6 +26,8 @@ const refresh = find<HTMLButtonElement>('refresh'), scope = find('scope');
 const rowOpenStatus = find('row-open-status');
 const rowOpenAnnouncement = find('row-open-announcement');
 const openingStatus = find('opening-status');
+const FEW_MATCHES = 5;
+const SEARCH_DELAY_MS = 300;
 const categories: ('All' | Category)[] = ['All', 'Games', 'Tools', 'Creative'];
 const profiles = new Map<string, Profile>();
 const attemptedProfiles = new Set<string>();
@@ -62,6 +64,8 @@ let grant: ReturnType<typeof relayGrant>;
 let refreshing = false;
 let checkedAt: number | undefined;
 let restoringFeed = false;
+let wantedMatches = FEW_MATCHES;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const {openButton, updateOpenControls} = createOpenControls(() => ({openPending, blocked: stale || refreshing}), requestOpen);
 const community = new CommunityFeed(find('community-recommendation'), query, (publication, control) => {
   const entry = directoryEntries().find(item => item.publication.address === publication.address);
@@ -88,10 +92,7 @@ function focus(element: HTMLElement): void {
 function enterSearch(): void {
   if (homeFilters) return;
   homeFilters = { category: selectedCategory, scroll: window.scrollY };
-  heading.textContent = 'Search results';
-  find('eyebrow').textContent = 'Search results';
-  back.hidden = false;
-  listing.classList.add('search-mode');
+  searchHeader.hidden = false;
 }
 
 function leaveSearch(): void {
@@ -101,10 +102,7 @@ function leaveSearch(): void {
   homeFilters = undefined;
   selectedCategory = previous.category;
   search.value = '';
-  heading.textContent = 'Discover';
-  find('eyebrow').textContent = 'Napplet directory';
-  back.hidden = true;
-  listing.classList.remove('search-mode');
+  searchHeader.hidden = true;
   restoringFeed = true;
   renderList();
   window.scrollTo(0, previous.scroll);
@@ -129,6 +127,9 @@ function placeRowFeedback(): void {
 
 function updateResults(): void {
   clearRowFeedback();
+  wantedMatches = FEW_MATCHES;
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
   renderList(false);
   const headingTop = feedHeading.getBoundingClientRect().top;
   const controlsBottom = browseControls.getBoundingClientRect().bottom;
@@ -144,7 +145,11 @@ find('search-form').addEventListener('submit', event => {
   updateResults();
   focus(feedHeading);
 });
-more.addEventListener('click', () => { clearRowFeedback(); void load(false); });
+more.addEventListener('click', () => {
+  clearRowFeedback();
+  if (!loading && isFiltered()) wantedMatches = visibleEntries.length + FEW_MATCHES;
+  void load(false);
+});
 refresh.addEventListener('click', () => { clearRowFeedback(); void load(true); });
 
 function renderList(preserve = true): void {
@@ -155,6 +160,25 @@ function renderList(preserve = true): void {
 function directoryEntries(): BrowsableEntry[] {
   const now = Math.floor(Date.now() / 1000);
   return directory.entries(pager?.entries ?? [], pager?.checkedAt ?? now, history);
+}
+
+function isFiltered(): boolean {
+  return Boolean(search.value.trim()) || selectedCategory !== 'All';
+}
+
+/** A search with few matches reads older pages until it has enough or the pager reaches its limit. */
+function wantsOlderPages(): boolean {
+  return isFiltered() && !selected && relayAccess && !readFailed && !stale && !refreshing &&
+    Boolean(pager && !pager.done) && visibleEntries.length < wantedMatches;
+}
+
+function continueSearch(): void {
+  if (loading || searchTimer !== undefined || !wantsOlderPages()) return;
+  // Wait for a pause in typing so a half-entered word does not start a read.
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined;
+    if (!loading && wantsOlderPages()) void load(false);
+  }, SEARCH_DELAY_MS);
 }
 
 function renderFeed(): void {
@@ -168,7 +192,7 @@ function renderFeed(): void {
   clear.hidden = !search.value;
   feedHeading.textContent = homeFilters ? needle ? `Results for “${needle}”` : 'Search results' : 'Recently published';
   scope.hidden = !homeFilters;
-  scope.textContent = 'Search covers loaded publications and fetched publisher profiles.';
+  scope.textContent = 'Search checks recent publications first, then older ones.';
   visibleEntries = directoryEntries().filter(({ publication }) =>
     (selectedCategory === 'All' || publication.categories.includes(selectedCategory)) &&
     matchesSearch(publication, needle, profiles.get(publication.publisher)));
@@ -180,8 +204,8 @@ function renderFeed(): void {
   placeRowFeedback();
   if (prior && !listing.hidden && document.activeElement !== active) restoreListFocus(results, prior, wasOpen);
   renderDirectoryStatus({
-    count: visibleEntries.length, filtered: Boolean(needle || selectedCategory !== 'All'),
-    loading, checkedAt, pager, relayAccess, readFailed, stale, entries: directoryEntries(),
+    count: visibleEntries.length, filtered: isFiltered(),
+    searching: wantsOlderPages(), loading, checkedAt, pager, relayAccess, readFailed, stale, entries: directoryEntries(),
     clearFilters() {
       search.value = '';
       selectedCategory = 'All';
@@ -191,6 +215,7 @@ function renderFeed(): void {
   });
   community.setVisible(!homeFilters && selectedCategory === 'All');
   void enrich();
+  continueSearch();
 }
 
 function resetDirectory(): void {
@@ -320,7 +345,7 @@ function closeDetail(): void {
   renderList();
   window.scrollTo(0, previous.scroll);
   const restored = [...results.querySelectorAll<HTMLElement>('[data-row]')].find(control => control.dataset.row === returnKey);
-  focus((returnCommunity ? community.returnTarget(returnCommunity) : restored) ?? heading);
+  focus((returnCommunity ? community.returnTarget(returnCommunity) : restored) ?? search);
   restoringFeed = false;
 }
 
