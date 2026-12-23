@@ -7,17 +7,28 @@ import {requestedAction} from './review-notes';
 import {ShellPressable as Pressable} from './ShellPressable';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 
-/** Which review a request gets. Null until the account's signing method is known. */
+const RETRY_MS = 100, RETRIES = 30;
+
+/** Which review a request gets. Null until the account's signing method is known.
+ * The vault answers one question at a time, so each request asks once and asks again only if it was refused. */
 export function useReviewOwner(service: ApprovalService, item: ApprovalItem | null): 'native' | 'sheet' | null {
   const [known, setKnown] = useState<{id: string; native: boolean} | null>(null);
+  const id = item?.id, user = item?.event.selectedPubkey, conversation = Boolean(item?.conversation);
   useEffect(() => {
-    if (!item) return;
-    let active = true;
-    void service.reviewsNatively(item).then(native => {
-      if (active) setKnown(last => last?.id === item.id && last.native === native ? last : {id: item.id, native});
-    });
-    return () => { active = false; };
-  }, [service, item]);
+    if (id === undefined || user === undefined || conversation) return;
+    let active = true, asking = false, refusals = 0;
+    const settle = (native: boolean) => { if (active) { active = false; clearInterval(timer); setKnown({id, native}); } };
+    const ask = () => {
+      if (!active || asking) return;
+      asking = true;
+      // The sheet leads to the native review too, so a vault that never answers still gets a decision.
+      service.reviewsNatively(user).then(settle, () => { asking = false; if (++refusals > RETRIES) settle(false); });
+    };
+    ask();
+    const timer = setInterval(ask, RETRY_MS);
+    return () => { active = false; clearInterval(timer); };
+  }, [service, id, user, conversation]);
+  if (conversation) return 'native';
   if (!item || known?.id !== item.id) return null;
   return known.native ? 'native' : 'sheet';
 }

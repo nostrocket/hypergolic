@@ -265,11 +265,9 @@ export class ApprovalService {
     const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
     return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
-  /** True when this account's signing method reviews the request itself, so the shell sheet would only repeat it. */
-  async reviewsNatively(item: ApprovalItem): Promise<boolean> {
-    if (item.conversation) return true;
-    try { return await this.effects.reviewsNatively?.(item.event.selectedPubkey) ?? false; } catch { return false; }
-  }
+  /** True when this account's signing method reviews the request itself, so the shell sheet would only repeat it.
+   * Rejects while the vault can't say. That is not a reason to show the sheet for a local key. */
+  async reviewsNatively(user: string): Promise<boolean> { return await this.effects.reviewsNatively?.(user) ?? false; }
   async approve(id: string, review: ApprovalReview = {}): Promise<readonly RelayOutcome[]> {
     this.refresh();
     const item = this.snapshot.current;

@@ -123,7 +123,7 @@ export type OpenScreen = Awaited<ReturnType<typeof open>>;
 
 /** The delay that stops a tap meant for the previous screen from approving this one. */
 const ARMING_DELAY = 700;
-type Clock = Context & {mock: {timers: {enable(options: {apis: 'setTimeout'[]}): void; tick(ms: number): void}}};
+type Clock = Context & {mock: {timers: {enable(options: {apis: ('setTimeout' | 'setInterval')[]}): void; tick(ms: number): void}}};
 /** Checks that the approving control stays off until the dialog has been visible long enough, then leaves it on. */
 export async function becomesReady(t: Clock, screen: OpenScreen, approve: string, effects: () => number) {
   const off = async (when: string) => {

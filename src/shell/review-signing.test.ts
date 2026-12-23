@@ -199,11 +199,11 @@ class Leases implements NativeApprovalLeasePort {
 
 type NativeAnswer = 'approve' | 'REVIEW_DECLINED' | 'REVIEW_PAUSED';
 type Native = {answer: NativeAnswer; reviews: EffectAuthority['review'][]};
-async function workspace(t: Parameters<typeof becomesReady>[0], native?: Native) {
+async function workspace(t: Parameters<typeof becomesReady>[0], native?: Native, reviewsNatively = async () => true) {
   const secret = new Uint8Array(32).fill(3), owner = {...origin, user: getPublicKey(secret)};
   const signed: string[] = [], published: string[] = [];
   const service = new ApprovalService(new Leases(owner), {assertActive() {}}, {
-    ...(native ? {reviewsNatively: async () => true} : {}),
+    ...(native ? {reviewsNatively} : {}),
     async sign({event}, authority) {
       if (native) {
         native.reviews.push(authority.review);
@@ -217,7 +217,7 @@ async function workspace(t: Parameters<typeof becomesReady>[0], native?: Native)
       return destinations.map(relay => ({relay, eventId: event.id, status: 'accepted' as const, reason: ''}));
     },
   });
-  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']});
   service.focus(owner.sessionId);
   for (const token of ['First note', 'Second note']) assert.equal(service.enqueue(token, ['wss://one.example.org']), true);
   const screen = await open(t, 'ApprovalWorkspace', {service, epoch: 1, identity: {keyLabel: 'Matt'}, workspace: {sessions: [{id: owner.sessionId, title: 'Field notes'}]}});
@@ -319,6 +319,42 @@ test('declining and pausing in the native review holds the rest until the user r
   await screen.press('1 request waiting. Review');
   for (let turn = 0; turn < 2; turn++) await settle(screen);
   assert.deepEqual(signed, ['Second note']);
+});
+
+test('a request that arrives while the signing method is being read does not bring back the sheet', async t => {
+  const native: Native = {answer: 'approve', reviews: []}, reads: (() => void)[] = [];
+  // Like the vault, this refuses a second read while one is running.
+  let reading = false;
+  const {screen, service, signed} = await workspace(t, native, async () => {
+    if (reading) throw new VaultError('AUTHORIZATION_DENIED');
+    reading = true;
+    await new Promise<void>(resolve => reads.push(resolve));
+    reading = false;
+    return true;
+  });
+  await screen.act(() => service.enqueue('Third note', ['wss://one.example.org']));
+  await settle(screen);
+  assert.deepEqual([screen.text(), reads.length], ['', 1]);
+  for (let turn = 0; turn < 6; turn++) { reads.shift()?.(); await settle(screen); }
+  assert.deepEqual(signed, ['First note', 'Second note', 'Third note']);
+});
+
+test('a busy vault is asked again, and only one that never answers gets the sheet', async t => {
+  const native: Native = {answer: 'REVIEW_PAUSED', reviews: []};
+  let refusals = 3;
+  const {screen} = await workspace(t, native, async () => { if (refusals-- > 0) throw new VaultError('AUTHORIZATION_DENIED'); return true; });
+  for (let turn = 0; turn < 5; turn++) {
+    assert.deepEqual([screen.names(), native.reviews.length], [[], 0]);
+    await screen.act(() => t.mock.timers.tick(100));
+    await settle(screen);
+    if (native.reviews.length) break;
+  }
+  assert.equal(native.reviews.length, 1);
+  refusals = Infinity;
+  await screen.press('1 request waiting. Review');
+  for (let turn = 0; turn < 40; turn++) { await screen.act(() => t.mock.timers.tick(100)); await settle(screen); }
+  assert.match(screen.text(), /Second note/);
+  assert.equal(native.reviews.length, 1);
 });
 
 const accounts = (count: number, first = 1) => Array.from({length: count}, (_, index) => (first + index).toString(16).padStart(64, '0'));
