@@ -204,6 +204,14 @@ pnpm run test:signer
 pnpm run test:quality
 ```
 
+`test:shell` includes the review screens: signing, routing, launch, update and
+list or message permissions. `tests/review-screens/harness.mts` compiles the
+shipped screens with the esbuild copy in `runtime/node_modules`, so run
+`pnpm run runtime:install` first. React Native's own renderer runs them, and
+`native.mjs` stands in for the platform. When a review screen changes, test what
+it shows, each decision, and that approval waits until the dialog is visible.
+These tests do not cover layout, native dialogs or screen readers.
+
 The root manifest also defines query, subscriptions, resources, uploads, identity,
 links, routing, presentation and Outbox suites. Browser runtime checks use:
 
