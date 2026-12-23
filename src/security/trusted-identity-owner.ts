@@ -164,11 +164,14 @@ async function openOwnerListAccess(platform: 'android' | 'ios', transition: Iden
   return Object.freeze({...access, close() { release(); return access.close(); }});
 }
 
-function bindBackupReminders(reminders: BackupReminders, transition: IdentityTransition, shellUser: ReturnType<typeof createShellUserIdentity>) {
+async function openOwnerTransition(vault: NativeIdentityVault, database: Awaited<ReturnType<typeof openShellDatabase>>, shellUser: ReturnType<typeof createShellUserIdentity>, reminders: BackupReminders): Promise<IdentityTransition> {
+  const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability,
+    synchronizeShellUser:shellUser.synchronize });
   reminders.bind(() => {
     const {vault, epoch} = transition.getSnapshot().session;
     return {vault, signsLocally: shellUser.signsLocally(vault.selectedPubkey, epoch)};
   });
+  return transition;
 }
 
 async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android' | 'ios', blockStorage: SQLiteStorage, backupReminders: BackupReminders): Promise<{ feedNotices: FeedNotices; cvm:CvmService; profileAvatar: ProfileAvatarStore; readSavedProfile: ReadSavedProfile; launchReviewMedia: LaunchReviewMedia; offlineSaves: OfflineSaves | null; notificationSettings: NotificationSettingsService; config: ConfigBroker; notify: NotifyBroker; routing: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog; reviews: RoutingReviewService; settings: RoutingSettingsService}>; listAccess: IdentityListAccess | null; hardBlocks: HardBlocks; transition: IdentityTransition; runtime: RuntimeOwner; approvals: ApprovalService; relaySettings: NativeRelaySettings | null; resourceSettings: NativeResourceSettings | null; uploadSettings: NativeUploadSettings | null; uploads: UploadService; reviewSlot: ReviewSlot; fixturePublisher: FixturePublisher | undefined }> {
@@ -204,9 +207,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
     const feedNotices = new FeedNotices();
     const queries = loadNativeRelayQuery(() => relaySettings?.getSettings().networkRelays ?? []);
     const shellUser = createShellUserIdentity(vault,requireNativeModule<NativeShellUserPort>('HypergolicNappletHost'));
-    const transition = await IdentityTransition.open({ vault, database, seed: initialWorkspaceForBuild, assertAvailable: assertWorkspaceAvailability,
-      synchronizeShellUser:shellUser.synchronize });
-    bindBackupReminders(backupReminders, transition, shellUser);
+    const transition = await openOwnerTransition(vault, database, shellUser, backupReminders);
     releaseRouting = bindRoutingOwner(transition, requireNativeModule<NativeRoutingOwner>('HypergolicNappletHost'));
     releaseLinks = bindLinkOwner(transition, requireNativeModule<NativeLinkOwner>('HypergolicNappletHost'));
     listAccess = await openOwnerListAccess(platform, transition).catch(() => null);
