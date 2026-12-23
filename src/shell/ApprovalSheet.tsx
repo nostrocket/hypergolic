@@ -1,17 +1,19 @@
 import { reviewStyles } from './review-styles';
-import {reviewTextPage, signingReviewText} from './review-text-page';
+import {signingReviewText} from './review-text-page';
+import {ReviewText} from './ReviewText';
+import {ListConfirmation, ListReplacementReview} from './ListReplacementReview';
 import {useReviewControl} from './useReviewControl';
 import { ThumbAction } from './ThumbAction';
 import { publicProfileRows } from './public-profile-review';
 import { TrustedBand } from './TrustedBand';
 import {OutboxReview} from './OutboxReview';
 import { useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewInstance } from 'react-native';
+import { AccessibilityInfo, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
 import { ShellModal as Modal } from './ShellModal';
 import { ShellPressable as Pressable } from './ShellPressable';
 import { formatNpub } from '../security/public-identity.ts';
 import {snapshotEventId} from '../napplets/published-identity';
-import { requiresNewFollowListConfirmation, type ApprovalItem } from '../security/approval-service.ts';
+import { requiresListConfirmation, requiresNewFollowListConfirmation, type ApprovalItem } from '../security/approval-service.ts';
 import { displayFontSize, useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,7 +22,7 @@ export type ApprovalSheetProps = Readonly<{
   nappletTitle: string;
   busy: boolean;
   error: string | null;
-  onApprove: (id: string, confirmedNewListId?: string) => void;
+  onApprove: (id: string, confirmedListId?: string) => void;
   onReject: (id: string) => void;
   onDismiss: (id: string) => void;
 }>;
@@ -78,34 +80,10 @@ function AppDataRecordReview({record, content}: {record: NonNullable<ApprovalIte
   </View>;
 }
 
-function ReviewText({text, style, testID, format}: {text: string; style: StyleProp<TextStyle>; testID?: string; format?: 'json'}) {
-  const { styles } = useShellStyles(createStyles);
-  const [page, setPage] = useState(0);
-  const current = reviewTextPage(text, page, format);
-  return <View>
-    {current.count > 1 && <View style={styles.pageControls}>
-      <Pressable accessibilityRole="button" disabled={current.index === 0} onPress={() => setPage(current.index - 1)} style={styles.details}>
-        <Text style={styles.detailsText}>Previous page</Text>
-      </Pressable>
-      <Text accessibilityLiveRegion="polite" style={styles.value}>Page {current.index + 1} of {current.count}</Text>
-      <Pressable accessibilityRole="button" disabled={current.index + 1 === current.count} onPress={() => setPage(current.index + 1)} style={styles.details}>
-        <Text style={styles.detailsText}>Next page</Text>
-      </Pressable>
-    </View>}
-    <Text testID={testID} selectable style={style}>{current.text}</Text>
-  </View>;
-}
-
-function NewFollowListConsent({confirmed, busy, onChange}: {confirmed: boolean; busy: boolean; onChange(): void}) {
-  const {styles} = useShellStyles(createStyles);
-  return <View style={styles.record}>
-    <Text accessibilityRole="header" style={styles.title}>Create a new follow list?</Text>
-    <Text style={styles.value}>Your configured relays returned no follow list. Publishing this list may replace an existing one held by other relays.</Text>
-    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: confirmed}} disabled={busy}
-      testID="confirm-new-follow-list" onPress={onChange} style={styles.details}>
-      <Text style={styles.detailsText}>{confirmed ? '✓ ' : '□ '}Create a list using only the accounts shown here</Text>
-    </Pressable>
-  </View>;
+function NewFollowListConsent(props: {confirmed: boolean; busy: boolean; onChange(): void}) {
+  return <ListConfirmation {...props} testID="confirm-new-follow-list" title="Create a new follow list?"
+    detail="Your configured relays returned no follow list. Publishing this list may replace an existing one held by other relays."
+    label="Create a list using only the accounts shown here"/>;
 }
 
 function RecommendationDetails({item}: {item: ApprovalItem}) {
@@ -184,14 +162,16 @@ function ListChangeReview({list}: {list: NonNullable<ApprovalItem['bookmarks']>}
   </View>;
 }
 
-function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
-  item: ApprovalItem; busy: boolean; confirmedNewList: boolean; onToggleNewList(): void;
+function EventReview({item, busy, confirmed, onConfirm}: {
+  item: ApprovalItem; busy: boolean; confirmed: boolean; onConfirm(): void;
 }) {
   const {styles} = useShellStyles(createStyles);
   const record = item.appData?.record;
+  const content = item.direct?.plaintext ?? item.event.event.content;
   if (item.event.event.kind === 0) return <PublicProfileContent content={item.event.event.content}/>;
   return <View style={styles.record}>
-    <Text style={styles.label}>Event content</Text>
+    {item.replacement && <ListReplacementReview replacement={item.replacement} confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
+    {(!item.replacement || content !== '') && <Text style={styles.label}>Event content</Text>}
     {item.recommendation && <RecommendationDetails item={item}/>}
     {item.durableDelivery && <Text style={styles.value}>If a relay does not confirm delivery, Hypergolic will retry this signed event at the approved destinations while the app is open.</Text>}
     {item.direct && <View>
@@ -201,10 +181,10 @@ function EventReview({item, busy, confirmedNewList, onToggleNewList}: {
     </View>}
     {item.bookmarks && <ListChangeReview list={item.bookmarks}/>}
     {record && <AppDataRecordReview record={record} content={item.event.event.content}/>}
-    {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmedNewList} busy={busy} onChange={onToggleNewList}/>}
+    {requiresNewFollowListConfirmation(item) && <NewFollowListConsent confirmed={confirmed} busy={busy} onChange={onConfirm}/>}
     {item.common && <><Text style={styles.label}>Targets</Text><Text selectable style={styles.mono}>{commonTargets(item.common)}</Text></>}
     {item.common?.request.type==='common.report'&&<><Text style={styles.label}>Report reason</Text><Text style={styles.value}>{signingReviewText(item.common.request.reason)}</Text></>}
-    <ReviewText testID="approval-sheet-content" style={styles.content} text={item.direct?.plaintext ?? item.event.event.content}/>
+    <ReviewText testID="approval-sheet-content" style={styles.content} text={content}/>
   </View>;
 }
 
@@ -219,9 +199,11 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
   const scrollActions = height < 480 && fontScale > 1.4;
   const publisherNpub = formatNpub(item.origin.publisher);
   const manifestEventId = snapshotEventId(item.origin.appId);
-  const [confirmedNewList, setConfirmedNewList] = useState(false);
-  const needsNewList = requiresNewFollowListConfirmation(item);
-  const approveDisabled = busy || !control.ready || (needsNewList && !confirmedNewList);
+  // A confirmation covers only the comparison it was given for.
+  const [confirmedChange, setConfirmedChange] = useState<unknown>(null);
+  const comparison = item.replacement?.status === 'compared' ? item.replacement.change : item.replacement?.status ?? item.id;
+  const confirmed = confirmedChange === comparison;
+  const approveDisabled = busy || !control.ready || item.replacement?.status === 'checking' || (requiresListConfirmation(item) && !confirmed);
   const decline = () => { if (!busy) onReject(item.id); };
   const dismiss = () => { if (!busy) onDismiss(item.id); };
   const actions = <View style={[styles.actions, wideFooter && styles.actionsLandscape]}>
@@ -229,7 +211,7 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
     <ThumbAction testID="approval-sheet-approve" label={busy ? 'Signing and publishing…' : 'Continue to signer'}
       accessibilityLabel="Continue to signer" disabled={approveDisabled}
       style={wideFooter ? styles.actionLandscape : undefined}
-      onPress={() => onApprove(item.id, confirmedNewList ? item.id : undefined)} />
+      onPress={() => onApprove(item.id, confirmed ? item.id : undefined)} />
   </View>;
   return <Modal visible transparent animationType="none" onRequestClose={decline} onShow={() => {
     control.onShow();
@@ -248,8 +230,8 @@ function Review({ item, nappletTitle, busy, error, onApprove, onReject, onDismis
             <Text style={styles.label}>Your signing identity</Text>
             <Text testID="approval-sheet-identity" selectable style={styles.mono}>{formatNpub(item.event.selectedPubkey)}</Text>
           </View>
-          <EventReview item={item} busy={busy} confirmedNewList={confirmedNewList}
-            onToggleNewList={() => setConfirmedNewList(value => !value)}/>
+          <EventReview item={item} busy={busy} confirmed={confirmed}
+            onConfirm={() => setConfirmedChange(confirmed ? null : comparison)}/>
           <PublicationRoute item={item}/>
           <View style={styles.divider} />
           <Text style={styles.metadata}>Kind {item.event.event.kind} · {item.event.event.tags.length} tags</Text>
@@ -294,7 +276,6 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   value: { fontFamily: fonts.body, color: colors.text, fontSize: 17, lineHeight: 25 },
   mono: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
   destination: { fontFamily: fonts.mono, color: colors.text, fontSize: 13, lineHeight: 20 },
-  pageControls: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8},
   details: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },
   detailsText: { fontFamily: fonts.strong, color: colors.accent, fontSize: 14, },
   json: { fontFamily: fonts.mono, color: colors.muted, fontSize: 12, lineHeight: 18 },

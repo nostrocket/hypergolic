@@ -42,6 +42,21 @@ signing and awaits. Reparse/hash/verify returned signatures and every frozen fie
 without cached verification flags. No secret reaches a guest. See
 [signing core](signing-core.md) and [external signing](external-signing.md).
 
+## Whole-list replacement
+
+A kind 3 or kind 10002 event replaces the user's whole follow or relay list. For
+an ordinary or Outbox publication of either kind, the shell reads the current
+list and shows the old and new counts with the removed, added and changed
+entries. It reads the user's own write relays (for follows) and the configured
+Network and Lookup relays. The requesting napplet cannot choose them.
+
+Approval waits for that read. It then needs a separate confirmation when ten or
+more entries, a quarter of the list or all of it would go, when no relay returned
+a list, or when the list could not be read. A failed read is never shown as an
+empty list. The queue enforces the confirmation as well as the sheet. A
+confirmation covers only the comparison it was given for. Names come from
+profiles and the user's own list; the exact keys stay available.
+
 ## Queue and lifetime
 
 | Native approval bound | Value |

@@ -22,10 +22,10 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
   const timer = setTimeout(() => setStored(current => current === state ? null : current), 8_000);
   return () => clearTimeout(timer);
  }, [state]);
- const approve=(item:ApprovalItem,confirmedNewListId?:string)=>{
+ const approve=(item:ApprovalItem,confirmedListId?:string)=>{
   if(reviewSlot ? !reviewSlot.holdApproval(item) : state?.busy)return;
   const pending:Presentation={service,epoch,id:item.id,sessionId:item.origin.sessionId,held:item,busy:true,receipt:null,outcome:null};setStored(pending);
-  void service.approve(item.id,confirmedNewListId).then(results=>{
+  void service.approve(item.id,confirmedListId).then(results=>{
    const report=service.outboxReceipt(results);
    if (item.conversation && report?.primary.ok) {
     reviewSlot?.releaseApproval(item.id);

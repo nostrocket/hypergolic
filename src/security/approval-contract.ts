@@ -4,6 +4,7 @@ import type {BookmarkGuard} from '../lists/bookmark-mutation.ts';
 import type {AppDataPlan} from '../app-data/app-data-plan.ts';
 import type {CommonSocialPlan} from '../common/social-plan.ts';
 import type {CommonSocialRequest} from '../common/common-contract.ts';
+import {needsListConfirmation, type CurrentListReader, type ListReplacement} from '../lists/list-replacement.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
 import type {SigningHandoffReader} from './signing-handoff.ts';
 import type {OutboxPublishRequest} from '../outbox/publication-contract.ts';
@@ -40,11 +41,18 @@ export type EffectAuthority = Readonly<{ assertActive(): void; signal: AbortSign
 export interface ApprovalEffects extends SigningHandoffReader {
   sign(snapshot: EventSnapshot, execution: EffectAuthority, privateMode?: true | 'direct'): Promise<unknown>;
   publishEvent?(event: VerifiedSignedEvent, destinations: readonly string[], execution: EffectAuthority): Promise<readonly RelayOutcome[]>;
+  /** Reads the follow or relay list that a request would replace. */
+  readonly currentLists?: CurrentListReader;
 }
 export interface TrustedApprovalOwner { assertActive(origin: ApprovalOrigin,domain?:'outbox'|'common'): void }
-export type ApprovalItem = Readonly<{ durableDelivery?: true; direct?: DirectReview; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
+/** `replacement` is present when the event replaces the whole follow or relay list. */
+export type ApprovalItem = Readonly<{ replacement?: ListReplacement; durableDelivery?: true; direct?: DirectReview; bookmarks?: BookmarkGuard; conversation?:string; recommendation?: string; recommendationAction?: 'add'|'remove'; recommendationExcludedRelays?: readonly string[]; id: string; origin: ApprovalOrigin; event: EventSnapshot; outbox?:OutboxPublicationPlan;common?:CommonSocialPlan;appData?:AppDataPlan }>;
 export function requiresNewFollowListConfirmation(item: ApprovalItem): boolean {
   return item.common?.request.type === 'common.follow' && item.common.basis === null;
+}
+/** A list change that much could be lost to needs its own confirmation besides approval. */
+export function requiresListConfirmation(item: ApprovalItem): boolean {
+  return requiresNewFollowListConfirmation(item) || item.replacement !== undefined && needsListConfirmation(item.replacement);
 }
 
 /** `waiting` counts the focused session only; `pending` counts every session. */

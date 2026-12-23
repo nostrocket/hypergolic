@@ -50,7 +50,7 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
     <ContinueToNativeSigner item={shown} blocked={Boolean(held || shell.blocked || cvmShown)} service={service}
       mayApprove={mayApprove} approve={presentation.approve} />
     <ApprovalSheet item={shown?.conversation ? null : shown} nappletTitle={title} busy={held} error={null}
-      onApprove={(id, confirmedNewListId) => {if(mayApprove(id)&&snapshot.current?.id===id)presentation.approve(snapshot.current, confirmedNewListId);}}
+      onApprove={(id, confirmedListId) => {if(mayApprove(id)&&snapshot.current?.id===id)presentation.approve(snapshot.current, confirmedListId);}}
       onReject={id => {if(!held&&mayApprove(id))service.reject(id);}} onDismiss={id => {if(!held&&mayApprove(id))service.dismiss(id);}} />
   </UploadProvider></ApprovalProvider>;
 }

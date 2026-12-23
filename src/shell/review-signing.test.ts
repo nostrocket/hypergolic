@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {finalizeEvent, getPublicKey} from 'nostr-tools/pure';
 import {ApprovalService, type ApprovalItem, type ApprovalOrigin, type NativeApprovalLease, type NativeApprovalLeasePort} from '../security/approval-service.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
-import {formatNpub} from '../security/public-identity.ts';
+import {compactPublisher, formatNpub} from '../security/public-identity.ts';
+import {compareLists, listEntries} from '../lists/list-replacement.ts';
 import {becomesReady, device, hex, open} from '../../tests/review-screens/harness.mts';
 
 const APPROVE = 'Continue to signer', DECLINE = 'Decline', PAUSE = 'Decline and pause reviews';
@@ -263,3 +264,58 @@ test('leaving the app with nothing waiting does not hide the next request', asyn
   await screen.act(() => service.enqueue('Third note', ['wss://one.example.org']));
   assert.match(screen.text(), /Requested by Field notes[\s\S]*Third note/);
 });
+
+const accounts = (count: number, first = 1) => Array.from({length: count}, (_, index) => (first + index).toString(16).padStart(64, '0'));
+const follows = (keys: readonly string[]) => snapshot({kind: 3, content: '', tags: keys.map(key => ['p', key])});
+const replacing = (event: ApprovalItem['event'], before: readonly string[] | null, names: Record<string, string> = {}): ApprovalItem => {
+  const current = before && finalizeEvent({kind: 3, content: '', created_at: 1, tags: before.map(key => ['p', key])}, new Uint8Array(32).fill(3));
+  return {...item(), event, replacement: {list: 'follows', next: listEntries(event.event), status: 'compared', names,
+    change: compareLists({event: current, partial: false}, event.event)}};
+};
+
+test('replacing a follow list shows the counts and who is removed, and needs its own confirmation', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const before = accounts(30), {calls, props} = sheet(replacing(follows(before.slice(0, 2)), before, {[before[2]!]: 'Ada'}));
+  const screen = await open(t, 'ApprovalSheet', props);
+  await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+  assert.match(screen.text(), /Your follow list has 30 accounts now\. After this it has 2\./);
+  assert.ok(screen.text().includes(`Removed · 28\nAda · ${compactPublisher(before[2]!)}`));
+  assert.ok(!screen.text().includes('Event content'));
+  assert.ok(!screen.text().includes(formatNpub(before[29]!)));
+  await screen.press('Show 8 more');
+  assert.ok(screen.text().includes(formatNpub(before[29]!)));
+
+  const confirm = (mark: string) => mark + ' Remove 28 of my 30 accounts';
+  assert.equal(screen.disabled(APPROVE), true);
+  await screen.press(confirm('□'));
+  await screen.press(APPROVE);
+  assert.deepEqual(calls, [['approve', 'request-1', 'request-1']]);
+
+  // A fresh comparison needs a fresh confirmation.
+  await screen.update({...props, item: replacing(follows(before.slice(0, 2)), before)});
+  assert.equal(screen.state(confirm('□')).checked, false);
+  assert.equal(screen.disabled(APPROVE), true);
+});
+
+test('an ordinary follow edit needs no extra confirmation', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const before = accounts(8), screen = await open(t, 'ApprovalSheet', sheet(replacing(follows([...before.slice(1), hex(0x77)]), before)).props);
+  await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+  assert.match(screen.text(), /Removed · 1[\s\S]*Added · 1/);
+  assert.equal(screen.disabled(APPROVE), false);
+});
+
+for (const [status, shown, confirmable] of [['checking', /Checking what this changes in your follow list…/, false],
+  ['unavailable', /could not be read[\s\S]*New list · 1/, true]] as const) {
+  test(`a follow list whose comparison is ${status} cannot be approved with one tap`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const event = follows(accounts(1));
+    const screen = await open(t, 'ApprovalSheet', sheet({...item(), event, replacement: {list: 'follows', next: listEntries(event.event), status}}).props);
+    await screen.show(); await screen.act(() => t.mock.timers.tick(700));
+    assert.match(screen.text(), shown);
+    assert.equal(screen.disabled(APPROVE), true);
+    const confirm = '□ Replace my follow list with only the accounts in this request';
+    assert.equal(screen.names().includes(confirm), confirmable);
+    if (confirmable) { await screen.press(confirm); assert.equal(screen.disabled(APPROVE), false); }
+  });
+}
