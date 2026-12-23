@@ -138,8 +138,13 @@ class SavedData(Journey):
         self.room('identity')
         self.press('settings-public-identity')
         self.driver.tap(self.wait('identity-public-key')); time.sleep(1)
-        self.adb('shell', 'input', 'text', OTHER)
-        self.adb('shell', 'input', 'keyevent', '66')
+        for start in range(0, len(OTHER), 4):  # The field drops keys that arrive too fast.
+            self.adb('shell', 'input', 'text', OTHER[start:start + 4]); time.sleep(0.4)
+            typed = find(self.driver.nodes()[1], 'identity-public-key').get('text')
+            self.expect(typed == OTHER[:start + 4], 'The key field shows ' + str(typed))
+        if re.search(r'mInputShown=true\b', self.adb('shell', 'dumpsys', 'input_method')):
+            self.adb('shell', 'input', 'keyevent', '4')
+        self.press('identity-public-review')
         self.press('identity-change-confirm')
         self.driver.wait(lambda found: selected_npub(found) not in (None, first), 'the second identity')
         second = selected_npub(self.driver.nodes()[1])
