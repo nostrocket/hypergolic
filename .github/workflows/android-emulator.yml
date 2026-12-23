@@ -1,0 +1,88 @@
+name: Android emulator
+# Reports only: main does not require this check until it has proved stable.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  launch-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      HYPERGOLIC_VARIANT: development
+      EXPO_NO_TELEMETRY: '1'
+      IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            runtime/pnpm-lock.yaml
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17.0.20+101'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run runtime:install
+      - run: pnpm run prebuild:android
+      - name: Build the standalone development app for the emulator
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - name: Sign it with a throwaway key
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          key="$RUNNER_TEMP/throwaway.p12"
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass throwaway -alias test \
+            -keyalg RSA -keysize 2048 -validity 2 -dname CN=emulator-test
+          "$tools/zipalign" -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-pass pass:throwaway --out "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/aligned.apk"
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start a disposable offline emulator
+        timeout-minutes: 15
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$manager/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$manager/avdmanager" create avd --force -n journey -k "$IMAGE" -d pixel_6
+          "$ANDROID_HOME/emulator/emulator" -version | head -n 1
+          nohup "$ANDROID_HOME/emulator/emulator" -avd journey -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -camera-back none -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
+          timeout 600 $adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          $adb shell cmd connectivity airplane-mode enable
+          $adb shell settings put secure stylus_handwriting_enabled 0
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            $adb shell settings put global "$scale" 0
+          done
+          $adb install "$RUNNER_TEMP/app.apk"
+      - name: Launch the app and run one short journey
+        timeout-minutes: 15
+        run: python3 -B tests/native/launch_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
+      - name: Save the device log
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/journey"
+          timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 5000 > "$RUNNER_TEMP/journey/logcat.txt" || true
+          cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/journey/" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: android-emulator-journey
+          path: ${{ runner.temp }}/journey/
+          if-no-files-found: warn
+          retention-days: 14
