@@ -2,6 +2,8 @@ name: iOS Simulator
 # Reports only, and only when the signing review or this test changes. It uses an Intel runner because
 # the Apple silicon runners that compile the release build are scarce.
 on:
+  push:
+    branches: [claude/project-thread-dkli2j-sim]
   workflow_dispatch:
 permissions:
   contents: read
@@ -69,6 +71,6 @@ jobs:
       - name: Scratch only, print results
         if: ${{ !cancelled() }}
         run: |
-          find "$RUNNER_TEMP/review" -maxdepth 2 | head -50; python3 -c "import json;print(json.load(open('$RUNNER_TEMP/review/result.json')).get('error'))"
+          cat "$RUNNER_TEMP"/review/attachments/*.txt | head -200; python3 -c "import json;print(json.load(open('$RUNNER_TEMP/review/result.json')).get('error'))"
           find "$RUNNER_TEMP/review" -name "*.log" -size -400k -exec tail -80 {} \;
           for f in "$RUNNER_TEMP"/review/attachments/*.png "$RUNNER_TEMP"/review/*.json; do [ -f "$f" ] || continue; case "$f" in *.png) sips -Z 1000 "$f" >/dev/null;; esac; echo "@@FILE $(basename "$f")"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done

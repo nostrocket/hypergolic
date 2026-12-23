@@ -1,8 +1,6 @@
 name: Android emulator
 # Reports only: main does not require this check until it has proved stable.
 on:
-  push:
-    branches: [claude/project-thread-dkli2j-sim]
   workflow_dispatch:
 permissions:
   contents: read
