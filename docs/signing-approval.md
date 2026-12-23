@@ -52,21 +52,25 @@ without cached verification flags. No secret reaches a guest. See
 | Approved operations | One globally |
 | Signing-publication SDK/client deadline | 660 seconds |
 
-Review is FIFO within focused eligibility; unfocused requests wait and appear in
-overview. Reject advances individual review. Dismiss rejects the current request
-and pauses the queue globally until explicit Resume; changing focus cannot resume
-it. Paused Resume sits below the shell header and reserves space above guest
-content, with a minimum 52-point target. It appears only for a paused focused queue
-outside signing/upload/blocked presentation; it must not overlay guest controls.
+Review is FIFO within focused eligibility; unfocused requests wait and appear
+in overview. Reject and system Back decline the current request and advance to
+the next. “Decline and pause reviews” also pauses the queue globally until
+explicit Resume; changing focus, an app switch or an empty queue cannot resume
+it. The Resume control names how many requests the focused napplet has waiting.
+It sits below the shell header and reserves space above guest content, with a
+minimum 52-point target. It appears only for a paused focused queue outside
+signing/upload/blocked presentation; it must not overlay guest controls.
 
 Focus loss revokes approved work. Background/inactive hides and pauses review,
 retains unapproved requests and revokes approved in-flight authority. Returning
-active still requires Resume. Bounded intentional native handoffs and OS
-authentication have their own exact tickets/attempts; transient authentication
-inactivity cannot create a new grant. Close, account/method changes, accepted
-replacement, navigation/renderer loss, expiry and process death revoke authority.
-Pending requests expire with the process. Only an explicitly remembered
-conversation grant can authorize a fresh matching request after restart.
+active still requires Resume while any of those requests remains. With none
+left, the pause ends and the next request opens normally. Bounded intentional
+native handoffs and OS authentication have their own exact tickets/attempts;
+transient authentication inactivity cannot create a new grant. Close,
+account/method changes, accepted replacement, navigation/renderer loss, expiry
+and process death revoke authority. Pending requests expire with the process.
+Only an explicitly remembered conversation grant can authorize a fresh matching
+request after restart.
 
 Ordinary capability leases remain 25 seconds, with 27-second native-client and
 30-second SDK deadlines. Only signing-publication uses the longer response

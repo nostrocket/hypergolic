@@ -220,26 +220,46 @@ test('declining signs nothing and moves to the next request', async t => {
   assert.deepEqual(signed, []);
 });
 
-for (const [route, leave] of [['the pause button', 'press'], ['the system back gesture', 'back']] as const) {
-  test(`${route} declines one request and holds the rest until the user resumes`, async t => {
-    const {screen, service, signed} = await workspace(t);
-    await (leave === 'press' ? screen.press(PAUSE) : screen.back());
-    assert.deepEqual(screen.names(), ['Resume approvals']);
-    assert.equal(service.getSnapshot().pending, 1);
-    await screen.press('Resume approvals');
-    assert.match(screen.text(), /Second note/);
-    assert.deepEqual(signed, []);
-  });
-}
+test('the pause button declines one request and holds the rest until the user returns to them', async t => {
+  const {screen, service, signed} = await workspace(t);
+  await screen.press(PAUSE);
+  assert.deepEqual(screen.names(), ['1 request waiting. Review']);
+  assert.equal(service.getSnapshot().pending, 1);
+  await screen.press('1 request waiting. Review');
+  assert.match(screen.text(), /Second note/);
+  assert.deepEqual(signed, []);
+});
 
-test('leaving the app hides an unanswered signing request until the user resumes it', async t => {
+test('the system back gesture declines only the visible request and shows the next one', async t => {
+  const {screen, service, signed} = await workspace(t);
+  await screen.back();
+  assert.match(screen.text(), /Second note/);
+  assert.equal(service.getSnapshot().pending, 1);
+  assert.equal(service.getSnapshot().reviewPaused, false);
+  await screen.back();
+  assert.equal(screen.text(), '');
+  assert.deepEqual(signed, []);
+});
+
+test('leaving the app hides unanswered signing requests until the user returns to them', async t => {
   const {screen, signed} = await workspace(t);
   await screen.act(() => device.setAppState('background'));
   assert.doesNotMatch(screen.text(), /First note/);
   await screen.act(() => device.setAppState('active'));
-  assert.deepEqual(screen.names(), ['Resume approvals']);
-  await screen.press('Resume approvals');
+  assert.deepEqual(screen.names(), ['2 requests waiting. Review']);
+  await screen.press('2 requests waiting. Review');
   assert.match(screen.text(), /First note/);
   assert.equal(screen.disabled(APPROVE), true);
   assert.deepEqual(signed, []);
+});
+
+test('leaving the app with nothing waiting does not hide the next request', async t => {
+  const {screen, service} = await workspace(t);
+  await screen.back();
+  await screen.back();
+  await screen.act(() => device.setAppState('background'));
+  await screen.act(() => device.setAppState('active'));
+  assert.deepEqual(screen.names(), []);
+  await screen.act(() => service.enqueue('Third note', ['wss://one.example.org']));
+  assert.match(screen.text(), /Requested by Field notes[\s\S]*Third note/);
 });

@@ -67,6 +67,35 @@ On Windows, use `gradlew.bat`. The output is
 JavaScript and must be signed before installation. Local Android builds do not
 require EAS or an Expo account; Gradle and package registries remain dependencies.
 
+### Android library checksums
+
+Prebuild copies `native/gradle/verification-metadata.xml` into `android/gradle/`,
+pins the checksum of the Gradle download and removes the JitPack repository.
+Gradle then stops when a library, plugin or metadata file is missing from that list
+or its bytes differ. A mismatch on an unchanged version may mean a tampered file.
+Do not regenerate the list to clear it before you know the cause.
+
+After changing Expo, React Native, a native library or the Android Gradle Plugin,
+start from the reviewed list and add the new files:
+
+```sh
+pnpm run prebuild:android
+cd android
+./gradlew --write-verification-metadata sha256 assembleRelease assembleDebug \
+  -PreactNativeArchitectures=arm64-v8a,x86_64
+cp gradle/verification-metadata.xml ../native/gradle/
+cd ..
+```
+
+The Gradle Plugin Portal and Maven Central publish different descriptions of a few
+Kotlin plugins, so those entries have an `also-trust` checksum. Review the diff, and delete the entries for versions that are no longer used. Gradle
+records only your own system's `aapt2` file, so add the `linux`, `osx` and `windows`
+checksums that [Google Maven](https://maven.google.com/web/index.html#com.android.tools.build:aapt2)
+publishes for the same version. For a new Gradle version, take the binary checksum
+from [Gradle's release checksums](https://gradle.org/release-checksums/) and update
+`plugins/withVerifiedGradle.cjs`. See Gradle's
+[dependency verification guide](https://docs.gradle.org/current/userguide/dependency_verification.html).
+
 ## iOS development
 
 Select full Xcode and generate the native project:
@@ -294,6 +323,27 @@ node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 The iOS compile selects the `xcode-27` preview runner and verifies Xcode 27.1 and
 SDK 27.1 before compiling the unsigned iPhoneOS Release build. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
+
+A separate workflow, `android-emulator.yml`, installs the standalone development
+app on a disposable Android 15 emulator and runs one short journey: cold
+launch with a new identity, typing in UX Lab, saved napplet data, one declined and
+one approved signature, then a restart that must keep the identity and the data.
+It reports only, and `main` does not require it until it has proved stable. The
+`android-emulator-journey` artifact holds the screenshots and device log. To run
+the same journey on your own disposable emulator, cut the emulator off from the
+internet, install the app and run:
+
+```sh
+python3 -B tests/native/launch_journey.py --output "$(mktemp -d)"
+```
+
+The approved test note is a real signed event. The workflow therefore runs the
+emulator in a network namespace that has no route out, and the script refuses to
+start while the emulator can reach the internet. Airplane mode is not enough: an
+emulator stays connected.
+
+An emulator pass does not cover protected hardware keys, screen-capture blocking
+or anything else that needs a phone.
 
 ## Test a pre-release napplet in the installed development shell
 
