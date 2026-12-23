@@ -250,15 +250,13 @@ final class KeyJourneyTests: XCTestCase {
     let sheet = app.otherElements["ActivityListView"].firstMatch
     try until("the share sheet", timeout: 40) { sheet.exists }
     capture("share-sheet")
-    let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
-    let outside = app.descendants(matching: .any)["PopoverDismissRegion"]
-    if close.exists && close.isHittable {
-      close.tap()
-    } else if outside.exists {
-      // Between the last button and the sheet. A tap at the very top goes to the status bar instead.
-      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.525)).tap()
-    } else {
-      app.swipeDown(velocity: .fast)
+    // Drawing the sheet takes the system a while the first time, and it ignores taps until then.
+    let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.525))
+    var taps = 0
+    while sheet.exists && taps < 6 {
+      taps += 1; outside.tap()
+      _ = sheet.waitForNonExistence(timeout: 5)
+      print("STEP share-tap-\(taps)-open-\(sheet.exists)")
     }
     try until("the share sheet closed") { !sheet.exists }
     XCTAssertNotEqual(notice, "Backup shared.", "A cancelled share was reported as shared")
