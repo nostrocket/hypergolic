@@ -116,6 +116,8 @@ object NativeSigningSourceFacade {
     return JSONObject().put("pubkey",review.identity).put("kind",24242).put("created_at",created).put("tags",tags)
       .put("content","Upload reviewed file to ${review.destination}").toString()
   }
+  /** The user asked in a native review to hold the remaining requests. It can only withhold reviews. */
+  @JvmStatic fun pauseReviews() = ApprovalTransport.leases.pause()
   @JvmStatic fun cancel(kind: String,token: String) {
     when(kind) {
       "approval" -> ApprovalTransport.cancel(token)

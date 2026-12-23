@@ -155,6 +155,12 @@ public final class NativeApprovalAuthority {
     pausedByUser = true;
     return true;
   }
+  /** Holds every review until resumeReview. An approval in progress stops being valid. */
+  public synchronized void pauseReview() {
+    prune();
+    paused = true;
+    pausedByUser = true;
+  }
   public synchronized boolean resumeReview() {
     prune();
     if (clockFailed || !foreground || !registered(focused) || handoffRetained()) return false;

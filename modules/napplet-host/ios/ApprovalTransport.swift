@@ -395,6 +395,8 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     dispatch(deliveries)
   }
 
+  func pause() { lock.withLock { authority.pauseReview() } }
+
   func resume() {
     var deliveries: [Delivery] = []
     lock.withLock {
@@ -496,6 +498,7 @@ enum ApprovalTransport {
   static func cancel(_ token: String) { registry.cancel(token) }
   static func dismiss(_ token: String) { registry.dismiss(token) }
   static func finish(_ token: String, response: String?) { registry.finish(token, response: response) }
+  static func pause() { registry.pause() }
   static func resume() { registry.resume() }
   static func setFocused(_ generation: String, active: Bool) { registry.setFocused(generation, active: active) }
   static func revoke(_ generation: String) { registry.revoke(generation) }

@@ -64,6 +64,10 @@ public final class AuthorityProof {
     check(a.dismiss(afterRevoked)); a.setForeground(false); a.setForeground(true);
     var held = f.request("held by the user"); check(a.currentReview() == null);
     check(a.resumeReview()); check(a.currentReview().request == held);
+    var signing = a.approve(held); var waiting = f.request("behind the native review");
+    check(a.isApproved(signing)); a.pauseReview(); check(!a.isApproved(signing)); a.cancel(held); check(a.currentReview() == null);
+    a.setForeground(false); a.setForeground(true); check(a.currentReview() == null);
+    check(a.resumeReview()); check(a.currentReview().request == waiting);
   }
   private static void limitsAndReuse() {
     Fixture f = new Fixture(); var a = f.authority;

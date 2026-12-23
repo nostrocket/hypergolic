@@ -45,6 +45,7 @@ public final class ApprovalLeaseRegistry {
     if (active) authority.setFocused(session); else authority.clearFocused(session);
   }
   public synchronized void resume() { authority.resumeReview(); }
+  public synchronized void pause() { authority.pauseReview(); }
   public synchronized String admit(String generation, String snapshot) {
     return admit(generation, snapshot, false);
   }

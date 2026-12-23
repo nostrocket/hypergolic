@@ -1,7 +1,7 @@
 import unittest
 
-from launch_journey import (CheckFailed, Journey, dialog_button, find, napplet_button, napplet_field, napplet_text,
-                            require_disposable_offline, selected_npub, signed_outcome, summary)
+from launch_journey import (CheckFailed, Journey, app_text, dialog_button, find, napplet_button, napplet_field,
+                            napplet_text, require_disposable_offline, selected_npub, signed_outcome, summary)
 
 NPUB = 'npub1' + 'q' * 58
 
@@ -64,9 +64,17 @@ class LaunchJourneyTests(unittest.TestCase):
             signed_outcome([node('approval-outcome', 'Approval was not completed. Dismiss status')])
 
     def test_native_button_text_ignores_capitals(self):
-        button = node(text='APPROVE ONCE', **{'class': 'android.widget.Button'})
+        button = node(text='APPROVE ONCE', enabled='true', **{'class': 'android.widget.Button'})
         self.assertIs(dialog_button([button], 'Approve once'), button)
         self.assertIsNone(dialog_button([button], 'Reject'))
+
+    def test_a_disabled_or_napplet_button_cannot_approve(self):
+        button = {'text': 'Approve once', 'class': 'android.widget.Button'}
+        self.assertIsNone(dialog_button([node(enabled='false', **button)], 'Approve once'))
+        self.assertIsNone(dialog_button([node(enabled='true', depth=1, **button)], 'Approve once'))
+
+    def test_napplet_text_cannot_stand_in_for_the_review(self):
+        self.assertIsNone(app_text(lambda text: text == 'Publish a note')([node(text='Publish a note', depth=1)]))
 
     def test_the_journey_refuses_to_start_while_the_internet_is_reachable(self):
         def device(outcomes):
