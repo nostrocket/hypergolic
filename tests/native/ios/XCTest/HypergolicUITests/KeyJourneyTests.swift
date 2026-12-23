@@ -249,7 +249,14 @@ final class KeyJourneyTests: XCTestCase {
     try until("the share sheet", timeout: 40) { sheet.exists }
     capture("share-sheet")
     let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
-    if close.exists && close.isHittable { close.tap() } else { app.swipeDown(velocity: .fast) }
+    let outside = app.descendants(matching: .any)["PopoverDismissRegion"]
+    if close.exists && close.isHittable {
+      close.tap()
+    } else if outside.exists {
+      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+    } else {
+      app.swipeDown(velocity: .fast)
+    }
     try until("the share sheet closed") { !sheet.exists }
     XCTAssertNotEqual(notice, "Backup shared.", "A cancelled share was reported as shared")
   }
