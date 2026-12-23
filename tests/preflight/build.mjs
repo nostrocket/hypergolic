@@ -24,7 +24,7 @@ const mocks = {
  export function requireNativeView(name) { return name; }
  export function requireOptionalNativeModule(name) { try { return requireNativeModule(name); } catch { return null; } }`,
  'react-native': `import {forbidden} from 'test:fixture'; export const Platform={OS:'ios'}; export const Alert={alert:()=>forbidden('native-alert')};
- export const AppState={addEventListener:()=>forbidden('native-app-state-listener')};
+ export const AppState={addEventListener:()=>forbidden('native-app-state-listener')}; export const BackHandler={addEventListener:()=>forbidden('native-back-listener')};
  export function useWindowDimensions() { return {width:390,height:844,scale:3,fontScale:1}; }
  export const Button='Button',FlatList='FlatList',TextInput='TextInput',Switch='Switch',KeyboardAvoidingView='KeyboardAvoidingView';
  export const View='View',Text='Text',Pressable='Pressable',ActivityIndicator='ActivityIndicator',Modal='Modal',ScrollView='ScrollView',StatusBar='StatusBar'; export const useColorScheme=()=> 'light'; export const StyleSheet={create:value=>value};`,

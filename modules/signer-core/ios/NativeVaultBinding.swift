@@ -53,6 +53,7 @@ final class NativeVaultLease: @unchecked Sendable {
     authority.invalidateActions(); handoffs.cancelAll(); candidates.cancelAll(); remoteCandidates.cancelAll()
     Task { @MainActor [weak self] in self?.ui?.cancelAll() }
   }
+  func discardBackup() { Task { @MainActor [weak self] in self?.ui?.discardBackup() } }
   func cancelSigning(kind: String, token: String) {
     // Native source revocation completes before the synchronous Expo function returns.
     handoffs.cancelSigning(kind: kind, token: token)
@@ -61,6 +62,6 @@ final class NativeVaultLease: @unchecked Sendable {
   }
   func close() {
     authority.close(); handoffs.cancelAll(); candidates.cancelAll(); remoteCandidates.cancelAll()
-    Task { @MainActor [weak self] in self?.ui?.cancelAll() }
+    Task { @MainActor [weak self] in self?.ui?.cancelAll(); self?.ui?.discardBackup() }
   }
 }

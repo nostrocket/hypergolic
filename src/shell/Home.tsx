@@ -1,3 +1,4 @@
+import {BackupReminder} from './BackupReminder';
 import {AndroidHomeIdle} from './AndroidHomeIdle';
 import type {WorkspaceViews} from './workspace-views';
 import { OwnerContext } from './IdentityOwnerContext';
@@ -111,12 +112,12 @@ function GridMark() {
   </View>;
 }
 
-export function Home({updates, idleViews, workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover, onAudioOpen}: {
+export function Home({updates, idleViews, workspace, disabled, onOpen, onUnpin, onUndo, onOverview, onDiscover, onAudioOpen, onBackup}: {
   idleViews?: WorkspaceViews;
   onAudioOpen(id: string): void;
   updates: HomeUpdateModel; workspace: Workspace; disabled: boolean; onOpen(pin: NappletDescriptor): void;
   onUnpin(pin: NappletDescriptor): RemovedHomePin | undefined; onUndo(removed: RemovedHomePin): boolean;
-  onOverview(): void; onDiscover(): void;
+  onOverview(): void; onDiscover(): void; onBackup(): void;
 }) {
   const {styles} = useShellStyles(createStyles);
   const [page, navigate] = useState<'list' | DisplayUpdate>();
@@ -162,6 +163,7 @@ export function Home({updates, idleViews, workspace, disabled, onOpen, onUnpin, 
         </ShellPressable>
       </View>}
     </ScrollView>
+    {!editing && <BackupReminder disabled={disabled} onBackup={onBackup} />}
     {!editing && <OfflineSaveControls disabled={disabled}>
       {idleViews && <AndroidHomeIdle views={idleViews} ready={ready} covered={Boolean(page || removed)} />}
     </OfflineSaveControls>}

@@ -14,7 +14,11 @@ final class DeletionAuthority {
   static final long AUTH_MILLIS = 60_000L;
   static final long GRANT_MILLIS = 15_000L;
   static final long REVEAL_MILLIS = 60_000L;
+  static final long MAX_REVEAL_MILLIS = 5 * REVEAL_MILLIS;
+  /** Time to choose and repeat a password. No key has been read while the person types. */
+  static final long PASSWORD_MILLIS = 5 * 60_000L;
   interface BackupReader { char[] read(String target, String expectedDigest); }
+  interface KeyReader<T extends AutoCloseable> { T read(String target); }
   static final class Denied extends RuntimeException {
     Denied() { super("Identity action unavailable"); }
   }
@@ -48,10 +52,11 @@ final class DeletionAuthority {
     private final long epoch, deadline;
     private final String session, target;
     private final Inventory inventory;
-    private final boolean backup, localRemoval;
-    private Attempt(DeletionAuthority authority, long deadline, String target, boolean backup, boolean localRemoval) {
+    private final boolean backup, localRemoval, encrypted;
+    private Attempt(DeletionAuthority authority, long deadline, String target, boolean backup, boolean localRemoval, boolean encrypted) {
       this.owner = authority.owner; this.epoch = authority.epoch; this.deadline = deadline;
       this.session = authority.session; this.target = target; this.inventory = authority.inventory; this.backup = backup; this.localRemoval = localRemoval;
+      this.encrypted = encrypted;
     }
   }
   /** Public account text captured from the reserved native attempt, never a mutable UI target. */
@@ -59,10 +64,12 @@ final class DeletionAuthority {
     final String title, explanation, description;
     private Prompt(Attempt value) {
       title = value.backup ? "Back up identity" : value.localRemoval ? "Remove local private key" : "Delete saved identity";
-      explanation = value.backup ? "Authenticate to reveal this identity’s private key"
+      explanation = value.encrypted ? "Authenticate to make an encrypted backup"
+          : value.backup ? "Authenticate to reveal this identity’s private key"
           : value.localRemoval ? "Authenticate to remove this identity’s local private key"
           : "Authenticate to delete this identity and all its signing methods";
-      String operation = value.backup ? "Reveal the local private key for this account."
+      String operation = value.encrypted ? "Encrypt the local private key for this account with a password you choose."
+          : value.backup ? "Reveal the local private key for this account."
           : value.localRemoval ? "Remove only the local private key. The account and its data remain. Back up this key before removing it."
           : "Delete this saved account and all its signing methods.";
       description = "Account public key:\n" + value.target + "\n\n" + operation;
@@ -78,7 +85,8 @@ final class DeletionAuthority {
   /** Native object identity only; never serialized or returned over the bridge. */
   static final class BackupLease {
     private final Attempt attempt;
-    private final long deadline;
+    private long deadline;
+    private long shownAt = -1;
     private boolean read;
     private BackupLease(Attempt attempt, long deadline) { this.attempt = attempt; this.deadline = deadline; }
   }
@@ -154,15 +162,19 @@ final class DeletionAuthority {
     } finally { synchronized (this) { opening = false; } }
   }
   synchronized Attempt begin(String expectedSession, String target, String expectedSelected, long expectedRevision) {
-    return beginAction(expectedSession, target, expectedSelected, expectedRevision, false, false);
+    return beginAction(expectedSession, target, expectedSelected, expectedRevision, false, false, false);
   }
   synchronized Attempt beginBackup(String expectedSession, String target, String expectedSelected, long expectedRevision) {
-    return beginAction(expectedSession, target, expectedSelected, expectedRevision, true, false);
+    return beginAction(expectedSession, target, expectedSelected, expectedRevision, true, false, false);
+  }
+  synchronized Attempt beginEncryptedBackup(String expectedSession, String target, String expectedSelected, long expectedRevision) {
+    return beginAction(expectedSession, target, expectedSelected, expectedRevision, true, false, true);
   }
   synchronized Attempt beginLocalRemoval(String expectedSession, String target, String expectedSelected, long expectedRevision) {
-    return beginAction(expectedSession, target, expectedSelected, expectedRevision, false, true);
+    return beginAction(expectedSession, target, expectedSelected, expectedRevision, false, true, false);
   }
-  private Attempt beginAction(String expectedSession, String target, String expectedSelected, long expectedRevision, boolean backup, boolean localRemoval) {
+  private Attempt beginAction(String expectedSession, String target, String expectedSelected, long expectedRevision,
+      boolean backup, boolean localRemoval, boolean encrypted) {
     available(); require(!opening && opaque(expectedSession) && key(target) && inventory != null && expectedSession.equals(session));
     require(inventory.selected.equals(expectedSelected) && inventory.revision == expectedRevision);
     compareCurrent(reader.read());
@@ -171,7 +183,7 @@ final class DeletionAuthority {
     if (backupLease != null && now() >= backupLease.deadline) backupLease = null;
     require(attempt == null && grant == null && backupLease == null && inventory.identities.containsKey(target));
     require(backup || localRemoval ? target.equals(inventory.selected) : inventory.identities.size() >= 2 && !target.equals(inventory.selected));
-    attempt = new Attempt(this, deadline(AUTH_MILLIS), target, backup, localRemoval);
+    attempt = new Attempt(this, deadline(AUTH_MILLIS), target, backup, localRemoval, encrypted);
     return attempt;
   }
   synchronized boolean canPresent(Attempt value) {
@@ -199,18 +211,31 @@ final class DeletionAuthority {
     require(value.backup && authenticated && matches(value) && now() < value.deadline);
     compareCurrent(reader.read());
     require(matches(value) && now() < value.deadline);
-    backupLease = new BackupLease(value, deadline(REVEAL_MILLIS));
+    backupLease = new BackupLease(value, deadline(value.encrypted ? PASSWORD_MILLIS : REVEAL_MILLIS));
     return backupLease;
   }
   synchronized boolean canReveal(BackupLease value) {
     return value != null && value == backupLease && matches(value.attempt) && now() < value.deadline;
   }
+  /** The minute starts when the key is first drawn, not while the system prompt closes. */
+  synchronized void shown(BackupLease value) {
+    if (!canReveal(value) || value.shownAt >= 0 || value.attempt.encrypted) return;
+    value.shownAt = now();
+    value.deadline = deadline(REVEAL_MILLIS);
+  }
+  synchronized boolean canExtend(BackupLease value) {
+    return canReveal(value) && value.shownAt >= 0 && value.deadline < value.shownAt + MAX_REVEAL_MILLIS;
+  }
+  synchronized void extend(BackupLease value) {
+    if (canExtend(value)) value.deadline = Math.min(value.deadline + REVEAL_MILLIS, value.shownAt + MAX_REVEAL_MILLIS);
+  }
+  synchronized long remaining(BackupLease value) { return canReveal(value) ? value.deadline - now() : 0; }
   synchronized void closeBackup(BackupLease value) {
     if (value != null && backupLease == value) backupLease = null;
   }
   /** One native read, revalidated after I/O; denied output is wiped before unwinding. */
   synchronized char[] readBackup(BackupLease value, BackupReader effect) {
-    require(canReveal(value) && !value.read);
+    require(canReveal(value) && !value.read && !value.attempt.encrypted);
     value.read = true;
     char[] secret = null;
     try {
@@ -222,6 +247,23 @@ final class DeletionAuthority {
       return secret;
     } catch (RuntimeException error) {
       if (secret != null) Arrays.fill(secret, '\0');
+      closeBackup(value);
+      throw new Denied();
+    }
+  }
+  /** One native key handle for encryption, taken only after the person has chosen a password. */
+  synchronized <T extends AutoCloseable> T readKey(BackupLease value, KeyReader<T> effect) {
+    require(canReveal(value) && !value.read && value.attempt.encrypted);
+    value.read = true;
+    T key = null;
+    try {
+      compareCurrent(reader.read());
+      key = effect.read(value.attempt.target);
+      compareCurrent(reader.read());
+      require(canReveal(value) && key != null);
+      return key;
+    } catch (RuntimeException error) {
+      if (key != null) try { key.close(); } catch (Exception ignored) { /* The lease is already refused. */ }
       closeBackup(value);
       throw new Denied();
     }

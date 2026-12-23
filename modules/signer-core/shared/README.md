@@ -4,7 +4,15 @@ The shared native signing core uses bitcoin-core/secp256k1 v0.8.0 at
 `6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d`. The unmodified source archive,
 MIT license and per-file hashes live under `../vendor/`. The compile manifest
 selects extrakeys, Schnorr and ECDH; recovery, MuSig, ElligatorSwift and
-Silent Payments are not enabled. No cryptographic primitive is implemented here.
+Silent Payments are not enabled. The only cryptographic
+primitive implemented here is scrypt, for password-encrypted backups.
+
+`include/hypergolic_nip49.h` encrypts a key with a password as a NIP-49 `ncryptsec`,
+and opens one into a native key handle. XChaCha20-Poly1305 is Monocypher's, HMAC-SHA256
+is the operating system's, and scrypt is the small implementation in `hypergolic_nip49.c`
+(64 MiB, `log_n` 16; files up to 256 MiB open). `tests/native/signer-core/encrypted-backup`
+checks it against RFC 7914, the NIP-49 vector and an independent implementation, with
+address and undefined-behaviour sanitizers.
 
 `include/hypergolic_signer.h` exposes an opaque native key handle, generation,
 x-only public key lookup, fixed 32-byte digest signing, verification, public-point validation and destruction.
