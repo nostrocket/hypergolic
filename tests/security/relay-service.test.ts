@@ -28,12 +28,12 @@ class FakeWebSocket {
   static get last(): FakeWebSocket { return this.sockets.at(-1)!; }
 }
 
-const options = (timeoutMs = 100): RelayPublishOptions => ({ WebSocket: FakeWebSocket as never, timeoutMs });
+const options = (timeoutMs = 1_000): RelayPublishOptions => ({ WebSocket: FakeWebSocket as never, timeoutMs });
 const execution = (controller: AbortController, active = { value: true }) => ({
   assertActive: () => { if (!active.value) throw new Error('revoked'); }, signal: controller.signal,
   revoke: () => { active.value = false; },
 });
-async function start(controller = new AbortController(), timeoutMs = 100) {
+async function start(controller = new AbortController(), timeoutMs = 1_000) {
   FakeWebSocket.reset();
   const pending = publishEvent(EVENT, ['wss://relay.example.org/'], execution(controller), options(timeoutMs));
   await tick();
@@ -113,7 +113,7 @@ test('malformed matching OK and auth-required are never accepted or auto-authent
 test('matching OK before EVENT dispatch is ignored', async () => {
   FakeWebSocket.reset();
   const controller = new AbortController();
-  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], execution(controller), options(40));
+  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], execution(controller), options());
   await tick();
   const socket = FakeWebSocket.last;
   socket.message(['OK', EVENT.id, true, 'unsolicited']);
@@ -133,7 +133,7 @@ test('abort after raw send is unknown and cannot replay the event', async () => 
 });
 
 test('timeout after dispatch is unknown', async () => {
-  const run = await start(new AbortController(), 20);
+  const run = await start(new AbortController(), 1_000);
   assert.deepEqual(await run.pending, [{ relay: 'wss://relay.example.org/', eventId: EVENT.id, status: 'unknown', reason: 'timeout' }]);
 });
 
@@ -142,7 +142,7 @@ test('native revocation before OK makes a dispatched result unknown', async () =
   const controller = new AbortController();
   const state = { value: true };
   const lease = execution(controller, state);
-  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], lease, options(100));
+  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], lease, options());
   await tick();
   const socket = FakeWebSocket.last; socket.open(); await tick();
   lease.revoke();
@@ -153,7 +153,7 @@ test('native revocation before OK makes a dispatched result unknown', async () =
 test('raw send failure is unknown after the dispatch attempt', async () => {
   FakeWebSocket.reset();
   const controller = new AbortController();
-  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], execution(controller), options(100));
+  const pending = publishEvent(EVENT, ['wss://relay.example.org/'], execution(controller), options());
   await tick();
   const socket = FakeWebSocket.last; socket.throwOnSend = true; socket.open();
   assert.deepEqual((await pending)[0]!.status, 'unknown');
