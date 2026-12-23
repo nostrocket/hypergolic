@@ -112,8 +112,9 @@ function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlo
 /** The shell places manual resume above the guest viewport, including its keyboard. */
 function ApprovalResume({snapshot,service}:{snapshot:ApprovalSnapshot;service:ApprovalService}) {
   const { styles } = useShellStyles(createStyles);
-  if (!snapshot.reviewPaused || snapshot.pending === 0 || snapshot.focusedSessionId === null) return null;
-  return <View style={styles.resumeArea}><Pressable testID="approval-resume" accessibilityRole="button" onPress={() => service.resume()} style={styles.resume}><Text style={styles.resumeText}>Resume approvals</Text></Pressable></View>;
+  if (!snapshot.reviewPaused || snapshot.waiting === 0) return null;
+  const label = snapshot.waiting === 1 ? '1 request waiting. Review' : `${snapshot.waiting} requests waiting. Review`;
+  return <View style={styles.resumeArea}><Pressable testID="approval-resume" accessibilityRole="button" onPress={() => service.resume()} style={styles.resume}><Text style={styles.resumeText}>{label}</Text></Pressable></View>;
 }
 
 function ApprovalResults({snapshot,presentation,shown,showReceipt}:{snapshot:ApprovalSnapshot;presentation:ReturnType<typeof useApprovalPresentation>;shown:boolean;showReceipt:boolean}){
