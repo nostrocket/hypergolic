@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Launch the standalone development app on a disposable emulator and run one short journey.
 
-Cold launch, a new identity, typing in UX Lab, saved data, one declined and one
-approved signature, then a restart that must keep the identity and the data.
+Cold launch, a new identity, typing in UX Lab, saved data, the signing review (details,
+declining, leaving the app, pausing and one approval), then a restart that must keep the
+identity and the data.
 The approved test note is real, so the journey refuses to start while the emulator can
 reach the internet. Airplane mode is not enough: it leaves an emulator connected.
 """
@@ -78,8 +79,15 @@ def napplet_text(accepts):
 
 
 def dialog_button(nodes, text):
+    """An enabled button of a native dialog, which has a label and no ID. A napplet's button never counts."""
     return next((node for node in nodes if node.get('class') == 'android.widget.Button'
-                 and node.get('text', '').casefold() == text.casefold() and visible(node)), None)
+                 and node.get('text', '').casefold() == text.casefold() and visible(node)
+                 and node.get('enabled') == 'true' and node.get('_webview-depth', 0) == 0), None)
+
+
+def app_text(accepts):
+    return lambda nodes: next((node for node in nodes if node.get('_webview-depth', 0) == 0 and visible(node)
+                               and accepts(node.get('text', ''))), None)
 
 
 def selected_npub(nodes):
@@ -182,12 +190,56 @@ class Journey:
         self.press('settings-section-developer')
         self.press('settings-open-' + name)
 
-    def request_note(self, number):
+    def review(self):
+        """Wait for the one signing review, which must name the action and show the note before it can be approved."""
+        nodes = self.driver.wait(lambda rows: dialog_button(rows, 'Approve once') is not None,
+                                 'a signing review that can be approved')[1]
+        for text in ('Publish a note', NOTE):
+            if app_text(lambda shown, wanted=text: shown == wanted)(nodes) is None:
+                raise CheckFailed('The signing review does not show: ' + text)
+
+    def choose(self, button):
+        nodes = self.driver.wait(lambda rows: dialog_button(rows, button) is not None, button)[1]
+        self.driver.tap(dialog_button(nodes, button))
+
+    def expect_refused(self, number):
+        self.expect_text(lambda text: text.startswith(f'Request {number} failed'), f'request {number} refused')
+
+    def leave_and_return(self):
+        self.adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+        time.sleep(3)
+        if self.package in self.adb('shell', 'dumpsys activity activities | grep -m1 -i ResumedActivity'):
+            raise CheckFailed('The app is still in front after pressing Home')
+        self.adb('shell', 'am', 'start', '-W', '-n', self.package + '/org.nostrocket.hypergolic.dev.MainActivity')
+
+    def signing(self):
         self.press_in_napplet('Send note')
-        sheet = self.wait('approval-sheet-content')
-        if label(sheet) != NOTE:
-            raise CheckFailed('The signing sheet shows different content from the request')
-        return f'Request {number} '
+        self.review()
+        self.step('signing-review', {'content': NOTE})
+        self.driver.tap(self.reveal(lambda nodes: dialog_button(nodes, 'Show details'), 'Show details', 'ScrollView'))
+        exact = self.reveal(app_text(lambda text: '"' + NOTE + '"' in text), 'the exact event', 'ScrollView')
+        self.step('signing-review-details', {'exactEvent': exact.get('text')})
+        self.choose('Decline')
+        self.expect_refused(1)
+        self.step('declined-request-is-refused', {'request': 1})
+
+        self.press_in_napplet('Send 3 notes')
+        self.review()
+        self.leave_and_return()
+        self.wait('approval-resume')
+        self.expect_refused(2)
+        self.step('leaving-the-app-declines-the-open-review', {'request': 2})
+        self.press('approval-resume')
+        self.review()
+        self.choose('Decline and pause')
+        self.wait('approval-resume')
+        self.expect_refused(3)
+        self.step('decline-and-pause-holds-the-next-review', {'request': 3})
+        self.press('approval-resume')
+        self.review()
+        self.choose('Approve once')
+        nodes = self.driver.wait(lambda rows: signed_outcome(rows) is not None, 'the signed outcome')[1]
+        self.step('approved-request-is-signed', {'request': 4, 'outcome': signed_outcome(nodes)})
 
     def run(self):
         npub, seconds = self.launch()
@@ -204,20 +256,7 @@ class Journey:
         self.step('napplet-data-saved', {'text': self.marker})
 
         self.open_lab('approval-lab')
-        request = self.request_note(1)
-        self.step('signing-sheet-shows-the-request', {'content': NOTE})
-        self.press('approval-sheet-reject')
-        self.expect_text(lambda text: text.startswith(request + 'failed'), 'the declined request')
-        self.step('declined-request-is-refused', {'request': 1})
-
-        self.request_note(2)
-        self.driver.tap(self.wait('approval-sheet-approve'))
-        nodes = self.driver.wait(lambda rows: dialog_button(rows, 'Approve once') is not None,
-                                 'the native signing review')[1]
-        self.step('native-signing-review', {'button': 'Approve once'})
-        self.driver.tap(dialog_button(nodes, 'Approve once'))
-        nodes = self.driver.wait(lambda rows: signed_outcome(rows) is not None, 'the signed outcome')[1]
-        self.step('approved-request-is-signed', {'outcome': signed_outcome(nodes)})
+        self.signing()
 
         restored, seconds = self.launch()
         if restored != npub:

@@ -1,0 +1,94 @@
+name: iOS Simulator
+# Reports only. Mac runners are scarce, so it runs when the signing review or this test changes.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ios-simulator.yml
+      - modules/signer-core/ios/**
+      - src/shell/ApprovalWorkspace.tsx
+      - src/shell/NativeReview.tsx
+      - src/shell/native-review-context.ts
+      - tests/native/ios/XCTest/HypergolicUITests/SigningReviewTests.swift
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  signing-review:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      EXPO_NO_TELEMETRY: '1'
+      HYPERGOLIC_VARIANT: development
+      HYPERGOLIC_SIMULATOR_IDENTITY: '1'
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            runtime/pnpm-lock.yaml
+      - name: Start a disposable iPhone Simulator
+        run: |
+          xcrun simctl list runtimes
+          runtime=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | .identifier')
+          type=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS")] | last | [.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))] | last | .identifier')
+          device=$(xcrun simctl create signing-review "$type" "$runtime")
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run runtime:install
+      - run: pnpm run prebuild:ios
+      - run: pod install
+        working-directory: ios
+      - name: Build the standalone development app for the Simulator
+        run: >-
+          xcodebuild -quiet -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic
+          -configuration Release -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/app"
+          CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO build
+      - name: Build the test
+        run: >-
+          xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
+          -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test"
+      - name: Install the app
+        run: |
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
+      - name: Review, decline, leave, pause and approve with no way out to the internet
+        timeout-minutes: 12
+        run: |
+          # The test approves a real signature. The runner loses its own connection too, so the block is short,
+          # and the Simulator is deleted before the network returns: a waiting note must never be sent.
+          reconnect() { xcrun simctl shutdown "$DEVICE" || true; xcrun simctl delete "$DEVICE" && sudo pfctl -d; }
+          trap reconnect EXIT
+          printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
+          sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"
+          sudo pfctl -F states
+          for host in 1.1.1.1 8.8.8.8 github.com; do
+            if nc -z -G 5 -w 5 "$host" 443; then echo "::error::$host is still reachable."; exit 1; fi
+          done
+          xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj \
+            -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
+            -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" &
+          test=$!
+          ( sleep 420; kill "$test" ) 2>/dev/null &
+          wait "$test"
+      - name: Collect the screenshots
+        if: ${{ !cancelled() }}
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/review.xcresult" --output-path "$RUNNER_TEMP/review"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-signing-review
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: warn
+          retention-days: 14
