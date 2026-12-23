@@ -133,6 +133,13 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
+function useSettingsScreen() {
+  const [settings, setSettings] = useState(false);
+  const [backupFirst, setBackupFirst] = useState(false);
+  const showSettings = (backup: boolean) => { setBackupFirst(backup); setSettings(true); };
+  return {settings, setSettings, backupFirst, showSettings};
+}
+
 export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
@@ -148,8 +155,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     if (controlledWorkspace === undefined) setLocalWorkspace(next);
     onWorkspaceChange?.(next);
   }, [onWorkspaceChange, controlledWorkspace]);
-  const [settings, setSettings] = useState(false);
-  const [backupFirst, setBackupFirst] = useState(false);
+  const {settings, setSettings, backupFirst, showSettings} = useSettingsScreen();
   const [closingId, setClosingId] = useState<string | null>(null);
   const [handleDragging, setHandleDragging] = useState(false);
   const {busy, busyRef, runAnimation} = useWorkspaceAnimation();
@@ -236,11 +242,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     requestAnimationFrame(() => overview.current?.focusCard(lastCloseId.current));
   };
   const confirmClose = () => { if (closingId) closeSession(closingId); };
-  const showSettings = (backup: boolean) => {
-    if (blocked || busyRef.current || closeChecks.isPending()) return;
-    dismissForNavigation(); setBackupFirst(backup); setSettings(true);
-  };
-  const openSettings = () => showSettings(false);
+  const openSettings = (start?: 'backup') => { if (!blocked && !busyRef.current && !closeChecks.isPending()) { dismissForNavigation(); showSettings(start === 'backup'); } };
   const openFixture = useBundledNapplets({ current, runtime, position, progress, change, setSettings });
   const openBundledTest = () => openFixture('ux-lab');
   const publishedActions = () => publishedSettingsActions({
@@ -283,7 +285,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <FeedNotice workspace={workspace} hidden={stageBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
         <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
-          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} onBackup={() => showSettings(true)} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
+          onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} onBackup={() => openSettings('backup')} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}
           onHandleStart={() => { setHandleDragging(true); dismissForNavigation(); cancelAnimation(position); }}
