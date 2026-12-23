@@ -1,7 +1,8 @@
 import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {deniedNappletPublication} from './publication-policy.ts';
+import { commitPrepared, untilStored } from './first-identity.ts';
 import { captureEmptyVault, captureNativeVaultSnapshot, handlePattern, keyPattern, nativeError, object, parse, recoverable } from './native-vault-wire.ts';
-import { VaultError, type VaultSnapshot } from './identity-vault-model.ts';
+import { VaultError, type VaultErrorCode, type VaultSnapshot } from './identity-vault-model.ts';
 import { validateSignedEvent, type VerifiedSignedEvent } from './signed-event.ts';
 import { uploadSigningSnapshot, type UploadSnapshot } from '../uploads/upload-snapshot.ts';
 import type { EventSnapshot } from './event-snapshot.ts';
@@ -45,12 +46,19 @@ export interface IdentitySetup {
   cancel(): void;
 }
 
+/** Offered when the stored record cannot be opened. It resolves to false when the person changes their mind. */
+export interface IdentityRecovery {
+  readonly code: VaultErrorCode;
+  /** Takes one key or encrypted backup in the native panel, keeps the damaged record and stores that identity. */
+  restore(): Promise<boolean>;
+}
 let preparationSequence = 0;
 function denied(): never { throw new VaultError('AUTHORIZATION_DENIED'); }
 
 /** Public metadata cache; native storage, candidate handles and review own all key operations. */
 export class NativeIdentityVault implements IdentityVaultPort {
   private snapshot: VaultSnapshot | null = null;
+  private restored = false;
   private busy = false;
   private readonly usedAuthorities = new WeakSet<object>();
   private readonly candidates = new WeakSet<NativeImportCandidate>();
@@ -61,7 +69,7 @@ export class NativeIdentityVault implements IdentityVaultPort {
   readonly module: NativeVaultModule;
   private readonly erasedData?: {
     prepare(vault:string,account:string):Promise<void>;
-    reconcile(snapshot:VaultSnapshot):Promise<void>;
+    reconcile(snapshot:VaultSnapshot,restored:boolean):Promise<void>;
   };
   constructor(module:NativeVaultModule, erasedData?:NativeIdentityVault['erasedData']) {
     this.module=module;this.erasedData=erasedData;
@@ -86,20 +94,18 @@ export class NativeIdentityVault implements IdentityVaultPort {
     this.snapshot = next;
     return next;
   }
-  async open(waitForRetry?: () => Promise<void>, present?: (setup: IdentitySetup) => void): Promise<VaultSnapshot> {
+  async open(waitForRetry?: () => Promise<void>, present?: (setup: IdentitySetup) => void,
+    presentRecovery?: (recovery: IdentityRecovery) => void): Promise<VaultSnapshot> {
     for (;;) {
       try {
-        const opened = await this.operation(async () => {
-          const raw = await this.module.openNativeVaultAsync();
-          return captureEmptyVault(raw) ?? this.accept(raw);
-        });
+        const opened = await this.openStored(presentRecovery);
         if (opened.identities.length === 0) {
           if (!present) throw new VaultError('NOT_READY');
           this.snapshot = opened;
           await this.chooseFirst(present);
         }
         const snapshot = this.getSnapshot();
-        await this.operation(async () => { await this.erasedData?.reconcile(snapshot); });
+        await this.operation(async () => { await this.erasedData?.reconcile(snapshot, this.restored); });
         return snapshot;
       }
       catch (error) {
@@ -108,42 +114,40 @@ export class NativeIdentityVault implements IdentityVaultPort {
       }
     }
   }
-  /** Settles once an identity is stored, or once storage fails in a way only a restart can check. */
-  private chooseFirst(present: (setup: IdentitySetup) => void): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const attempt = async (choice: () => Promise<boolean>) => {
-        let stored: boolean;
-        try { stored = await choice(); }
-        catch (error) {
-          const failure = nativeError(error);
-          if (!recoverable.has(failure.code)) reject(failure);
-          throw failure;
-        }
-        if (stored) resolve();
-        return stored;
-      };
-      // Leaving the app or declining the native confirmation is a change of mind, not a failure.
-      const optional = (choice: () => Promise<boolean>) => attempt(async () => {
-        try { return await choice(); }
-        catch (error) {
-          if (nativeError(error).code === 'AUTHORIZATION_DENIED') return false;
-          throw error;
-        }
+  private async openStored(presentRecovery?: (recovery: IdentityRecovery) => void): Promise<VaultSnapshot> {
+    try {
+      return await this.operation(async () => {
+        const raw = await this.module.openNativeVaultAsync();
+        return captureEmptyVault(raw) ?? this.accept(raw);
       });
-      const connect = async (prepared: Promise<NativeRemoteCandidate | null>, commit: (candidate: NativeRemoteCandidate) => Promise<VaultSnapshot>) => {
-        const candidate = await prepared;
-        if (!candidate) return false;
-        await commit(candidate);
-        return true;
-      };
-      present(Object.freeze<IdentitySetup>({
-        create: () => attempt(async () => { await this.createFirst(); return true; }),
-        importKey: () => optional(() => connect(this.prepareImport(), candidate => this.commitImport(candidate))),
-        connectRemote: () => optional(() => connect(this.prepareRemoteConnection(), candidate => this.commitRemoteConnection(candidate))),
-        connectAndroid: () => optional(() => connect(this.prepareAndroidSigner(), candidate => this.commitAndroidSigner(candidate))),
-        cancel: () => this.cancelRemotePreparation(),
-      }));
+    } catch (error) {
+      const { code } = nativeError(error);
+      if (!presentRecovery || (code !== 'RECOVERY_REQUIRED' && code !== 'CORRUPT_METADATA')) throw error;
+      await untilStored(optional => presentRecovery(Object.freeze<IdentityRecovery>({ code, restore: optional(() => this.restore()) })));
+      this.restored = true;
+      return this.getSnapshot();
+    }
+  }
+  private chooseFirst(present: (setup: IdentitySetup) => void): Promise<void> {
+    return untilStored((optional, attempt) => present(Object.freeze<IdentitySetup>({
+      create: attempt(async () => { await this.createFirst(); return true; }),
+      importKey: optional(() => this.importFirst()),
+      connectRemote: optional(() => commitPrepared(this.prepareRemoteConnection(), candidate => this.commitRemoteConnection(candidate))),
+      connectAndroid: optional(() => commitPrepared(this.prepareAndroidSigner(), candidate => this.commitAndroidSigner(candidate))),
+      cancel: () => this.cancelRemotePreparation(),
+    })));
+  }
+  private importFirst(): Promise<boolean> {
+    return commitPrepared(this.prepareImport(), candidate => this.commitImport(candidate));
+  }
+  private async restore(): Promise<boolean> {
+    // A second attempt continues with the vault that the first one opened.
+    if (!this.snapshot) await this.operation(async () => {
+      const opened = captureEmptyVault(await this.module.recoverNativeVaultAsync());
+      if (!opened) throw new VaultError('CORRUPT_METADATA');
+      this.snapshot = opened;
     });
+    return this.importFirst();
   }
   private createFirst(): Promise<VaultSnapshot> {
     return this.operation(async () => {
@@ -332,7 +336,7 @@ export class NativeIdentityVault implements IdentityVaultPort {
       assertActive?.();
       const raw = await this.module.deleteNativeIdentityAsync(pubkey, before.vaultId, before.revision);
       const next = this.accept(raw, before);
-      await this.erasedData?.reconcile(next);
+      await this.erasedData?.reconcile(next, false);
       assertActive?.();
       return next;
     });
@@ -408,7 +412,8 @@ export class NativeIdentityVault implements IdentityVaultPort {
     authority.signal.addEventListener('abort', cancel, { once: true });
     try {
       const unsigned = { ...snapshot.event, pubkey: before.selectedPubkey };
-      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision);
+      const raw = await this.module.reviewAndSignNativeEventAsync(source.kind, source.token, JSON.stringify(unsigned), before.vaultId, before.revision,
+        authority.review ? JSON.stringify(authority.review) : null);
       try {
         await authority.awaitForeground?.();
         authority.assertActive();

@@ -375,6 +375,15 @@ class SignerCoreModule : Module() {
       }
     } }
 
+    AsyncFunction("recoverNativeVaultAsync") Coroutine { -> vaultAction {
+      val records = synchronized(session.lock) { vaultOwned() }
+      mutationAction(records) {
+        withContext(Dispatchers.Main.immediate) { exclusiveAction { current ->
+          vaultData(current) { records.recover(appContext) }
+        } }
+      }
+    } }
+
     AsyncFunction("createNativeIdentityAsync") Coroutine { vaultId: String, value: Double -> vaultAction {
       val records = synchronized(session.lock) { vaultOwned() }
       mutationAction(records) {
@@ -714,11 +723,12 @@ class SignerCoreModule : Module() {
       cancelSigning(kind, token)
     } }
 
-    AsyncFunction("reviewAndSignNativeEventAsync") Coroutine { kind: String, token: String, unsigned: String, vaultId: String, value: Double -> vaultAction {
+    AsyncFunction("reviewAndSignNativeEventAsync") Coroutine { kind: String, token: String, unsigned: String, vaultId: String, value: Double, review: String? -> vaultAction {
       withContext(Dispatchers.Main.immediate) {
         if (signing != null || session.actionBusy) throw NativeVault.Error("AUTHORIZATION_DENIED")
         completedSignings.ensureCapacity()
         val expected = revision(value)
+        val options = NativeReviewPanel.Options().apply { context = NativeReviewContext.capture(review) }
         val records = vaultOwned()
         val source = NativeSigningSourceFacade.capture(kind, token, unsigned)
         val event = NativeEvent.capture(unsigned, source.identity)
@@ -779,6 +789,11 @@ class SignerCoreModule : Module() {
                   if (pending.operation?.uncertain() == true || pending.androidDispatched) "SIGNER_UNCERTAIN" else "AUTHORIZATION_DENIED"))
               }
             }
+            // Only a review that replaced the shell's own needs to say how the user refused it.
+            if (options.context != null) options.declined = java.util.function.Consumer { pause ->
+              failure.set(NativeVault.Error(if (pause) "REVIEW_PAUSED" else "REVIEW_DECLINED"))
+              if (pause) NativeSigningSourceFacade.pauseReviews()
+            }
             val remote = pending.remote
             val android = pending.android
             val confirm = NativeReviewPanel.Confirmation { done ->
@@ -817,7 +832,7 @@ class SignerCoreModule : Module() {
                   } else completed(null)
                 }
               } else {
-                val description = scope?.let {
+                options.conversation = scope?.let {
                   val fields = org.json.JSONArray(it)
                   val metadata = fields.getString(7)
                   val tags = if (metadata.isEmpty()) org.json.JSONArray() else org.json.JSONArray(metadata)
@@ -828,8 +843,9 @@ class SignerCoreModule : Module() {
                   val restriction = if (labels.isEmpty()) "without tags" else "with these exact tags: $labels"
                   "Trust this napplet version to send future kind ${fields.getInt(6)} messages in ${fields.getString(5)} $restriction. Revoke in Settings."
                 }
-                panel.showConversation(activity, current, appContext, review, source.requester, "Local protected identity",
-                  source.destinations, valid, confirm, sign, completed, description) { remember = it }
+                options.trust = java.util.function.Consumer { remember = it }
+                panel.showConfirmed(activity, current, appContext, review, source.requester, "Local protected identity",
+                  source.destinations, valid, confirm, sign, completed, options)
               }
             } else {
               val method = if (remote != null) {
@@ -903,7 +919,7 @@ class SignerCoreModule : Module() {
                       } finally { operation.close() }
                     }
                   }
-                }, completed)
+                }, completed, options)
             }
           }
           succeeded = true

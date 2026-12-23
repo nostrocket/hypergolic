@@ -26,6 +26,8 @@ test('local key names follow the selected saved identity through rename, switch,
   await names.save(second, 'Travel', active);
   assert.equal(names.selected(vault), 'Field key');
   assert.equal(names.selected(second), 'Travel');
+  assert.equal(names.name(vault, second.selectedPubkey), 'Travel', 'every saved identity can be named, not only the selected one');
+  assert.equal(names.name(vault, 'c'.repeat(64)), undefined);
   await names.save(vault, 'Personal', active);
   const cold = createLocalKeyNames(storage);
   await cold.reconcile(vault);
@@ -61,4 +63,16 @@ test('a queued save rechecks the owner and a failed storage write leaves the cur
   await assert.rejects(names.save(vault, 'Lost', active));
   assert.equal(names.selected(vault), 'Original');
   assert.deepEqual([...records.values()], ['Original']);
+});
+
+test('an identity restored after vault damage keeps its name, and other old records go', async () => {
+  const {vault, second, storage, records} = fixture();
+  const names = createLocalKeyNames(storage);
+  await names.save(vault, 'First', active);
+  await names.save(second, 'Second', active);
+  const restored = {...vault, vaultId: 'restored-vault', identities: vault.identities
+    .filter(identity => identity.pubkey === vault.selectedPubkey).map(identity => ({...identity, addedAt: 9}))};
+  await names.reconcile(restored, true);
+  assert.equal(names.selected(restored), 'First');
+  assert.deepEqual([...records.values()], ['First']);
 });

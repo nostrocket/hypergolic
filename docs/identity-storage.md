@@ -73,6 +73,31 @@ whose vault is missing, damaged or unreadable: those keep their recovery screens
 the first write itself fails, the app asks for a restart and then opens whatever was
 stored.
 
+## Identity recovery
+
+When the first open finds a record that is missing, incomplete or damaged,
+[`IdentityRecovery`](../src/shell/IdentityRecovery.tsx) asks the person to reopen the app, and
+then offers two actions. A temporary read failure, such as a locked device, only offers to try
+again.
+
+- **Restore from backup** opens the native key panel for one `nsec` or encrypted backup. Native
+  code reads the stored record again before it starts and again before it saves. A record that
+  can now be opened is left in place, and the app asks for a restart. Otherwise the whole record
+  directory is renamed, unchanged, to `native-signer-damaged-<n>` on Android or
+  `NativeSigner-v1-damaged-<vault id>-<random>` on iOS, and the identity is saved in a new vault.
+  Backing out moves nothing. If the app stops after the rename, the next open still asks for
+  recovery and never looks like a new installation.
+- **Copy report** copies the app version, system version and an error code. It never reads the
+  vault, so it holds no keys or account names.
+
+One backup restores one identity. That identity keeps its workspace, its block list and its
+device label. Other identities can be added again in Settings and keep their workspaces, but
+their block lists and labels are removed with the old vault.
+
+A kept record stays encrypted, is excluded from device backups and is never read by the app
+again. The app has no way to tell which identities it holds, so deleting an identity does not
+remove it. It goes when the app's data is cleared or the app is uninstalled.
+
 ## Backup reminder
 
 Home shows "Not backed up" after a relay accepts the first event signed by a key that

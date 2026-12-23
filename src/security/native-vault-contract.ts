@@ -19,6 +19,8 @@ export interface NativeVaultModule {
   /** A new installation has no identities and no selection. Nothing is stored until one of the first-run calls succeeds. */
   openNativeVaultAsync(): Promise<string>;
   /** Refused once any identity exists. */
+  /** After a failed open only: an empty vault whose first import keeps the damaged record beside it. */
+  recoverNativeVaultAsync(): Promise<string>;
   createNativeIdentityAsync(vaultId: string, revision: number): Promise<string>;
   prepareNativeImportAsync(vaultId: string, revision: number): Promise<string | null>;
   cancelNativeImport(handle: string): void;
@@ -52,7 +54,7 @@ export interface NativeVaultModule {
   nativeRemotePreparationHandoffState(vaultId: string, revision: number, attemptId: string): NativeSigningHandoffState;
   cancelNativeVaultAction(): void;
   reviewAndSignNativeEventAsync(kind: NativeSigningSource['kind'], token: string,
-    unsignedJSON: string, vaultId: string, revision: number): Promise<string>;
+    unsignedJSON: string, vaultId: string, revision: number, reviewJSON: string | null): Promise<string>;
   decryptNativeBookmarksAsync?(pubkey: string, signedJSON: string, vaultId: string, revision: number): Promise<string>;
   decryptNativeDirectMessageAsync?(pubkey: string, eventJSON: string, vaultId: string, revision: number): Promise<string>;
   encryptNativeDirectMessageAsync?(pubkey: string, recipient: string, plaintext: string, legacy: boolean, vaultId: string, revision: number): Promise<string>;

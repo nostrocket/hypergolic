@@ -194,7 +194,7 @@ class Proof:
             raw, rows = self.wait(lambda n: any(a.get('resource-id') == 'identity-entry-status' for a in n) and any(a.get('text') == 'Your identity needs attention' for a in n), label)
             if any(a.get('resource-id') == 'shell-settings' or a.get('class') == 'android.webkit.WebView' or a.get('resource-id') in ['napplet','identity'] for a in rows):
                 raise RuntimeError('Fault startup admitted identity shell or guest')
-            if not any(a.get('text') == 'Your saved identity could not be opened. Restart the app to try again. Hypergolic has not replaced your identity.' for a in rows):
+            if not any(a.get('text', '').startswith('Your saved identity could not be opened. Close the app completely, then open it again.') for a in rows):
                 raise RuntimeError('Expected exact recovery detail missing')
         else:
             raw, rows = self.wait(lambda n: any(a.get('resource-id') == 'shell-settings' and a.get('content-desc','').startswith('Settings for npub1') for a in n), label)

@@ -12,6 +12,8 @@ import { identityChangeCopy } from './identity-change-copy';
 import type { IdentitySettingsActions } from '../security/native-identity-actions';
 import { NativeSignerCheck } from './NativeSignerCheck';
 import { SettingsSection } from './SettingsSection';
+import { SavedIdentities } from './SavedIdentities';
+import type { ShellIdentity } from './ShellAvatar';
 import { SettingsIndex, ConnectionsIndex } from './SettingsIndex';
 import { SettingsField, SettingsRoomHeader } from './SettingsRoom';
 import { parentRoom, roomTitles, type SettingsRoom } from './settings-directory';
@@ -126,43 +128,6 @@ function failureMessage(failure: ReturnType<IdentityTransition['getSnapshot']>['
   if (failure === 'UNSAVED_WORKSPACE') return 'Your workspace is not saved, so nothing was changed. Close Settings to see why, then try again.';
   return 'The identity change was not accepted. Your current identity and open napplets are unchanged.';
 }
-function SavedIdentities({session, transition, format, canDelete, onDelete}: {
-  session: IdentitySession; transition: IdentityTransition; format(pubkey: string): string;
-  canDelete: boolean; onDelete(pubkey: string): void;
-}) {
-  const { styles } = useShellStyles(createStyles);
-  const [selectionError, setSelectionError] = useState('');
-  const select = (pubkey: string) => {
-    try {
-      transition.prepareSelect(pubkey);
-      setSelectionError('');
-    } catch {
-      setSelectionError('The account could not be selected. Finish any pending signing request and try again.');
-    }
-  };
-  const activeIdentity = session.vault.identities.find(identity => identity.pubkey === session.vault.selectedPubkey);
-  return <>
-      <Text accessibilityRole="header" style={styles.title}>Saved identities</Text>
-      {selectionError && <Text accessibilityLiveRegion="polite" style={styles.detail}>{selectionError}</Text>}
-      {activeIdentity && <View accessible accessibilityRole="button" accessibilityState={{ selected: true, disabled: true }}
-          accessibilityLabel={`Active identity, ${format(activeIdentity.pubkey)}`} style={[styles.identity, styles.selectedIdentity]} testID={`identity-select-${activeIdentity.pubkey}`}>
-          <Text style={styles.activeLabel}>Active identity</Text>
-          <Text selectable style={styles.npub}>{format(activeIdentity.pubkey)}</Text>
-        </View>}
-      {session.vault.identities.map(identity => identity.pubkey === session.vault.selectedPubkey ? null : (
-        <View key={identity.pubkey} style={styles.identity}><Pressable accessibilityRole="button"
-        disabled={identity.status !== 'active'}
-        accessibilityState={{ disabled: identity.status !== 'active' }}
-        testID={`identity-select-${identity.pubkey}`} style={styles.identitySelect} onPress={() => select(identity.pubkey)}>
-        <Text style={styles.npub}>{format(identity.pubkey)}</Text>
-        <Text style={styles.detail}>{identity.status === 'deleting' ? 'Deletion pending' : 'Use this identity'}</Text>
-      </Pressable>
-      {canDelete && (session.vault.pendingDeletion === null || session.vault.pendingDeletion === identity.pubkey) &&
-        <Action title={identity.status === 'deleting' ? 'Finish deletion' : 'Delete identity'} testID={`identity-delete-${identity.pubkey}`}
-          onPress={() => onDelete(identity.pubkey)} />}
-      </View>))}
-  </>;
-}
 function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<SettingsActions, 'openBundledTest' | 'openStateLab'> & { onSignedLab(): void }) {
   const { styles } = useShellStyles(createStyles);
   const { runtime, fixturePublisher, formatNpub } = useIdentityOwner();
@@ -195,13 +160,14 @@ function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<
       </>}
     </>;
 }
-function IdentityRoom({session, onBackup, onCloseBackup, onDelete, onPublic, onImport}: {
-  session: IdentitySession; onBackup(): void; onCloseBackup(): void; onDelete(pubkey: string): void; onPublic(): void; onImport(): void;
+function IdentityRoom({session, person, onBackup, onCloseBackup, onDelete, onPublic, onImport}: {
+  session: IdentitySession; person: ShellIdentity | undefined; onBackup(): void; onCloseBackup(): void; onDelete(pubkey: string): void; onPublic(): void; onImport(): void;
 }) {
-  const {transition, formatNpub, actions, hardBlocks} = useIdentityOwner();
+  const {transition, formatNpub, actions, hardBlocks, keyNames, readSavedProfile} = useIdentityOwner();
   const {styles} = useShellStyles(createStyles);
   return <>
-    <SavedIdentities session={session} transition={transition} format={formatNpub} canDelete={Boolean(actions)} onDelete={onDelete} />
+    <SavedIdentities session={session} transition={transition} person={person} keyNames={keyNames} readSavedProfile={readSavedProfile}
+      onDelete={actions && onDelete} Action={Action} />
     <LocalKeyNameField key={session.epoch} session={session}/>
     <View style={styles.identityActions}>
       <Action title="Read-only public profile" testID="settings-public-identity" onPress={onPublic} />
@@ -333,7 +299,7 @@ export function IdentitySettings(settings: SettingsActions) {
   if (publicEntry) return <>{failure}<PublicIdentity transition={transition} onClose={() => setPublicEntry(false)} /></>;
   if (importing) return <>{failure}<ImportIdentity transition={transition} onClose={closeImport} /></>;
   return <SettingsRooms settings={settings} room={room} open={setRoom} onBack={goBack} failure={failure}
-    onSignedLab={() => setSignedLab(true)} identity={{session: state.session, onBackup: () => setBackupReview(true),
+    onSignedLab={() => setSignedLab(true)} identity={{session: state.session, person: settings.identity, onBackup: () => setBackupReview(true),
       onCloseBackup: () => setBackupReview(false), onDelete: pubkey => setDeletion({pubkey, session: state.session}),
       onImport: () => setImporting(true), onPublic: () => setPublicEntry(true)}} />;
 }
@@ -345,11 +311,7 @@ const createStyles = (colors: ShellPalette, fonts: ShellFonts) => StyleSheet.cre
   npub: { fontFamily: fonts.mono, color: colors.text, fontSize: 12, lineHeight: 20, },
   fieldLabel: { fontFamily: fonts.medium, color: colors.text, fontSize: 16 },
   error: { fontFamily: fonts.medium, color: colors.accessRequiredUnavailable, fontSize: 15, lineHeight: 21 },
-  selectedIdentity: { borderColor: colors.accent },
-  activeLabel: { fontFamily: fonts.strong, color: colors.accent, fontSize: 15 },
   identityActions: { gap: 8 },
-  identity: { padding: 16, gap: 10, borderWidth: 1, borderColor: colors.subtle, borderRadius: 16, backgroundColor: colors.surface },
-  identitySelect: { minHeight: 56, gap: 10 },
   action: { paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.subtle, justifyContent: 'center' },
   actionText: { fontFamily: fonts.medium, color: colors.accent, fontSize: 16 },
 });

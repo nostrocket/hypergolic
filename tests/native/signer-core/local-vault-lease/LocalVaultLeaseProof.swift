@@ -61,6 +61,8 @@ private final class Ports: KeychainBackend, EncryptedFiles, Sendable {
       if fault == .afterWrite { throw StoreFailure.unavailable }
     }
   }
+  func setAside(label: String) throws { throw StoreFailure.unavailable }
+  func hasSetAside() throws -> Bool { false }
   func remove(_ slot: SecretSlot) throws { state.withLock { $0.record = nil } }
   func failNextWrite(_ fault: Fault) { state.withLock { $0.fault = fault } }
   func corrupt() {

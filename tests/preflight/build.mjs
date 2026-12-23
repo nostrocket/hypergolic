@@ -36,7 +36,7 @@ const mocks = {
  'react-native-safe-area-context': `export const SafeAreaView='SafeAreaView',SafeAreaProvider='SafeAreaProvider';`,
  'react': `export * from '${root}/node_modules/react/index.js'; import {fixture} from 'test:fixture';
  export function useEffect(effect) { fixture.hooks?.effect(effect); }
- export function useState(initial) { return fixture.hooks.state(initial); }
+ export function useState(initial) { return fixture.hooks ? fixture.hooks.state(initial) : [initial,()=>{}]; }
  export function useMemo(create) { return create(); } export function useContext(context) { return context._currentValue; } export function useSyncExternalStore(subscribe,getState) { return getState(); }`,
  'native-identity-owner': `import {fixture} from 'test:fixture'; export function claimIdentityOwner(){fixture.calls.push('claim');return fixture.claim;}`,
  'crypto-bootstrap': `import {fixture} from 'test:fixture'; export function initializeNativeRandom(){fixture.calls.push('initialize-random');}`,

@@ -19,6 +19,7 @@ export function harness() {
     activateNativeVault: () => true,
     isNativeVaultAvailableAsync: async () => true,
     openNativeVaultAsync: async () => JSON.stringify(saved),
+    recoverNativeVaultAsync: async () => { throw { code: 'AUTHORIZATION_DENIED' }; },
     createNativeIdentityAsync: async () => { calls.push('create'); saved = first; return JSON.stringify(saved); },
     prepareNativeImportAsync: async () => JSON.stringify(candidate),
     cancelNativeImport: handle => { calls.push(`cancel:${handle}`); },
@@ -65,8 +66,9 @@ export function harness() {
     nativeSigningHandoffState: () => null,
     nativeRemotePreparationHandoffState: () => null,
     cancelNativeVaultAction: () => { calls.push('cancel-action'); },
-    reviewAndSignNativeEventAsync: async (kind, token, wire, vaultId, revision) => {
+    reviewAndSignNativeEventAsync: async (kind, token, wire, vaultId, revision, review) => {
       calls.push(`sign:${kind}:${token}`);
+      if (review !== null) calls.push(`review:${review}`);
       assert.equal(vaultId, saved.vaultId); assert.equal(revision, saved.revision);
       return JSON.stringify(finalizeEvent(JSON.parse(wire), secret));
     },
