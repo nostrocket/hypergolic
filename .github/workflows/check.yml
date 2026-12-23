@@ -27,7 +27,6 @@ jobs:
       - run: pnpm run runtime:install
       - id: dependencies
         run: pnpm run quality:install
-      - run: pnpm run typecheck
       - name: Check pinned Expo SDK compatibility
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: pnpm run doctor:expo
@@ -94,36 +93,12 @@ jobs:
           (cd "$auditor" && echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  $name.tgz" | sha256sum --check)
           tar -xzf "$auditor/$name.tgz" -C "$auditor" "$name/cargo-audit"
           "$auditor/$name/cargo-audit" audit --deny yanked --file native/fips/Cargo.lock
-      - name: Shared behavioral and packaging regressions
-        run: |
-          pnpm run test:shell
-          pnpm run test:security
-          pnpm run test:storage
-          pnpm run test:capabilities
-          pnpm run test:napplets
-          pnpm run test:cvm
-          pnpm run test:mesh
-          pnpm run test:relay
-          pnpm run test:query
-          pnpm run test:subscriptions
-          pnpm run test:resources
-          pnpm run test:uploads
-          pnpm run test:identity
-          pnpm run test:links
-          pnpm run test:routing
-          pnpm run test:presentation
-          pnpm run test:outbox
-          pnpm run test:quality
-          pnpm run test:tester
-          pnpm run test:release
-      - name: Native harness regressions without device dispatch
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/native -p 'test_*.py'
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17.0.20+101'
-      - name: Native proofs that run on Linux
-        run: node scripts/run-native-proofs.mjs linux
+      - name: Typecheck, every shared suite and the native proofs that run on Linux
+        run: pnpm run verify
   exports:
     runs-on: ubuntu-24.04
     strategy:

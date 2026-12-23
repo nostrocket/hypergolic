@@ -51,6 +51,23 @@ in package.json and the commands in the development guide.
 Add meaningful regressions for changed behavior. Run focused shared/native checks
 and regenerate/compile each platform affected by native or config-plugin changes.
 Documentation-only changes need link, command, whitespace and privacy checks.
+Start with `pnpm run verify`. It runs the typecheck, every shared suite and the
+native proofs that run on Linux, then lists what passed, failed and did not run.
+CI runs the same command. Name checks to run fewer, as in
+`pnpm run verify typecheck test:shell`. Copy its "Not run" list into your report.
+In a Linux cloud container, run `scripts/setup-cloud.sh` first.
+
+| Area changed | Run | What this cannot prove |
+| --- | --- | --- |
+| `src/`, `tests/` | `pnpm run verify` | Screen layout, native code, real relays |
+| `runtime/`, `napplets/` | Also `pnpm run runtime:test`, or the lab's own `pnpm test` | Android WebView and iOS WKWebView behavior |
+| `modules/*/android` | Also a Gradle release build and the emulator journeys | Hardware-backed keys, OS authentication, Bluetooth, NFC |
+| `modules/*/ios` | Also the CI iOS job, or Xcode on a Mac | Data Protection, OS authentication, Bluetooth, NFC |
+| `app.json`, `app.config.js`, config plugins | Also prebuild and compile both platforms | Upgrade of an installed app |
+| `package.json`, lockfiles | Also `pnpm run audit` and the [notice check](docs/native-dependency-notices.md#when-dependency-inputs-change) | Safety of an unreviewed dependency |
+| Release scripts | `pnpm run verify test:release test:tester` | Signing with the real key, installation |
+| Docs only | Links, commands, whitespace and privacy | Whether the app behaves as described |
+
 Final React Doctor and aislop reports must both reach 100/100 with findings fixed.
 The aislop score excludes Python files. Dependency advisories are reported
 separately by `pnpm run audit`, and still need fixing.

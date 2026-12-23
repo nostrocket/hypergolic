@@ -53,28 +53,9 @@ or emission.
 Use the pinned Node/pnpm toolchains and frozen lockfiles. From the repository root:
 
 ```sh
+pnpm run verify
 pnpm run check
 pnpm run runtime:test
-pnpm run test:shell
-pnpm run test:security
-pnpm run test:storage
-pnpm run test:capabilities
-pnpm run test:napplets
-pnpm run test:cvm
-pnpm run test:mesh
-pnpm run test:relay
-pnpm run test:query
-pnpm run test:subscriptions
-pnpm run test:resources
-pnpm run test:uploads
-pnpm run test:identity
-pnpm run test:links
-pnpm run test:routing
-pnpm run test:presentation
-pnpm run test:outbox
-pnpm run test:signer
-pnpm run test:quality
-pnpm run test:tester
 ```
 
 Use the applicable owning native runners described in [development](development.md),

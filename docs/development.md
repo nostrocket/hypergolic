@@ -37,6 +37,11 @@ pnpm run runtime:install
 pnpm run quality:install
 ```
 
+In a Linux cloud container, `scripts/setup-cloud.sh` installs Node, JDK 17, these
+dependencies and the Android SDK. Add `--no-android` to skip the SDK. It writes the
+paths to `~/.hypergolic-env`; load that file in each shell. It does not install the
+Rust toolchain for [Nearby](../native/fips/README.md).
+
 The root, runtime, quality tools and individual lab projects use separate
 lockfiles. Install each lab in its own directory before running its tests.
 Frozen installs preserve the reviewed graph, patches and package-resolution
@@ -197,20 +202,17 @@ CI obtains numeric scores. The aislop score excludes Python files, because aislo
 lints them only on machines that have `ruff`. See the
 [patch and exception record](dependency-patches.md).
 
-`check` does not run every behavioral test. Run the suites relevant to the change,
-for example:
+`check` does not run behavioral tests. `pnpm run verify` runs the typecheck, every
+`test:*` suite that needs no device and the native proofs that run on Linux. Name
+checks to run fewer:
 
 ```sh
-pnpm run test:shell
-pnpm run test:security
-pnpm run test:storage
-pnpm run test:capabilities
-pnpm run test:signer
-pnpm run test:quality
+pnpm run verify
+pnpm run verify test:shell test:security
 ```
 
-The root manifest also defines query, subscriptions, resources, uploads, identity,
-links, routing, presentation and Outbox suites. Browser runtime checks use:
+Its last lines list what passed, failed and did not run. CI's `shared-behavior` job
+runs the same command. Browser runtime checks use:
 
 ```sh
 pnpm --dir runtime exec playwright install chromium webkit
