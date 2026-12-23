@@ -6,6 +6,11 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
   static let maxBytes = 2 * 1024 * 1024
   private static let maxWaiting = 16
   private static let maxWaitingPerSession = 8
+  private static let maxPending = 8
+  private static let maxPerSession = 4
+  /// Places in each shared limit that only the focused generation can use, even while none is focused.
+  private static let focusedPending = 2
+  private static let focusedWaiting = 4
   private struct Session { var sequence: UInt64 = 0 }
   private struct Request {
     let generation: String
@@ -25,6 +30,7 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
   private var requests: [String: Request] = [:]
   private var waiting: [Waiting] = []
   private var foreground = true
+  private var focused: String?
   private var backgroundRevision: UInt64 = 0
   func pollRevision() -> UInt64 { lock.withLock { backgroundRevision } }
   func pollInterrupted(_ generation: String, revision: UInt64) -> Bool {
@@ -55,10 +61,18 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
       return true
     }
   }
+  /// Focus changes only the order and share of capacity. It never grants a capability.
+  func focus(_ generation: String, active: Bool) {
+    lock.withLock {
+      if active, sessions[generation] != nil { focused = generation }
+      else if !active, focused == generation { focused = nil }
+    }
+  }
   func sessionActive(_ generation: String) -> Bool { lock.withLock { sessions[generation] != nil } }
   func revoke(_ generation: String) {
     lock.withLock {
       sessions.removeValue(forKey: generation)
+      if focused == generation { focused = nil }
       requests = requests.filter { $0.value.generation != generation }
       waiting.removeAll { $0.request.generation == generation }
     }
@@ -85,10 +99,12 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
     lock.withLock {
       prune()
       guard consumeSequenceLocked(generation, sequence: sequence), foreground,
-        waiting.count < Self.maxWaiting,
-        waiting.filter({ $0.request.generation == generation }).count < Self.maxWaitingPerSession else { return nil }
+        hasRoom(waiting.map(\.request.generation), generation, limit: Self.maxWaiting,
+          reserved: Self.focusedWaiting, perSession: Self.maxWaitingPerSession) else { return nil }
       let bytes = snapshot.utf8.count
-      guard bytes <= Self.maxBytes - waiting.reduce(0, { $0 + $1.bytes }) else { return nil }
+      // Bytes held by background work cannot refuse the focused generation.
+      let held = waiting.filter { generation != focused || $0.request.generation == generation }.reduce(0) { $0 + $1.bytes }
+      guard bytes <= Self.maxBytes - held else { return nil }
       let token = UUID().uuidString.lowercased()
       let admitted = now()
       let request = Request(generation: generation, snapshot: snapshot, admitted: admitted, expires: admitted.advanced(by: .seconds(25)))
@@ -101,14 +117,14 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
       prune()
       guard foreground else { return [] }
       var promoted: [String] = []
-      var remaining: [Waiting] = []
-      for entry in waiting {
-        if canAdmit(entry.request.generation) {
+      // The focused generation goes first. Each generation keeps its own arrival order.
+      for own in [true, false] {
+        for entry in waiting where (entry.request.generation == focused) == own && canAdmit(entry.request.generation) {
           requests[entry.token] = entry.request
           promoted.append(entry.token)
-        } else { remaining.append(entry) }
+        }
       }
-      waiting = remaining
+      waiting.removeAll { requests[$0.token] != nil }
       return promoted
     }
   }
@@ -119,7 +135,12 @@ final class CapabilityLeaseRegistry: @unchecked Sendable {
     }
   }
   private func canAdmit(_ generation: String) -> Bool {
-    requests.count < 8 && requests.values.filter { $0.generation == generation }.count < 4
+    hasRoom(requests.values.map(\.generation), generation, limit: Self.maxPending,
+      reserved: Self.focusedPending, perSession: Self.maxPerSession)
+  }
+  private func hasRoom(_ held: [String], _ generation: String, limit: Int, reserved: Int, perSession: Int) -> Bool {
+    guard held.count < limit, held.filter({ $0 == generation }).count < perSession else { return false }
+    return generation == focused || held.filter({ $0 != focused }).count < limit - reserved
   }
   private func consumeSequenceLocked(_ generation: String, sequence: UInt64) -> Bool {
     guard var session = sessions[generation], sequence > 0,

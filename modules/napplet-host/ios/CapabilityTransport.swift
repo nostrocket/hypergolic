@@ -228,6 +228,11 @@ enum CapabilityTransport {
     remember(token, Pending(generation: generation, access: nil, reply: reply, dispatch: dispatch), lifetime: 25)
     drain()
   }
+  /// The focused napplet keeps reserved capacity, and its waiting requests start first.
+  static func focus(_ generation: String, active: Bool) {
+    leases.focus(generation, active: active)
+    drain()
+  }
   private static func drain() {
     for token in leases.promote() {
       guard let dispatch = pending[token]?.dispatch else { continue }
