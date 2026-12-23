@@ -84,6 +84,22 @@ through tracked app configuration, plugins and modules. The Android Release
 configuration produces unsigned output; local tester signing is a separate step.
 Hosted Expo updates are disabled.
 
+## Design rules in the code
+
+[AGENTS.md](../AGENTS.md#design-rules) sets eight design rules. This table shows
+where each one applies. Update the last column when a change removes an exception.
+
+| Rule | Where it applies | Not met yet |
+| --- | --- | --- |
+| 1. Saved data follows the user | `src/storage/database.ts` keys saved strings by napplet version; `src/presentation/config-store.ts` holds settings | An accepted update copies saved strings only into an empty version, and does not copy settings |
+| 2. Every store has an end of life | The same stores, plus files and secure records owned by `modules/` | Older versions' data has no removal path |
+| 3. Never promise more than the code does | Update, permission, deletion and recovery screens | Some of this text has no test |
+| 4. Define a capability once | `src/runtime/capability-protocol.ts`, `PublishedCapabilityBinding.java`, and `CapabilityTransport` on both platforms | Each keeps its own list |
+| 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |
+| 6. Pass services by name | `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` in `src/runtime/` | All three take long positional lists |
+| 7. React to revocation events | `src/runtime/capability-read-admission.ts` and the subscription and preparation brokers | They check on a 25 ms timer |
+| 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | Request slots are shared without regard to focus |
+
 ## Selected contracts
 
 | Area | Reference |
