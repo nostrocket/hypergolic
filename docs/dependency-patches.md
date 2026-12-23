@@ -53,7 +53,7 @@ duplicates when that field was absent.
 Root overrides pin compatible security or tooling updates for fast-uri,
 ip-address, brace-expansion, source-map-js, proxy-addr, compression, shell-quote,
 MCP SDK, Hono, Zod, qs, body-parser, Hono's Node server, Fallow, xcode's uuid,
-node-forge, minimatch, Terser and ws.
+plist, node-forge, minimatch, Terser and ws.
 The manifests are the version authority. Runtime and lab projects have separate
 lockfiles and pins; review all installed projects when auditing the repository.
 
@@ -64,6 +64,13 @@ handling, RSA DigestInfo and PEM buffers remain.
 encodings against OpenSSL, and Expo certificate generation and parsing with
 disposable certificates.
 [Upstream changelog](https://github.com/digitalbazaar/forge/blob/v1.4.4/CHANGELOG.md).
+
+Expo's Xcode project reader uses `plist@5.2.2` through `simple-plist` to address
+GHSA-rwwr-mcmf-whxp. This crosses the declared major range: plist 5 is an ES
+module, which the pinned Node loads from CommonJS. `pnpm run test:quality` checks
+that the consumer still reads and writes XML and binary property lists. The
+quality tools pin `es-toolkit@1.53.1` to address GHSA-mc5p-3gj7-h877, and both
+projects pin `hono@4.13.26` to address GHSA-fchq-xxfc-3c5m.
 
 The Expo 58.0.24 update retains the Config merge and Metro workspace patches on
 58.0.12 and 58.0.22. SecureStore 58.0.3 adds SwiftPM packaging; its native bridge

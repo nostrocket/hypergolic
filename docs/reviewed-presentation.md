@@ -20,7 +20,10 @@ the pinned lengths, UTF-8 and SHA-256 values in
 [`reviewed-presentation-manifest.json`](../runtime/fixtures/reviewed-presentation-manifest.json).
 It reuses the ignored cache, copies from `HYPERGOLIC_PRESENTATION_FIXTURES` when
 provided, or fetches the exact pinned HTTPS objects with bounded reads and deadlines.
-Missing inputs fail; tests are not skipped. No publisher HTML is tracked here.
+Each download is tried three times. If a host still cannot supply a page, only the
+tests that load it are skipped, with the reason; changed bytes always fail. CI
+keeps verified pages in its cache and reports the number of skipped tests in the
+run summary. No publisher HTML is tracked here.
 
 Run from `runtime/`:
 
