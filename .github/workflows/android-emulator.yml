@@ -56,14 +56,22 @@ jobs:
       - name: Start a disposable offline emulator
         timeout-minutes: 15
         run: |
+          # avdmanager follows the runner's XDG_CONFIG_HOME and the emulator does not, so name one folder for both.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           manager="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$manager/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$manager/avdmanager" create avd --force -n journey -k "$IMAGE" -d pixel_6
-          "$ANDROID_HOME/emulator/emulator" -version | head -n 1
           nohup "$ANDROID_HOME/emulator/emulator" -avd journey -port 5554 -no-window -no-audio -no-boot-anim \
-            -no-snapshot -camera-back none -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -no-snapshot -no-metrics -camera-back none -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
           adb="$ANDROID_HOME/platform-tools/adb -s emulator-5554"
-          timeout 600 $adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          for _ in $(seq 300); do
+            kill -0 "$emulator" || { echo '::error::The emulator stopped before it finished starting.'; exit 1; }
+            [ "$($adb shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && break
+            sleep 2
+          done
+          [ "$($adb shell getprop sys.boot_completed)" = 1 ]
           $adb shell cmd connectivity airplane-mode enable
           $adb shell settings put secure stylus_handwriting_enabled 0
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
@@ -79,6 +87,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/journey"
           timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 5000 > "$RUNNER_TEMP/journey/logcat.txt" || true
           cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/journey/" || true
+          tail -n 40 "$RUNNER_TEMP/emulator.log" || true
+          grep -E 'AndroidRuntime|ReactNativeJS| [EF] ' "$RUNNER_TEMP/journey/logcat.txt" | tail -n 60 || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
