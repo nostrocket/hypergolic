@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A new push replaces the pull request's earlier run, which frees scarce Mac
+# runners. Each commit on main keeps its own run, because releases need one.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   quality:
     runs-on: ubuntu-24.04
