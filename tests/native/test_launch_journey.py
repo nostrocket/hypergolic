@@ -1,7 +1,7 @@
 import unittest
 
 from launch_journey import (CheckFailed, Journey, dialog_button, find, napplet_button, napplet_field, napplet_text,
-                            selected_npub, signed_outcome, summary)
+                            require_disposable_offline, selected_npub, signed_outcome, summary)
 
 NPUB = 'npub1' + 'q' * 58
 
@@ -67,6 +67,16 @@ class LaunchJourneyTests(unittest.TestCase):
         button = node(text='APPROVE ONCE', **{'class': 'android.widget.Button'})
         self.assertIs(dialog_button([button], 'Approve once'), button)
         self.assertIsNone(dialog_button([button], 'Reject'))
+
+    def test_the_journey_refuses_to_start_while_the_internet_is_reachable(self):
+        def device(outcomes):
+            answers = iter(('1', *outcomes))
+            return type('Driver', (), {'adb_run': lambda self, *arguments: next(answers)})()
+
+        require_disposable_offline(device(('1', '1', '1')))
+        for outcomes in (('0',), ('1', '0'), ('1', '1', '0'), ('127',), ('',)):
+            with self.assertRaises(CheckFailed):
+                require_disposable_offline(device(outcomes))
 
     def test_failure_summary_names_what_was_visible(self):
         nodes = [node('ready', 'Starting…', depth=1, **{'class': 'android.widget.TextView'}),

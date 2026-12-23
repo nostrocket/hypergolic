@@ -3,7 +3,8 @@
 
 Cold launch, a new identity, typing in UX Lab, saved data, one declined and one
 approved signature, then a restart that must keep the identity and the data.
-The emulator must be offline, so the approved test note cannot reach a relay.
+The approved test note is real, so the journey refuses to start while the emulator can
+reach the internet. Airplane mode is not enough: it leaves an emulator connected.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from driver import CheckFailed, Driver, label, node_bounds  # noqa: E402
 
 NPUB = re.compile(r'npub1[023456789acdefghjklmnpqrstuvwxyz]{58}')
 NOTE = 'Approval Lab test note'
+OUTSIDE = ('1.1.1.1', '8.8.8.8', 'github.com')
 # Both follow a completed signature. A declined or failed signature reads differently.
 SIGNED_WITHOUT_RELAY = ('No relay accepted the event.', 'Publication could not be confirmed.')
 
@@ -229,8 +231,12 @@ class Journey:
 def require_disposable_offline(driver):
     if driver.adb_run('shell', 'getprop', 'ro.kernel.qemu') != '1':
         raise CheckFailed('This journey creates an identity. Use a disposable emulator.')
-    if driver.adb_run('shell', 'settings', 'get', 'global', 'airplane_mode_on') != '1':
-        raise CheckFailed('Turn on airplane mode, so that the approved test note cannot be published')
+    for host in OUTSIDE:
+        # Only an ordinary connection failure counts. A missing tool or a hung command also stops the journey.
+        outcome = driver.adb_run('shell', f'nc -w 5 {host} 443 </dev/null >/dev/null 2>&1; echo $?')
+        if outcome != '1':
+            raise CheckFailed(f'The emulator can reach {host}, or that could not be checked ({outcome}). '
+                              'The approved test note would be published.')
 
 
 def main():

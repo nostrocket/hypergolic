@@ -53,8 +53,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Start a disposable offline emulator
-        timeout-minutes: 15
+      - name: Install the emulator
         run: |
           # avdmanager follows the runner's XDG_CONFIG_HOME and the emulator does not, so name one folder for both.
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
@@ -62,6 +61,18 @@ jobs:
           manager="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$manager/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$manager/avdmanager" create avd --force -n journey -k "$IMAGE" -d pixel_6
+      - name: Prepare a network that has no way out
+        run: |
+          # The journey approves a real signature. Airplane mode does not stop an emulator from reaching relays.
+          sudo ip netns add offline
+          sudo ip netns exec offline ip link set lo up
+          test "$(sudo ip netns exec offline ip -o link show up | wc -l)" = 1
+          test -z "$(sudo ip netns exec offline ip route)"
+      - name: Start a disposable emulator inside it
+        timeout-minutes: 15
+        shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
+        run: |
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           nohup "$ANDROID_HOME/emulator/emulator" -avd journey -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot -no-metrics -camera-back none -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
@@ -72,7 +83,6 @@ jobs:
             sleep 2
           done
           [ "$($adb shell getprop sys.boot_completed)" = 1 ]
-          $adb shell cmd connectivity airplane-mode enable
           $adb shell settings put secure stylus_handwriting_enabled 0
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             $adb shell settings put global "$scale" 0
@@ -80,9 +90,11 @@ jobs:
           $adb install "$RUNNER_TEMP/app.apk"
       - name: Launch the app and run one short journey
         timeout-minutes: 15
+        shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
         run: python3 -B tests/native/launch_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
       - name: Save the device log
         if: ${{ !cancelled() }}
+        shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
         run: |
           mkdir -p "$RUNNER_TEMP/journey"
           timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 5000 > "$RUNNER_TEMP/journey/logcat.txt" || true
