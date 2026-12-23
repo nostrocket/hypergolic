@@ -3,9 +3,9 @@ export {render, stopSurface} from 'react-native/Libraries/Renderer/implementatio
 export {device, viewOf} from 'react-native';
 export {ApprovalSheet} from '../../src/shell/ApprovalSheet';
 export {ApprovalWorkspace} from '../../src/shell/ApprovalWorkspace';
+export {WorkspaceEntry} from '../../src/shell/WorkspaceEntry';
 export {RoutingReview} from '../../src/shell/RoutingReview';
 export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
-export {WorkspaceEntry} from '../../src/shell/WorkspaceEntry';
