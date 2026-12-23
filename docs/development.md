@@ -75,6 +75,35 @@ On Windows, use `gradlew.bat`. The output is
 JavaScript and must be signed before installation. Local Android builds do not
 require EAS or an Expo account; Gradle and package registries remain dependencies.
 
+### Android library checksums
+
+Prebuild copies `native/gradle/verification-metadata.xml` into `android/gradle/`,
+pins the checksum of the Gradle download and removes the JitPack repository.
+Gradle then stops when a library, plugin or metadata file is missing from that list
+or its bytes differ. A mismatch on an unchanged version may mean a tampered file.
+Do not regenerate the list to clear it before you know the cause.
+
+After changing Expo, React Native, a native library or the Android Gradle Plugin,
+start from the reviewed list and add the new files:
+
+```sh
+pnpm run prebuild:android
+cd android
+./gradlew --write-verification-metadata sha256 assembleRelease assembleDebug \
+  -PreactNativeArchitectures=arm64-v8a,x86_64
+cp gradle/verification-metadata.xml ../native/gradle/
+cd ..
+```
+
+The Gradle Plugin Portal and Maven Central publish different descriptions of a few
+Kotlin plugins, so those entries have an `also-trust` checksum. Review the diff, and delete the entries for versions that are no longer used. Gradle
+records only your own system's `aapt2` file, so add the `linux`, `osx` and `windows`
+checksums that [Google Maven](https://maven.google.com/web/index.html#com.android.tools.build:aapt2)
+publishes for the same version. For a new Gradle version, take the binary checksum
+from [Gradle's release checksums](https://gradle.org/release-checksums/) and update
+`plugins/withVerifiedGradle.cjs`. See Gradle's
+[dependency verification guide](https://docs.gradle.org/current/userguide/dependency_verification.html).
+
 ## iOS development
 
 Select full Xcode and generate the native project:

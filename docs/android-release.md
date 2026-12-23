@@ -95,6 +95,9 @@ final APK digest. These checks do not establish reproducible builds or complete
 product, licensing or security acceptance. See [native notices](native-dependency-notices.md)
 for remaining attribution review, and [testing](testing.md) for open acceptance.
 
+The build also stops if an Android library or the Gradle download differs from its
+[committed checksum](development.md#android-library-checksums).
+
 ## Local packaging
 
 Use the pinned [development toolchain](development.md), including Android Build

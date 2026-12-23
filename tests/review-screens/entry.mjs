@@ -8,3 +8,4 @@ export {PublishedLaunchReview} from '../../src/shell/PublishedLaunchReview';
 export {UpdateVersionReview, UpdateAccessReview} from '../../src/shell/UpdateReview';
 export {UpdatePublishedNapplet} from '../../src/shell/UpdatePublishedNapplet';
 export {IdentityListReview} from '../../src/shell/IdentityListReview';
+export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';
