@@ -17,7 +17,7 @@ final class SigningReviewTests: XCTestCase {
   override func tearDown() async throws {
     capture("final")
     // The job log alone should explain a failure.
-    if testRun?.hasSucceeded == false { print("On screen:\n" + app.debugDescription) }
+    if (testRun?.totalFailureCount ?? 0) > 0 { print("On screen:\n" + app.debugDescription) }
   }
 
   func testReviewDeclineLeavePauseApprove() async throws {
