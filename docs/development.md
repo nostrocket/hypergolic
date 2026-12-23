@@ -18,8 +18,8 @@ changes in app configuration, config plugins and modules.
 | iOS | Mac with full Xcode and CocoaPods; deployment target iOS 18.4 |
 
 The manifests, lockfiles and config plugins own package and native dependency
-versions. CI uses Xcode 27.1 on `main` and Xcode 26.6 on pull requests. Local `.tools/` helpers are optional and absent from
-a fresh clone. Configure `JAVA_HOME`, `ANDROID_HOME` and `PATH` for your installed tools.
+versions. Releases need a passing build with Xcode 27.1; other CI builds use Xcode
+26.6. Local `.tools/` helpers are optional and absent from a fresh clone. Configure `JAVA_HOME`, `ANDROID_HOME` and `PATH` for your installed tools.
 
 The `start`, `android`, `ios`, `prebuild:android` and `prebuild:ios` scripts build
 the development app, which has a separate application identifier. Direct Expo,
@@ -337,10 +337,11 @@ node scripts/run-quality.mjs "$PWD" "$(mktemp -d)/quality.json"
 ```
 
 The iOS compile verifies its Xcode and SDK versions before compiling the unsigned
-iPhoneOS Release build. On `main` it uses the `xcode-27` preview runner with Xcode
-27.1. Those runners are scarce, so pull requests run the same steps on
-`macos-26-intel` with Xcode 26.6. A problem that only Xcode 27.1 reports therefore
-appears on `main`: check that run after merging native iOS changes. Final iOS
+iPhoneOS Release build. `ios-compile.yml` defines the steps. CI runs them on
+`macos-26-intel` with Xcode 26.6, because runners with Xcode 27.1 are scarce. On
+`main`, `ios-release-toolchain.yml` also runs them on `xcode-27` with Xcode 27.1, and
+the Android release workflow requires that run to pass for the exact commit. Check it
+after merging native iOS changes. If GitHub drops it before it starts, rerun it. Final iOS
 acceptance also requires the signed-device journeys in the [test plan](testing.md).
 
 A separate workflow, `android-emulator.yml`, installs the standalone development

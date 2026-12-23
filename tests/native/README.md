@@ -7,8 +7,8 @@ device tool. A quality test fails if a script is missing from it.
 
 - `ci`: run by `node scripts/run-native-proofs.mjs linux` or `macos`. A proof that
   compiles Java and Swift runs each half on its own host with `--platform`.
-- `workflow`: called by its own step in `check.yml` or `android-emulator.yml`, usually
-  because it needs a built app or library.
+- `workflow`: called by its own step in `check.yml`, `ios-compile.yml` or
+  `android-emulator.yml`, usually because it needs a built app or library.
 - `manual`: not run in CI, with the reason.
 
 The Linux set needs JDK 17, Node, OpenSSL, CMake and Clang with its sanitizer

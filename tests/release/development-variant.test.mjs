@@ -27,6 +27,6 @@ test('everyday commands build the development app and only named scripts build p
 test('release packaging and the native CI builds use the production project', async () => {
   assert.match(await read('scripts/android-release.mjs'), /'prebuild:android:production'/);
   assert.match(await read('scripts/build-tester.mjs'), /'prebuild:android'\]/);
-  const workflow = await read('.github/workflows/check.yml');
+  const workflow = await read('.github/workflows/check.yml') + await read('.github/workflows/ios-compile.yml');
   assert.deepEqual(workflow.match(/pnpm run prebuild:\S+/g), ['pnpm run prebuild:android:production', 'pnpm run prebuild:ios:production']);
 });
