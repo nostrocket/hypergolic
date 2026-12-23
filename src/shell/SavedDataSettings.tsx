@@ -15,7 +15,7 @@ function Row({row, busy, remove}: {row: SavedNapplet; busy: boolean; remove(row:
   const id = idOf(row), open = row.openCards > 0;
   return <View testID={'saved-data-' + id} style={styles.card}>
     <Text style={styles.title}>{row.title}</Text>
-    <Text style={styles.detail}>{row.bytes ? formatBytes(row.bytes) : 'Settings only'} · {compactPublisher(row.publisher)}</Text>
+    <Text style={styles.detail}>{row.bytes ? formatBytes(row.bytes) : 'Settings only'} · {row.builtIn ? 'Included with Hypergolic' : compactPublisher(row.publisher)}</Text>
     {open && <Text style={styles.detail}>Close this napplet’s open {row.openCards === 1 ? 'card' : 'cards'} to remove its data.</Text>}
     {confirming && !open ? <>
       <Text accessibilityLiveRegion="polite" style={styles.warning}>Permanently delete everything {row.title} saved for this identity, including files and settings? Its permissions, offline audio and Home shortcut stay.</Text>

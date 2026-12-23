@@ -2,6 +2,7 @@ import type {ConfigStore} from '../presentation/config-store.ts';
 import type {RoutingNativePort} from '../routing/routing-port.ts';
 import type {IdentityTransition} from '../security/identity-transition.ts';
 import {captureSettingsOwner} from '../shell/settings-owner.ts';
+import {builtInSettings, builtInTitle, storedPublisher} from '../shell/fixtures.ts';
 import type {NappletDescriptor} from '../shell/workspace.ts';
 import type {ShellDatabase} from '../storage/database.ts';
 import {inTurn, type IdentityRows} from '../storage/erase.ts';
@@ -10,7 +11,7 @@ import type {SavedApp, SavedVersion} from '../storage/saved-data.ts';
 import {publishedAppLabel} from './published-identity.ts';
 
 type Stores = Readonly<{database: Pick<ShellDatabase, 'bindSavedData' | 'bindWorkspace' | 'eraseUser'>; settings: ConfigStore}>;
-export type SavedNapplet = SavedApp & Readonly<{title: string; bytes: number; openCards: number}>;
+export type SavedNapplet = SavedApp & Readonly<{title: string; bytes: number; openCards: number; builtIn: boolean}>;
 export interface SavedDataService {
   list(options?: RequestOptions): Promise<readonly SavedNapplet[]>;
   /** Permanently deletes the napplet's saved data, files and settings. Its permissions and shortcut stay. */
@@ -42,7 +43,7 @@ export function createSavedDataService({database, settings, identity, native}: S
   identity: Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>; native: Pick<RoutingNativePort, 'state'>;
 }>): SavedDataService {
   const workspace = () => identity.getSnapshot().session.workspace.getSnapshot().workspace;
-  const same = (app: SavedApp) => (item: NappletDescriptor) => item.publisher === app.publisher && item.appId === app.appId;
+  const same = (app: SavedApp) => (item: NappletDescriptor) => storedPublisher(item) === app.publisher && item.appId === app.appId;
   async function list(owner: TrustedUser) {
     const binding = database.bindSavedData(owner);
     try {
@@ -50,8 +51,8 @@ export function createSavedDataService({database, settings, identity, native}: S
       await inTurn(apps, async app => {
         if (!app.bytes && !await hasSettings(settings, owner, await binding.port.versions(app))) return;
         const {sessions, pins = []} = workspace(), cards = sessions.filter(same(app));
-        const known = cards[0] ?? pins.find(same(app));
-        rows.push(Object.freeze({...app, title: known?.title ?? publishedAppLabel(app.appId), openCards: cards.length}));
+        const known = cards[0] ?? pins.find(same(app)), ours = builtInTitle(app.publisher, app.appId);
+        rows.push(Object.freeze({...app, title: ours ?? known?.title ?? publishedAppLabel(app.appId), openCards: cards.length, builtIn: ours !== undefined}));
       });
       owner.assertActive();
       return Object.freeze(rows);
@@ -93,7 +94,7 @@ export function createIdentityDataEraser({database, settings, others}: Stores & 
         throw error;
       });
       const published = [...record?.snapshot.sessions ?? [], ...record?.snapshot.pins ?? []].filter(item => item.source === 'published');
-      await clearSettings(settings, owner, [...versions, ...published]);
+      await clearSettings(settings, owner, [...versions, ...published, ...builtInSettings]);
       await inTurn(stores, store => store.eraseUser(user));
       // The database goes last because it records which settings exist.
       await database.eraseUser(user);
