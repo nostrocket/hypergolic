@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createIdentityDataEraser, createSavedDataService} from '../../src/napplets/saved-data.ts';
+import {openPublishedArtifactCache, publishedArtifactRows, PUBLISHED_ARTIFACT_CACHE_DATABASE} from '../../src/napplets/published-artifact-cache.ts';
+import {createUpdateHistory, updateHistoryRows} from '../../src/napplets/update-history.ts';
+import {IDENTITY_DATA_DATABASE, openIdentityCache} from '../../src/identity/identity-cache.ts';
 import {openIdentityListAccess} from '../../src/identity/identity-permissions.ts';
+import {openOutboxRelayListCache, OUTBOX_CACHE_DATABASE} from '../../src/outbox/relay-list-cache.ts';
 import {openDeliveryStore} from '../../src/outbox/delivery-store.ts';
 import {openConfigStore} from '../../src/presentation/config-store.ts';
 import {openNotifyPermissions} from '../../src/presentation/notify-permissions.ts';
@@ -143,13 +147,14 @@ test('an open card of a built-in napplet also keeps its data', async t => {
   }
 });
 
-/** Counts one identity's rows in every table of every database that has a user column. */
+/** Counts one identity's rows in every table of every database that has a column for it. */
 function rowsFor(sqlite: DiskSQLite, user: string) {
   const counts: Record<string, number> = {};
-  for (const name of [SHELL_DATABASE, 'hypergolic-identity-list-access-v1.db', 'hypergolic-notify-v1.db', 'hypergolic-routing-v2.db', 'hypergolic-outbox-delivery-v1.db']) {
+  for (const name of [SHELL_DATABASE, 'hypergolic-identity-list-access-v1.db', 'hypergolic-notify-v1.db', 'hypergolic-routing-v2.db', 'hypergolic-outbox-delivery-v1.db',
+    PUBLISHED_ARTIFACT_CACHE_DATABASE, 'hypergolic-pin-updates-v1.db', IDENTITY_DATA_DATABASE, OUTBOX_CACHE_DATABASE]) {
     const db = sqlite.raw(name);
-    for (const {table} of db.prepare("SELECT m.name AS 'table' FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'user'").all() as {table: string}[])
-      counts[table] = Number(db.prepare(`SELECT count(*) AS count FROM ${table} WHERE user = ?`).get(user)!.count);
+    for (const {table, owner} of db.prepare("SELECT m.name AS 'table', c.name AS owner FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name IN ('user', 'owner')").all() as {table: string; owner: string}[])
+      counts[table] = Number(db.prepare(`SELECT count(*) AS count FROM ${table} WHERE ${owner} = ?`).get(user)!.count);
   }
   return counts;
 }
@@ -160,6 +165,12 @@ test('deleting an identity erases all of its napplet data and nothing of anyone 
   const access = await openIdentityListAccess(sqlite, 'ios', {replace(owners) { policy = owners; }}, () => OTHER);
   const notify = await openNotifyPermissions(sqlite, 'ios'), routing = await openRoutingCatalog(sqlite, 'ios');
   const delivery = await openDeliveryStore(sqlite, 'ios');
+  const profiles = await openIdentityCache(sqlite, 'ios'), relayLists = await openOutboxRelayListCache(sqlite, 'ios'), history = createUpdateHistory(sqlite);
+  const cacheOwner = {owner: at(3), epoch: 1, currentEpoch: () => 1}, caches = [publishedArtifactRows(sqlite), updateHistoryRows(sqlite), profiles, relayLists];
+  // Neither database exists until it is first used.
+  for (const cache of caches) await cache.eraseUser(MINE);
+  await (await openPublishedArtifactCache(sqlite, cacheOwner)).close();
+  const artifacts = sqlite.raw(PUBLISHED_ARTIFACT_CACHE_DATABASE), signal = new AbortController().signal;
   const card = {id: '00000000-0000-4000-8000-000000000001', title: 'Old card', ...app, version: hex(7), source: 'published', eventId: hex(8)} as const;
   const identity = sqlite.raw('hypergolic-identity-list-access-v1.db'), routes = sqlite.raw('hypergolic-routing-v2.db'), queued = sqlite.raw('hypergolic-outbox-delivery-v1.db');
   for (const user of [MINE, OTHER]) {
@@ -181,20 +192,28 @@ test('deleting an identity erases all of its napplet data and nothing of anyone 
     routes.prepare("INSERT INTO routing_catalog VALUES (?, ?, 'test-app', ?, '{}')").run(user, hex(2), hex(8));
     routes.prepare("INSERT INTO routing_defaults VALUES (?, 'note', ?, 'test-app')").run(user, hex(2));
     queued.prepare("INSERT INTO deliveries VALUES (?, ?, 'test-app', 'one', '{}')").run(user, hex(2));
+    artifacts.prepare("INSERT INTO verified_published_artifacts (user, publisher, identifier, event_id, signed_event, html, byte_count) VALUES (?, ?, 'test-app', ?, '{}', x'00', 3)").run(user, hex(2), hex(8));
+    await history.write({user, assertActive() {}}, {manualOnly: true, records: []});
+    await profiles.write(user, 'profile', {fetchedAt: 1, events: []}, () => {}, signal);
+    await relayLists.write(user, hex(2), {fetchedAt: 1, event: null}, () => {}, signal);
   }
   const before = rowsFor(sqlite, OTHER);
   assert.ok(Object.values(rowsFor(sqlite, MINE)).every(count => count > 0), JSON.stringify(rowsFor(sqlite, MINE)));
   assert.equal(records.size, 8);
 
-  const erase = createIdentityDataEraser({database, settings, others: [access, notify, routing, delivery]});
+  const erase = createIdentityDataEraser({database, settings, others: [access, notify, routing, delivery], caches});
   // A permission store that could not open must not let the deletion finish.
-  await assert.rejects(createIdentityDataEraser({database, settings, others: [null]})(MINE), ShellStorageError);
+  await assert.rejects(createIdentityDataEraser({database, settings, others: [null], caches})(MINE), ShellStorageError);
   fault.remove = true;
   await assert.rejects(erase(MINE));
   fault.remove = false;
   sqlite.faults.push({prefix: 'DELETE FROM workspaces', mode: 'before'});
   await assert.rejects(erase(MINE));
   assert.ok((await versionsOf(database)).length > 0);
+  // A cache that fails keeps the deletion pending, but none of the data itself.
+  sqlite.faults.push({prefix: 'DELETE FROM verified_published_artifacts', mode: 'before'});
+  await assert.rejects(erase(MINE));
+  assert.deepEqual(Object.keys(rowsFor(sqlite, MINE)).filter(table => rowsFor(sqlite, MINE)[table]).sort(), ['identity_cache', 'pin_updates', 'relay_lists', 'verified_published_artifacts']);
   await erase(MINE);
   await erase(MINE);
   assert.ok(Object.values(rowsFor(sqlite, MINE)).every(count => count === 0), JSON.stringify(rowsFor(sqlite, MINE)));

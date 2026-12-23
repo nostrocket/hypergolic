@@ -19,6 +19,8 @@ import {bindOfflineSaves, type OfflineSavePort, type OfflineSaves} from '../runt
 import {loadNativeOutboxSubscriptions} from '../outbox/native-subscription-port';
 import {openOutboxRelayListCache} from '../outbox/relay-list-cache';
 import {loadNativeOutboxReadService} from '../outbox/native-read-port';
+import {publishedArtifactRows} from '../napplets/published-artifact-cache';
+import {updateHistoryRows} from '../napplets/update-history';
 import {createIdentityDataEraser, createSavedDataService, type SavedDataService} from '../napplets/saved-data';
 import {createIdentityErasure} from './identity-erasure';
 import {createNotificationSettings, type NotificationSettingsService} from '../presentation/notify-settings';
@@ -253,7 +255,7 @@ async function openOwnerWorkspace(vault: NativeIdentityVault, platform: 'android
       loadNativeResourceHost(() => resourceSettings?.servers() ?? [], queries), uploads, identityData, routing, notifyBroker, configBroker, delivery ? {...outbox, confirmed:delivery.confirmed} : outbox, loadNativeOutboxSubscriptions(outbox, feedNotices), nappletLinks,cvm);
     const fixturePublisher = developerToolsEnabled ? createNativeFixturePublisher(vault,transition) : undefined;
     offlineSaves = bindOfflineSaves(database, requireNativeModule<OfflineSavePort>('HypergolicNappletHost'));
-    return { savedData: createSavedDataService({database, settings, identity: transition, native: routingNative}), eraseIdentityData: createIdentityDataEraser({database, settings, others: [listAccess, notifyPermissions, routingCatalog, ...delivery ? [delivery] : []]}), feedNotices, offlineSaves, cvm, profileAvatar, readSavedProfile, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
+    return { savedData: createSavedDataService({database, settings, identity: transition, native: routingNative}), eraseIdentityData: createIdentityDataEraser({database, settings, others: [listAccess, notifyPermissions, routingCatalog, ...delivery ? [delivery] : []], caches: [publishedArtifactRows(SQLite), updateHistoryRows(SQLite), identityCache, outboxCache]}), feedNotices, offlineSaves, cvm, profileAvatar, readSavedProfile, launchReviewMedia, fixturePublisher, notificationSettings: createNotificationSettings(transition, routingNative, notifyBroker), config: configBroker, notify: notifyBroker, routing, listAccess, hardBlocks, transition, approvals, relaySettings, resourceSettings, uploadSettings, uploads, reviewSlot, runtime };
   } catch {
     try { offlineSaves?.close(); } catch { /* Continue owner cleanup. */ }
     cvm?.dispose(); releaseIcons?.(); releaseAvatar?.(); releaseLinks?.(); releaseRouting?.(); routingBroker?.stop(); notifyBroker?.stop(); configBroker?.stop(); reviewSlot?.dispose();
