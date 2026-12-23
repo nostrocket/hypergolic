@@ -35,10 +35,24 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         continue-on-error: true
         run: pnpm run doctor:expo:latest
-      - name: Score the full source and audit every lockfile
+      - name: Score the full source
         id: scores
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: node scripts/run-quality.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/quality.json"
+
+  # Not a required check: an advisory can appear without a code change. A failure
+  # still turns the run red, which blocks an Android release build.
+  advisories:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Audit every pnpm lockfile
+        run: pnpm run audit
 
   quality-scores:
     needs: quality
@@ -238,7 +252,6 @@ jobs:
       - if: matrix.browser
         run: pnpm test
       - run: pnpm test:conformance
-      - run: pnpm audit --audit-level=high
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && matrix.browser
         with:
@@ -275,7 +288,6 @@ jobs:
           pnpm run build
           node ../../scripts/import-discovery.mjs --check dist/index.html
           pnpm run test:browser
-          pnpm audit --audit-level=high
       - name: Check out the canonical Discover revision
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -329,7 +341,6 @@ jobs:
           name: shell-conformance
           path: ${{ runner.temp }}/shell-conformance.*
           if-no-files-found: warn
-      - run: pnpm audit --audit-level=high
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -17,7 +17,7 @@
     "doctor:react": "react-doctor . --no-telemetry --no-supply-chain --yes --blocking warning",
     "doctor:slop": "node tools/quality/node_modules/aislop/dist/cli.js ci",
     "quality:install": "pnpm --dir tools/quality install --frozen-lockfile",
-    "audit": "pnpm audit --audit-level=high && pnpm --dir runtime audit --audit-level=high && pnpm --dir tools/quality audit --audit-level=high",
+    "audit": "node scripts/run-audits.mjs",
     "check": "pnpm run typecheck && pnpm run doctor:expo && pnpm run doctor:react && pnpm run doctor:slop && pnpm run audit",
     "runtime:install": "pnpm --dir runtime install --frozen-lockfile",
     "runtime:build": "node scripts/build-runtime.mjs",

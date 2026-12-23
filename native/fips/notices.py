@@ -13,7 +13,7 @@ from toolchain import selected
 
 ROOT = Path(__file__).resolve().parent
 SUPPLEMENTS = ROOT / "notice-sources"
-ORIGINAL = re.compile(r"^(licen[cs]es?|copying|copyright|notices?|unlicense)(?:[._ -]|$)", re.I)
+ORIGINAL = re.compile(r"^(licen[cs]es?|copying|copyright|notices?|unlicense)(?:[._ -]|$)", re.IGNORECASE)
 IGNORE_SUFFIX = {".c", ".h", ".rs", ".cc", ".js", ".py", ".sh", ".toml", ".json", ".lock", ".gif", ".png"}
 UPSTREAM = {
     "fips-core": ("fips", "https://github.com/jmcorgan/fips", "14e4cfe9fd6c211e1a5288a373e0c61b6d5c9f95"),
@@ -111,7 +111,7 @@ def create(target, destination):
     # fields here, including on the Python supplied by Xcode.
     checksums = {}
     for block in (ROOT / "Cargo.lock").read_text().split("[[package]]")[1:]:
-        fields = dict(re.findall(r'^(name|version|checksum) = "([^"]+)"$', block, re.M))
+        fields = dict(re.findall(r'^(name|version|checksum) = "([^"]+)"$', block, re.MULTILINE))
         if "checksum" in fields:
             if not re.fullmatch(r"[0-9a-f]{64}", fields["checksum"]):
                 raise ValueError("Invalid Cargo package checksum")

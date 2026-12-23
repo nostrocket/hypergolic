@@ -24,7 +24,8 @@ remote version recommendation check; it does not use package exclusions.
 CI displays this as an advisory step, so a newly published patch cannot invalidate
 an otherwise compatible frozen build. Review these recommendations during
 upgrades, after the seven-day waiting period (or an explicit reviewed exception).
-Security audits remain blocking regardless of release age. The pinned map proves
+A security advisory still needs fixing regardless of release age, and blocks a
+release build until it is. The pinned map proves
 compatibility with that SDK release, not that the release is the newest or free
 of vulnerabilities. Updating Expo also updates the compatibility baseline.
 
@@ -120,9 +121,10 @@ export is insufficient.
 
 Final acceptance requires React Doctor and aislop at 100/100 and complete
 unsuppressed dependency audits. A clean diagnostic run with a null score is not a
-numeric pass. Recheck advisory metadata and run the full gate on the final source;
-historical reports cannot establish the current result. Native device acceptance
-remains a separate requirement.
+numeric pass. The aislop score does not cover Python files, and advisories are
+reported by the separate `advisories` job. Recheck advisory metadata and run the
+full gate on the final source; historical reports cannot establish the current
+result. Native device acceptance remains a separate requirement.
 
 Replace a local mitigation when an eligible upstream release covers its behavior.
 Verify the archive, installed consumer resolution, original notice bytes, positive

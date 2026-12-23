@@ -181,15 +181,16 @@ pnpm run export:android
 pnpm run export:ios
 ```
 
-`check` runs TypeScript, pinned-SDK compatibility and Expo Doctor, React Doctor, aislop and dependency audits
-for the root, runtime and quality-tool lockfiles. High/critical audit findings
-block the gate. A successful export is a JavaScript bundle, not an installable
+`check` runs TypeScript, pinned-SDK compatibility and Expo Doctor, React Doctor, aislop and an audit of
+every tracked pnpm lockfile. An audit finding can come from a new advisory rather
+than your change; the output names the package and the fixed version. A successful export is a JavaScript bundle, not an installable
 native build. Report each result and any blocked or skipped stage separately.
 
 Both final React Doctor and aislop scores must reach 100/100 without hiding
 findings. The standard local React Doctor command disables telemetry and its
 scoring service; clean local diagnostics do not provide a numeric score.
-CI obtains numeric scores and audits every tracked pnpm lockfile. See the
+CI obtains numeric scores. The aislop score excludes Python files, because aislop
+lints them only on machines that have `ruff`. See the
 [patch and exception record](dependency-patches.md).
 
 `check` does not run every behavioral test. Run the suites relevant to the change,
@@ -265,7 +266,7 @@ The [dependency notices](native-dependency-notices.md) and
 ## Continuous integration
 
 The checked-in workflow runs on pushes, pull requests and manual dispatch. It
-checks shared behavior separately from quality/audits, builds both JavaScript
+checks shared behavior, code quality and dependency advisories in separate jobs, builds both JavaScript
 exports, compiles unsigned Android and iPhoneOS Release products, and checks the
 runtime plus all seven independently locked labs. Browser and conformance coverage
 vary by lab; see their manifests.
@@ -274,8 +275,8 @@ The README’s Tests badge combines the shared, runtime and seven lab jobs on
 `main`. The score badges read a completed measurement for that commit from
 the public Actions checks. The linked run lists each measurement and rerun. A
 complete scan can report a score below 100. An incomplete scan shows
-`unavailable`. CI requires both scores to reach 100, zero findings and a clean
-audit for every lockfile. To run the same scans locally after installing the
+`unavailable`. The `quality` job requires both scores to reach 100 with zero
+findings. The `advisories` job audits every lockfile and lists what it finds. To run the same scans locally after installing the
 root, runtime and quality dependencies, use a fresh evidence file outside the
 checkout.
 
