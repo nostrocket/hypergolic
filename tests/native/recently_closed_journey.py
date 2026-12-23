@@ -292,6 +292,7 @@ class RecentlyClosed(Journey):
 
     def not_saved(self):
         self.adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
+        self.adb('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')  # Android's own first-time tip.
         database = f'/data/data/{self.package}/files/SQLite/hypergolic-shell-v1.db'
         self.driver.tap(self.row()); self.opened(); time.sleep(2)
         holder = subprocess.Popen([self.driver.adb, '-s', self.driver.args.serial, 'shell', 'sqlite3', database], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
