@@ -1,6 +1,5 @@
 import {discoveryRelayScope} from './discovery-scope.ts';
 import {nativeRelayReads} from './relay-read-queue.ts';
-import type { NativePlatform } from '../security/android-encrypted-secrets.ts';
 import type { SQLiteConnection, SQLiteModule } from '../storage/sqlite.ts';
 import { openRelaySettings, type RelaySettingsService, type RelaySettingsStoragePort } from './relay-settings.ts';
 
@@ -11,7 +10,7 @@ const failed = (): never => { throw new Error('Relay settings storage is unavail
 
 /** Dedicated trusted SQLite storage for public relay URLs. It never stores identity secrets. */
 export type NativeRelaySettings = RelaySettingsService & Readonly<{ close(): Promise<void> }>;
-export async function openNativeRelaySettings(sqlite: SQLiteModule, platform: NativePlatform): Promise<NativeRelaySettings> {
+export async function openNativeRelaySettings(sqlite: SQLiteModule, platform: 'android' | 'ios'): Promise<NativeRelaySettings> {
   if (platform !== 'android' && platform !== 'ios') return failed();
   let db: SQLiteConnection;
   try { db = await sqlite.openDatabaseAsync(RELAY_SETTINGS_DATABASE, { useNewConnection: true, enableChangeListener: false }); }

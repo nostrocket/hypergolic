@@ -48,6 +48,7 @@ export const AccessibilityInfo = {
 };
 export const Keyboard = {dismiss() {}, addListener: () => ({remove() {}})};
 export const BackHandler = {addEventListener: () => ({remove() {}})};
+export const PermissionsAndroid = {requestMultiple: async () => { throw Error('TEST: permission requested'); }};
 export const Linking = {openURL: async () => { throw Error('TEST: link opened'); }};
 
 // react-native/react-private-interface: keep every prop, and let tests read the committed tree.

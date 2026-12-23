@@ -1,5 +1,6 @@
 import {nativeRelayReads} from '../network/relay-read-queue';
 import {createNativeAppDataPlanner} from '../app-data/native-app-data-plan';
+import {createCurrentListReader} from '../lists/native-current-list';
 import {createNativeCommonSocialPlanner} from '../common/native-social-plan';
 import {createOutboxPublicationPlanner} from './publication-plan';
 import {requireNativeModule} from 'expo';
@@ -18,5 +19,5 @@ export function loadNativeOutboxReadService(cache: OutboxRelayListCache, setting
   const discovery = createNativeRelayQuery(native, () => settings().lookupRelays, undefined, {queue:nativeRelayReads});
   const resolver=createOutboxAuthorResolver(cache,discovery);
   const publication=createOutboxPublicationPlanner(resolver,settings);
-  return Object.freeze({...createOutboxReadService(resolver,native,settings,Date.now,verifier,nativeRelayReads),publication,appData:createNativeAppDataPlanner(native,settings,publication,verifier),common:createNativeCommonSocialPlanner(native,resolver,settings,publication,signer)});
+  return Object.freeze({...createOutboxReadService(resolver,native,settings,Date.now,verifier,nativeRelayReads),publication,currentLists:createCurrentListReader(native,resolver,settings),appData:createNativeAppDataPlanner(native,settings,publication,verifier),common:createNativeCommonSocialPlanner(native,resolver,settings,publication,signer)});
 }

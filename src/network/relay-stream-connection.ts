@@ -6,7 +6,7 @@ import { encryptedEvent } from '../security/encrypted-event.ts';
 import { OUTBOX_LIST_LIMITS } from '../outbox/relay-list.ts';
 import { parsePublishedRelayMessage } from '../napplets/published-relay-wire.ts';
 import { normalizeRelayUrl } from './relay-settings.ts';
-import { queryMatches, verifyQueryEvent } from './relay-query-contract.ts';
+import { captureQueryEvent, queryMatches, verifyCapturedSignature } from './relay-query-contract.ts';
 import { utf8Bytes } from '../storage/codec.ts';
 import { RelaySubscriptionError, SUBSCRIPTION_LIMITS,
   type RelaySubscribeRequest, type RelaySubscriptionMessage } from './relay-subscription-contract.ts';
@@ -39,7 +39,11 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
   if(message.type==='event') {
     const filters=subscription.request.filters;
     const live=connection.state==='eose';
-    const event=verifyQueryEvent(message.event,filters,live||subscription.planned?'live':'stored');
+    const event=captureQueryEvent(message.event,filters,live||subscription.planned?'live':'stored');
+    // The checked hash covers every delivered field except the signature, and
+    // only delivered events are remembered. A repeat is therefore already verified.
+    const duplicate=subscription.ids.has(event.id);
+    if(!duplicate)verifyCapturedSignature(event);
     // Outbox silently discards excess history. A live-only filter cannot borrow
     // a sibling filter's history allowance during a reconnect.
     if(subscription.planned&&!live&&!filters.some(filter=>queryMatches(event,filter)))return;
@@ -47,7 +51,6 @@ function receiveFrame(process:SessionProcess,callbacks:SessionCallbacks,subscrip
       try { directRecipient(event); } catch { return; }
     } else if (encryptedEvent(event.kind, event.content)) return;
     connection.timing.answer(clock);
-    const duplicate=subscription.ids.has(event.id);
     const commit=connection.history.prepare(event,live,duplicate);
     if(!commit)return;
     if(duplicate){commit();return;}

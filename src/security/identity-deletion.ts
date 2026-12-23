@@ -1,4 +1,4 @@
-import type { VaultSnapshot } from './identity-vault.ts';
+import type { VaultSnapshot } from './identity-vault-model.ts';
 
 /** Only these inventory changes can preserve the current identity's workspace authority. */
 export function isExpectedDeletion(before: VaultSnapshot, after: VaultSnapshot, target: string, completed: boolean): boolean {

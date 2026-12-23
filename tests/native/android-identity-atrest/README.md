@@ -7,6 +7,13 @@ runner, both labelled **Hypergolic Storage Test**. It never targets the retained
 Hypergolic app. No production receiver, diagnostic API, authentication double or
 replacement storage implementation is added.
 
+This target covers the original SecureStore identity records. The app now keeps
+identities in the native signer vault and the TypeScript vault that wrote those
+records is gone, so the input check refuses to build this target from current
+sources. Its record reader still supports the
+[native action probes](../android-identity-actions/README.md). Native vault
+storage is covered by the [durability harness](../signer-core/vault-durability/README.md).
+
 Build outside the source tree with the repository's local toolchain:
 
 ```sh

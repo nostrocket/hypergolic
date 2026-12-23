@@ -110,7 +110,7 @@ export async function buildRelease({ root = ROOT, env = process.env, output, run
   const releaseLock = await acquirePackagingLock(lock);
   try {
     return await transaction(output, async directory => {
-      invoke('pnpm', ['run', 'prebuild:android']);
+      invoke('pnpm', ['run', 'prebuild:android:production']);
       const unsigned = path.join(root, 'android/app/build/outputs/apk/release/app-release-unsigned.apk');
       await rm(unsigned, { force: true });
       invoke(path.join(root, 'android/gradlew'), ['-p', 'android', 'assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a']);

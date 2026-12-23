@@ -12,7 +12,6 @@ minimumReleaseAgeExclude:
   # Windows batch argument fix and Gradle launcher compatibility.
   - cross-spawn@7.1.2
   - source-map-js@1.2.2
-  - proxy-addr@2.0.8
   - compression@1.8.2
 
   # Expo SDK 58 alignment, approved 2026-11-06. Remove when these releases reach seven days.
