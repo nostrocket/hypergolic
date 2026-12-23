@@ -103,6 +103,13 @@ function useStageInputBlocked(shellBlocked: boolean): boolean {
   return shellBlocked || current !== null;
 }
 
+function useSettingsScreen() {
+  const [settings, setSettings] = useState(false);
+  const [backupFirst, setBackupFirst] = useState(false);
+  const showSettings = (backup: boolean) => { setBackupFirst(backup); setSettings(true); };
+  return {settings, setSettings, backupFirst, showSettings};
+}
+
 function useWorkspaceAnimation() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -131,13 +138,6 @@ function useWorkspaceAnimation() {
     if (running) cancelAnimation(running.value);
   }, []);
   return {busy, busyRef, runAnimation};
-}
-
-function useSettingsScreen() {
-  const [settings, setSettings] = useState(false);
-  const [backupFirst, setBackupFirst] = useState(false);
-  const showSettings = (backup: boolean) => { setBackupFirst(backup); setSettings(true); };
-  return {settings, setSettings, backupFirst, showSettings};
 }
 
 export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
