@@ -9,6 +9,7 @@ import {openNotifyPermissions} from '../../src/presentation/notify-permissions.t
 import {openRoutingCatalog} from '../../src/routing/routing-catalog.ts';
 import {createIdentityErasure} from '../../src/security/identity-erasure.ts';
 import type {VaultSnapshot} from '../../src/security/identity-vault-model.ts';
+import {builtInSettings, bundledDescriptor, resolveBundledSession} from '../../src/shell/fixtures.ts';
 import {emptyWorkspace, openNapplet, snapshotWorkspace, type NappletDescriptor, type Workspace} from '../../src/shell/workspace.ts';
 import type {ShellDatabase} from '../../src/storage/database.ts';
 import {SHELL_DATABASE} from '../../src/storage/schema.ts';
@@ -93,8 +94,8 @@ test('Settings lists what each napplet saved and removes one napplet for this id
   const {data, state} = service(database, settings, {pins: [pin]});
   const list = await data.list();
   assert.deepEqual(list, [
-    {...app, title: 'Field notes', bytes: 4 + 12 + 4 + 4 + 100, openCards: 0},
-    {publisher: hex(2), appId: 'settings-only', title: 'settings-only', bytes: 0, openCards: 0},
+    {...app, title: 'Field notes', bytes: 4 + 12 + 4 + 4 + 100, openCards: 0, builtIn: false},
+    {publisher: hex(2), appId: 'settings-only', title: 'settings-only', bytes: 0, openCards: 0, builtIn: false},
   ]);
   assert.doesNotMatch(JSON.stringify(list), /public-test-token|four/);
 
@@ -128,6 +129,20 @@ test('data stays while a card is open, and a failed removal can be repeated', as
   assert.deepEqual(await settings.read(at(3)), {format: 1, ordinary: {}, secrets: {}});
 });
 
+test('an open card of a built-in napplet also keeps its data', async t => {
+  const {database} = await setup(t), {settings} = await openSettings();
+  for (const variant of ['state-lab', 'state-lab-other-publisher'] as const) {
+    const card = bundledDescriptor(variant, 1), {publisher, appId, version} = resolveBundledSession(card);
+    await save(database, at(3, {publisher, appId, version}), 'mine');
+    const {data, current} = service(database, settings, {sessions: [card]});
+    const row = (await data.list()).find(item => item.publisher === publisher);
+    assert.deepEqual([row?.title, row?.openCards, row?.builtIn], ['State Lab', 1, true]);
+    await assert.rejects(data.remove({publisher, appId}), {code: 'BUSY'});
+    current.sessions = [];
+    assert.ok(!(await data.remove({publisher, appId})).some(item => item.publisher === publisher));
+  }
+});
+
 /** Counts one identity's rows in every table of every database that has a user column. */
 function rowsFor(sqlite: DiskSQLite, user: string) {
   const counts: Record<string, number> = {};
@@ -158,6 +173,7 @@ test('deleting an identity erases all of its napplet data and nothing of anyone 
     // This card was last opened by an app version that did not record its settings.
     await database.bindWorkspace({user, assertActive() {}}).port.save(snapshotWorkspace(openNapplet(emptyWorkspace(), card)), null);
     for (const version of [3, 4, 7]) await settings.change(at(version, {user}), () => record);
+    await settings.change(at(3, {user, ...builtInSettings[0]}), () => record);
     await notify.grant(scope, '');
     identity.prepare('INSERT INTO identity_list_access VALUES (?, ?, ?)').run(user, hex(2), 'test-app');
     identity.prepare("INSERT INTO identity_sensitive_access VALUES (?, ?, ?, 'zaps')").run(user, hex(2), 'test-app');
@@ -168,7 +184,7 @@ test('deleting an identity erases all of its napplet data and nothing of anyone 
   }
   const before = rowsFor(sqlite, OTHER);
   assert.ok(Object.values(rowsFor(sqlite, MINE)).every(count => count > 0), JSON.stringify(rowsFor(sqlite, MINE)));
-  assert.equal(records.size, 6);
+  assert.equal(records.size, 8);
 
   const erase = createIdentityDataEraser({database, settings, others: [access, notify, routing, delivery]});
   // A permission store that could not open must not let the deletion finish.
@@ -183,7 +199,7 @@ test('deleting an identity erases all of its napplet data and nothing of anyone 
   await erase(MINE);
   assert.ok(Object.values(rowsFor(sqlite, MINE)).every(count => count === 0), JSON.stringify(rowsFor(sqlite, MINE)));
   assert.deepEqual(rowsFor(sqlite, OTHER), before);
-  assert.equal(records.size, 3);
+  assert.equal(records.size, 4);
   assert.deepEqual(await settings.read(at(7, {user: OTHER})), record);
   assert.ok(policy.length === 0 || policy.every(item => item.user === OTHER));
   await assert.rejects(access.eraseUser(OTHER));

@@ -4,8 +4,8 @@ import type {SavedDataService, SavedNapplet} from '../napplets/saved-data.ts';
 import {compactPublisher} from '../security/public-identity.ts';
 import {hex, open} from '../../tests/review-screens/harness.mts';
 
-const notes: SavedNapplet = {publisher: hex(2), appId: 'field-notes', title: 'Field notes', bytes: 24_800, openCards: 0};
-const chess: SavedNapplet = {publisher: hex(3), appId: 'chess', title: 'Chess', bytes: 0, openCards: 2};
+const notes: SavedNapplet = {publisher: hex(2), appId: 'field-notes', title: 'Field notes', bytes: 24_800, openCards: 0, builtIn: false};
+const chess: SavedNapplet = {publisher: hex(3), appId: 'chess', title: 'Chess', bytes: 0, openCards: 2, builtIn: false};
 
 test('Saved data shows sizes, asks before deleting and reports the result', async t => {
   const calls: string[] = [];
@@ -36,6 +36,14 @@ test('Saved data shows sizes, asks before deleting and reports the result', asyn
   assert.match(screen.text(), /Data removed for Field notes\./);
   assert.ok(!screen.names().includes('Remove data for Field notes'));
   assert.deepEqual(calls, ['field-notes', 'field-notes']);
+});
+
+test('Saved data never shows a public key for a built-in napplet', async t => {
+  const lab: SavedNapplet = {publisher: hex(255), appId: 'state-lab', title: 'State Lab', bytes: 17, openCards: 1, builtIn: true};
+  const screen = await open(t, 'SavedDataSettings', {service: {list: async () => [lab]}});
+  assert.match(screen.text(), /17 B · Included with Hypergolic/);
+  assert.ok(!screen.text().includes(compactPublisher(hex(255))));
+  assert.equal(screen.disabled('Remove data for State Lab'), true);
 });
 
 test('Saved data says when there is nothing and when it cannot be read', async t => {
