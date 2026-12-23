@@ -93,8 +93,36 @@ jobs:
           path: ${{ runner.temp }}/signed/
           if-no-files-found: error
           retention-days: 30
-  draft:
+  journeys:
     needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/signed
+      - name: List the journeys without a result
+        id: report
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release-record.mjs report "$RUNNER_TEMP/signed/build.json" | tee "$RUNNER_TEMP/journeys.md"
+          cat "$RUNNER_TEMP/journeys.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo 'report<<JOURNEYS'; cat "$RUNNER_TEMP/journeys.md"; echo JOURNEYS; } >> "$GITHUB_OUTPUT"
+  draft:
+    needs: [sign, journeys]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -105,6 +133,8 @@ jobs:
           path: ${{ runner.temp }}/signed
       - name: Prepare draft metadata from verified candidate
         working-directory: ${{ runner.temp }}/signed
+        env:
+          JOURNEYS: ${{ needs.journeys.outputs.report }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -120,7 +150,7 @@ jobs:
           assert.equal(createHash('sha256').update(readFileSync(receipt.apk)).digest('hex'),receipt.sha256);
           assert.equal(readFileSync('SHA256SUMS','utf8'),`${receipt.sha256}  ${receipt.apk}\n`);
           appendFileSync(process.env.GITHUB_ENV,`RELEASE_TAG=v${receipt.version}\nRELEASE_APK=${receipt.apk}\n`);
-          writeFileSync('release-notes.md',`Android ARM64 candidate: **${receipt.version}**, build **${receipt.versionCode}**.\n\nApplication ID: \`${receipt.applicationId}\`\n\nSource: \`${receipt.sourceCommit}\`\n\nAPK SHA-256: \`${receipt.sha256}\`\n\nSigning certificate SHA-256: \`${receipt.signingCertificateSha256}\`\n\nMaintainer: complete standalone Android acceptance and release notes before publishing. Keep this exact APK for distribution through GitHub, the website and Zapstore. See docs/android-release.md at the source commit.\n`);
+          writeFileSync('release-notes.md',`Android ARM64 candidate: **${receipt.version}**, build **${receipt.versionCode}**.\n\nApplication ID: \`${receipt.applicationId}\`\n\nSource: \`${receipt.sourceCommit}\`\n\nAPK SHA-256: \`${receipt.sha256}\`\n\nSigning certificate SHA-256: \`${receipt.signingCertificateSha256}\`\n\nMaintainer: record the release journeys and finish the release notes before publishing. Keep this exact APK for distribution through GitHub, the website and Zapstore. See docs/android-release.md at the source commit.\n\n${process.env.JOURNEYS}`);
           NODE
       - name: Create draft only; refuse to replace an existing release
         working-directory: ${{ runner.temp }}/signed
