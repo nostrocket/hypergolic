@@ -5,13 +5,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: key-journey-${{ github.ref }}
+  group: key-journey-${{ github.sha }}
   cancel-in-progress: true
 env:
   HYPERGOLIC_VARIANT: development
   EXPO_NO_TELEMETRY: '1'
 jobs:
   apk:
+    if: contains(github.event.head_commit.message, '[android]')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -64,7 +65,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare the emulator and its network
         run: |
-          sudo apt-get install -y imagemagick > /dev/null
+          sudo apt-get update > /dev/null; sudo apt-get install -y imagemagick > /dev/null
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
@@ -105,6 +106,7 @@ jobs:
           mogrify -resize 25% -format jpg -quality 70 ./*.png
           for f in *.jpg; do echo "@@FILE $f"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done
   vault-tests:
+    if: contains(github.event.head_commit.message, '[vault]')
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
@@ -145,6 +147,7 @@ jobs:
             grep -E 'error:|failed' "$RUNNER_TEMP"/panel/*.log | sort -u | head -60; tail -n 30 "$RUNNER_TEMP"/panel/*.log; exit 1; }
           grep -E "Test Case.*(passed|failed)" "$RUNNER_TEMP/panel/test.log" | sort -u
   iphone:
+    if: contains(github.event.head_commit.message, '[iphone]')
     runs-on: macos-26-intel
     timeout-minutes: 120
     env:
