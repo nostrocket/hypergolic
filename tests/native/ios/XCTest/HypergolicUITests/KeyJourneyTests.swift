@@ -22,7 +22,7 @@ final class KeyJourneyTests: XCTestCase {
     if (testRun?.totalFailureCount ?? 0) > 0 { print("On screen:\n" + app.debugDescription + springboard.alerts.debugDescription) }
   }
 
-  func testCreateBackUpAndRecover() throws {
+  func testCreateAndBackUp() throws {
     app.launch()
     try firstRun()
     capture("first-run")
@@ -92,11 +92,13 @@ final class KeyJourneyTests: XCTestCase {
     app.buttons["Done"].firstMatch.tap()
     try tap("identity-backup-written")
     capture("back-in-the-identity-room")
-
-    try recover(npub)
   }
 
-  private func recover(_ npub: String) throws {
+  func testRecoverFromABackup() throws {
+    app.launch()
+    try firstRun()
+    try tap("first-run-create")
+    let npub = try openedIdentity()
     app.terminate()
     let file = try XCTUnwrap(try vaultFiles().first), healthy = try Data(contentsOf: file)
     var damaged = healthy; damaged[damaged.count - 1] ^= 1
@@ -249,7 +251,14 @@ final class KeyJourneyTests: XCTestCase {
     try until("the share sheet", timeout: 40) { sheet.exists }
     capture("share-sheet")
     let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
-    if close.exists && close.isHittable { close.tap() } else { app.swipeDown(velocity: .fast) }
+    let outside = app.descendants(matching: .any)["PopoverDismissRegion"]
+    if close.exists && close.isHittable {
+      close.tap()
+    } else if outside.exists {
+      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+    } else {
+      app.swipeDown(velocity: .fast)
+    }
     try until("the share sheet closed") { !sheet.exists }
     XCTAssertNotEqual(notice, "Backup shared.", "A cancelled share was reported as shared")
   }
