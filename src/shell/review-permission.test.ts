@@ -20,10 +20,10 @@ async function setup(t: Clock) {
   const screen = await open(t, 'IdentityListReview', {service});
   // Hooks run in order, so the screen has already closed.
   t.after(async () => { await service.close(); sqlite.cleanup(); });
-  const request = async (scope?: IdentityPermissionScope) => {
+  const request = async (scope?: IdentityPermissionScope, change: Partial<NativeRegistration> = {}) => {
     const answers: string[] = [];
     await screen.act(() => {
-      void service.authorize(registration, new AbortController().signal, () => {}, () => {}, scope)
+      void service.authorize({...registration, ...change}, new AbortController().signal, () => {}, () => {}, scope)
         .then(() => answers.push('allowed'), () => answers.push('refused'));
     });
     return answers;
@@ -37,7 +37,6 @@ async function setup(t: Clock) {
 }
 
 const scopes = [
-  ['relay-direct', 'Allow encrypted message access?', 'encrypted messages', /read the content of kind 4 messages addressed to this identity/],
   ['zaps', 'Allow zap receipt access?', 'zap receipts', /amounts, senders and messages from zap receipts/],
   ['blocks', 'Allow blocked account access?', 'blocked accounts', /which accounts you have blocked/],
   [undefined, 'Allow public list access?', 'public lists', /public mutes, bookmarks, pins and interests/],
@@ -83,6 +82,67 @@ for (const [scope, title, label, detail] of scopes) {
   }
 }
 
+for (const [button, granted, asksInAnotherCard] of [
+  ['Allow this time', {...owner, scope: 'relay-direct', version: registration.version, card: 'one'}, true],
+  ['Always allow this version', {...owner, scope: 'relay-direct', version: registration.version}, false],
+] as const) {
+  test(`private messages: the review explains the access, waits, and "${button}" grants only that`, async t => {
+    const {service, screen, request, settled, policy} = await setup(t);
+    const answers = await request('relay-direct');
+    for (const shown of ['Let this napplet read your private messages?',
+      'It can read encrypted messages other people sent to this identity, including old ones. It can also send what it reads to other servers.',
+      '“Allow this time” ends when you close this napplet, change identity or restart Hypergolic. “Always allow this version” does not cover updates, and you can revoke it in Settings.',
+      'Selected public identity\n' + formatNpub(registration.user), 'Publisher\n' + formatNpub(registration.publisher)])
+      assert.ok(screen.text().includes(shown), shown);
+    assert.deepEqual(screen.names(), ['Allow this time', 'Always allow this version', 'Decline']);
+    await becomesReady(t, screen, button, () => answers.length + policy().length);
+    assert.equal(screen.focused(), 'Decline');
+    await screen.press(button);
+    await settled(answers);
+    assert.deepEqual(answers, ['allowed']);
+    assert.deepEqual(policy(), [granted]);
+    assert.equal(screen.text(), '');
+
+    const again = await request('relay-direct');
+    await settled(again);
+    assert.deepEqual(again, ['allowed']);
+    await request('relay-direct', {sessionId: 'two', instanceId: 'two'});
+    assert.equal(screen.text() !== '', asksInAnotherCard);
+    if (asksInAnotherCard) await screen.press('Decline');
+    await request('relay-direct', {version: hex(9)});
+    assert.match(screen.text(), /Let this napplet read your private messages\?/);
+    await screen.press('Decline');
+    assert.deepEqual(service.getSnapshot().grants, asksInAnotherCard ? [] : [granted]);
+  });
+}
+
+for (const [way, leave] of [['Decline', 'press'], ['system back', 'back']] as const) {
+  test(`private messages: ${way} grants nothing, and the next request asks again`, async t => {
+    const {screen, request, policy} = await setup(t);
+    const answers = await request('relay-direct');
+    await (leave === 'press' ? screen.press('Decline') : screen.back());
+    assert.deepEqual(answers, ['refused']);
+    assert.deepEqual(policy(), []);
+    await request('relay-direct');
+    for (const name of ['Allow this time', 'Always allow this version']) assert.equal(screen.disabled(name), true, name);
+  });
+}
+
+test('Settings names the version a remembered message permission covers, and Revoke removes it', async t => {
+  const {service, screen, request, settled, policy} = await setup(t);
+  const answers = await request('relay-direct');
+  await screen.show();
+  await screen.act(() => t.mock.timers.tick(700));
+  await screen.press('Always allow this version');
+  await settled(answers);
+  await screen.replace('IdentityListSettings', {service, user: registration.user});
+  assert.match(screen.text(), /Private messages · Only version 03030303/);
+  await screen.press('Revoke private messages for field-notes');
+  await settled(answers);
+  assert.deepEqual([service.getSnapshot().grants, policy()], [[], []]);
+  assert.match(screen.text(), /No remembered permissions\./);
+});
+
 test('leaving the app or blocking the shell refuses a waiting permission request', async t => {
   const {service, screen, request, policy} = await setup(t);
   const left = await request('relay-direct');
@@ -98,15 +158,15 @@ test('leaving the app or blocking the shell refuses a waiting permission request
 
 test('while a permission is being saved neither answer can be given', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
-  const decisions: boolean[] = [];
+  const decisions: string[] = [];
   const snapshot = {grants: [], denied: [], busy: true, error: 'Identity access could not be saved.',
-    review: {id: 1, origin: registration, owner: {...owner, scope: 'relay-direct'}, source: 'published'}};
+    review: {id: 1, origin: registration, owner: {...owner, scope: 'relay-direct', version: registration.version}, source: 'published'}};
   const service = {getSnapshot: () => snapshot, subscribe: () => () => {}, dismissPending() {},
-    async decide(_id: number, allow: boolean) { decisions.push(allow); }};
+    async decide(_id: number, decision: string) { decisions.push(decision); }};
   const screen = await open(t, 'IdentityListReview', {service});
   await screen.show();
   await screen.act(() => t.mock.timers.tick(700));
-  for (const name of ['Saving permission…', 'Decline encrypted messages']) assert.equal(screen.disabled(name), true, name);
+  for (const name of ['Saving permission…', 'Always allow this version', 'Decline']) assert.equal(screen.disabled(name), true, name);
   await screen.back();
   assert.deepEqual(decisions, []);
   assert.match(screen.text(), /Identity access could not be saved\./);
