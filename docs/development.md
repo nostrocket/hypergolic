@@ -79,6 +79,13 @@ pod install
 cd ..
 ```
 
+Prebuild copies the reviewed `native/ios/Podfile.lock` into `ios/`, so `pod install`
+uses its versions. CI runs `pod install --deployment`, which stops if the result would
+differ from that file. After changing Expo, React Native, a pod or a podspec, let the
+`ios-compile` job fail once. It resolves the pods again, shows the difference and
+uploads `resolved-podfile-lock`. Review it and commit it as `native/ios/Podfile.lock`.
+The lockfile checks podspecs. It does not checksum the source archives they point to.
+
 Run CocoaPods from `ios/`: the autolinker resolves
 `Podfile.properties.json` relative to its working directory. App configuration
 builds the selected native dependencies from source and applies tracked codec
