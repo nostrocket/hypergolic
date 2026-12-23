@@ -20,8 +20,9 @@ type Device = {
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
 type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
-  | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview' | 'IdentityBackup'
-  | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery';
+  | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
+  | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
+  | 'WaitingInviteSheet';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;

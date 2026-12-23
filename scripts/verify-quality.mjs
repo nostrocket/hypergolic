@@ -6,10 +6,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const POLICY = Object.freeze({
-  id: 'hypergolic-quality-v1',
+  id: 'hypergolic-quality-v2',
   doctor: '0.9.13', aislop: '0.16.0', pnpm: '10.34.5',
   maxAgeMs: 15 * 60_000,
   engines: ['format', 'lint', 'code-quality', 'ai-slop', 'security'],
+  python: 'excluded: aislop lints Python only where ruff is installed, so its score would differ by machine',
+  advisories: 'reported separately by scripts/run-audits.mjs',
   socket: 'excluded: existing project opt-out; separate pnpm dependency audits required',
   architecture: 'not applicable: no project architecture rules configured',
 });
@@ -24,7 +26,7 @@ const hashPattern = /^[a-f0-9]{64}$/;
 export const SCORE_ENV = Object.freeze({ CI: 'true', GITHUB_ACTIONS: null,
   REACT_DOCTOR_NO_TELEMETRY: '1', REACT_DOCTOR_OTLP_ENDPOINT: null, REACT_DOCTOR_OTLP_AUTH_HEADER: null });
 
-export function commands(root, auditDirectories) {
+export function commands(root) {
   return [
     { id: 'react-doctor', cwd: root, executable: process.execPath, env: SCORE_ENV, args: [
       path.join(root, 'node_modules/react-doctor/dist/cli.js'), '.', '--lint',
@@ -34,11 +36,11 @@ export function commands(root, auditDirectories) {
     { id: 'aislop', cwd: root, executable: process.execPath, args: [
       path.join(root, 'tools/quality/node_modules/aislop/dist/cli.js'), 'ci', '.',
     ] },
-    ...auditDirectories.map(directory => ({
-      id: `audit:${directory}`, cwd: path.resolve(root, directory),
-      executable: 'pnpm', args: ['audit', '--json'],
-    })),
   ];
+}
+
+export function lockfileDirectories(files) {
+  return sorted(files.filter(file => path.basename(file) === 'pnpm-lock.yaml').map(file => path.dirname(file)));
 }
 
 export async function snapshot(root) {
@@ -70,7 +72,7 @@ export async function inspectInputs(root) {
     '.codex/**', '.tools/**', 'android/**', 'ios/**', 'tools/quality/node_modules/**',
   ] } }, 'React Doctor configuration changed: review scope, do not suppress findings');
   const slopConfig = await readFile(path.join(root, '.aislop/config.yml'), 'utf8');
-  same(slopConfig.trim(), 'exclude:\n  - .tools\n  - .codex\n  - android\n  - ios\nci:\n  failBelow: 100',
+  same(slopConfig.trim(), "exclude:\n  - .tools\n  - .codex\n  - android\n  - ios\n  - '**/*.py'\nsecurity:\n  audit: false\nci:\n  failBelow: 100",
     'aislop configuration changed: review scope, engines and suppression policy');
   for (const relative of ['.aislopignore', '.aislop/rules.yml', '.aislop/rules.yaml']) {
     const present = await lstat(path.join(root, relative)).then(() => true, error => {
@@ -88,9 +90,6 @@ export async function inspectInputs(root) {
         `aislop inline suppression: ${file.path}`);
     }
   }
-  const auditDirectories = sorted(source.files.filter(file => !file.deleted &&
-    path.basename(file.path) === 'pnpm-lock.yaml').map(file => path.dirname(file.path)));
-  assert(auditDirectories.includes('.'), 'Root dependency lockfile missing');
   const versions = {};
   for (const [id, directory, expected] of [
     ['react-doctor', 'node_modules/react-doctor', POLICY.doctor],
@@ -113,12 +112,12 @@ export async function inspectInputs(root) {
   assert(project.coverage.scoreable && positive(project.coverage.supportedFiles), 'aislop source inventory is not scoreable');
   // discoverProject excludes tests; the pinned CLI adds its separate test inventory for scored coverage.
   const testFiles = slopTestFiles(source.files.filter(file => !file.deleted).map(file => file.path));
-  return { source, auditDirectories, versions, doctorFiles,
+  return { source, versions, doctorFiles,
     slopCoverage: { ...project.coverage, supportedFiles: project.coverage.supportedFiles + testFiles.length } };
 }
 
 export function slopTestFiles(files) {
-  // Mirrors test selection in pinned aislop 0.16.0 source-file-policy.ts.
+  // Mirrors test selection in pinned aislop 0.16.0 source-file-policy.ts, without the excluded Python files.
   const excluded = new Set(['node_modules', 'dist', 'build', '.git', '.agents', '.tools', '.codex',
     'android', 'ios', '.pnpm-store', '.yarn', 'bower', 'bower_components', 'jspm_packages', 'schemaspy',
     'generated', '__generated__', 'auto-generated', 'vendor', 'vendors', '_vendor', 'vendored',
@@ -126,14 +125,14 @@ export function slopTestFiles(files) {
     'benchmarks', 'fixtures', 'fixture', 'stories', 'story', 'storybook', '__stories__', 'samples',
     'sample', 'tutorials', 'tutorial', 'code_samples', 'code-samples', 'notebooks', 'testdata', '.next',
     '.nuxt', '.wasp', 'coverage', '.turbo', 'test-outputs', '.bundle']);
-  const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs',
+  const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.go', '.rs',
     '.rb', '.java', '.php', '.cs', '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx']);
   return files.filter(file => {
     if (!extensions.has(path.extname(file)) ||
       file.split('/').slice(0, -1).some(segment => excluded.has(segment.toLowerCase()))) return false;
     return /(?:^|\/).*\.(?:test|spec|story|stories)\.[^/]+$/i.test(file) ||
-      /(?:^|\/)test_[^/]+\.(?:py|rb|php|js|jsx|d\.ts|ts|tsx|java|c|cc|cpp|cxx)$/i.test(file) ||
-      /(?:^|\/)[^/]+_test\.(?:py|go|rb|php|js|jsx|d\.ts|ts|tsx|java)$/i.test(file) ||
+      /(?:^|\/)test_[^/]+\.(?:rb|php|js|jsx|d\.ts|ts|tsx|java|c|cc|cpp|cxx)$/i.test(file) ||
+      /(?:^|\/)[^/]+_test\.(?:go|rb|php|js|jsx|d\.ts|ts|tsx|java)$/i.test(file) ||
       /(?:^|\/)[^/]+_tests?\.(?:c|cc|cpp|cxx)$/i.test(file) ||
       /(?:^|\/)[^/]+Tests?\.cs$/i.test(file) ||
       /(?:^|\/)[^/]+\.Tests?\.cs$/i.test(file) ||
@@ -281,9 +280,9 @@ export function verifyBundle(bundle, inputs, now = Date.now()) {
   same(bundle.doctorFiles, inputs.doctorFiles, 'Recorded React Doctor input coverage changed');
   same(bundle.slopCoverage, inputs.slopCoverage, 'Recorded aislop input coverage changed');
   assert(freshScans(bundle, now), 'Quality evidence is stale or has invalid timestamps');
-  const expected = commands(inputs.source.root, inputs.auditDirectories);
+  const expected = commands(inputs.source.root);
   assert(Array.isArray(bundle.runs), 'Quality process receipts missing');
-  same(bundle.runs.map(run => run.command.id), expected.map(command => command.id), 'Missing, reordered, or unexpected scans/audits');
+  same(bundle.runs.map(run => run.command.id), expected.map(command => command.id), 'Missing, reordered, or unexpected scans');
   for (let index = 0; index < expected.length; index += 1) {
     const run = bundle.runs[index];
     same(run.command, expected[index], `Full scan invocation mismatch: ${expected[index].id}`);
@@ -296,11 +295,10 @@ export function verifyBundle(bundle, inputs, now = Date.now()) {
     same(run.stdoutSha256, digest(run.stdout), 'Raw quality report was modified');
     const report = JSON.parse(run.stdout);
     if (run.command.id === 'react-doctor') verifyDoctor(report, inputs);
-    else if (run.command.id === 'aislop') verifyAislop(report, inputs);
-    else verifyAudit(report);
+    else verifyAislop(report, inputs);
   }
   return { ok: true, reactDoctor: 100, aislop: 100, sourceSha256: inputs.source.sha256,
-    audits: inputs.auditDirectories.length, socket: POLICY.socket };
+    python: POLICY.python, advisories: POLICY.advisories, socket: POLICY.socket };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

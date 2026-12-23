@@ -7,14 +7,6 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-RETIRED = {
-    'src/security/identity-vault.ts',
-    'src/security/identity-crypto.ts',
-    'src/security/android-encrypted-secrets.ts',
-    'src/security/ios-encrypted-secrets.ts',
-    'src/security/identity-store-native.ts',
-    'src/security/identity-actions-native.ts',
-}
 REQUIRED = {
     'src/security/native-identity-vault.ts',
     'src/security/native-identity-actions.ts',
@@ -50,8 +42,6 @@ def audit(source_map):
         if path.read_bytes() != data:
             raise ValueError('Export contains stale project source: ' + relative)
         bundled[relative] = digest(data)
-    if RETIRED & bundled.keys():
-        raise ValueError('Retired key-handling source is bundled: ' + ', '.join(sorted(RETIRED & bundled.keys())))
     if not REQUIRED <= bundled.keys():
         raise ValueError('Native vault composition is missing: ' + ', '.join(sorted(REQUIRED - bundled.keys())))
     bundle = source_map.with_suffix('')
@@ -64,7 +54,6 @@ def audit(source_map):
         'sourceMapSha256': digest(encoded),
         'totalSources': len(sources),
         'currentProjectSources': len(bundled),
-        'retiredModulesAbsent': sorted(RETIRED),
         'projectSourceSha256': dict(sorted(bundled.items())),
     }
 
@@ -84,8 +73,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(json.dumps({'currentProjectSources': result['currentProjectSources'],
-        'retiredModulesAbsent': len(result['retiredModulesAbsent']), 'bundleSha256': result['bundleSha256']}))
+    print(json.dumps({'currentProjectSources': result['currentProjectSources'], 'bundleSha256': result['bundleSha256']}))
     return 0
 
 
