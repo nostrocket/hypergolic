@@ -62,7 +62,7 @@ static size_t from_hex(const char *hex, unsigned char *out, size_t capacity) {
 }
 static void to_hex(const unsigned char *bytes, size_t length, char *out) {
     size_t i;
-    for (i = 0; i < length; ++i) sprintf(out + i * 2, "%02x", bytes[i]);
+    for (i = 0; i < length; ++i) snprintf(out + i * 2, 3, "%02x", bytes[i]);
 }
 static int keep(void *context, const unsigned char *secret, size_t length) { memcpy(context, secret, length); return 1; }
 static void scalar_hex(const hypergolic_signer_key *key, char out[65]) {
