@@ -107,7 +107,8 @@ defaults.
 Opening another version from a link or Discover is not an update. Each version
 keeps its own settings, so a version whose settings moved starts with defaults.
 If deletion fails or the app stops right after the commit, the old encrypted
-record stays until that version is updated again.
+record stays until the next update or **Remove data**. See
+[when saved data is deleted](workspace-storage.md#when-saved-data-is-deleted).
 
 A pending identity confirmation keeps the current configuration endpoint and
 subscription. Cancelling does not require another schema registration or subscribe

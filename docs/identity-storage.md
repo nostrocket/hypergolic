@@ -132,7 +132,8 @@ alone does not establish safe presentation readiness.
 
 Keep independent backups for any imported key. Bulk application-data export and
 migration are separate unfinished features. Local-key removal keeps the account,
-connections and napplet data; inactive-account deletion removes its methods.
+connections and napplet data; inactive-account deletion removes its methods
+and its napplet data.
 Neither operation guarantees deletion of independent backups or legacy namespaces.
 
 ## Verification

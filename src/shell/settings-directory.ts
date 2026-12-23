@@ -7,6 +7,7 @@ export const roomTitles = {
   diagnostics: 'Shell diagnostics',
   nearby: 'Nearby',
   access: 'Napplet access',
+  'saved-data': 'Saved data',
   defaults: 'Default Napplets',
   developer: 'Developer tools',
   about: 'About Hypergolic',
@@ -48,6 +49,7 @@ export function settingsLinks({identities, lock, published, developer, version}:
     {room: 'diagnostics', detail: 'Memory, relay activity and renderer recovery'},
     {room: 'nearby', detail: 'Invite phones and manage neighborhoods'},
     {room: 'access', detail: 'Notifications, public lists and updates'},
+    {room: 'saved-data', detail: 'See and remove what napplets saved'},
   );
   if (published) rows.push({room: 'defaults', detail: 'Choose which napplet opens each task'});
   if (developer) rows.push({room: 'developer', detail: 'Test napplets and compatibility'});

@@ -19,6 +19,8 @@ import {NotificationSettings} from './NotificationSettings';
 import { RoutingSettings } from './RoutingSettings';
 import {HardBlockSettings} from './HardBlockSettings';
 import {IdentityListSettings} from './IdentityListSettings';
+import {DeleteIdentity, type DeletionReview} from './DeleteIdentity';
+import {SavedDataSettings} from './SavedDataSettings';
 import { UploadSettings } from './UploadSettings';
 import { ResourceSettings } from './ResourceSettings';
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
@@ -26,7 +28,6 @@ import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View, type A
 import { ShellPressable as Pressable } from './ShellPressable';
 import type { SettingsActions } from './Shell';
 import type { IdentityChange, IdentitySession, IdentityTransition } from '../security/identity-transition';
-import type { IdentitySettingsActions } from '../security/native-identity-actions';
 import { parsePublicIdentity } from '../security/public-identity';
 import { VaultError } from '../security/identity-vault-model';
 import { isSignerFailureCode, signerFailureMessage } from '../security/signing-methods';
@@ -106,38 +107,6 @@ function ConfirmIdentity({ pending, transition, npub }: { pending: IdentityChang
     <Text selectable testID="identity-change-npub" style={styles.npub}>{npub}</Text>
     <Text style={styles.detail}>{copy.detail}</Text>
     <Action title="Keep current settings" testID="identity-change-cancel" onPress={() => transition.cancel(pending)} />
-  </SettingsForm>;
-}
-type DeletionReview = Readonly<{ pubkey: string; session: IdentitySession }>;
-function DeleteIdentity({ review, transition, actions, npub, busy, onClose }: {
-  review: DeletionReview; transition: IdentityTransition; actions: IdentitySettingsActions;
-  npub: string; busy: boolean; onClose: () => void;
-}) {
-  const { styles, colors } = useShellStyles(createStyles);
-  const [available, setAvailable] = useState<boolean | null>(null);
-  useEffect(() => {
-    let mounted = true;
-    void actions.isDeletionAvailable().then(value => { if (mounted) setAvailable(value); });
-    return () => { mounted = false; };
-  }, [actions]);
-  const confirm = () => {
-    if (available !== true || busy) return;
-    void transition.deleteInactive(review.pubkey, review.session).catch(() => undefined).finally(() => {
-      try { actions.endSettings(); } catch { /* Native authority also checks its lifetime. */ }
-      onClose();
-    });
-  };
-  return <SettingsForm action={available === true && !busy ? {label: "Authenticate and delete", testID: "identity-delete-confirm", onPress: confirm} : undefined}>
-    <Text accessibilityRole="header" style={styles.title}>{busy ? 'Confirm on your device' : 'Delete saved identity?'}</Text>
-    <Text selectable testID="identity-delete-npub" style={styles.npub}>{npub}</Text>
-    <Text style={styles.detail}>This removes this account’s local key and saved signer connections from this device. Keep a separate backup of any local key you need to restore. Your currently selected identity and open napplets stay as they are.</Text>
-    {busy ? <>
-      <ActivityIndicator color={colors.accent} />
-      <Action title="Cancel deletion" testID="identity-delete-cancel-auth" onPress={() => { transition.cancelDeletion(review.session); try { actions.cancelDeletion(); } catch { /* Revoked locally before native cleanup. */ } }} />
-    </> : <>
-      <Action title="Keep identity" testID="identity-delete-cancel" onPress={onClose} />
-      {available !== true && <Text testID="identity-delete-unavailable" style={styles.detail}>{available === null ? 'Checking device authentication…' : 'Device authentication is unavailable. Enable a device passcode or supported biometric authentication to delete an identity.'}</Text>}
-    </>}
   </SettingsForm>;
 }
 function failureMessage(failure: ReturnType<IdentityTransition['getSnapshot']>['failure']): string {
@@ -248,6 +217,14 @@ function NappletAccessRoom({session, publishedSessions, checkPublishedUpdate}: P
   </>;
 }
 
+function NappletRoom({room, session, settings}: {room: SettingsRoom | 'index'; session: IdentitySession; settings: SettingsActions}) {
+  const {routing, savedData} = useIdentityOwner();
+  if (room === 'defaults' && routing) return <RoutingSettings key={session.epoch} service={routing.settings} open={settings.openPublished} />;
+  if (room === 'access') return <NappletAccessRoom session={session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />;
+  if (room === 'saved-data' && savedData) return <SavedDataSettings key={session.epoch} service={savedData} />;
+  return null;
+}
+
 type SettingsRoomProps = {
   settings: SettingsActions; room: SettingsRoom | 'index'; open(room: SettingsRoom): void; onBack(): void;
   identity: ComponentProps<typeof IdentityRoom>; onSignedLab(): void; failure: ReactNode;
@@ -266,7 +243,7 @@ function SettingsRooms(props: SettingsRoomProps) {
 
 function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, failure}: SettingsRoomProps) {
   const {styles} = useShellStyles(createStyles);
-  const {formatNpub, runtime, routing} = useIdentityOwner();
+  const {formatNpub, runtime} = useIdentityOwner();
   const privacy = useDevicePrivacyPreferences(identity.session.vault.selectedPubkey);
   return <>
     {room === 'index' ? settings.indexHeader : <SettingsRoomHeader title={roomTitles[room]} onBack={onBack} />}
@@ -278,8 +255,7 @@ function SettingsRoomBody({settings, room, open, onBack, identity, onSignedLab, 
       {room === 'device-privacy' && <DevicePrivacySettings privacy={privacy} />}
       {room === 'display' && <DisplaySettings />}
       {room === 'connections' && <ConnectionsIndex open={open} />}
-      {room === 'defaults' && routing && <RoutingSettings key={identity.session.epoch} service={routing.settings} open={settings.openPublished} />}
-      {room === 'access' && <NappletAccessRoom session={identity.session} publishedSessions={settings.publishedSessions} checkPublishedUpdate={settings.checkPublishedUpdate} />}
+      <NappletRoom room={room} session={identity.session} settings={settings} />
       {room === 'developer' && <DeveloperSettings onSignedLab={onSignedLab} openBundledTest={settings.openBundledTest} openStateLab={settings.openStateLab} />}
       {room === 'about' && <AboutSettings />}
     </ScrollView>

@@ -125,7 +125,7 @@ export type CatalogContext = ReturnType<typeof createCatalogContext>;
 export function accountOperations({storage, observers, live, serial, revokeUpdates, retireWatchedRoutes}: CatalogContext) {
   return {
     markIdentityErasure:storage.markErasure,
-    reconcileIdentityErasures:async(vault:string,accounts:readonly string[],nativePending:string|null,eraseKey:(account:string)=>Promise<void>)=>{
+    reconcileIdentityErasures:async(vault:string,accounts:readonly string[],nativePending:string|null,eraseKey:(account:string)=>Promise<void>,eraseData:(account:string)=>Promise<void>)=>{
       const present=new Set(accounts.map(hexKey));
       if(!present.size)reject('invalid');
       const pending=await storage.pendingErasures(vault);
@@ -138,6 +138,7 @@ export function accountOperations({storage, observers, live, serial, revokeUpdat
             await eraseKey(user);await storage.erase(owner);live.delete(user);revokeUpdates(user);retireWatchedRoutes(user);
             for(const observer of observers)if(observer.scope.user===user)observers.delete(observer);
           });
+          await eraseData(user);
         }
         await storage.finishErasure(vault,user);
       }));
