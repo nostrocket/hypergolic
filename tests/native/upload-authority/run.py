@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 ANDROID = ROOT / 'modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host'
 IOS = ROOT / 'modules/napplet-host/ios'
 HERE = Path(__file__).resolve().parent
+RECOVERY = HERE / 'recovery-ledger.bin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--platform', choices=['android', 'ios'], help='run one half; both run by default')
 platform = parser.parse_args().platform
@@ -34,13 +35,17 @@ with tempfile.TemporaryDirectory(prefix='hypergolic-upload-authority-') as tempo
                     *[str(ANDROID / (name + '.java')) for name in ['NativeSigningHold', 'UploadJsonBounds', 'UploadRecoveryLedger', 'UploadRecoveryReadAuthority', 'UploadLeaseRegistry', 'UploadFileProfile', 'UploadPngProfile', 'UploadExifMetadata', 'UploadPngMetadata', 'NativeUploadAuthority', 'NativeBlossomPermit', 'PublishedHttpsTransport', 'PublishedHttpsResponseReader', 'PublishedHttpsMediaReader', 'PublicAddressPolicy']],
                     str(HERE / 'UploadQueueProof.java'), str(HERE / 'UploadRecoveryReadProof.java'), str(HERE / 'UploadRecoveryProof.java'), str(HERE / 'UploadJsonBoundsProof.java'), str(HERE / 'UploadRegistryProof.java'), str(HERE / 'UploadPngProof.java'), str(HERE / 'UploadExifProof.java'), str(HERE / 'UploadFileProof.java'), str(HERE / 'UploadAuthorityProof.java'), str(HERE / 'UploadResponseProof.java'), str(HERE/'NativePermitProof.java')], check=True)
     prove(['java', '-cp', str(out), 'org.nostrocket.hypergolic.host.UploadRecoveryProof', str(out)], check=True)
+    # Both platforms must read and write exactly these stored bytes, so each half proves parity alone.
+    if platform == 'ios':
+        (out/'java-recovery.bin').write_bytes(RECOVERY.read_bytes())
     prove(['swiftc', '-swift-version', '6', '-warnings-as-errors', '-module-cache-path', str(out/'swift-cache'),
                     str(IOS/'UploadPngProfile.swift'), str(IOS/'UploadPngMetadata.swift'), str(IOS/'UploadFileProfile.swift'), str(IOS/'NativeUploadAuthority.swift'),
                     str(IOS/'UploadRecoveryLedger.swift'), str(HERE/'UploadRecoveryProof.swift'), '-o', str(out/'swift-recovery-proof')], check=True)
     prove([str(out/'swift-recovery-proof'), str(out)], check=True)
-    if platform is None:
-        assert (out/'java-recovery.bin').read_bytes() == (out/'swift-recovery.bin').read_bytes(), 'Recovery codec parity failed'
-        prove(['java', '-cp', str(out), 'org.nostrocket.hypergolic.host.UploadRecoveryProof', str(out), str(out/'swift-recovery.bin')], check=True)
+    for side, name in [('android', 'java-recovery.bin'), ('ios', 'swift-recovery.bin')]:
+        if platform in [None, side]:
+            assert (out/name).read_bytes() == RECOVERY.read_bytes(), 'Recovery codec parity failed'
+    prove(['java', '-cp', str(out), 'org.nostrocket.hypergolic.host.UploadRecoveryProof', str(out), str(RECOVERY)], check=True)
     prove(['java', '-cp', str(out), 'org.nostrocket.hypergolic.host.UploadRecoveryReadProof'], check=True)
     prove(['swiftc', '-swift-version', '6', '-warnings-as-errors', '-module-cache-path', str(out/'swift-cache'),
                     str(IOS/'UploadPngProfile.swift'), str(IOS/'UploadPngMetadata.swift'), str(IOS/'UploadFileProfile.swift'), str(IOS/'NativeUploadAuthority.swift'),
