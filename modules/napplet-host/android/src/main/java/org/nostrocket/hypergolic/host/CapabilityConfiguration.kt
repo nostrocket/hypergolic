@@ -59,8 +59,7 @@ internal class CapabilityConfiguration(
       "system-lab" -> setOf("storage", "system")
       "nap-support" -> setOf("link", "theme")
       "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1" -> setOf("intent", "inc", "notify", "config", "theme")
-      "feed-lab-v1", "feed-lab-v2" -> setOf("identity", "outbox", "relay", "theme")
-      "feed-lab" -> if ("outbox" in granted) setOf("identity", "outbox", "relay", "theme") else setOf("identity", "relay", "theme")
+      "feed-lab", "feed-lab-v1", "feed-lab-v2" -> setOf("identity", "outbox", "relay", "theme")
       "published" -> {
         require(allowPublished)
         require(PublishedCapabilityBinding.validDomains(granted))

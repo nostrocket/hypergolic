@@ -33,11 +33,19 @@ TEST = ROOT / "modules/napplet-host/android/src/test/kotlin/org/nostrocket/hyper
 with tempfile.TemporaryDirectory(prefix="published-capability-parser-") as temp:
     classes = Path(temp) / "classes"
     classes.mkdir()
+    # CapabilityConfiguration refers to two operation constants. Include their production
+    # definitions without loading the unrelated publication transport.
+    plan = (HOST / "NativeOutboxPlan.kt").read_text().splitlines()
+    constants = [line for line in plan if line.strip().startswith(("const val DIRECT_PUBLISH =", "const val BOOKMARK_PUBLISH ="))]
+    if len(constants) != 2:
+        raise RuntimeError("Expected two publication operation constants")
+    operations = Path(temp) / "NativeOutboxPlan.kt"
+    operations.write_text("package org.nostrocket.hypergolic.host\ninternal object NativeOutboxPlan {\n" + "\n".join(constants) + "\n}\n")
     subprocess.run(["javac", "-Xlint:all", "-Werror", "-d", str(classes),
                     str(HOST / "PublishedCapabilityBinding.java"), str(HOST / "CapabilityLeaseRegistry.java")], check=True)
     subprocess.run(["java", "-cp", COMPILER_CP, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-no-stdlib", "-no-reflect", "-classpath", f"{classes}:{STDLIB}:{JSON}",
                     "-d", str(classes), str(HOST / "NativeCanonicalJSON.kt"), str(HOST / "NativeAppDataPolicy.kt"), str(HOST / "CapabilityConfiguration.kt"), str(HOST / "LegacyReadOnlyContext.kt"),
-                    str(HOST / "OutboxQueryCapability.kt"), str(TEST)], check=True)
+                    str(HOST / "OutboxQueryCapability.kt"), str(operations), str(TEST)], check=True)
     subprocess.run(["java", "-cp", f"{classes}:{STDLIB}:{JSON}",
                     "org.nostrocket.hypergolic.host.CapabilityConfigurationProof"], check=True)
