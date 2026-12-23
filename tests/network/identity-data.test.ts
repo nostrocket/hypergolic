@@ -55,6 +55,16 @@ test('fresh cache avoids network; older offline data survives real SQLite cold r
   const foreign = await offline.read(request, { ...registration, user: hex(5) }, signal(), () => {});
   assert.equal(foreign.profile, null); assert.equal(foreign.error, 'identity data unavailable');
 });
+test('a saved profile is read from this device only, whatever its age', async t => {
+  const { cache } = await setup(t);
+  const service = createIdentityDataService(cache, { async query() { throw Error('A saved identity list must not reach a relay'); } }, () => IDENTITY_LIMITS.freshMs * 100);
+  assert.equal(await service.readSavedProfile(user, signal(), () => {}), null);
+  await cache.write(user, 'profile', { fetchedAt: 1000, events: [event({ name: 'Known' })] }, () => {}, signal());
+  assert.deepEqual(await service.readSavedProfile(user, signal(), () => {}), { name: 'Known' });
+  await cache.write(user, 'profile', { fetchedAt: 1000, events: [{ ...event({ name: 'Forged' }), sig: '0'.repeat(128) }] }, () => {}, signal());
+  assert.equal(await service.readSavedProfile(user, signal(), () => {}), null);
+  await assert.rejects(service.readSavedProfile(user, signal(), () => { throw Error('Settings closed'); }));
+});
 test('verified missing is successful null; no-cache offline is canonical error', async t => {
   const { cache } = await setup(t);
   const missing = createIdentityDataService(cache, { async query() { return []; } }, () => 1000);

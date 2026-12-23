@@ -25,7 +25,10 @@ type ProfilePreview = (profile: ProfileData) => void;
 /** App-only profile read; no synthetic guest registration or guest-selected owner. */
 export interface TrustedIdentityDataPort extends IdentityDataPort {
   readProfile(user: string, signal: AbortSignal, assertActive: () => void, preview?: ProfilePreview): Promise<ProfileData | null>;
+  /** The verified copy on this device, however old. Never asks a relay, so listing saved identities can't link them. */
+  readSavedProfile(user: string, signal: AbortSignal, assertActive: () => void): Promise<ProfileData | null>;
 }
+export type ReadSavedProfile = TrustedIdentityDataPort['readSavedProfile'];
 async function readCachedProjection(cache: IdentityCache, user: string, projection: IdentityProjection, live: () => void, signal: AbortSignal) {
   try {
     const stored = await cache.read(user, projection.key, live, signal);
@@ -193,6 +196,12 @@ export function createIdentityDataService(cache: IdentityCache, queries: RelayQu
       const result = await resolve({type: 'identity.getProfile', id: 'shell-profile'}, publicKey(user), null, signal, assertActive, preview);
       if (result.error) throw new IdentityDataError();
       return result.profile as ProfileData | null;
+    },
+    async readSavedProfile(input: string, signal: AbortSignal, assertActive: () => void) {
+      const user = publicKey(input);
+      const projection = identityProjection({type: 'identity.getProfile', id: 'shell-saved-profile'}, user);
+      const saved = await readCachedProjection(cache, user, projection, assertActive, signal);
+      return saved && profileFromEvents(saved.events);
     },
   });
 }

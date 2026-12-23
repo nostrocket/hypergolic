@@ -238,6 +238,13 @@ public name. Each local name belongs to a saved key and its creation time in
 one device vault. The local name is excluded from Nostr events, and deletion
 of the saved identity clears its local name.
 
+Saved identities shows a name, picture and shortened npub for each identity. It
+prefers the local key name, then the public name. Names of identities that are
+not selected come only from the verified cache through `readSavedProfile`, which
+never contacts a relay: asking for every saved identity together would show the
+relay that they share an owner. For the same reason, and because only the selected
+picture is retained, the other rows show the two-character npub fallback.
+
 ## Testing
 
 Final Android/iOS acceptance remains open. See [testing](testing.md) for the unified requirement matrix, current quality gate, evidence limits and full standalone campaign.

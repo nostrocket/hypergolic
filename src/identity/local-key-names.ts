@@ -22,12 +22,14 @@ export function createLocalKeyNames(storage: Storage) {
     tail = result.catch(() => undefined);
     return result;
   }
+  function nameOf(vault: VaultSnapshot, pubkey: string) {
+    const identity = vault.identities.find(item => item.pubkey === pubkey);
+    return identity && names.get(record(vault, identity));
+  }
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    selected(vault: VaultSnapshot) {
-      const identity = vault.identities.find(item => item.pubkey === vault.selectedPubkey);
-      return identity && names.get(record(vault, identity));
-    },
+    name: nameOf,
+    selected: (vault: VaultSnapshot) => nameOf(vault, vault.selectedPubkey),
     reconcile(vault: VaultSnapshot) {
       return serialize(async () => {
         const live = new Set(vault.identities.map(identity => record(vault, identity)));

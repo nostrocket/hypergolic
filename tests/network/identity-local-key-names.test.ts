@@ -26,6 +26,8 @@ test('local key names follow the selected saved identity through rename, switch,
   await names.save(second, 'Travel', active);
   assert.equal(names.selected(vault), 'Field key');
   assert.equal(names.selected(second), 'Travel');
+  assert.equal(names.name(vault, second.selectedPubkey), 'Travel', 'every saved identity can be named, not only the selected one');
+  assert.equal(names.name(vault, 'c'.repeat(64)), undefined);
   await names.save(vault, 'Personal', active);
   const cold = createLocalKeyNames(storage);
   await cold.reconcile(vault);
