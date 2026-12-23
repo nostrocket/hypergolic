@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {pathToFileURL} from 'node:url';
 import {BUNDLED_FIXTURES} from '../../src/runtime/bundled-catalog.ts';
 import {CAPABILITY_LIMITS, decodeNativeRegistration, SUPPORTED_CAPABILITY_DOMAINS} from '../../src/runtime/capability-protocol.ts';
 import {REVIEWED_DATA_ACCESS, REVIEWED_DATA_DOMAINS} from '../../src/runtime/reviewed-data-access.ts';
@@ -20,26 +21,6 @@ const domains = Object.keys(definition.domains);
 const limits = definition.limits;
 
 const sorted = (values: Iterable<string>) => [...values].sort();
-/** Every string literal between two markers, so a moved or renamed table fails here instead of passing unread. */
-function literals(source: string, start: string, end: string): string[] {
-  const from = source.indexOf(start);
-  assert.notEqual(from, -1, `Missing ${start}`);
-  const to = source.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `Missing ${end} after ${start}`);
-  return [...source.slice(from + start.length, to).matchAll(/"([^"]*)"/g)].map(match => match[1]!);
-}
-
-function fixtureTable(source: string, start: string, end: string, row: RegExp) {
-  const table = new Map<string, string[]>();
-  const from = source.indexOf(start);
-  assert.notEqual(from, -1);
-  for (const match of source.slice(from, source.indexOf(end, from)).matchAll(row)) {
-    const names = [...match[1]!.matchAll(/"([^"]*)"/g)].map(name => name[1]!);
-    const granted = [...match[2]!.matchAll(/"([^"]*)"/g)].map(name => name[1]!);
-    for (const name of names) table.set(name, sorted(granted));
-  }
-  return Object.fromEntries(sorted(table.keys()).map(name => [name, table.get(name)]));
-}
 const fixtures = Object.fromEntries(sorted(Object.keys(definition.fixtures)).map(name => [name, sorted(definition.fixtures[name]!)]));
 
 function registration(granted: readonly string[], extra: object = {}, fixture = 'published') {
@@ -71,7 +52,7 @@ test('the definition only refers to capabilities and profiles that it defines', 
 
 test('TypeScript agrees with the definition', () => {
   assert.deepEqual(SUPPORTED_CAPABILITY_DOMAINS, domains);
-  assert.deepEqual(CAPABILITY_LIMITS, {messageBytes: limits.messageBytes, sessionRequests: limits.sessionRequests});
+  assert.deepEqual(CAPABILITY_LIMITS, limits);
   assert.deepEqual(definition.profiles.dataAccessProfile!.values, [REVIEWED_DATA_ACCESS]);
   assert.deepEqual(sorted(REVIEWED_DATA_DOMAINS), sorted(definition.profiles.dataAccessProfile!.anyOf!));
   assert.deepEqual(Object.fromEntries(sorted(Object.keys(BUNDLED_FIXTURES))
@@ -104,44 +85,20 @@ test('the TypeScript registration check enforces every dependency in the definit
   }
 });
 
-test('Android agrees with the definition', () => {
-  const binding = android('PublishedCapabilityBinding.java'), configuration = android('CapabilityConfiguration.kt');
-  assert.deepEqual(literals(binding, 'Arrays.asList(', ')'), domains);
-  for (const [name, domain] of Object.entries(definition.domains)) for (const required of domain.requiresDomains ?? []) {
-    assert(binding.includes(`(!domains.contains("${name}") || domains.contains("${required}"))`));
+test('the TypeScript, Java and Swift tables are up to date', async () => {
+  const {generate} = await import(pathToFileURL('scripts/generate-capabilities.mjs').href) as {generate(value: Definition): Record<string, string>};
+  const files = Object.entries(generate(definition));
+  assert.equal(files.length, 3);
+  for (const [path, expected] of files) {
+    assert.equal(read(path), expected, `${path} is out of date. Run: node scripts/generate-capabilities.mjs`);
   }
-  assert.deepEqual(fixtureTable(configuration, 'val expected = when (fixture) {', '"published" ->',
-    /^ *((?:"[^"]+",? ?)+) *-> setOf\(([^)]*)\)$/gm), fixtures);
-  const statements: Readonly<Record<string, string>> = {
-    dataAccessProfile: 'if (reviewedData) require(', fsProfile: 'if (tree) require(', resourceProfile: 'if (hashtree) require(',
-    mediaProfile: 'mediaProfile = if(media)', commonProfile: 'commonProfile = if(common)', cvmProfile: 'cvmProfile = if(cvm)',
-  };
-  assert.deepEqual(sorted(Object.keys(statements)), sorted(Object.keys(definition.profiles)));
-  for (const [name, profile] of Object.entries(definition.profiles)) {
-    const end = name === 'dataAccessProfile' ? '\n    if (tree)' : '\n';
-    assert.deepEqual(sorted(new Set(literals(configuration, statements[name]!, end))),
-      sorted(new Set([name, ...profile.values, ...profile.allOf ?? [], ...profile.anyOf ?? [], ...profile.fixtures])), name);
-  }
-  assert(configuration.includes('require(("cvm" in granted) == (cvmProfile != null))'));
-  assert(configuration.includes(`.size <= ${limits.configurationBytes})`));
 });
 
-test('iOS agrees with the definition', () => {
-  const source = ios('CapabilityTransport.swift');
-  assert.deepEqual(literals(source, 'let supported: Set<String> = [', ']'), domains);
-  for (const [name, domain] of Object.entries(definition.domains)) for (const required of domain.requiresDomains ?? []) {
-    assert(source.includes(`!expected.contains("${name}") || expected.contains("${required}")`));
+test('neither native host keeps its own grant table beside the generated one', () => {
+  for (const source of [android('PublishedCapabilityBinding.java'), android('CapabilityConfiguration.kt'), ios('CapabilityTransport.swift')]) {
+    assert(source.includes('CapabilityDefinition.'));
+    for (const name of Object.keys(definition.fixtures)) assert(!source.includes(`"${name}"`), `${name} belongs in config/capabilities.json`);
   }
-  assert.deepEqual(fixtureTable(source, 'switch fixture {', 'case "published":',
-    /^ *case ((?:"[^"]+",? ?)+): expected = \[([^\]]*)\]$/gm), fixtures);
-  for (const [name, profile] of Object.entries(definition.profiles)) {
-    const start = name === 'dataAccessProfile' ? 'if let reviewedData {' : new RegExp(`if let \\w+ ?= ?value\\["${name}"\\] ?\\{`).exec(source)?.[0];
-    assert(start, `Missing the ${name} check`);
-    assert.deepEqual(sorted(new Set(literals(source, start, 'throw Invalid.configuration'))),
-      sorted(new Set([...profile.values, ...profile.allOf ?? [], ...profile.anyOf ?? [], ...profile.fixtures])), name);
-  }
-  assert(source.includes('guard !expected.contains("cvm") else { throw Invalid.configuration }'));
-  assert(source.includes(`raw.utf8.count <= ${limits.configurationBytes}`));
 });
 
 test('both native request registries use the limits in the definition', () => {

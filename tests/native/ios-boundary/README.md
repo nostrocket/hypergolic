@@ -33,7 +33,8 @@ Record pre/post sealed source and product hashes and export actual xcresult summ
 The 15 September 2026 transport revision passes all 17 tests in one Simulator run.
 The source-linked target now also compiles CapabilityLeaseRegistry.swift and
 CapabilityTransport.swift; their hashes are part of the explicitly reviewed
-baseline. The unchanged UX Lab runtime includes the previously reviewed Kehto
+baseline. It also compiles CapabilityDefinition.swift, which CapabilityTransport.swift reads.
+The unchanged UX Lab runtime includes the previously reviewed Kehto
 operation patches. Four additional tests admit native-owned snapshots, exercise
 one-use replies, deny forged sources/frames/generations, and revoke claimed work
 on close or frame navigation. Capability requests use privileged native injection;

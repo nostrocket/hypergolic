@@ -24,19 +24,14 @@ internal class CapabilityConfiguration(
   val cvmProfile: String?
   val legacyReadOnly: LegacyReadOnlyContext?
   init {
-    require(raw.toByteArray(Charsets.UTF_8).size <= 8192)
+    require(raw.toByteArray(Charsets.UTF_8).size <= CapabilityDefinition.CONFIGURATION_BYTES)
     val value = JSONObject(raw)
-    val optionalProfiles = setOf("dataAccessProfile", "fsProfile", "legacyReadOnly", "commonProfile", "cvmProfile", "resourceProfile", "mediaProfile", "appData")
     val names = setOf("sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains")
-    val common = value.has("commonProfile")
-    val cvm = value.has("cvmProfile")
-    val tree = value.has("fsProfile")
-    val hashtree=value.has("resourceProfile")
-    val media=value.has("mediaProfile")
+    val profiles = CapabilityDefinition.PROFILES.keys.filter { value.has(it) }
     val data=value.has("appData")
     val legacy=value.has("legacyReadOnly")
     val identityFields = setOfNotNull("snapshot".takeIf { expectedSnapshot != null }, "root".takeIf { expectedRoot != null })
-    require(value.keys().asSequence().toSet() - optionalProfiles == names + identityFields)
+    require(value.keys().asSequence().toSet() - profiles.toSet() - setOf("legacyReadOnly", "appData") == names + identityFields)
     fun string(name: String): String = (value.get(name) as? String) ?: error("Invalid configuration")
     for (name in listOf("sessionId", "instanceId", "fixture")) require(string(name).matches(Regex("[A-Za-z0-9_-]{1,80}")))
     for (name in listOf("user", "publisher", "version")) require(string(name).matches(Regex("[0-9a-f]{64}")))
@@ -47,41 +42,22 @@ internal class CapabilityConfiguration(
     val granted = (0 until domains.length()).map { domains.get(it) as? String ?: error("Invalid domain") }
     require(granted.size == granted.toSet().size)
     fixture = string("fixture")
-    val expected = when (fixture) {
-      "keyboard-lab" -> setOf("keys")
-      "catalog-lab" -> setOf("catalog", "intent")
-      "ux-lab", "close-lab" -> setOf("theme")
-      "napplet-discovery" -> setOf("relay", "resource", "theme", "link", "lists")
-      "state-lab", "state-lab-peer", "state-lab-v1", "state-lab-peer-v1" -> setOf("identity", "storage", "theme")
-      "approval-lab", "approval-lab-v1", "approval-lab-v2", "approval-lab-v3" -> setOf("identity", "relay", "theme")
-      "upload-lab", "upload-queue-lab" -> setOf("upload", "theme")
-      "resource-lab", "resource-lab-v1" -> setOf("resource", "link", "theme")
-      "system-lab" -> setOf("storage", "system")
-      "nap-support" -> setOf("link", "theme")
-      "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1" -> setOf("intent", "inc", "notify", "config", "theme")
-      "feed-lab", "feed-lab-v1", "feed-lab-v2" -> setOf("identity", "outbox", "relay", "theme")
-      "published" -> {
-        require(allowPublished)
-        require(PublishedCapabilityBinding.validDomains(granted))
-        granted.toSet()
-      }
-      else -> error("Unknown bundled fixture")
-    }
-    if (fixture != "published") require(granted.toSet() == expected)
+    if (fixture == "published") {
+      require(allowPublished)
+      require(PublishedCapabilityBinding.validDomains(granted))
+    } else require(granted.toSet() == CapabilityDefinition.FIXTURES[fixture])
     user = string("user")
     this.epoch = (epoch as Number).toLong()
     allowsUpload = "upload" in granted
     allowsRelay = "relay" in granted
     grantedDomains = granted.sorted()
-    reviewedData = value.has("dataAccessProfile")
-    if (reviewedData) require(string("dataAccessProfile") == "reviewed-data-v1" && fixture == "published" &&
-      granted.any { it in setOf("identity", "lists", "outbox", "relay") })
-    if (tree) require(string("fsProfile") == "documents-tree-v1" && fixture == "published" && "fs" in granted)
-    if (hashtree) require(string("resourceProfile") == "hashtree-read-v1" && fixture in setOf("published", "resource-lab") && "resource" in granted)
-    mediaProfile = if(media) string("mediaProfile").also { require(it in setOf("finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1")&&fixture=="published"&&"media" in granted) } else null
-    commonProfile = if(common) string("commonProfile").also { require(it=="social-v1"&&fixture=="published"&&granted.containsAll(listOf("common","identity"))&&granted.any { domain->domain=="relay"||domain=="outbox" }) } else null
-    cvmProfile = if(cvm) string("cvmProfile").also { require((it == "free-foreground-v1" || it == "directory-free-v2") && fixture=="published"&&"cvm" in granted) } else null
-    require(("cvm" in granted) == (cvmProfile != null))
+    for (name in profiles) require(PublishedCapabilityBinding.validProfile(name, string(name), fixture, granted))
+    require(PublishedCapabilityBinding.hasRequiredProfiles(granted, profiles))
+    fun profile(name: String): String? = if (name in profiles) string(name) else null
+    reviewedData = "dataAccessProfile" in profiles
+    mediaProfile = profile("mediaProfile")
+    commonProfile = profile("commonProfile")
+    cvmProfile = profile("cvmProfile")
     sessionId = string("sessionId")
     publisher = string("publisher")
     appId = string("appId")

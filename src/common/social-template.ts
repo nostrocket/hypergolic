@@ -3,7 +3,6 @@ import type {NostrEvent} from 'nostr-tools/pure';
 import {publicKey} from '../storage/codec.ts';
 import type {UnsignedEventTemplate} from '../security/event-snapshot.ts';
 import {CommonError,type CommonSocialRequest} from './common-contract.ts';
-export const COMMON_SOCIAL_PROFILE='social-v1';
 export function socialPubkey(value:unknown,npubOnly=false):string {
   if(typeof value!=='string')throw new CommonError('invalid-pubkey');
   if(!npubOnly && /^[0-9a-f]{64}$/.test(value))return publicKey(value);

@@ -1,4 +1,5 @@
 import {REVIEWED_DATA_ACCESS, REVIEWED_DATA_DOMAINS} from '../runtime/reviewed-data-access.ts';
+import {meetsProfile, type SelectedProfiles} from '../runtime/capability-protocol.ts';
 import {CVM_DIRECT_PROFILE, CVM_DIRECTORY_PROFILE} from '../cvm/cvm-profile.ts';
 import { verifiedLaunchMetadata } from './verified-launch-metadata.ts';
 import {captureLegacyReadOnly, LEGACY_READ_ONLY_PROFILE} from './legacy-read-only.ts';
@@ -72,11 +73,7 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
   const liveMediaProfiles = ['current', 'before-background', 'before-progressive', 'before-v060', 'before-catalog', 'before-count', 'before-neighbor', 'before-gamepad', 'before-fs', 'before-lists'];
   const cvmProfiles = [...liveMediaProfiles, 'before-live'];
   const socialProfiles = [...cvmProfiles, 'before-cvm'];
-  const configuration = JSON.stringify({
-    sessionId: descriptor.id, epoch: authority.epoch, user: authority.user, publisher: verified.publisher,
-    appId: verified.appId, version: verified.version, instanceId: descriptor.id, fixture: 'published', domains, ...identity,
-    ...(legacyReadOnly ? {legacyReadOnly} : {}),
-    ...(appData ? {appData} : {}),
+  const profiles: SelectedProfiles = {
     ...(['current','before-background','before-progressive'].includes(profile) && domains.includes('fs') ? {fsProfile:'documents-tree-v1'} : {}),
     ...(['current','before-background','before-progressive','before-v060'].includes(profile) && domains.includes('resource') ? {resourceProfile:'hashtree-read-v1'} : {}),
     ...(mediaProfile ? {mediaProfile} : {}),
@@ -84,8 +81,14 @@ export function publishedHostInput(artifactInput: unknown, admissionInput: unkno
     ...(cvmProfiles.includes(profile) && domains.includes('cvm') ? {
       cvmProfile: admission.supportProfile !== 'before-cvm-directory' && profile === 'current' ? CVM_DIRECTORY_PROFILE : CVM_DIRECT_PROFILE,
     } : {}),
-    ...(socialProfiles.includes(profile) && domains.includes('common') && domains.includes('identity') &&
-      domains.some(domain => domain === 'relay' || domain === 'outbox') ? {commonProfile:'social-v1'} : {}),
+    ...(socialProfiles.includes(profile) && meetsProfile('commonProfile', domains) ? {commonProfile: 'social-v1'} : {}),
+  };
+  const configuration = JSON.stringify({
+    sessionId: descriptor.id, epoch: authority.epoch, user: authority.user, publisher: verified.publisher,
+    appId: verified.appId, version: verified.version, instanceId: descriptor.id, fixture: 'published', domains, ...identity,
+    ...(legacyReadOnly ? {legacyReadOnly} : {}),
+    ...(appData ? {appData} : {}),
+    ...profiles,
   });
   try { authority.assertActive(); } catch { return fail(); }
   admission.assertActive();

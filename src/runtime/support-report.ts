@@ -1,3 +1,4 @@
+import { REQUIRED_DOMAINS } from './capability-definition.ts';
 import { SUPPORTED_CAPABILITY_DOMAINS } from './capability-protocol.ts';
 import { REVIEWED_DATA_DOMAINS, REVIEWED_DATA_FINGERPRINTS } from './reviewed-data-access.ts';
 
@@ -108,7 +109,10 @@ function supportProfile(requested: readonly string[], policy: ReviewedSupportPro
 export function capabilityCompatibility(requested: readonly string[], available: readonly string[] = SUPPORTED_CAPABILITY_DOMAINS,
   policy: ReviewedSupportProfile = 'current',combinedRequested:readonly string[]=requested) {
   const offered = new Set(available);
-  if (!combinedRequested.includes('relay')) offered.delete('lists');
+  const wanted = new Set(combinedRequested);
+  for (const [domain, required] of Object.entries(REQUIRED_DOMAINS)) {
+    if (!required.every(other => wanted.has(other))) offered.delete(domain);
+  }
   const domains = Object.freeze([...requested].filter(domain => offered.has(domain)).sort());
   const unsupportedDomains = Object.freeze([...requested].filter(domain => domain !== 'shell' && !offered.has(domain)).sort());
   const granted = combinedRequested.filter(domain => offered.has(domain));

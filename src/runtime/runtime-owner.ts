@@ -32,7 +32,7 @@ import {installWithSettings} from '../napplets/settings-carry.ts';
 import type {SavedDataOffer} from '../storage/version-data.ts';
 import type { NappletLinkBroker } from '../links/napplet-link-broker.ts';
 import type { VerifiedNappletArtifact } from '../napplets/verified-artifact.ts';
-import type { NativeRegistration } from './capability-protocol.ts';
+import { meetsProfile, type NativeRegistration } from './capability-protocol.ts';
 import {capabilityReceiver, type ApprovalPorts} from './capability-receiver.ts';
 
 export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; generation: string; token: string; lane?: 'approval' | 'outbox-subscription' | 'subscription' | 'upload' | 'routing' | 'presentation' | 'configuration' | 'napplet-link' | 'cvm' | 'legacy-subscription' | 'legacy' | 'legacy-image' }
@@ -196,7 +196,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void {
         assertActive();
         receiver.assertGeneration(origin.generation);
-        if (domain==='common'&&(configuration.commonProfile!=='social-v1'||!configuration.domains.includes('identity')||!configuration.domains.some(value=>value==='relay'||value==='outbox')))throw new ShellStorageError('REVOKED');
+        if (domain==='common'&&(!configuration.commonProfile||!meetsProfile('commonProfile',configuration.domains)))throw new ShellStorageError('REVOKED');
         if (!configuration.domains.includes(domain ?? 'relay') ||
             origin.sessionId !== configuration.sessionId || origin.epoch !== configuration.epoch ||
             origin.user !== configuration.user || origin.publisher !== configuration.publisher ||
