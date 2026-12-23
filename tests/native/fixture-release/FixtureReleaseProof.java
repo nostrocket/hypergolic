@@ -19,7 +19,9 @@ final class FixtureReleaseProof {
     check(owner.prepare("feed-lab",bytes,"00".repeat(32),server,"[]")==null);
     var row=owner.prepare("feed-lab",bytes,hash,server,"[]");check(row!=null);
     check(row.review.mimeType.equals("text/html") && row.review.sha256.equals(hash));
-    check(UploadFileProfile.prepare(bytes)==null); // Metadata persistence grants no guest HTML byte admission.
+    // Guest HTML uploads use the same classification and keep their exact bytes.
+    var guest=UploadFileProfile.prepare(bytes);check(guest!=null&&guest.mimeType().equals("text/html")&&java.util.Arrays.equals(guest.bytes(),bytes));
+    check(UploadFileProfile.prepare("<html><body>fixture</body></html>".getBytes(StandardCharsets.UTF_8))==null);
     var store=new Memory();var ledger=new UploadRecoveryLedger(store);
     var record=new UploadRecoveryLedger.Entry(java.util.UUID.randomUUID().toString(),row.identity,row.identity,row.fixture,
       row.server,row.review.sha256,row.review.mimeType,row.review.size,UploadRecoveryLedger.State.UNKNOWN);
