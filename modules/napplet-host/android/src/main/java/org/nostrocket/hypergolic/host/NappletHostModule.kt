@@ -123,7 +123,7 @@ class NappletHostModule : Module() {
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
       appContext.runtime.reactContext?.cacheDir?.let(IndependentAudioSave::removeAbandonedFile)
-      AuthorityEvents.observe { sendEvent("onAuthorityChanged", mapOf("changed" to true)) }
+      AuthorityEvents.observe { sendEvent("onAuthorityChanged", mapOf("changed" to true, "at" to AuthorityEvents.at.toDouble())) }
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
       UploadTransport.configureRecovery(appContext.runtime.reactContext?.noBackupFilesDir)
       UploadTransport.observeProgress { event -> sendEvent("onUploadProgress", event) }

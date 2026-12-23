@@ -2,15 +2,8 @@ name: iOS Simulator
 # Reports only, and only when the signing review or this test changes. It uses an Intel runner because
 # the Apple silicon runners that compile the release build are scarce.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ios-simulator.yml
-      - modules/signer-core/ios/**
-      - src/shell/ApprovalWorkspace.tsx
-      - src/shell/NativeReview.tsx
-      - src/shell/native-review-context.ts
-      - tests/native/ios/XCTest/HypergolicUITests/SigningReviewTests.swift
-  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-3og8e7-emulator]
 permissions:
   contents: read
 concurrency:
@@ -72,7 +65,7 @@ jobs:
           done
           uptime
       - name: Review, decline, leave, pause and approve with no way out to the internet
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           # The test approves a real signature. The runner loses its own connection too, so the block is short,
           # and the Simulator is deleted before the network returns: a waiting note must never be sent.
@@ -89,7 +82,7 @@ jobs:
             -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" \
             -collect-test-diagnostics never &
           test=$!
-          ( sleep 480; kill "$test" ) 2>/dev/null &
+          ( sleep 660; kill "$test" ) 2>/dev/null &
           wait "$test"
       - name: Collect the screenshots
         if: ${{ !cancelled() }}

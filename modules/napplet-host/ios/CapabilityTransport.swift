@@ -297,6 +297,7 @@ final class AuthorityEvents: @unchecked Sendable {
   static let shared = AuthorityEvents()
   private let lock = NSLock()
   private var queued = false
+  private(set) var at = 0.0
   private var sink: (@Sendable () -> Void)?
   func observe(_ value: (@Sendable () -> Void)?) { lock.withLock { sink = value } }
   /// Changes made in the same main-thread turn share one event. Safe to call while holding another lock.
@@ -304,6 +305,7 @@ final class AuthorityEvents: @unchecked Sendable {
     let first = lock.withLock { () -> Bool in
       guard sink != nil, !queued else { return false }
       queued = true
+      at = Date().timeIntervalSince1970 * 1000
       return true
     }
     guard first else { return }

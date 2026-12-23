@@ -14,6 +14,7 @@ import {dispatchFile,type DeviceFile} from '../files/file-broker.ts';
 import { RequestHistory } from './request-history.ts';
 import { allowsReviewedData } from './reviewed-data-access.ts';
 import { systemSnapshot } from './system-snapshot.ts';
+import {probe} from './authority-events.ts';
 import {CapabilityReadAdmission, CapabilityReadBusy} from './capability-read-admission.ts';
 import {readCommon} from '../common/common-service.ts';
 import {commonFailure,type CommonRequest} from '../common/common-contract.ts';
@@ -284,6 +285,29 @@ interface ReadServices {
   directReceiver?: ReturnType<typeof createDirectReceiver> | undefined;
 }
 
+type HoldLog = {held: number; most: number; sessions: Record<string, number>; aborted: Record<string, number>; slowestMs: number; released: number};
+const emptyLog = (held = 0): HoldLog => ({held, most: held, sessions: {}, aborted: {}, slowestMs: 0, released: 0});
+let holdLog = emptyLog();
+/** Scratch only: a read that lasts 15 seconds unless its authority ends first. */
+async function probeRead(key: string, session: string, pending: CapabilityReadAdmission, active: () => void): Promise<string> {
+  if (key === 'probe-log') {const log = JSON.stringify(holdLog); holdLog = emptyLog(holdLog.held); return log;}
+  if (key === 'probe-count') return JSON.stringify(holdLog);
+  holdLog.held++; holdLog.most = Math.max(holdLog.most, holdLog.held);
+  holdLog.sessions[session] = (holdLog.sessions[session] ?? 0) + 1;
+  try {
+    return await pending.run(active, signal => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {holdLog.released++; resolve('held');}, 15_000);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        holdLog.aborted[probe.via] = (holdLog.aborted[probe.via] ?? 0) + 1;
+        holdLog.slowestMs = Math.max(holdLog.slowestMs, Math.round(Date.now() - probe.at));
+        console.log('PROBE abort ' + probe.via + ' ' + (Date.now() - probe.at));
+        reject(new Error('stopped'));
+      });
+    }));
+  } finally {holdLog.held--;}
+}
+
 async function readCapability(payload: unknown, type: unknown, registration: NativeRegistration,
   {database, queries, identityData, outbox, direct, directReceiver}: ReadServices, seen: RequestHistory, pending: CapabilityReadAdmission,
   token: string, active: () => void, trace: CapabilityOwner['diagnostics']) {
@@ -324,6 +348,8 @@ async function readCapability(payload: unknown, type: unknown, registration: Nat
     finish?.(!('error' in result));
     return JSON.stringify(result);
   } else if (domain === 'identity') result = await readIdentity(request as IdentityRequest, identityData, registration, pending, active);
+  else if (request.type === 'storage.get' && 'key' in request && request.key?.startsWith('probe-'))
+    result = {type: 'storage.get.result', id: request.id, value: await probeRead(request.key, registration.generation, pending, active)};
   else result = await operateStorage(database, registration, request, active);
   active();
   if ('error' in result || ('ok' in result && result.ok === false)) trace?.requestFailed(type);

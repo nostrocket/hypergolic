@@ -11,7 +11,7 @@
 </style>
 </head>
 <body>
-<main id="lab" data-testid="lab" data-ready="false">
+<main id="lab" data-testid="lab" data-ready="false"><section><button id="p-wait" type="button">Wait for start</button> <button id="p-hold" type="button">Hold now</button> <button id="p-race" type="button">Race</button> <button id="p-log" type="button">Show log</button><p id="p-out">Probe idle</p></section>
   <header>
     <p class="eyebrow">HYPERGOLIC / TEST 02</p>
     <h1 id="title">State Lab</h1>
@@ -66,5 +66,11 @@
   </fieldset>
   <footer><p>Storage is separated by identity and napplet. Nothing here is published.</p><p class="meta" id="theme-status" data-testid="theme-status">Local palette</p></footer>
 </main>
-</body>
+<script>(()=>{const $=i=>document.getElementById(i),out=t=>{$('p-out').textContent=t},st=()=>window.napplet.storage,nap=t=>new Promise(r=>setTimeout(r,t));let n=0;
+const hold=()=>{for(let i=0;i<12;i++)st().getItem('probe-hold-'+(++n)).catch(()=>{})};
+$('p-hold').onclick=()=>{hold();out('Probe holding')};
+$('p-wait').onclick=async()=>{out('Probe waiting');const before=await st().getItem('go');for(;;){await nap(700);let v=null;try{v=await st().getItem('go')}catch{continue}if(v!==before&&v!==null){hold();out('Probe holding');return}}};
+$('p-race').onclick=async()=>{out('Probe racing');await st().setItem('go',String(Date.now()));await nap(6000);const t=performance.now();let v;try{v=await st().getItem('probe-count')}catch(e){v='refused '+e.message}out('Probe race '+Math.round(performance.now()-t)+' ms '+v)};
+$('p-log').onclick=async()=>{out('Probe reading');try{out('Probe log '+await st().getItem('probe-log'))}catch(e){out('Probe log failed '+e.message)}};
+})()</script></body>
 </html>

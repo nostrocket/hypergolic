@@ -20,95 +20,97 @@ final class SigningReviewTests: XCTestCase {
     if (testRun?.totalFailureCount ?? 0) > 0 { print("On screen:\n" + app.debugDescription) }
   }
 
-  func testReviewDeclineLeavePauseApprove() async throws {
-    for host in Self.outside where await Self.reaches(host) {
-      throw Failure(description: "The Simulator can reach \(host). The approved test note would be published.")
-    }
+  private struct Log: Decodable { let held: Int, most: Int, sessions: [String: Int], aborted: [String: Int], slowestMs: Int, released: Int }
+
+  func testFocusedPlaceAndStoppedWork() async throws {
+    for host in Self.outside where await Self.reaches(host) { throw Failure(description: "The Simulator can reach \(host).") }
     app.launch()
     try press("first-run-create", timeout: 90)
-    try openApprovalLab()
+    for _ in 0..<2 {
+      try openLab()
+      try tap("Wait for start")
+      _ = try text("Probe waiting")
+    }
+    try openLab()
+    try tap("Race")
+    let race = try text("Probe race ")
+    print("RACE " + race)
+    capture("race")
+    let parts = race.components(separatedBy: " ms ")
+    let held = try JSONDecoder().decode(Log.self, from: Data(parts[1].utf8))
+    XCTAssertLessThan(Int(parts[0].components(separatedBy: " ").last!)!, 2000, race)
+    XCTAssertEqual(held.held, 6, race)
+    XCTAssertEqual(held.sessions.values.sorted(), [2, 4], race)
+    let end = Date().addingTimeInterval(90)
+    while try log().held > 0 {
+      XCTAssertLessThan(Date(), end, "Held reads never ended")
+      RunLoop.current.run(until: Date().addingTimeInterval(8))
+    }
 
-    try send("Send note", creating: 1)
-    try review()
-    capture("signing-review")
-    try reveal(app.buttons["signer.details"], "Show details").tap()
-    let exact = try reveal(app.textViews["signer.exactEvent"], "the exact event")
-    XCTAssertTrue((exact.value as? String ?? "").contains("\"" + Self.note + "\""), "The exact event does not hold the note")
-    capture("signing-review-details")
-    app.buttons["signer.reject"].tap()
-    try refused(1)
-    capture("declined-request-is-refused")
-
-    try send("Send 3 notes", creating: 4)
-    try review()
+    try tap("Hold now")
+    RunLoop.current.run(until: Date().addingTimeInterval(3))
     XCUIDevice.shared.press(.home)
     try until("The app left the screen") { self.app.state != .runningForeground }
+    RunLoop.current.run(until: Date().addingTimeInterval(3))
     app.activate()
-    try until("The next review waits for the user", timeout: 30) { self.app.buttons["approval-resume"].isHittable }
-    XCTAssertFalse(app.buttons["signer.approve"].exists, "The review stayed open")
-    try refused(2)
-    capture("leaving-the-app-declines-the-open-review")
+    try stopped("leaving-the-app", log())
 
-    try press("approval-resume")
-    try review()
-    app.buttons["signer.pause"].tap()
-    try refused(3)
-    try until("The last review waits for the user") { self.app.buttons["approval-resume"].isHittable }
-    capture("decline-and-pause-holds-the-next-review")
-
-    try press("approval-resume")
-    try review()
-    app.buttons["signer.approve"].tap()
-    let outcome = app.buttons["approval-outcome"]
-    try until("The signed outcome", timeout: 90) { outcome.exists }
-    XCTAssertTrue(Self.signedWithoutRelay.contains { outcome.label.hasPrefix($0) }, "Not signed: " + outcome.label)
-    capture("approved-request-is-signed")
+    try tap("Hold now")
+    RunLoop.current.run(until: Date().addingTimeInterval(3))
+    try press("shell-napplet-menu")
+    try press("shell-close")
+    RunLoop.current.run(until: Date().addingTimeInterval(2))
+    try openLab()
+    try stopped("closing-the-napplet", log())
   }
 
-  /// The one signing review, which must name the action and show the note before it can be approved.
-  private func review() throws {
-    let approve = app.buttons["signer.approve"]
-    try until("A signing review that can be approved", timeout: 30) { approve.exists && approve.isHittable && approve.isEnabled }
-    XCTAssertTrue(app.staticTexts["Publish a note"].exists, "The review does not name the action")
-    XCTAssertTrue(app.textViews.allElementsBoundByIndex.contains { $0.value as? String == Self.note }, "The review does not show the note")
+  private func stopped(_ name: String, _ log: Log) throws {
+    capture(name)
+    XCTAssertEqual(log.aborted.values.reduce(0, +), 4, "\(name): \(log)")
+    XCTAssertNil(log.aborted["timer"], "\(name): \(log)")
+    XCTAssertEqual(log.held, 0, "\(name): \(log)")
+    XCTAssertEqual(log.released, 0, "\(name): \(log)")
+    XCTAssertLessThan(log.slowestMs, 900, "\(name): \(log)")
+    print("PASS \(name) \(log)")
   }
 
-  /// A shared Mac can be too slow to start a napplet within the app's limit. That is not what this test is about,
-  /// so it opens another copy, as a person would.
-  private func openApprovalLab() throws {
-    let send = napplet("Send note")
-    let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Runtime unavailable:")).firstMatch
+  private func log() throws -> Log {
+    try tap("Show log")
+    let value = try text("Probe log ")
+    print("LOG " + value)
+    return try JSONDecoder().decode(Log.self, from: Data(value.dropFirst("Probe log ".count).utf8))
+  }
+
+  /// Earlier napplets stay loaded behind the one in front, so only the one that can be touched counts.
+  private func shown(_ query: XCUIElementQuery) -> XCUIElement? { query.allElementsBoundByIndex.first { $0.exists && $0.isHittable } }
+
+  private func button(_ title: String) -> XCUIElement? {
+    shown(app.webViews.buttons.matching(NSPredicate(format: "label == %@", title)))
+  }
+
+  private func tap(_ title: String) throws {
+    try until(title, timeout: 60) { self.button(title) != nil }
+    button(title)!.tap()
+  }
+
+  private func text(_ prefix: String) throws -> String {
+    let query = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
+    try until(prefix, timeout: 60) { self.shown(query) != nil }
+    return shown(query)!.label
+  }
+
+  private func openLab() throws {
+    let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Runtime unavailable:"))
     for _ in 0..<3 {
       try press("shell-settings", timeout: 60)
       try press("settings-section-developer")
-      try press("settings-open-approval-lab")
-      try until("Approval Lab", timeout: 60) { send.exists && send.isEnabled || unavailable.exists }
-      if send.exists { return }
-      print("Approval Lab did not start in time: " + unavailable.label)
+      try press("settings-open-state-lab")
+      let idle = app.webViews.staticTexts.matching(NSPredicate(format: "label == %@", "Probe idle"))
+      try until("State Lab", timeout: 60) { self.shown(idle) != nil || unavailable.firstMatch.exists }
+      if shown(idle) != nil { return }
+      print("State Lab did not start in time")
     }
-    throw Failure(description: "Approval Lab did not start")
-  }
-
-  /// Approval Lab lists each request it makes, which separates a tap that did nothing from a review that never came.
-  private func send(_ title: String, creating last: Int) throws {
-    let button = napplet(title), request = app.webViews.staticTexts["Local request \(last)"].firstMatch
-    try until(title, timeout: 30) { button.exists && button.isEnabled }
-    for _ in 0..<3 {
-      try reveal(button, title).tap()
-      // An open review hides the napplet behind it.
-      if (try? until("The request", timeout: 15) { request.exists || self.app.buttons["signer.approve"].exists }) != nil { return }
-      print("The napplet did not react to " + title)
-    }
-    throw Failure(description: "The napplet never reacted to " + title)
-  }
-
-  private func napplet(_ title: String) -> XCUIElement {
-    app.webViews.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
-  }
-
-  private func refused(_ number: Int) throws {
-    let status = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Request \(number) failed"))
-    try until("Request \(number) refused", timeout: 30) { status.firstMatch.exists }
+    throw Failure(description: "State Lab did not start")
   }
 
   private func press(_ identifier: String, timeout: TimeInterval = 30) throws {

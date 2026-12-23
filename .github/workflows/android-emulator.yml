@@ -2,9 +2,7 @@ name: Android emulator
 # Reports only: main does not require this check until it has proved stable.
 on:
   push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+    branches: [claude/project-thread-3og8e7-emulator]
 permissions:
   contents: read
 concurrency:
@@ -14,6 +12,10 @@ jobs:
   launch-journey:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        reserved: [true, false]
     env:
       HYPERGOLIC_VARIANT: development
       EXPO_NO_TELEMETRY: '1'
@@ -34,6 +36,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.20+101'
+      - name: Switch the reservation off for the control
+        if: ${{ !matrix.reserved }}
+        run: |
+          f=modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/CapabilityLeaseRegistry.java
+          sed -i -E 's/(FOCUSED_(PENDING|WAITING)) = [0-9]+/\1 = 0/' "$f"; grep -n 'FOCUSED_.* = 0' "$f"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:android
@@ -89,9 +96,9 @@ jobs:
           done
           $adb install "$RUNNER_TEMP/app.apk"
       - name: Launch the app and run one short journey
-        timeout-minutes: 15
+        timeout-minutes: 25
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
-        run: python3 -B tests/native/launch_journey.py --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
+        run: python3 -B tests/native/authority_journey.py ${{ !matrix.reserved && '--without-reservation' || '' }} --adb "$ANDROID_HOME/platform-tools/adb" --output "$RUNNER_TEMP/journey"
       - name: Save the device log
         if: ${{ !cancelled() }}
         shell: sudo -E ip netns exec offline sudo -E -u runner bash -e {0}
@@ -104,7 +111,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
-          name: android-emulator-journey
+          name: android-emulator-journey-${{ matrix.reserved }}
           path: ${{ runner.temp }}/journey/
           if-no-files-found: warn
           retention-days: 14
