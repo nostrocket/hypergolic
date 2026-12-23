@@ -403,8 +403,26 @@ jobs:
           python3 tests/native/published-https/run.py
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:ios
-      - run: pod install
+      - name: Install exactly the pods in the reviewed lockfile
+        id: pods
         working-directory: ios
+        run: |
+          # Deployment mode also compares the CocoaPods version, which the runner image decides.
+          test ! -f Podfile.lock || sed -i '' "s/^COCOAPODS: .*/COCOAPODS: $(pod --version)/" Podfile.lock
+          pod install --deployment
+      - name: Resolve the pods again after a lockfile failure
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        working-directory: ios
+        run: |
+          pod install
+          diff -u ../native/ios/Podfile.lock Podfile.lock || true
+      - name: Offer the resolved lockfile for review
+        if: ${{ failure() && steps.pods.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resolved-podfile-lock
+          path: ios/Podfile.lock
+          if-no-files-found: warn
       - name: Compile unsigned iPhoneOS Release
         run: >-
           xcodebuild -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic
