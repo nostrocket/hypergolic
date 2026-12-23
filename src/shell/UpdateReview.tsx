@@ -4,6 +4,8 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {publishedCapabilityCompatibility, type NappletConsentReview} from '../napplets/first-open-consent';
 import type {PublishedUpdateReview} from '../napplets/published-session';
 import {compactPublisher} from '../security/public-identity';
+import {reviewAnswer, type ReviewAnswer} from '../napplets/saved-data-offer';
+import {SavedDataChoice} from './SavedDataChoice';
 import {launchAccessCopy, LEGACY_MANIFEST_NOTICE} from './launch-access-copy';
 import {reviewStyles} from './review-styles';
 import {ShellModal} from './ShellModal';
@@ -14,12 +16,12 @@ import {useReviewControl} from './useReviewControl';
 import {useShellStyles, type ShellPalette, type ShellFonts} from './theme';
 import {changedUpdateAccess, releaseLabels} from './update-presentation';
 
-type Decision = {sessionId: string; decide(accepted: boolean): void; embedded?: boolean};
+type Decision = {sessionId: string; decide(answer: ReviewAnswer): void; embedded?: boolean};
 type Update = {request: PublishedUpdateReview};
 type Access = Pick<NappletConsentReview, 'domains' | 'optionalDomains' | 'publisher' | 'appId'>;
 
-function ReviewFrame({sessionId, decide, embedded, children, access = false}: Decision & {
-  children: ReactNode; access?: boolean;
+function ReviewFrame({sessionId, decide, embedded, children, access = false, ownData = false}: Decision & {
+  children: ReactNode; access?: boolean; ownData?: boolean;
 }) {
   const {styles,isDark} = useShellStyles(createStyles);
   const {fontScale, width, height} = useWindowDimensions();
@@ -38,7 +40,7 @@ function ReviewFrame({sessionId, decide, embedded, children, access = false}: De
         <Text style={styles.secondaryText}>Later</Text>
       </Pressable>
       <Pressable accessibilityRole="button" testID={prefix + 'accept-' + sessionId} disabled={!control.ready}
-        onPress={() => decide(true)} style={[styles.primary,styles.choice]}>
+        onPress={() => decide(reviewAnswer(true, ownData))} style={[styles.primary,styles.choice]}>
         <Text style={styles.primaryText}>{access ? 'Allow and update' : 'Update'}</Text>
       </Pressable>
     </View>
@@ -133,8 +135,10 @@ function Versions({request}: Update) {
 
 export function UpdateVersionReview({title, request, ...decision}: Decision & Update & {title:string}) {
   const {styles} = useShellStyles(createStyles);
+  const [ownDataFor, chooseOwnData] = useState<string | null>(null);
+  const ownData = ownDataFor === request.nextEventId;
   const changes = changedUpdateAccess(request, domain => launchAccessCopy(domain,false).name);
-  return <ReviewFrame key={request.nextEventId} {...decision}>
+  return <ReviewFrame key={request.nextEventId} {...decision} ownData={ownData}>
     <TrustedBand label="Napplet update" />
     <View style={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>Update {title}?</Text>
@@ -149,7 +153,9 @@ export function UpdateVersionReview({title, request, ...decision}: Decision & Up
         <Compatibility request={request}/>
       </View>
       <ReleaseNotes notes={request.proposedRelease?.notes}/>
-      <Text style={styles.detail}>Updating closes open cards for this napplet. Unsaved changes and pending signing requests will be lost. Saved data stays available.</Text>
+      {request.savedData && <SavedDataChoice offer={request.savedData} updating ownData={ownData}
+        onChange={own => chooseOwnData(own ? request.nextEventId : null)}/>}
+      <Text style={styles.detail}>{request.savedData ? '' : 'Saved data is copied to the new version. '}Settings you made in this napplet start again. Updating closes open cards for this napplet. Unsaved changes and pending signing requests will be lost.</Text>
       <View>
         <Disclosure id="update-permissions" label="Requested permissions"><Permissions request={request}/></Disclosure>
         <TechnicalDetails request={request}/>

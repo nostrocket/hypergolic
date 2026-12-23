@@ -2,6 +2,8 @@ import {documentOperation,importDocument,type DocumentOwner} from '../files/docu
 import { APP_OWNER_PREDICATE as OWNER, configure, schema, SHELL_DATABASE } from './schema.ts';
 import {applyUpdateAccess, bindAccessGrants, type UpdateAccess} from './access-grants.ts';
 import { decodeSnapshot, encodeSnapshot, identifier, publicKey, revision, text, utf8Bytes, version } from './codec.ts';
+import {copyVersion, moveSavedData, namespace, NAMESPACE, occupied, openingOffer, retained, safeCount, scopeValue, selection, selectOpened, STATS, updateOffer,
+  VERSION, type AppOwner, type SavedDataChoice, type SavedDataOffer, type VersionChange} from './version-data.ts';
 import { fail, LIMITS, sanitize, ShellStorageError, type AccessGrant, type Binding, type RequestOptions, type Scope, type SQLiteConnection, type SQLiteModule, type StringStorage, type TrustedApp, type TrustedRegistration, type TrustedUser } from './ports.ts';
 import { replacePublishedNapplet, restoreWorkspace, samePublishedPin, snapshotWorkspace, type NappletDescriptor, type WorkspaceSnapshot } from '../shell/workspace.ts';
 import {snapshotEventId} from '../napplets/published-identity.ts';
@@ -15,6 +17,8 @@ export interface WorkspaceUpdate {
   readonly previous: NappletDescriptor;
   readonly access?: UpdateAccess;
   readonly next: NappletDescriptor;
+  /** The answer to a reviewed offer. Without one, data already under the new version stops the update. */
+  readonly savedData?: SavedDataChoice | undefined;
   readonly assertActive: () => void;
 }
 export interface UpdateReceipt {
@@ -29,6 +33,10 @@ export interface AcceptedUpdate {
 }
 export interface AppStorageControl {
   selectedVersion(options?: RequestOptions): Promise<string | null>;
+  /** Data the person can keep using when this version opens. */
+  openingOffer(version: string, reopening: boolean, options?: RequestOptions): Promise<SavedDataOffer | null>;
+  selectOpened(version: string, bringFrom: string | null, options?: RequestOptions): Promise<void>;
+  updateOffer(change: VersionChange, options?: RequestOptions): Promise<SavedDataOffer | null>;
   selectInitialVersion(version: string, options?: RequestOptions): Promise<void>;
   acceptUpdate(update: AcceptedUpdate, options?: RequestOptions): Promise<UpdateReceipt>;
   receipt(receiptId: string, options?: RequestOptions): Promise<UpdateReceipt | null>;
@@ -50,37 +58,9 @@ export interface ShellDatabase {
 }
 import { createConnection, type StorageConnection, type Access, type Params } from './connection.ts';
 type Check = () => void;
-const VERSION = `${OWNER} AND version = ?`;
-const NAMESPACE = `${VERSION} AND scope = ? AND instance = ?`;
-const STRINGS = `SELECT key, value FROM saved_strings WHERE ${NAMESPACE} ORDER BY key COLLATE BINARY`;
-const STATS = `SELECT count(*) AS count, COALESCE(sum(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) AS bytes FROM saved_strings WHERE ${NAMESPACE}`;
-const safeCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-function scopeValue(value: unknown): Scope { if (value === undefined || value === 'shared') return 'shared'; if (value === 'instance') return value; return fail('INVALID_INPUT'); }
-type Owner = [string, string, string];
-function appParams(owner: TrustedApp): Owner { return [publicKey(owner.user), publicKey(owner.publisher), text(owner.appId, 1024)]; }
+function appParams(owner: TrustedApp): AppOwner { return [publicKey(owner.user), publicKey(owner.publisher), text(owner.appId, 1024)]; }
 function liveFunction(value: unknown): Check { if (typeof value !== 'function') return fail('INVALID_INPUT'); return value as Check; }
 
-async function retained(io: Access, owner: Params, aggregate: string): Promise<void> {
-  await io.run('INSERT INTO app_versions (user, publisher, app, version) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', ...owner, aggregate);
-  const rows = await io.all(`SELECT version FROM app_versions WHERE ${VERSION}`, ...owner, aggregate);
-  if (rows.length !== 1) fail('STORAGE_FAILURE');
-}
-async function namespace(io: Access, params: Params): Promise<{ key: string; value: string }[]> {
-  const stats = await io.all<{ count: number; bytes: number }>(STATS, ...params);
-  if (stats.length !== 1 || !safeCount(stats[0]!.count) || stats[0]!.count > LIMITS.keys || !safeCount(stats[0]!.bytes) || stats[0]!.bytes > LIMITS.namespaceBytes) return fail('CORRUPT_STORAGE');
-  const rows = await io.all<{ key: string; value: string }>(STRINGS, ...params);
-  try {
-    let bytes = 0;
-    const seen = new Set<string>();
-    for (const row of rows) {
-      text(row.key, LIMITS.keyBytes, true); text(row.value, LIMITS.valueBytes, true);
-      if (seen.has(row.key)) fail('CORRUPT_STORAGE');
-      seen.add(row.key); bytes += utf8Bytes(row.key) + utf8Bytes(row.value);
-    }
-    if (rows.length !== stats[0]!.count || bytes !== stats[0]!.bytes) fail('CORRUPT_STORAGE');
-  } catch { return fail('CORRUPT_STORAGE'); }
-  return rows;
-}
 async function readWorkspace(io: Access, user: string): Promise<WorkspaceRecord | null> {
   const rows = await io.all<{ revision: number; payload: string }>('SELECT revision, payload FROM workspaces WHERE user = ?', user);
   if (rows.length === 0) return null;
@@ -97,12 +77,6 @@ async function writeWorkspace(io: Access, user: string, payload: string, expecte
     : await io.run('UPDATE workspaces SET revision = ?, payload = ? WHERE user = ? AND revision = ?', next, payload, user, expected);
   if (changes !== 1) return fail('STORAGE_FAILURE');
   return Object.freeze({ revision: next, snapshot: decodeSnapshot(payload) });
-}
-async function selection(io: Access, owner: Params): Promise<string | null> {
-  const rows = await io.all<{ version: string }>(`SELECT version FROM selected_versions WHERE ${OWNER}`, ...owner);
-  if (rows.length === 0) return null;
-  if (rows.length !== 1) return fail('CORRUPT_STORAGE');
-  try { return version(rows[0]!.version); } catch { return fail('CORRUPT_STORAGE'); }
 }
 async function receipt(io: Access, owner: Params, id: string): Promise<UpdateReceipt | null> {
   const rows = await io.all<{ receipt: string; previous_version: string; version: string; row_count: number; byte_count: number; workspace_revision: number | null; target_event_id: string | null }>(`SELECT receipt, previous_version, version, row_count, byte_count, workspace_revision, target_event_id FROM update_receipts WHERE ${OWNER} AND receipt = ?`, ...owner, id);
@@ -222,26 +196,11 @@ function bindStorage(connection: StorageConnection, registration: TrustedRegistr
     },
   }) });
 }
-async function copyVersion(io: Access, owner: Params, from: string, target: string): Promise<{ rowCount: number; byteCount: number }> {
-  const namespaces = await io.all<{ scope: string; instance: string; count: number; bytes: number }>(`SELECT scope, instance, count(*) AS count, sum(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))) AS bytes FROM saved_strings WHERE ${VERSION} GROUP BY scope, instance`, ...owner, from);
-  let rowCount = 0, byteCount = 0;
-  for (const item of namespaces) {
-    try {
-      const scope = scopeValue(item.scope);
-      if (scope === 'shared' ? item.instance !== '' : identifier(item.instance) !== item.instance) fail('CORRUPT_STORAGE');
-      if (!safeCount(item.count) || item.count > LIMITS.keys || !safeCount(item.bytes) || item.bytes > LIMITS.namespaceBytes) fail('CORRUPT_STORAGE');
-      rowCount += item.count; byteCount += item.bytes;
-      if (!safeCount(rowCount) || !safeCount(byteCount)) fail('CORRUPT_STORAGE');
-    } catch { return fail('CORRUPT_STORAGE'); }
-  }
-  const changed = await io.run(`INSERT INTO saved_strings (user, publisher, app, version, scope, instance, key, value) SELECT user, publisher, app, ?, scope, instance, key, value FROM saved_strings WHERE ${VERSION}`, target, ...owner, from);
-  if (changed !== rowCount) fail('STORAGE_FAILURE');
-  // Check both directions in one SQLite statement; no parallel work on the transaction connection.
-  const difference = await io.all(`WITH original AS (SELECT scope, instance, key, value FROM saved_strings WHERE ${VERSION}), copied AS (SELECT scope, instance, key, value FROM saved_strings WHERE ${VERSION}) SELECT * FROM (SELECT * FROM original EXCEPT SELECT * FROM copied) UNION ALL SELECT * FROM (SELECT * FROM copied EXCEPT SELECT * FROM original) LIMIT 1`, ...owner, from, ...owner, target);
-  if (difference.length !== 0) fail('STORAGE_FAILURE');
-  return { rowCount, byteCount };
+async function recordReceipt(io: Access, owner: Params, receipt: [id: string, from: string, target: string, ...Params]) {
+  await io.run(`DELETE FROM update_receipts WHERE ${VERSION}`, ...owner, receipt[2]);
+  if (await io.run('INSERT INTO update_receipts (user, publisher, app, receipt, previous_version, version, row_count, byte_count, workspace_revision, target_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...owner, ...receipt) !== 1) fail('STORAGE_FAILURE');
 }
-type UpdateTarget = { owner: Owner; from: string; target: string; targetEventId: string; id: string };
+type UpdateTarget = { owner: AppOwner; from: string; target: string; targetEventId: string; id: string };
 async function applyUpdate(io: Access, plan: UpdateTarget): Promise<UpdateReceipt> {
   const { owner, from, target, targetEventId, id } = plan;
   const [user, publisher, appId] = owner;
@@ -253,7 +212,7 @@ async function applyUpdate(io: Access, plan: UpdateTarget): Promise<UpdateReceip
     return existing;
   }
   if (selected !== from) fail('SELECTION_MISMATCH');
-  if ((await io.all(`SELECT version FROM app_versions WHERE ${VERSION}`, ...owner, target)).length !== 0) fail('TARGET_RETAINED');
+  if (await occupied(io, owner, target)) fail('TARGET_RETAINED');
   const workspace = await readWorkspace(io, user);
   let workspaceRevision = workspace?.revision ?? null;
   if (workspace) {
@@ -271,11 +230,11 @@ async function applyUpdate(io: Access, plan: UpdateTarget): Promise<UpdateReceip
   await retained(io, owner, target);
   const counts = await copyVersion(io, owner, from, target);
   if (await io.run(`UPDATE selected_versions SET version = ? WHERE ${OWNER} AND version = ?`, target, ...owner, from) !== 1) fail('STORAGE_FAILURE');
-  if (await io.run('INSERT INTO update_receipts (user, publisher, app, receipt, previous_version, version, row_count, byte_count, workspace_revision, target_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...owner, id, from, target, counts.rowCount, counts.byteCount, workspaceRevision, targetEventId) !== 1) fail('STORAGE_FAILURE');
+  await recordReceipt(io, owner, [id, from, target, counts.rowCount, counts.byteCount, workspaceRevision, targetEventId]);
   return Object.freeze({ receiptId: id, fromVersion: from, targetVersion: target, ...counts, workspaceRevision, targetEventId });
 }
 async function savePublishedUpdate(io: Access, user: string, payload: string, expected: number | null,
-  {previous, next, access}: WorkspaceUpdate): Promise<WorkspaceRecord> {
+  {previous, next, access, savedData}: WorkspaceUpdate): Promise<WorkspaceRecord> {
   const current = await readWorkspace(io, user);
   if (!current || current.revision !== expected) return fail('CONFLICT');
   const workspace = restoreWorkspace(current.snapshot);
@@ -300,15 +259,13 @@ async function savePublishedUpdate(io: Access, user: string, payload: string, ex
     await io.run('INSERT INTO selected_versions (user, publisher, app, version) VALUES (?, ?, ?, ?)', ...owner, from);
   }
   if (from !== target) {
-    if ((await io.all(`SELECT version FROM app_versions WHERE ${VERSION}`, ...owner, target)).length) return fail('TARGET_RETAINED');
     await retained(io, owner, target);
-    const counts = await copyVersion(io, owner, from, target);
+    const counts = await moveSavedData(io, owner, {from, target, previousCard: identifier(previous.id), nextCard: identifier(next.id), choice: savedData});
     if (await io.run(`UPDATE selected_versions SET version = ? WHERE ${OWNER} AND version = ?`, target, ...owner, from) !== 1) return fail('CONFLICT');
-    await io.run('INSERT INTO update_receipts (user, publisher, app, receipt, previous_version, version, row_count, byte_count, workspace_revision, target_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ...owner, next.id, from, target, counts.rowCount, counts.byteCount, current.revision + 1, publicKey(next.eventId));
+    await recordReceipt(io, owner, [next.id, from, target, counts.rowCount, counts.byteCount, current.revision + 1, publicKey(next.eventId)]);
+  } else {
+    await io.run(`UPDATE saved_strings SET instance = ? WHERE ${NAMESPACE}`, identifier(next.id), ...owner, target, 'instance', identifier(previous.id));
   }
-  // Native sessions get a fresh ID. Move the copied instance rows to the ID the replacement will actually use.
-  await io.run(`UPDATE saved_strings SET instance = ? WHERE ${NAMESPACE}`, identifier(next.id), ...owner, target, 'instance', identifier(previous.id));
   return writeWorkspace(io, user, payload, expected);
 }
 
@@ -343,6 +300,18 @@ function bindApp(connection: StorageConnection, context: TrustedApp, notify: App
       return binding.submit(options, check => receipt(access(check), owner, selectedId));
     },
     ...bindAccessGrants(connection, binding, owner, change),
+    openingOffer: (value: string, reopening: boolean, options?: RequestOptions) => {
+      const target = version(value);
+      return binding.submit(options, check => transaction(check, io => openingOffer(io, owner, target, reopening)));
+    },
+    selectOpened: (value: string, bringFrom: string | null, options?: RequestOptions) => {
+      const target = version(value), from = bringFrom === null ? null : version(bringFrom);
+      return binding.submit(options, check => transaction(check, io => selectOpened(io, owner, target, from)));
+    },
+    updateOffer: ({from, target, previousCard}: VersionChange, options?: RequestOptions) => {
+      const change = {from: version(from), target: version(target), previousCard: identifier(previousCard)};
+      return binding.submit(options, check => transaction(check, io => updateOffer(io, owner, change)));
+    },
     selectInitialVersion: (value: string, options?: RequestOptions) => {
       const aggregate = version(value);
       return binding.submit(options, check => transaction(check, async io => {

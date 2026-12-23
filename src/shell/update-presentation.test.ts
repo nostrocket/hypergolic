@@ -29,6 +29,12 @@ test('an access change shows promotions, demotions, removals and unknown previou
     ['No changes to requested access.']);
 });
 
+test('saved data that changed during a review can be reviewed again', () => {
+  const failure = updateFailure(new ShellStorageError('TARGET_RETAINED'), 'install');
+  assert.equal(failure.retry, true);
+  assert.match(failure.text, /choose which copy/);
+});
+
 test('Home explains each failure without echoing relay messages or offering to replay approvals', () => {
   const lookup = updateFailure(new PublishedLoadError('PUBLISHED_LOOKUP_UNAVAILABLE'), 'lookup');
   assert.equal(lookup.retry, true);

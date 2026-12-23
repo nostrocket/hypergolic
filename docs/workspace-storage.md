@@ -16,10 +16,20 @@ process.
 
 The controller publishes immutable cached snapshots. Only one save runs at once;
 coalescing retains the latest subsequent snapshot. Revision checks prevent stale
-writes from overwriting new state. Failure revokes the binding, preserves the
-mounted shell and displays recovery. A lost commit acknowledgement stays uncertain
-until persisted state is read after restart; do not retry it as a fresh write or
-turn it into an empty workspace.
+writes from overwriting new state.
+
+A failed save leaves the workspace usable. The newest state stays in memory and
+a **Not saved** notice appears above the workspace, with **Retry**. It names a full
+disk when SQLite reports one. The next change also tries to save. The notice clears
+only after the newest state is saved. Until then, updates to napplets and identity
+changes are refused, because both start from the saved workspace.
+
+A lost commit acknowledgement is settled by reading the stored revision and
+snapshot. Never retry it as a fresh write or turn it into an empty workspace.
+Saving stops for the rest of the session when another writer changed the
+workspace, the stored data is damaged or the connection had to be closed. The
+notice then asks the person to copy their work and restart. Only a revoked binding
+or an invalid workspace replaces the shell with the restart screen.
 
 SQLite transactions use the dedicated connection, WAL, FULL synchronization,
 verified foreign keys and required iOS full-fsync settings. These checks do not
@@ -54,11 +64,36 @@ workspace binding or database close. Each request still has its own revocable au
 Delimiter-like keys are data and cannot choose another namespace. Missing is
 null; empty strings are preserved; write success follows commit.
 
-Accepted verified updates revoke/freeze old generations and atomically copy
-strings into an empty same-owner version namespace with selection and receipt.
-Keep old state. Never overwrite retained target data blindly or copy between
-accounts/publishers/apps. Failures preserve old selection; native authority runs
-no guest migration code. Copied bytes do not guarantee schema compatibility.
+### Saved data across versions
+
+`src/storage/version-data.ts` decides what happens to saved strings when the
+version changes. The database records the version in use for each identity,
+publisher and app. Only a version with saved strings counts as holding data.
+Reading from an empty version does not.
+
+- **Update to an empty version.** The update revokes old generations, then
+  copies every string with the selection and receipt in one transaction.
+- **Update or rollback to a version that holds different data.** The update
+  review asks **Which saved data?** and starts with the latest. Without an
+  answer the commit stops with `TARGET_RETAINED`.
+- **Open from a link, Discover or another napplet.** If the version in use holds
+  different data, the launch review asks the same question. A napplet with saved
+  access still gets this review. Discover itself always continues with its latest
+  data. An empty version offers **Start empty**, which is not asked again.
+- **Reopen a saved card.** It keeps the data it has. If it has none, it asks.
+
+Choosing the latest data moves the older copy under the previous version.
+Choosing the older data leaves the latest copy where it is, so neither is
+overwritten. A new card receives shared data only. An update also moves the
+replaced card's own data. On a rollback, one leftover card's data can return.
+With several, the shell cannot tell which one the card replaces.
+
+Installations from before this rule may have no version in use. Then only an
+empty version gets an offer, from the version that holds the most data.
+
+Nothing is copied between accounts, publishers or apps. Failures preserve the old
+selection and both copies. Native authority runs no guest migration code. Copied
+bytes do not guarantee schema compatibility. Napplet settings are not copied.
 
 ## Published descriptors and grants
 

@@ -19,7 +19,7 @@ type Device = {
   modules: Record<string, object>;
   setAppState(state: 'active' | 'inactive' | 'background'): void; reset(): void;
 };
-type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'RoutingReview' | 'PublishedLaunchReview'
+type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'WorkspaceEntry' | 'RoutingReview' | 'PublishedLaunchReview'
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
   | 'IdentityBackup' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
   | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings';

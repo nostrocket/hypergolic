@@ -7,7 +7,7 @@ import type { ShellDatabase } from '../storage/database.ts';
 import type { SQLiteModule, TrustedApp, TrustedUser } from '../storage/ports.ts';
 import type {CatalogHandler} from '../routing/routing-catalog.ts';
 import { conflictsWithPublishedRevision, samePublishedPin, type NappletDescriptor, type Workspace } from '../shell/workspace.ts';
-import { requestFirstOpenConsent, type NappletConsentReview } from './first-open-consent.ts';
+import { requestFirstOpenConsent } from './first-open-consent.ts';
 import { readPackagedPublication, type PackagedPublication } from './packaged-publication.ts';
 import { developmentSnapshotSource } from './development-snapshot.ts';
 import { createPublishedRevisionReads, ReviewedRevisionChanged } from './published-revision-reads.ts';
@@ -19,8 +19,9 @@ import { descriptorForPublishedArtifact, publishedHostInput } from './published-
 import { stageAdmittedPublishedArtifact } from './admitted-transfer.ts';
 import { registerTransferSession, PublishedTransferError, type NativePublishedTransferPort } from './native-transfer.ts';
 import { retainPublishedArtifact, releasePublishedArtifact, type VerifiedNappletArtifact, type VerifiedNappletManifest } from './verified-artifact.ts';
-import type {ReleaseDetails} from './update-release.ts';
-import {updateRequest} from './update-request.ts';
+import {updateRequest, type PublishedUpdateReview} from './update-request.ts';
+import {accepted, offerForUpdate, offerSavedData, wantsOwnData, type ConsentReview, type ReviewAnswer} from './saved-data-offer.ts';
+import type {SavedDataChoice, SavedDataOffer} from '../storage/version-data.ts';
 import {referenceForPublishedPin} from './resolve-link.ts';
 import {matchesPublishedAppKey,snapshotEventId} from './published-identity.ts';
 
@@ -37,6 +38,7 @@ export interface PreparedPublishedSession {
   readonly hostInput: string;
   readonly artifact: VerifiedNappletArtifact;
   readonly updateAccess?: UpdateAccess;
+  readonly savedData?: SavedDataChoice;
   readonly assertUpdateSource?: () => void;
   /** Check the identity, accepted grant, and retained native-session lifetime. */
   assertActive(): void;
@@ -50,13 +52,7 @@ export class PublishedDuplicateCardsError extends Error {
 export type PublishedUpdateStage = 'lookup' | 'waiting' | 'review' | 'download' | 'staging' | 'install' | 'launch';
 export type PublishedUpdateProgress = (stage: PublishedUpdateStage, metrics?: LookupMetrics) => void;
 
-export type PublishedUpdateReview = Readonly<{
-  publisher: string; appId: string; previousEventId: string; nextEventId: string;
-  legacyManifest?: true; neighborhood?: string;
-  currentRelease?: ReleaseDetails; proposedRelease?: ReleaseDetails;
-  previousDomains?: readonly string[]; previousOptionalDomains?: readonly string[]; changedCandidate?: true; readsMessages?: true;
-  previousVersion: string; nextVersion: string; domains: readonly string[]; optionalDomains: readonly string[];
-}>;
+export type {PublishedUpdateReview} from './update-request.ts';
 
 export interface PublishedSessionDependencies {
   readonly identity: Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
@@ -104,11 +100,10 @@ export function pinnedLink(pin: NappletDescriptor): string {
     : naddrEncode(reference);
 }
 
-type PrepareRequest = Readonly<{ waiting?: (value:boolean)=>void; link?: string; packagedEventId?: string; pinned?: NappletDescriptor;
+type PrepareRequest = Readonly<{ waiting?: (value:boolean)=>void; link?: string; packagedEventId?: string; pinned?: NappletDescriptor; newCard?: true;
   candidate?: VerifiedNappletArtifact; updateOf?: NappletDescriptor; progress?: PublishedUpdateProgress; exactOpen?: ExactOpenPreparation }>;
 type ExactOpenPreparation = Readonly<{ existing?: NappletDescriptor; assertActive: () => void;
-  reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean) => Promise<boolean | typeof LEGACY_READ_ONLY_PROFILE> }>;
-type ConsentReview = (request: NappletConsentReview) => Promise<boolean>;
+  reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean, savedData?: SavedDataOffer) => Promise<ReviewAnswer | typeof LEGACY_READ_ONLY_PROFILE> }>;
 type SessionAuthority = ReturnType<PublishedSessionDependencies['identity']['sessionAuthority']>;
 
 async function loadSessionArtifact(ports: SessionPorts, request: PrepareRequest,
@@ -194,11 +189,11 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     let legacyReadOnly = selected !== undefined && isLegacyReadOnlySelection(selected, authority.user);
     if (legacyReadOnly && !legacyAvailable) fail();
     const chooseExact = async (changesAccess: boolean): Promise<boolean> => {
-      const decision = await exact!.reviewLaunch(changesAccess, legacyAvailable);
+      const decision = await exact!.reviewLaunch(changesAccess, legacyAvailable, data?.offer ?? undefined);
       active();
       if (decision === LEGACY_READ_ONLY_PROFILE && !legacyAvailable) fail();
       legacyReadOnly = decision === LEGACY_READ_ONLY_PROFILE;
-      return decision === true || legacyReadOnly;
+      return legacyReadOnly || (data ? data.answered(decision) : decision === true);
     };
     const expected = selected ?? exact?.existing;
     if (expected && !samePublishedPin(expected, descriptor)) fail();
@@ -208,20 +203,31 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
     const owner: TrustedApp = Object.freeze({ user: authority.user, publisher: descriptor.publisher,
       appId: descriptor.appId, assertActive: active });
     const grant = ports.database.bindApp(owner);
+    let data: Awaited<ReturnType<typeof offerSavedData>> | undefined;
     let admission;
     let updateAccess: UpdateAccess | undefined;
     let reviewed = false;
     let declined = false;
     try {
+      // An update asks about saved data in its own review and moves it when it commits.
+      if (!updateOf) data = await offerSavedData(grant.port, artifact, authority.user,
+        {reopening: reopensPin && !request.newCard || exact?.existing !== undefined, signal: controller.signal});
+      const ask: ConsentReview = data ? data.ask(review) : review;
       admission = await requestFirstOpenConsent(artifact, owner, grant.port, controller.signal, active, exact ? async () => {
         reviewed = true;
         return chooseExact(true);
       } : async request => {
-        const approved = await review(request);
-        declined = approved === false;
+        const approved = accepted(await ask(request));
+        declined = !approved;
         return approved;
       }, reopensPin ? 'saved-pin' : opensLink ? 'direct-open' : 'review',
       updateOf ? access => { updateAccess = access; } : undefined);
+      active();
+      if (exact && !reviewed && !await chooseExact(false)) fail();
+      if (data && !await data.confirm(review)) {
+        declined = true;
+        fail();
+      }
     } catch (error) {
       if (declined && (reopensPin || opensLink)) {
         active();
@@ -230,7 +236,6 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
       throw error;
     } finally { grant.revoke(); }
     active();
-    if (exact && !reviewed && !await chooseExact(false)) fail();
     if (legacyReadOnly) descriptor = Object.freeze({...descriptor, legacyReadOnly: true, legacyReadOnlyUser: authority.user});
     active();
     request.progress?.('staging');
@@ -241,6 +246,8 @@ async function preparePublishedSession(ports: SessionPorts, request: PrepareRequ
       finally { await cache.close(); }
     }
     if (opensLink) assertCompatiblePin(ports, descriptor);
+    active();
+    await data?.settle(ports.database, owner, admission.domains);
     active();
     registered = registerTransferSession(ports.native, id);
     const handle = await stageAdmittedPublishedArtifact(admission, artifact, id, ports.native,
@@ -288,7 +295,7 @@ type UpdateOptions = {
 };
 
 async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDescriptor,
-  signal: AbortSignal, reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
+  signal: AbortSignal, reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
   reviewConsent: ConsentReview, options: UpdateOptions): Promise<PreparedPublishedSession | null> {
   if (selected.source !== 'published' || snapshotEventId(selected.appId) || !HEX64.test(selected.version)) fail();
   const authority = ports.identity.sessionAuthority();
@@ -332,10 +339,14 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
       active();
       if (next.id === previous.id) return null;
       const request = updateRequest(selected, previous, next, !!expected && expected !== next.id,
-        ports.readsMessages?.({...selected, user:authority.user}) ?? false, nearby?.neighborhood);
+        {readsMessages:ports.readsMessages?.({...selected, user:authority.user}) ?? false,
+          savedData:await offerForUpdate(ports.database, owner, selected, next.aggregateHash, signal), neighborhood:nearby?.neighborhood});
+      active();
       if (reviewed.has(next.id)) throw new PublishedLoadError('PUBLISHED_REVISION_CONFLICT');
       options.progress?.('review');
-      if (await reviewUpdate(request) !== true) fail();
+      const answer = await reviewUpdate(request);
+      if (!accepted(answer)) fail();
+      const savedData = request.savedData && (wantsOwnData(answer) ? 'own' as const : 'latest' as const);
       reviewed.add(next.id);
       active();
       nearby?.assertActive();
@@ -348,14 +359,15 @@ async function preparePublishedUpdate(ports: SessionPorts, selected: NappletDesc
       }
       active();
       options.progress?.('review');
-      const ready = await preparePublishedSession(ports, {candidate, updateOf:selected, progress:options.progress}, signal, async request => {
+      const prepared = await preparePublishedSession(ports, {candidate, updateOf:selected, progress:options.progress}, signal, async request => {
         active();
         nearby?.assertActive();
-        const accepted = await reviewConsent(request);
+        const consent = await reviewConsent(request);
         active();
         nearby?.assertActive();
-        return accepted;
+        return consent;
       });
+      const ready = savedData ? {...prepared, savedData} : prepared;
       try {
         active();
         if (nearby) {
@@ -417,8 +429,11 @@ export function createPublishedSessionCoordinator(dependencies: PublishedSession
       preparePublishedSession(ports, { candidate, exactOpen }, signal, async () => false),
     reopenPinned: async (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview, waiting?: (value:boolean)=>void) =>
       (await preparePublishedSession(ports, { pinned: descriptor, waiting }, signal, review)) ?? fail(),
+    /** Opens an installed napplet as a new card. */
+    openInstalled: (descriptor: NappletDescriptor, signal: AbortSignal, review: ConsentReview) =>
+      preparePublishedSession(ports, { pinned: descriptor, newCard: true }, signal, review),
     prepareUpdate: (selected: NappletDescriptor, signal: AbortSignal,
-      reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>, reviewConsent: ConsentReview, nearbyOnly=false, options: UpdateOptions = {}) =>
+      reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>, reviewConsent: ConsentReview, nearbyOnly=false, options: UpdateOptions = {}) =>
       preparePublishedUpdate(ports, selected, signal, reviewUpdate, reviewConsent, {...options, nearbyOnly}),
   });
 }

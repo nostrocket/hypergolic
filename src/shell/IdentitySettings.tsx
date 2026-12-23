@@ -157,6 +157,7 @@ function failureMessage(failure: ReturnType<IdentityTransition['getSnapshot']>['
   if (failure === 'LIMIT_REACHED') return 'The saved identity limit has been reached.';
   if (failure === 'DELETION_REJECTED') return 'Deletion was not approved. Your saved identities and open napplets are unchanged.';
   if (failure === 'DELETION_PENDING') return 'Deletion is paused. Authenticate again to finish removing the identity.';
+  if (failure === 'UNSAVED_WORKSPACE') return 'Your workspace is not saved, so nothing was changed. Close Settings to see why, then try again.';
   return 'The identity change was not accepted. Your current identity and open napplets are unchanged.';
 }
 function DeveloperSettings({ onSignedLab, openBundledTest, openStateLab }: Pick<SettingsActions, 'openBundledTest' | 'openStateLab'> & { onSignedLab(): void }) {

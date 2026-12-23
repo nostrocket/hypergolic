@@ -11,6 +11,8 @@ import { launchAccessCopy, LEGACY_MANIFEST_NOTICE } from './launch-access-copy';
 import { compactPublisher, formatNpub } from '../security/public-identity';
 import { useReviewPerson, type ReviewOrigin } from './useReviewPerson';
 import { ThumbAction } from './ThumbAction';
+import type { SavedDataOffer } from '../storage/version-data';
+import { SavedDataChoice } from './SavedDataChoice';
 import { ShellModal } from './ShellModal';
 import { ShellPressable } from './ShellPressable';
 import { TrustedBand } from './TrustedBand';
@@ -136,17 +138,18 @@ function TechnicalDetails({ target, source }: { target: ReviewTarget; source: La
   </View>;
 }
 
-export function PublishedLaunchReview({ target, source, origin, changesAccess, onAccept, onCancel, ids, title, approveLabel, readOnly = false, children }: {
+export function PublishedLaunchReview({ target, source, origin, changesAccess, onAccept, onCancel, ids, title, approveLabel, readOnly = false, savedData, children }: {
   target: ReviewTarget;
   source?: LaunchSource;
   origin?: ReviewOrigin;
   changesAccess: boolean;
-  onAccept(): void;
+  onAccept(ownData: boolean): void;
   onCancel(): void;
   ids: Readonly<{ review: string; approve: string; cancel: string }>;
   title?: string;
   approveLabel?: string;
   readOnly?: boolean;
+  savedData?: SavedDataOffer | undefined;
   children?: ReactNode;
 }) {
   const { styles } = useShellStyles(createStyles);
@@ -155,6 +158,8 @@ export function PublishedLaunchReview({ target, source, origin, changesAccess, o
   const largeType = fontScale > 1.4;
   const heading = useRef<TextInstance>(null);
   const control = useReviewControl(target.eventId);
+  const [ownDataFor, chooseOwnData] = useState<string | null>(null);
+  const ownData = ownDataFor === target.eventId;
   const cancel = <ShellPressable accessibilityRole="button" testID={ids.cancel} onPress={onCancel} style={[styles.button, largeType && styles.scrollCancel]}>
             <Text style={styles.buttonText}>Cancel</Text>
           </ShellPressable>;
@@ -171,13 +176,14 @@ export function PublishedLaunchReview({ target, source, origin, changesAccess, o
           <LaunchIdentity key={`${target.publisher}:${target.eventId}:${target.metadata.icon ?? ''}`} target={target} source={source} origin={origin} />
           {target.metadata.legacyManifest && <Text style={styles.body}>{LEGACY_MANIFEST_NOTICE}</Text>}
           {readOnly ? <Text style={styles.body}>Legacy read-only mode supplies compatibility libraries and bounded public content. Declared capability access is not granted. Signing, publishing and uploads are unavailable.</Text> : <RequestedAccess key={`access:${target.eventId}`} target={target} changesAccess={changesAccess} />}
+          {savedData && <SavedDataChoice offer={savedData} updating={false} ownData={ownData} onChange={own => chooseOwnData(own ? target.eventId : null)} />}
           <Text style={styles.detail}>Hypergolic restricts direct network connections. Full network isolation is still being tested on mobile devices.</Text>
           {children}
           <TechnicalDetails key={`technical:${target.eventId}`} target={target} source={source} />
         </ScrollView>
         <View style={[styles.actions, { paddingBottom: Math.max(12, insets.bottom) }]}>
           {!largeType && cancel}
-          <ThumbAction testID={ids.approve} disabled={!control.ready} onPress={onAccept} style={styles.primary}
+          <ThumbAction testID={ids.approve} disabled={!control.ready} onPress={() => onAccept(ownData)} style={styles.primary}
             label={approveLabel ?? (changesAccess ? 'Allow and open' : 'Open')} />
         </View>
       </View>

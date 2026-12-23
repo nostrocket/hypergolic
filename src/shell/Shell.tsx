@@ -51,7 +51,7 @@ import { usesGameControls, setGameControls, adjacentNapplet, closeNapplet, focus
 import { displayFontSize, useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 import { RuntimeContext } from '../runtime/RuntimeContext';
 import { ReviewFocus } from './ReviewFocus';
-import type { NappletConsentReview } from '../napplets/first-open-consent';
+import type { ConsentReview, ReviewAnswer } from '../napplets/saved-data-offer';
 import type { PublishedUpdateProgress, PublishedUpdateReview } from '../napplets/published-session';
 
 import { type BundledVariant } from './fixtures';
@@ -66,11 +66,11 @@ export interface SettingsActions {
   backHandler: RefObject<(() => void) | null>;
   openBundledTest: () => void;
   openStateLab: (variant: Exclude<BundledVariant, 'ux-lab'>) => void;
-  openPublished: (link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void) => Promise<void>;
+  openPublished: (link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) => Promise<void>;
   publishedSessions: readonly NappletDescriptor[];
   checkPublishedUpdate: (session: NappletDescriptor, signal: AbortSignal,
-    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?:boolean,
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+    reviewConsent: ConsentReview, nearbyOnly?:boolean,
     source?: 'home' | 'discover', expectedEventId?: string, onProgress?: PublishedUpdateProgress) => Promise<boolean>;
 }
 export interface ShellProps {
@@ -87,6 +87,8 @@ export interface ShellProps {
   pendingApprovals?: ReadonlySet<string>;
   canCloseWithoutWarning?: (sessionId: string) => boolean;
   reviewBanner?: ReactNode;
+  /** Tells the person that the workspace is not saved. Shown on every workspace screen, including full screen. */
+  saveNotice?: ReactNode;
   footer?: ReactNode;
   onBeforeClose?: (session: NappletDescriptor) => void;
   onHostEvent?: (event: HostEvent) => void;
@@ -140,7 +142,7 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
-export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, footer, settingsComponent: SettingsContent }: ShellProps) {
+export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, saveNotice, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
   const owner = useContext(OwnerContext);
@@ -280,6 +282,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
         <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} onAudioOpen={focusSession} />
+        {saveNotice}
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <FeedNotice workspace={workspace} hidden={stageBlocked} />

@@ -1,3 +1,4 @@
+import type { CatalogHandler } from '../../src/routing/routing-catalog.ts';
 import type { UploadService } from '../../src/uploads/upload-service.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1053,4 +1054,59 @@ test('packaged audio opens offline with ordinary consent and updates without cro
   }));
   assert(reviewed);
   assert.equal(await database.bindStorage(updated).port.get(key),state);
+});
+
+test('saved data follows a napplet across a link open and a rollback, and only after a review', async t => {
+  const { database, sqlite } = await setup(t);
+  const appId = 'saved-data-test', key = new Uint8Array(32).fill(29);
+  const firstHtml = getEmbeddedTestHtmlBytes();
+  const secondHtml = new TextEncoder().encode(new TextDecoder().decode(firstHtml).replace('fixture-loaded', 'second-loaded'));
+  const event = (order: number, html: Uint8Array) => signedFixture(1_800_000_100 + order, appId, html, ['storage'], key);
+  const events = [event(0, firstHtml), event(1, secondHtml), event(2, firstHtml)] as const;
+  let latest = events[0]!, nextId = 0;
+  const controller = await openWorkspaceController(database.bindWorkspace({user: USER, assertActive() {}}), emptyWorkspace, () => {});
+  const identity = {
+    sessionAuthority: () => ({ user: USER, epoch: 1, assertActive: () => undefined }),
+    getSnapshot: () => ({ session: { epoch: 1, workspace: controller } }),
+  } as unknown as Pick<IdentityTransition, 'sessionAuthority' | 'getSnapshot'>;
+  const leases = Object.assign(new NativeLeases(), native([]), {newInstanceId: () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, '0')}`});
+  const owner = createRuntimeOwner(database, identity, leases, undefined, { sqlite, native: leases,
+    lookupRelays: () => ['wss://relay.example.org'],
+    source: { query: async (_coordinate, _relays, pinned) => [events.find(item => item.id === pinned) ?? latest],
+      readHtml: async hash => new Uint8Array(hash === events[0]!.tags[1]![2] ? firstHtml : secondHtml) },
+  });
+  const link = naddrEncode({ kind: 35129, pubkey: events[0]!.pubkey, identifier: appId });
+  const signal = new AbortController().signal;
+  const notes = (version: string) => database.bindStorage({user: USER, publisher: events[0]!.pubkey, appId, version, instanceId: 'any', assertActive() {}}).port;
+
+  const first = await owner.openPublishedLink(link, signal, async request => { assert.equal(request.savedData, undefined); return true; });
+  await notes(first.version).set('note', 'mine');
+  owner.discardPublished(first.id);
+
+  latest = events[1]!;
+  await assert.rejects(owner.openPublishedLink(link, signal, async request => {
+    assert.equal(request.savedData?.from, first.version);
+    return false;
+  }), {stage: 'review-cancelled'});
+  assert.equal(await notes(events[1]!.tags[2]![1]!).get('note'), null);
+  const reviews: unknown[] = [];
+  // A napplet opened by another one has its access already. Only the data question remains.
+  const handler = {title: 'Notes', publisher: latest.pubkey, appId, version: latest.tags[2]![1]!, eventId: latest.id} as unknown as CatalogHandler;
+  const second = await owner.prepareInstalled(handler, signal, async request => { reviews.push([request.accessGranted, request.savedData]); return true; });
+  assert.deepEqual(reviews, [[true, {from: first.version, bytes: 8, ownBytes: 0}]]);
+  assert.equal(await notes(second.version).get('note'), 'mine');
+  controller.change(openNapplet(controller.getSnapshot().workspace, second));
+  await controller.flush();
+  await notes(second.version).set('note', 'latest');
+
+  latest = events[2]!;
+  const rollback = await owner.preparePublishedUpdate(second, signal, async request => {
+    assert.equal(request.nextVersion, first.version);
+    assert.deepEqual(request.savedData, {from: second.version, bytes: 10, ownBytes: 8});
+    return {ownData: true};
+  }, async () => assert.fail('unchanged access needs no review'));
+  assert(rollback);
+  await owner.commitPublishedUpdate(second, rollback, () => {});
+  assert.equal(await notes(first.version).get('note'), 'mine');
+  assert.equal(await notes(second.version).get('note'), 'latest');
 });

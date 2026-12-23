@@ -27,7 +27,8 @@ import { identifier } from '../storage/codec.ts';
 import {createPinUpdates} from '../napplets/pin-updates.ts';
 import {captureUpdateTarget, watchHomeUpdate} from './update-target.ts';
 import { createPublishedSessionCoordinator, type PreparedPublishedSession, type PublishedSessionDependencies, type PublishedUpdateProgress, type PublishedUpdateReview } from '../napplets/published-session.ts';
-import type { NappletConsentReview } from '../napplets/first-open-consent.ts';
+import type {ConsentReview, ReviewAnswer} from '../napplets/saved-data-offer.ts';
+import type {SavedDataOffer} from '../storage/version-data.ts';
 import type { NappletLinkBroker } from '../links/napplet-link-broker.ts';
 import type { VerifiedNappletArtifact } from '../napplets/verified-artifact.ts';
 import type { NativeRegistration } from './capability-protocol.ts';
@@ -51,21 +52,21 @@ export interface RuntimeOwner {
   publishedCapabilities(session: NappletDescriptor): PublishedCapabilities | null;
   resolveNappletLink(link: string, signal: AbortSignal, active: () => void, networkReadGranted?: boolean, waiting?: (value: boolean) => void): Promise<VerifiedNappletArtifact>;
   prepareNappletLink(artifact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
-    reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean) => Promise<boolean | 'legacy-read-only-v1'>, existing?: NappletDescriptor): Promise<NappletDescriptor>;
+    reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean, savedData?: SavedDataOffer) => Promise<ReviewAnswer | 'legacy-read-only-v1'>, existing?: NappletDescriptor): Promise<NappletDescriptor>;
   publishedReadyGeneration(session: NappletDescriptor): string | null;
   open(session: NappletDescriptor): RuntimeBinding;
   descriptor(variant: Exclude<BundledVariant, 'ux-lab'>, number: number): NappletDescriptor;
-  openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void): Promise<NappletDescriptor>;
+  openPublishedLink(link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void): Promise<NappletDescriptor>;
   nearbyUpdateAvailable?(session:NappletDescriptor):Promise<string|undefined>;
   prepareLinkUpdate(session: NappletDescriptor, artifact: VerifiedNappletArtifact, signal: AbortSignal, active: () => void,
-    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, networkReadGranted?: boolean): Promise<NappletDescriptor | null>;
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+    reviewConsent: ConsentReview, networkReadGranted?: boolean): Promise<NappletDescriptor | null>;
   preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
-    reviewUpdate: (request: PublishedUpdateReview) => Promise<boolean>,
-    reviewConsent: (request: NappletConsentReview) => Promise<boolean>, nearbyOnly?: boolean, source?: 'home' | 'discover',
+    reviewUpdate: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+    reviewConsent: ConsentReview, nearbyOnly?: boolean, source?: 'home' | 'discover',
     expectedEventId?: string, progress?: PublishedUpdateProgress): Promise<NappletDescriptor | null>;
-  openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, waiting?: (value:boolean)=>void): Promise<PublishedRuntimeBinding>;
-  prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>): Promise<NappletDescriptor>;
+  openPublished(session: NappletDescriptor, signal: AbortSignal, review: ConsentReview, waiting?: (value:boolean)=>void): Promise<PublishedRuntimeBinding>;
+  prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: ConsentReview): Promise<NappletDescriptor>;
   commitPublishedUpdate(previous: NappletDescriptor, next: NappletDescriptor, assertActive: () => void): Promise<void>;
   discardPublished(sessionId: string): void;
   revokeAllPublished(): void;
@@ -102,8 +103,8 @@ export function createRuntimeOwner(database: ShellDatabase,
   const updating = new Set<string>();
   const pinUpdates = published ? createPinUpdates({...published,identity}) : undefined;
   const updateSources = new WeakMap<PreparedPublishedSession, ReturnType<typeof captureUpdateTarget>>();
-  const prepareUpdate = async (session: NappletDescriptor, signal: AbortSignal, review: (request: PublishedUpdateReview) => Promise<boolean>,
-      consent: (request: NappletConsentReview) => Promise<boolean>, options: {
+  const prepareUpdate = async (session: NappletDescriptor, signal: AbortSignal, review: (request: PublishedUpdateReview) => Promise<ReviewAnswer>,
+      consent: ConsentReview, options: {
         nearbyOnly?: boolean; requirePin?: boolean; expectedEventId?: string; progress?: PublishedUpdateProgress; assertActive?: () => void;
         exact?: VerifiedNappletArtifact; networkReadGranted?: boolean;
       }) => {
@@ -257,7 +258,7 @@ export function createRuntimeOwner(database: ShellDatabase,
     recordNavigationKeyboard: (id: string, visible: boolean) => running.get(id)?.checkpoint?.recordNavigationKeyboard(visible),
     canSuspend: (session: NappletDescriptor) => suspend(session, false),
     trySuspend: (session: NappletDescriptor) => suspend(session, true),
-    async openPublishedLink(link: string, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, packagedEventId?: string, waiting?: (value:boolean)=>void) {
+    async openPublishedLink(link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) {
       if (!coordinator) throw new ShellStorageError('REVOKED');
       const ready = await coordinator.openLink(link, signal, review, packagedEventId, waiting);
       const id = ready.descriptor.id;
@@ -270,7 +271,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       return coordinator.resolveExact(link, signal, active, networkReadGranted, waiting);
     },
     async prepareNappletLink(artifact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
-      reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean) => Promise<boolean | 'legacy-read-only-v1'>, existing?: NappletDescriptor) {
+      reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean, savedData?: SavedDataOffer) => Promise<ReviewAnswer | 'legacy-read-only-v1'>, existing?: NappletDescriptor) {
       if (!coordinator) throw new ShellStorageError('REVOKED');
       const ready = await coordinator.prepareExact(artifact, { assertActive, reviewLaunch, ...(existing ? { existing } : {}) }, signal);
       const id = ready.descriptor.id;
@@ -295,16 +296,16 @@ export function createRuntimeOwner(database: ShellDatabase,
       return published?.neighborUpdates?.available(identity.sessionAuthority(),session);
     },
     preparePublishedUpdate(session: NappletDescriptor, signal: AbortSignal,
-      review: (request: PublishedUpdateReview) => Promise<boolean>, consent: (request: NappletConsentReview) => Promise<boolean>,
+      review: (request: PublishedUpdateReview) => Promise<ReviewAnswer>, consent: ConsentReview,
       nearbyOnly=false, source?: 'home' | 'discover', expectedEventId?: string, progress?: PublishedUpdateProgress) {
       return prepareUpdate(session,signal,review,consent,{nearbyOnly, requirePin:source === 'home', expectedEventId, progress});
     },
     prepareLinkUpdate(session: NappletDescriptor, exact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
-      review: (request: PublishedUpdateReview) => Promise<boolean>, consent: (request: NappletConsentReview) => Promise<boolean>,
+      review: (request: PublishedUpdateReview) => Promise<ReviewAnswer>, consent: ConsentReview,
       networkReadGranted=false) {
       return prepareUpdate(session,signal,review,consent,{exact,assertActive,networkReadGranted});
     },
-    async openPublished(session: NappletDescriptor, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>, waiting?: (value:boolean)=>void) {
+    async openPublished(session: NappletDescriptor, signal: AbortSignal, review: ConsentReview, waiting?: (value:boolean)=>void) {
       if (!coordinator || session.source !== 'published') throw new ShellStorageError('INVALID_INPUT');
       if (running.has(session.id)) throw new ShellStorageError('CONFLICT');
       let startup: PinnedStartup | undefined;
@@ -352,11 +353,11 @@ export function createRuntimeOwner(database: ShellDatabase,
         throw error;
       }
     },
-    async prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: (request: NappletConsentReview) => Promise<boolean>) {
+    async prepareInstalled(handler: CatalogHandler, signal: AbortSignal, review: ConsentReview) {
       if (!coordinator) throw new ShellStorageError('REVOKED');
       const id = native.newInstanceId();
       const descriptor: NappletDescriptor = Object.freeze({id, title: handler.title, publisher: handler.publisher, appId: handler.appId, version: handler.version, source: 'published', eventId: handler.eventId});
-      const ready = await coordinator.reopenPinned(descriptor, signal, review);
+      const ready = await coordinator.openInstalled(descriptor, signal, review);
       if (prepared.has(id) || running.has(id)) {ready.revoke(); throw new ShellStorageError('CONFLICT');}
       prepared.set(id, ready); return ready.descriptor;
     },
@@ -378,7 +379,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       if (updating.has(id)) throw new ShellStorageError('BUSY');
       updating.add(id);
       try {
-        await workspace.acceptUpdate({previous:target.previous, next, access:ready.updateAccess, assertActive:check});
+        await workspace.acceptUpdate({previous:target.previous, next, access:ready.updateAccess, savedData:ready.savedData, assertActive:check});
         // Sharing follows a successful install. A disconnected peer cannot undo the local commit.
         void published?.neighborUpdates?.installed(account,next,ready?.assertUpdateSource ? 'neighborhood' : 'published').catch(()=>{});
       }
