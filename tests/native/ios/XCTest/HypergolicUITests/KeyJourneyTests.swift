@@ -118,6 +118,7 @@ final class KeyJourneyTests: XCTestCase {
     try overwrite(file, healthy)
     try tap("identity-recovery-restore")
     try enterBackup(environment("BACKUP"), password: Self.password)
+    try useIdentity()
     try until("the request to restart", timeout: 60) { self.app.staticTexts["Restart Hypergolic"].exists }
     XCTAssertEqual(try Data(contentsOf: file), healthy, "A restore replaced a vault that could be opened")
     capture("readable-vault-is-never-replaced")
@@ -140,6 +141,7 @@ final class KeyJourneyTests: XCTestCase {
     app.launch()
     try tap("identity-recovery-restore", timeout: 60)
     try enterBackup(nil, password: Self.password)
+    try useIdentity()
     XCTAssertEqual(try openedIdentity(), npub, "The restore opened a different identity")
     capture("restored-from-the-pasted-backup")
     let kept = try FileManager.default.contentsOfDirectory(at: support(), includingPropertiesForKeys: nil)
@@ -164,6 +166,7 @@ final class KeyJourneyTests: XCTestCase {
     let password = app.secureTextFields["native-vault.import-password"]
     try type(Self.password, into: password, replacing: true)
     try pressPanel(app.buttons["native-vault.import-continue"])
+    try useIdentity()
     XCTAssertEqual(try openedIdentity(), try environment("BACKUP_NPUB"))
     app.terminate(); app.launch()
     XCTAssertEqual(try openedIdentity(), try environment("BACKUP_NPUB"))
@@ -200,6 +203,14 @@ final class KeyJourneyTests: XCTestCase {
     try pressPanel(app.buttons["native-vault.import-continue"])
   }
 
+  /// The native confirmation names the exact public key before anything is stored.
+  private func useIdentity() throws {
+    let alert = app.alerts["Use this identity?"]
+    try until("the identity confirmation", timeout: 60) { alert.exists }
+    capture("identity-confirmation")
+    alert.buttons["Use this identity"].tap()
+  }
+
   /// The system owns this prompt. The first one also asks whether the app may use Face ID at all.
   private func faceID(match: Bool) throws {
     let permission = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["OK", "Allow"])).firstMatch
@@ -212,10 +223,9 @@ final class KeyJourneyTests: XCTestCase {
     }
     if match { return }
     capture("face-id-not-recognized")
-    for owner in [springboard, app] {
-      let cancel = owner.buttons["Cancel"].firstMatch
-      if cancel.exists && cancel.isHittable { cancel.tap(); return }
-    }
+    // Enough failed attempts end the request. Otherwise the person closes the prompt.
+    let cancel = springboard.buttons["Cancel"].firstMatch
+    if cancel.exists && cancel.isHittable { cancel.tap() }
   }
 
   private func saveFile() throws {

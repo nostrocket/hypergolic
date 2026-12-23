@@ -49,6 +49,8 @@ class KeyJourney(Journey):
 
     # The system's own screens (PIN, file picker, share sheet) belong to other packages.
     def screen(self):
+        # A dump that fails leaves the last file behind, so remove it first.
+        self.adb('shell', 'rm', '-f', '/sdcard/key-journey.xml')
         self.adb('shell', 'uiautomator', 'dump', '/sdcard/key-journey.xml', timeout=20)
         return parse_nodes(self.adb('exec-out', 'cat', '/sdcard/key-journey.xml', binary=True))
 
@@ -89,15 +91,26 @@ class KeyJourney(Journey):
         print('PASS ' + name, flush=True)
 
     def write(self, index, text):
-        """Type into one native field, replacing what it holds."""
-        field = self.see(lambda nodes: fields(nodes)[index] if len(fields(nodes)) > index else None, f'field {index + 1}')
-        self.driver.tap(field)
-        time.sleep(0.5)
-        self.adb('shell', 'input', 'keycombination', '113', '29') if self.api >= 31 else self.adb('shell', 'input', 'keyevent', '123')
-        for _ in range(1 if self.api >= 31 else 6):
-            self.adb('shell', 'input', 'keyevent', *(['67'] * (1 if self.api >= 31 else 40)))
-        self.adb('shell', 'input', 'text', text, timeout=60)
-        self.hide_keyboard()
+        """Type into one native field, replacing what it holds. A busy emulator can drop keys, so check the length."""
+        field = lambda nodes: fields(nodes)[index] if len(fields(nodes)) > index else None
+        held = -1
+        for _ in range(4):
+            self.driver.tap(self.see(field, f'field {index + 1}'))
+            time.sleep(0.5)
+            if self.api >= 31:
+                self.adb('shell', 'input', 'keycombination', '113', '29')
+                self.adb('shell', 'input', 'keyevent', '67')
+            else:
+                self.adb('shell', 'input', 'keyevent', '123')
+                for _ in range(6):
+                    self.adb('shell', 'input', 'keyevent', *(['67'] * 40))
+            for start in range(0, len(text), 30):
+                self.adb('shell', 'input', 'text', text[start:start + 30], timeout=60)
+            self.hide_keyboard()
+            held = len(self.see(field, f'field {index + 1}').get('text', ''))
+            if held == len(text):
+                return
+        raise CheckFailed(f'Field {index + 1} holds {held} characters instead of {len(text)}')
 
     def hide_keyboard(self):
         if re.search(r'mInputShown=true\b', self.adb('shell', 'dumpsys', 'input_method')):
@@ -127,20 +140,25 @@ class KeyJourney(Journey):
         if re.search(r'(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true', self.adb('shell', 'dumpsys', 'window')):
             raise CheckFailed('The emulator is still locked')
 
+    def focus(self):
+        found = re.search(r'mCurrentFocus=Window\{([0-9a-f]+)', self.adb('shell', 'dumpsys', 'window'))
+        return found.group(1) if found else None
+
     def confirm_lock(self):
         """Android 11 and later show a prompt over the app. Android 8 to 10 open a separate page."""
-        page = lambda nodes: next((node for node in nodes if node.get('password') == 'true'
-                                   and node.get('package') in ('com.android.systemui', 'com.android.settings')), None)
-        self.see(page, 'the system PIN page')
+        self.see(lambda nodes: next((node for node in nodes if node.get('password') == 'true'
+                                     and node.get('package') in ('com.android.systemui', 'com.android.settings')), None),
+                 'the system PIN page')
+        time.sleep(1)  # The page is visible before it takes the keyboard.
+        page = self.focus()
         for _ in range(3):
-            time.sleep(1)  # The page is visible before it takes the keyboard.
             self.adb('shell', 'input', 'text', PIN)
             self.adb('shell', 'input', 'keyevent', '66')
-            try:
-                self.gone(page, 'the system PIN page', timeout=8)
-                return
-            except CheckFailed:
-                pass
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if self.focus() not in (page, None):
+                    return
+                time.sleep(0.3)
         raise CheckFailed('The system PIN page did not accept the PIN')
 
     def files(self):
@@ -321,12 +339,20 @@ class KeyJourney(Journey):
         self.open_review()
         self.press('identity-backup-confirm')
         self.confirm_lock()
-        self.see(exact('Write down your private key'), 'the private key panel')
-        if any(SECRET.search(label(node)) for node in self.screen()):
-            raise CheckFailed('The private key is readable by other apps on the screen')
-        self.note('private-key-panel', {'secureScreenshot': True})
-        self.touch(exact('Keep showing'), 'Keep showing')
-        self.touch(exact('Hide private key'), 'Hide private key')
+        # Its countdown keeps the screen changing, so uiautomator cannot read this panel. Use its window and keys.
+        time.sleep(3)
+        window = self.focus()
+        details = self.adb('shell', 'dumpsys', 'window', 'windows')
+        found = re.search(r'Window #\d+ Window\{' + str(window) + r' .*?(?=\n  Window #|\Z)', details, re.DOTALL)
+        if not found or self.package not in found.group(0) or not re.search(r'\bfl=[^\n]*\bSECURE\b', found.group(0)):
+            raise CheckFailed('The private key panel is not open in a protected window: ' + (found.group(0)[:600] if found else str(window)))
+        self.note('private-key-panel', {'secureWindow': True})
+        self.adb('shell', 'input', 'keyevent', '61', '61', '66')  # Tab past "Keep showing", then "Hide private key".
+        deadline = time.monotonic() + 10
+        while self.focus() in (window, None):
+            if time.monotonic() > deadline:
+                raise CheckFailed('Hide private key did not close the panel')
+            time.sleep(0.3)
         self.wait('identity-backup-written')
         self.step('asks-whether-the-key-was-written-down', {})
         self.press('identity-backup-written')
@@ -394,6 +420,12 @@ class KeyJourney(Journey):
         self.see(lambda nodes: fields(nodes)[1] if len(fields(nodes)) == 2 else None, 'the password field')
         self.write(1, PASSWORD)
         self.touch(exact('Prepare import'), 'Prepare import')
+        self.approve('Use this identity?')
+
+    def approve(self, title):
+        """The native confirmation names the exact public key before anything is stored."""
+        self.see(exact(title), title)
+        self.touch(lambda nodes: next((node for node in nodes if visible(node) and identifier(node) == 'button1'), None), 'the approving button')
 
     def second_identity(self, npub):
         made = json.loads(run([self.node, HERE / 'public-test-identity.mjs'], timeout=60))
@@ -404,6 +436,7 @@ class KeyJourney(Journey):
         self.write(0, made['nsec'])
         self.touch(exact('Prepare import'), 'Prepare import')
         self.press('identity-change-confirm')
+        self.approve('Import this identity?')
         if self.opened_after_change(made['npub']) != made['npub']:
             raise CheckFailed('Importing did not switch identity')
         self.identity_room()
@@ -449,6 +482,7 @@ class KeyJourney(Journey):
             raise CheckFailed('A wrong password stored something')
         self.write(1, PASSWORD)
         self.touch(exact('Prepare import'), 'Prepare import')
+        self.approve('Use this identity?')
         if self.opened() != made['npub'] or self.app_npub() != made['npub']:
             raise CheckFailed('The nostr-tools backup opened a different identity')
         self.step('first-run-opens-a-backup-from-nostr-tools', {'npub': made['npub']})
@@ -457,7 +491,7 @@ class KeyJourney(Journey):
         self.api = int(self.adb('shell', 'getprop', 'ro.build.version.sdk'))
         npub = self.choices()
         self.encrypted_backup(npub)
-        backup = self.deliver(npub)
+        backup = self.deliver(npub).strip()
         self.written_key()
         self.recovery(npub, backup)
         self.second_identity(npub)

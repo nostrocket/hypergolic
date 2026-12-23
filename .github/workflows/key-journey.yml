@@ -20,7 +20,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app.apk
-          key: scratch-key-apk-2
+          key: scratch-key-apk-3
           lookup-only: true
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.app.outputs.cache-hit != 'true'
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: {persist-credentials: false}
       - uses: actions/cache/restore@v4
-        with: {path: app.apk, key: scratch-key-apk-2, fail-on-cache-miss: true}
+        with: {path: app.apk, key: scratch-key-apk-3, fail-on-cache-miss: true}
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with: {node-version-file: .nvmrc}
@@ -164,7 +164,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-key-ios-app-1
+          key: scratch-key-ios-app-2
       - name: Build the test
         run: >-
           xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
@@ -182,7 +182,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-key-ios-app-1
+          key: scratch-key-ios-app-2
       - name: Start the Simulator and enrol Face ID
         run: |
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE"
