@@ -88,7 +88,7 @@ jobs:
             [ "$($adb shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && break
             sleep 2
           done
-          $adb root; sleep 3; $adb wait-for-device
+          for _ in $(seq 20); do $adb root && break; sleep 3; done; sleep 3; $adb wait-for-device; [ "$($adb shell id -u)" = 0 ]
           $adb shell svc power stayon true
           $adb shell settings put secure stylus_handwriting_enabled 0
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do $adb shell settings put global "$scale" 0; done
@@ -103,7 +103,7 @@ jobs:
         run: |
           timeout 30 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -d -t 4000 | grep -E 'FATAL|AndroidRuntime: [^>US]|ReactNativeJS|org.nostrocket' | grep -v 'Calling main entry\|Leaving lock\|default boot' | tail -n 60 || true
           cd "$RUNNER_TEMP/journey"
-          mogrify -resize 25% -format jpg -quality 70 ./*.png
+          mogrify -resize 25% -format jpg -quality 70 ./*.png || true  # Protected screens give no image.
           for f in *.jpg; do echo "@@FILE $f"; base64 < "$f" | fold -w 8000; echo; echo "@@END"; done
   vault-tests:
     if: contains(github.event.head_commit.message, '[vault]')
@@ -137,12 +137,6 @@ jobs:
       - name: Private key panel tests
         if: ${{ !cancelled() }}
         run: |
-          python3 - <<'PY'
-          import hashlib, json, pathlib
-          path = pathlib.Path('tests/native/identity-unit/ios-backup-panel/source-manifest.json'); value = json.loads(path.read_text())
-          for name in value['productionSources']: value['productionSources'][name] = hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
-          path.write_text(json.dumps(value, indent=2) + '\n')
-          PY
           python3 -B tests/native/identity-unit/ios-backup-panel/runner.py --udid "$DEVICE" --output "$RUNNER_TEMP/panel" || {
             grep -E 'error:|failed' "$RUNNER_TEMP"/panel/*.log | sort -u | head -60; tail -n 30 "$RUNNER_TEMP"/panel/*.log; exit 1; }
           grep -E "Test Case.*(passed|failed)" "$RUNNER_TEMP/panel/test.log" | sort -u

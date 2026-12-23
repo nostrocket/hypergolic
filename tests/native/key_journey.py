@@ -129,12 +129,19 @@ class KeyJourney(Journey):
 
     def confirm_lock(self):
         """Android 11 and later show a prompt over the app. Android 8 to 10 open a separate page."""
-        self.see(lambda nodes: next((node for node in nodes if node.get('password') == 'true'
-                                     and node.get('package') in ('com.android.systemui', 'com.android.settings')), None),
-                 'the system PIN page')
-        self.adb('shell', 'input', 'text', PIN)
-        self.adb('shell', 'input', 'keyevent', '66')
-        time.sleep(1)
+        page = lambda nodes: next((node for node in nodes if node.get('password') == 'true'
+                                   and node.get('package') in ('com.android.systemui', 'com.android.settings')), None)
+        self.see(page, 'the system PIN page')
+        for _ in range(3):
+            time.sleep(1)  # The page is visible before it takes the keyboard.
+            self.adb('shell', 'input', 'text', PIN)
+            self.adb('shell', 'input', 'keyevent', '66')
+            try:
+                self.gone(page, 'the system PIN page', timeout=8)
+                return
+            except CheckFailed:
+                pass
+        raise CheckFailed('The system PIN page did not accept the PIN')
 
     def files(self):
         listing = self.adb('shell', f'cd {self.vault} && find . -type f -path "*native-signer*" | sort')
