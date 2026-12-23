@@ -7,8 +7,12 @@ content-addressed download URLs. Downloaded publisher HTML stays in the ignored
 
 Run `node runtime/tools/prepare-legacy-fixtures.mjs` from the repository root.
 The standard runtime test command and the two guest test suites prepare and
-verify these inputs automatically. Missing inputs fail the tests; no cases are
-skipped.
+verify these inputs automatically. Each download is tried three times. If the
+host still cannot supply a page, only the tests that load it are skipped, with
+the reason. Changed bytes always fail.
+
+The outcome is kept in the cache, so a direct `playwright test` run reuses it.
+Run the preparer again to retry an unavailable page.
 
 To reuse an existing verified archive, set `HYPERGOLIC_LEGACY_FIXTURES` to its
 directory. Files there must use `<eventId>.html` names. The preparer copies only
