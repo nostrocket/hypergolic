@@ -106,7 +106,7 @@ where each one applies. Update the last column when a change removes an exceptio
 | 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |
 | 6. Pass services by name | `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` in `src/runtime/` | All three take long positional lists |
 | 7. React to revocation events | `src/runtime/authority-events.ts`, `AuthorityEvents` in both native hosts | Signing, upload and routing reviews refresh every 250 ms while one is open |
-| 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | Request slots are shared without regard to focus |
+| 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | `RelaySubscriptionRegistry` shares its eight live streams without regard to focus |
 
 ## Selected contracts
 

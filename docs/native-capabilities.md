@@ -44,7 +44,7 @@ event.
 | Ordinary identity/storage transport | Bound |
 | --- | --- |
 | Active generations | 64 |
-| Pending requests | Four/generation, eight/global |
+| Pending requests | Four/generation, eight/global. Background napplets share six. |
 | Native lease | 25 seconds |
 | Serialized snapshot | 2 MiB UTF-8, including nested JSON escaping |
 | Correlation history | SDK IDs carry a sequence and secure random suffix. Each broker supports 256 positions of reordering and permanently rejects older sequences. Opaque legacy IDs retain exact history up to 1,024 operation/ID pairs. |
@@ -98,7 +98,9 @@ subscriptions and close/control messages do not join this deferred-read profile.
 
 The runtime permits at most 12 outstanding deferred requests. Native admission
 retains eight active requests globally and four per source, with at most 16
-waiting globally and eight per source, within a 2 MiB waiting budget. The shared
+waiting globally and eight per source, within a 2 MiB waiting budget. The
+focused napplet has [reserved places](capability-contract.md#startup-admission).
+The shared
 broker uses its existing two active plus two waiting read slots. Overflow still
 fails with the existing error; requests are never automatically replayed.
 

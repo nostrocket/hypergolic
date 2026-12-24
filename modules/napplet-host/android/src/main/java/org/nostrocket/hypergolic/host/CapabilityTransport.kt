@@ -25,6 +25,12 @@ internal object CapabilityTransport {
     drain()
   }
 
+  /** The focused napplet keeps reserved capacity, and its waiting requests start first. */
+  fun focus(generation: String, active: Boolean) {
+    leases.focus(generation, active)
+    drain()
+  }
+
   private fun drain() {
     for (token in leases.promote()) {
       val request = pending[token] ?: continue

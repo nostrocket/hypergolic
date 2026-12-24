@@ -410,7 +410,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     active = isActive
     if !isActive { cancelRestoredFocus("departure") }
     if !isActive {zoomResetInterruptedAt = ProcessInfo.processInfo.systemUptime; selectedFilePicker.cancel()}
-    if configuration != nil { ApprovalTransport.setFocused(generation, active: isActive); UploadTransport.focus(generation, active: isActive); LinkTransport.focus(generation, isActive); RoutingTransport.shared.focus(generation, isActive) }
+    if configuration != nil { CapabilityTransport.focus(generation, active: isActive); ApprovalTransport.setFocused(generation, active: isActive); UploadTransport.focus(generation, active: isActive); LinkTransport.focus(generation, isActive); RoutingTransport.shared.focus(generation, isActive) }
     updateMediaPlayback()
     // Dismiss only this retained view's editor; keep its loaded document and position.
     if !isActive { webView?.endEditing(true) } else { focusRestoredEditor() }
@@ -578,6 +578,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
         }
         guard RoutingTransport.shared.register(generation, config: configuration) else { fail("routing-unavailable"); return }
         RoutingTransport.shared.focus(generation, active)
+        CapabilityTransport.focus(generation, active: active)
         guard LinkTransport.register(generation, config: configuration) else { fail("link-unavailable"); return }
         guard UploadTransport.register(generation, config: configuration) else { fail("upload-unavailable"); return }
         UploadTransport.focus(generation, active: active); LinkTransport.focus(generation, active)
