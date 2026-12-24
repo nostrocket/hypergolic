@@ -432,7 +432,8 @@ class SignerCoreModule : Module() {
         val first = vaultData(current) { records.fresh(appContext, vaultId, expected) }
         val accepted = confirmation.confirm(activity, if (first) "Use this identity?" else "Import this identity?",
           "Public key:\n$selected\n\n" + if (first) "Its private key will be kept on this device."
-          else "Use its local key for signing. Your active identity will change. Pending requests will be cancelled.") {
+          else "Use its local key for signing. Your active identity will change. Pending requests will be cancelled.",
+          if (first) "Use this identity" else "Switch identity") {
           active() && session.activated && session.epoch == current && records.importActive(appContext, handle, vaultId, expected)
         }
         if (!accepted) {
