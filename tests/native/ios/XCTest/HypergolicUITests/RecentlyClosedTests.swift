@@ -21,7 +21,7 @@ final class RecentlyClosedTests: XCTestCase {
     if (testRun?.totalFailureCount ?? 0) > 0 { print("On screen:\n" + app.debugDescription + springboard.alerts.debugDescription) }
   }
 
-  func testRecentlyClosedAndNotSaved() throws {
+  func testRecentlyClosed() throws {
     app.launch()
     try tap("first-run-create", timeout: 90)
     let first = try openedIdentity()
@@ -77,7 +77,16 @@ final class RecentlyClosedTests: XCTestCase {
     XCTAssertFalse(try users().contains(mine))
     capture("other-identity-keeps-its-list-after-a-restart")
 
-    try tap("home-closed-" + second); _ = try opened()
+  }
+
+  func testNotSavedNotice() throws {
+    app.launch()
+    try tap("first-run-create", timeout: 90); _ = try openedIdentity()
+    try openProfile(); try closeProfile()
+    let user = try XCTUnwrap(try workspaces().keys.first)
+    try saved(user, "the closed napplet is saved") { self.card($0["closed"]) != nil }
+    let id = try XCTUnwrap(card(try workspaces()[user]?["closed"])?["id"] as? String)
+    try tap("home-closed-" + id); _ = try opened(); pause(3)
     let lock = try open(database(), SQLITE_OPEN_READWRITE)
     XCTAssertEqual(sqlite3_exec(lock, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK, "The database lock was not taken")
     try menu("shell-pin")
@@ -94,11 +103,11 @@ final class RecentlyClosedTests: XCTestCase {
     try menu("shell-menu-overview"); pause(2); places("all-napplets")
     try home(); places("home")
     try tap("workspace-save-retry"); pause(4); try notice()
-    XCTAssertNil(card(try workspaces()[Self.other]?["pins"]), "The pin was saved while the database was locked")
+    XCTAssertNil(card(try workspaces()[user]?["pins"]), "The pin was saved while the database was locked")
     XCTAssertEqual(sqlite3_exec(lock, "ROLLBACK", nil, nil, nil), SQLITE_OK); sqlite3_close(lock)
     try tap("workspace-save-retry")
     try until("the notice to go") { !self.app.buttons["workspace-save-retry"].exists && !self.noticeText.exists }
-    try saved(Self.other, "Retry saves the pin") { self.card($0["pins"]) != nil }
+    try saved(user, "Retry saves the pin") { self.card($0["pins"]) != nil }
     capture("retry-saves")
   }
 
@@ -189,17 +198,20 @@ final class RecentlyClosedTests: XCTestCase {
       return settings.exists && settings.label.contains("npub1") && !settings.label.contains(first)
     }
   }
+  /// The system asks once whether the app may use Face ID, then shows its prompt. Either can come late.
   private func faceID() throws {
     let permission = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["OK", "Allow"])).firstMatch
-    if permission.waitForExistence(timeout: 5) { permission.tap() }
-    // Deletion can ask more than once: for this screen, then for the vault.
-    for attempt in 1...8 {
+    for attempt in 1...12 {
       pause(2.5)
       let error = app.staticTexts["identity-change-error"].firstMatch
-      if error.exists { throw Failure(description: "Deletion failed: " + error.label) }
-      if !app.staticTexts["identity-delete-npub"].exists && app.buttons["settings-public-identity"].exists { print("STEP deleted after \(attempt - 1) Face ID matches"); return }
+      if error.exists { throw Failure(description: "Deletion failed on try \(attempt): " + error.label) }
+      if !app.staticTexts["identity-delete-npub"].exists && app.buttons["settings-public-identity"].exists { print("STEP deleted by try \(attempt)"); return }
+      if attempt < 5 { capture("face-id-\(attempt)") }
+      if permission.exists { print("STEP Face ID permission on try \(attempt)"); permission.tap(); continue }
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
     }
+    print("STEP system screen: " + springboard.debugDescription.replacingOccurrences(of: "\n", with: " / ").prefix(3000))
+    throw Failure(description: "Face ID never finished")
   }
   private func openedIdentity() throws -> String {
     let settings = app.buttons["shell-settings"].firstMatch
