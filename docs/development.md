@@ -196,8 +196,10 @@ camera shows a virtual scene, so QR scanning screens render but cannot scan.
 The normal app refuses the Simulator (`Use a physical iPhone`). For test builds
 only, install pods with `HYPERGOLIC_SIMULATOR_IDENTITY=1`. That defines a Swift
 condition which lets the identity store run on the Simulator and accepts a missing
-data-protection attribute. It is guarded by `#error`, so a device build with the
-flag fails to compile. Without the variable the production checks are unchanged.
+data-protection attribute there and on the upload records. Without those records the
+app keeps every background napplet loaded, in case one has an unresolved upload.
+The flag is guarded by `#error`, so a device build with it fails to compile. Without
+the variable the production checks are unchanged.
 
 The app must also be ad-hoc signed, or the Simulator keychain returns an
 entitlement error and the app shows `Your identity needs attention`.
