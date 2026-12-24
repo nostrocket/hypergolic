@@ -1,6 +1,7 @@
 import type { NostrEvent } from 'nostr-tools/pure';
 import { createConnection } from '../storage/connection.ts';
 import { publicKey, utf8Bytes } from '../storage/codec.ts';
+import { eraseUserRows, type IdentityRows } from '../storage/erase.ts';
 import { configure } from '../storage/schema.ts';
 import { fail, type SQLiteModule } from '../storage/ports.ts';
 import { FOLLOW_BUNDLE_BYTES, IDENTITY_CACHE_KEYS, IDENTITY_LIMITS, type IdentityCacheKey } from './identity-contract.ts';
@@ -22,7 +23,7 @@ function cacheKey(key: IdentityCacheKey): IdentityCacheKey {
   return key;
 }
 /** App-only public signed source cache. It shares no table or allowance with guest storage. */
-export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android' | 'ios'): Promise<IdentityCache> {
+export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android' | 'ios'): Promise<IdentityCache & IdentityRows> {
   if (platform !== 'android' && platform !== 'ios') return fail('INVALID_INPUT');
   const db = await sqlite.openDatabaseAsync(IDENTITY_DATA_DATABASE, { useNewConnection: true, enableChangeListener: false });
   const connection = createConnection(db);
@@ -100,6 +101,7 @@ export async function openIdentityCache(sqlite: SQLiteModule, platform: 'android
         if (saved.length !== 1 || saved[0]!.fetched_at !== record.fetchedAt || saved[0]!.payload !== payload) return fail('STORAGE_FAILURE');
       })); } finally { lease.revoke(); }
     },
+    eraseUser: (user: string) => eraseUserRows(connection, user, ['identity_cache']),
     close: () => connection.close(),
   });
 }

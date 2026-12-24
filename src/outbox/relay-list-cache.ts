@@ -1,6 +1,7 @@
 import type { NostrEvent } from 'nostr-tools/pure';
 import { createConnection, type Access } from '../storage/connection.ts';
 import { publicKey, utf8Bytes } from '../storage/codec.ts';
+import { eraseUserRows, type IdentityRows } from '../storage/erase.ts';
 import { configure } from '../storage/schema.ts';
 import { fail, sanitize, type SQLiteModule } from '../storage/ports.ts';
 import { parseOutboxRelayList, selectOutboxRelayList } from './relay-list.ts';
@@ -27,7 +28,7 @@ async function readRecord(io: Access, user: string, author: string): Promise<Out
   return Object.freeze({ fetchedAt: rows[0]!.fetched_at, event: decode(rows[0]!.payload, author) });
 }
 /** Shell-owned public metadata; both identity and author are namespace keys. */
-export async function openOutboxRelayListCache(sqlite: SQLiteModule, platform: 'android' | 'ios', now: () => number = Date.now): Promise<OutboxRelayListCache> {
+export async function openOutboxRelayListCache(sqlite: SQLiteModule, platform: 'android' | 'ios', now: () => number = Date.now): Promise<OutboxRelayListCache & IdentityRows> {
   if (platform !== 'android' && platform !== 'ios') return fail('INVALID_INPUT');
   let db;
   try { db = await sqlite.openDatabaseAsync(OUTBOX_CACHE_DATABASE, { useNewConnection: true, enableChangeListener: false }); }
@@ -86,6 +87,7 @@ export async function openOutboxRelayListCache(sqlite: SQLiteModule, platform: '
         if (!saved || saved.fetchedAt !== fetchedAt || saved.event?.id !== event?.id) return fail('STORAGE_FAILURE');
       })); } finally { lease.revoke(); }
     },
+    eraseUser: (user: string) => eraseUserRows(connection, user, ['relay_lists']),
     close: connection.close,
   });
 }

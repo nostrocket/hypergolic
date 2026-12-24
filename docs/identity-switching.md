@@ -79,7 +79,7 @@ account, connections and data; neither deletion erases legacy namespaces.
 
 Before the native action, the shell records the deletion for this vault. Once the
 account has left the vault, `src/security/identity-erasure.ts` deletes its Nearby
-data and then everything its napplets saved. The record is removed only when every
+data, then everything its napplets saved, then the caches kept for it. The record is removed only when every
 store succeeds, so an interrupted deletion continues at the next start. It never
 stops a healthy vault from opening. An account that is only missing from the
 vault keeps its data. If the account is added back before the deletion finishes,

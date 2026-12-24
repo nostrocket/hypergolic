@@ -1,5 +1,6 @@
 import { adoptNativePublishedBody, type NativePublishedBodyPort } from './native-published-body.ts';
 import { createConnection, type Access, type StorageConnection } from '../storage/connection.ts';
+import { rowsBetweenUses } from '../storage/erase.ts';
 import { fail, type RequestOptions, type SQLiteModule, type TrustedApp } from '../storage/ports.ts';
 import { referenceForPublishedPin } from './resolve-link.ts';
 import {matchesPublishedAppKey,rootPublisher,snapshotEventId} from './published-identity.ts';
@@ -46,6 +47,10 @@ const eventFrom = (artifact: VerifiedNappletArtifact) => ({
   kind: artifact.manifest.kind, tags: artifact.manifest.tags.map(tag => [...tag]),
   content: artifact.manifest.content, sig: artifact.manifest.sig,
 });
+
+/** Verified copies are kept for each identity, so they also show which napplets it opened. */
+export const publishedArtifactRows = (sqlite: SQLiteModule) =>
+  rowsBetweenUses(sqlite, PUBLISHED_ARTIFACT_CACHE_DATABASE, 'verified_published_artifacts', 'user');
 
 async function pruneCache(io: Access, user: string, protectedEvents: () => ReadonlySet<string>) {
   const rows = await io.all<{row_id: number; event_id: string; byte_count: number}>(
