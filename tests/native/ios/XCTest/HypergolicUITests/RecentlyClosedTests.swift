@@ -80,7 +80,7 @@ final class RecentlyClosedTests: XCTestCase {
     try tap("home-closed-" + second); _ = try opened()
     let lock = try open(database(), SQLITE_OPEN_READWRITE)
     XCTAssertEqual(sqlite3_exec(lock, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK, "The database lock was not taken")
-    try tap("shell-napplet-menu"); try tap("shell-pin")
+    try menu("shell-pin")
     try notice(); places("napplet")
     XCUIDevice.shared.orientation = .landscapeLeft
     try until("full screen") { !self.app.buttons["shell-settings"].exists }
@@ -91,7 +91,7 @@ final class RecentlyClosedTests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     try until("portrait") { self.app.buttons["shell-napplet-menu"].exists }
     pause(2)
-    try tap("shell-napplet-menu"); try tap("shell-menu-overview"); pause(2); places("all-napplets")
+    try menu("shell-menu-overview"); pause(2); places("all-napplets")
     try home(); places("home")
     try tap("workspace-save-retry"); pause(4); try notice()
     XCTAssertNil(card(try workspaces()[Self.other]?["pins"]), "The pin was saved while the database was locked")
@@ -139,8 +139,17 @@ final class RecentlyClosedTests: XCTestCase {
     }
     return reviewed
   }
+  /// A tap while a card is still moving into place is ignored, so open the menu again if it did not show.
+  private func menu(_ action: String) throws {
+    for attempt in 1...4 where !app.buttons[action].exists {
+      if attempt > 1 { print("STEP menu tap \(attempt)") }
+      pause(1); try tap("shell-napplet-menu")
+      _ = app.buttons[action].firstMatch.waitForExistence(timeout: 5)
+    }
+    try tap(action)
+  }
   private func closeProfile() throws {
-    try tap("shell-napplet-menu"); try tap("shell-close"); pause(1.5)
+    try menu("shell-close"); pause(1.5)
     if app.buttons["close-confirm"].exists { try tap("close-confirm"); pause(1.5) }
     try home()
   }
