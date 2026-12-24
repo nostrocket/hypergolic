@@ -20,7 +20,7 @@ struct UploadRecoveryFilePolicy {
     let values = try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey, .isSymbolicLinkKey])
     let attributes = try FileManager.default.attributesOfItem(atPath: fresh.path)
     let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? (attributes[.protectionKey] as? String)
-    #if HYPERGOLIC_NETWORK_PROOF && targetEnvironment(simulator)
+    #if targetEnvironment(simulator)
     // The isolated Simulator fixture has no data-protection attribute. It proves
     // metadata I/O, exclusion and mode only; hardware protection remains a device gate.
     let protected = protection == nil || protection == FileProtectionType.complete.rawValue

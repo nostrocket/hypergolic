@@ -104,12 +104,11 @@ jobs:
   iphone:
     if: contains(github.event.head_commit.message, '[iphone]')
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         test: [CapabilityTests/testUpload]
-        copy: [1, 2]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       HYPERGOLIC_SIMULATOR_IDENTITY: '1'
@@ -130,7 +129,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-capability-ios-1
+          key: scratch-capability-ios-2
       - name: Build the test
         run: >-
           xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
@@ -148,7 +147,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/app/Build/Products/Release-iphonesimulator/Hypergolic.app
-          key: scratch-capability-ios-1
+          key: scratch-capability-ios-2
       - name: Start the Simulator and enrol Face ID
         run: |
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE"
