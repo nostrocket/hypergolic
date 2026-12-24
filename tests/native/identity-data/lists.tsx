@@ -60,7 +60,7 @@ function Lab(){
    receiver.current=event=>{
     if(event.type!=='capability'){if(event.type==='ready')setStatus('Native public lists connected');return;}
     if(event.sessionId!==configuration.sessionId||event.lane!==undefined)return;
-    if(generation===null){generation=event.generation;registration={...configuration,generation} as NativeRegistration;broker=createCapabilityBroker(database!,observed,{registration,assertActive(){if(!live||!foreground||!ownerActive)throw Error('Public lists owner revoked');}},undefined,undefined,undefined,identity);}
+    if(generation===null){generation=event.generation;registration={...configuration,generation} as NativeRegistration;broker=createCapabilityBroker(database!,observed,{registration,assertActive(){if(!live||!foreground||!ownerActive)throw Error('Public lists owner revoked');}}, {identityData: identity});}
     if(generation===event.generation)void broker!.dispatch(event.token);
    };
    config.current=JSON.stringify(configuration);setAccess(permission);setPrepared(true);

@@ -117,13 +117,14 @@ to those exceptions.
    limits belong in `config/capabilities.json`. After changing it, run
    `node scripts/generate-capabilities.mjs` to rewrite the TypeScript, Java and
    Swift tables. Never edit those tables by hand. Each native host must still
-   enforce the rules itself.
+   enforce the rules itself. Register the shell's handler, wording and icon for
+   it together in `src/runtime/capability-registry.ts`.
 5. **No new napplet-specific fixes in the shell.** Fix the general cause, or send
    the problem to the napplet's author. Every existing exception needs an owner
    and a condition for removing it.
 6. **Pass services by name.** Do not add another positional parameter to the
-   runtime owner, capability receiver or capability broker. Group new services in
-   a named object.
+   runtime owner, capability receiver or capability broker. Add a new service to
+   the named objects in `src/runtime/capability-services.ts`.
 7. **React to revocation events; do not poll for them.** Check authority again
    before each effect. A timer may only be a slow fallback for a missed event.
 8. **The focused napplet comes first.** A shared limit must reserve room for the

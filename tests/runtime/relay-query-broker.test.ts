@@ -15,10 +15,10 @@ test('bundled and published catalogs read recommendation metadata through ordina
   const filters = [{kinds: [30267], '#d': ['napplets'], limit: 32}];
   for (const fixture of ['napplet-discovery', 'published'] as const) {
     const owner = registration({fixture});
-    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {
+    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {queries: {
       async query(received) {assert.deepEqual(received, filters); return [];},
       async queryDetailed() {throw Error('Unexpected query mode');},
-    });
+    }});
     const token = native.add(owner, {type: 'relay.query', id: 'read', filters});
     await broker.dispatch(token);
     assert.deepEqual(native.results.get(token), {type: 'relay.query.result', id: 'read', events: []});
@@ -27,7 +27,7 @@ test('bundled and published catalogs read recommendation metadata through ordina
 test('query broker preserves native correlation and canonical empty/error semantics without SQL', async t => {
   const { database, sqlite } = await setup(t), native = new NativeLeases(), owner = registration();
   let fail = false, calls = 0;
-  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, { query: async () => { calls++; if (fail) throw new Error('offline'); return []; } });
+  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, {queries: { query: async () => { calls++; if (fail) throw new Error('offline'); return []; } }});
   const before = sqlite.calls.length;
   const first = native.add(owner, request()); await broker.dispatch(first);
   assert.deepEqual(native.results.get(first), { type: 'relay.query.result', id: 'query', events: [] });
@@ -40,14 +40,14 @@ test('opt-in query diagnostics report elapsed time without retaining filters, id
   const {database} = await setup(t), native = new NativeLeases(), owner = registration();
   let now = 100, offline = false;
   const diagnostics = createNappletDiagnostics(() => now);
-  const broker = createCapabilityBroker(database, native, {registration: owner, diagnostics, assertActive() {}}, {
+  const broker = createCapabilityBroker(database, native, {registration: owner, diagnostics, assertActive() {}}, {queries: {
     async query() {
       assert.equal(diagnostics.snapshot().at(-1)?.title, 'Relay query pending');
       now += 625;
       if (offline) throw new Error('private transport detail');
       return [];
     },
-  });
+  }});
   for (const id of ['private-first', 'private-second']) {
     const token = native.add(owner, {...request(id), filters:[{authors:[hex(4)], limit:1}]});
     await broker.dispatch(token);
@@ -67,7 +67,7 @@ test('missing grant, foreign generation and invalid filters cannot dispatch a re
     [registration(), registration(), { ...request(), filters: [{ authors: ['partial'] }] }],
     [registration(), registration(), { ...request(), user: hex(4) }],
   ] as const) {
-    const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, { query: async () => { calls++; return []; } });
+    const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, {queries: { query: async () => { calls++; return []; } }});
     const token = native.add(captured, wire); await broker.dispatch(token);
     const result = native.results.get(token);
     assert.ok(result === null || (result as { error?: string }).error === 'invalid relay query');
@@ -76,15 +76,14 @@ test('missing grant, foreign generation and invalid filters cannot dispatch a re
 });
 test('correlation reuse cannot cause a second read', async t => {
   const { database } = await setup(t), native = new NativeLeases(), owner = registration(); let calls = 0;
-  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, { query: async () => { calls++; return []; } });
+  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() {} }, {queries: { query: async () => { calls++; return []; } }});
   const first = native.add(owner, request()), second = native.add(owner, { ...request(), filters: [{}] });
   await broker.dispatch(first); await broker.dispatch(second); assert.equal(calls, 1);
   assert.equal((native.results.get(second) as { error: string }).error, 'request already used or session limit reached');
 });
 for (const reason of ['broker', 'native', 'identity']) test(`in-flight ${reason} revocation aborts service and prevents stale delivery`, async t => {
   const { database } = await setup(t), native = new NativeLeases(), owner = registration(); let active = true, aborted = false;
-  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() { if (!active) throw new Error('identity changed'); } },
-    { query: async (_, signal) => new Promise((resolve) => signal.addEventListener('abort', () => { aborted = true; resolve([]); }, { once: true })) });
+  const broker = createCapabilityBroker(database, native, { registration: owner, assertActive() { if (!active) throw new Error('identity changed'); } }, {queries: { query: async (_, signal) => new Promise((resolve) => signal.addEventListener('abort', () => { aborted = true; resolve([]); }, { once: true })) }});
   const token = native.add(owner, request()), dispatch = broker.dispatch(token);
   if (reason === 'broker') broker.revoke(); else if (reason === 'native') native.revoke(token); else active = false;
   await dispatch; assert.equal(aborted, true); assert.equal(native.results.get(token), null);
@@ -94,11 +93,11 @@ test('public startup reads wait behind two active reads while a protected reques
   const {database} = await setup(t), native = new NativeLeases(), owner = registration({domains: ['identity','relay']});
   const started: string[] = [], release: Array<() => void> = [];
   const hold = (name: string) => new Promise<void>(resolve => {started.push(name); release.push(resolve);});
-  const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {
+  const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {queries: {
     async query() {await hold('relay.query'); return [];},
-  }, undefined, undefined, {
+  }, identityData: {
     async read(wire) {await hold(wire.type); return identityResult(wire, owner.user);},
-  });
+  }});
   const token = (type: string) => native.add(owner, {type, id: type});
   const profile = broker.dispatch(token('identity.getProfile')), relays = broker.dispatch(token('identity.getRelays'));
   const followsToken = token('identity.getFollows'), follows = broker.dispatch(followsToken);
@@ -120,9 +119,9 @@ test('public startup reads wait behind two active reads while a protected reques
 test('a queued public read whose original native lease expires never starts', async t => {
   const {database} = await setup(t), native = new NativeLeases(), owner = registration();
   const release: Array<() => void> = [];
-  const broker = createCapabilityBroker(database, native, {registration:owner, assertActive() {}}, {
+  const broker = createCapabilityBroker(database, native, {registration:owner, assertActive() {}}, {queries: {
     async query() {await new Promise<void>(resolve => release.push(resolve)); return [];},
-  });
+  }});
   const first = broker.dispatch(native.add(owner, request('first')));
   const second = broker.dispatch(native.add(owner, request('second')));
   const revoked = native.add(owner, request('revoked'));

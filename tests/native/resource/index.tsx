@@ -51,7 +51,7 @@ function Fixture() {
       receiver.current=event=> {
         if(event.type!=='capability'){if(event.type==='error')broker?.revoke();setStatus(event.type==='ready'?'Native host connected':'Native host failed');return;}
         if(event.sessionId!==configuration.sessionId||event.lane!==undefined)return;
-        if(nativeGeneration===null){nativeGeneration=event.generation;broker=createCapabilityBroker(database,native,{registration:{...configuration,generation:nativeGeneration} as NativeRegistration,assertActive(){if(!live)throw new Error('fixture revoked');}},queries,undefined,resources);}
+        if(nativeGeneration===null){nativeGeneration=event.generation;broker=createCapabilityBroker(database,native,{registration:{...configuration,generation:nativeGeneration} as NativeRegistration,assertActive(){if(!live)throw new Error('fixture revoked');}}, {queries, resources});}
         if(event.generation===nativeGeneration)void broker!.dispatch(event.token);
       };
       stop.current=()=>{live=false;broker?.revoke();receiver.current=null;};

@@ -65,7 +65,7 @@ async function fixture(t: TestContext) {
     },
   };
   const published = {sqlite,native,source,lookupRelays:()=>[state.lookup], networkRelays:()=>[network]};
-  const owner = createRuntimeOwner(database,identity,native,undefined,published);
+  const owner = createRuntimeOwner(database,identity,native, {published});
   const card = await owner.openPublishedLink(naddrEncode(address),signal,allow);
   owner.discardPublished(card.id);
   controller.change(setGameControls(pinNapplet(emptyWorkspace(),card,0),card,true));

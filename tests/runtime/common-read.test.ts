@@ -196,10 +196,10 @@ test('queued Common-only reads return correlated unsupported without querying or
   const owner = registration(['common','relay']);
   const blocked = deferred();
   let calls = 0;
-  const broker = createCapabilityBroker(database,native,{registration:owner,assertActive(){}},{
+  const broker = createCapabilityBroker(database,native,{registration:owner,assertActive(){}}, {queries: {
     async query(){assert.fail('Common needs detailed completion');},
     async queryDetailed(){calls++;await blocked.promise;return {events:[],incomplete:false};},
-  });
+  }});
   const tokens = Array.from({length:4},(_,index)=>native.add(owner,{type:'common.getProfile',id:`profile-${index}`,target:publisher}));
   const pending = tokens.map(token=>broker.dispatch(token));
   await new Promise(resolve=>setImmediate(resolve));
@@ -207,9 +207,9 @@ test('queued Common-only reads return correlated unsupported without querying or
   blocked.resolve();await Promise.all(pending);
   assert.equal(calls,4);
   const common = registration(['common']);
-  const staticBroker = createCapabilityBroker(database,native,{registration:common,assertActive(){}},{
+  const staticBroker = createCapabilityBroker(database,native,{registration:common,assertActive(){}}, {queries: {
     async query(){assert.fail('Common-only never queries');},async queryDetailed(){assert.fail('Common-only never queries');},
-  },undefined,undefined,{async read(){assert.fail('Common-only never reads Identity');}});
+  }, identityData: {async read(){assert.fail('Common-only never reads Identity');}}});
   const denied = Array.from({length:4},(_,index)=>index%2===0
     ? {type:'common.getProfile',id:`profile-denied-${index}`,target:publisher}
     : {type:'common.follows',id:`follows-denied-${index}`});

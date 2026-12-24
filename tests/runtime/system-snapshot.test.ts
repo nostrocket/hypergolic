@@ -74,7 +74,7 @@ test('System probes count this endpoint and expose profile cache usage only afte
   const identity = {publicKey:() => config.user,
     async read(req:{type:string;id:string}) { return {type:req.type + '.result',id:req.id,profile:{name:'Test'}}; },
     async profileCacheUsage(reg:NativeRegistration,active:() => void) { active(); assert.equal(reg.user,config.user); measured++; return 4096; }};
-  const broker = createCapabilityBroker(database,leases,{registration:config,assertActive(){},relayStatus:() => [relay]},undefined,undefined,undefined,identity);
+  const broker = createCapabilityBroker(database,leases,{registration:config,assertActive(){},relayStatus:() => [relay]}, {identityData: identity});
   t.after(() => broker.revoke());
   let i = 0;
   async function invoke(type:string, fields:object={}) {

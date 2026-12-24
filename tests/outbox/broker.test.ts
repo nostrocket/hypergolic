@@ -8,7 +8,7 @@ import {setup, hex, deferred} from '../storage/harness.ts';
 const registration = (patch: Partial<NativeRegistration> = {}): NativeRegistration => ({sessionId:'feed-1',generation:'generation-1',epoch:0,user:hex(1),publisher:hex(2),appId:'feed-lab',version:hex(3),instanceId:'feed-1',fixture:'feed-lab',domains:['outbox','relay'],...patch});
 const request = (id = 'outbox-1') => ({type:'outbox.query',id,filters:[{kinds:[1]}]});
 function bind(database: Parameters<typeof createCapabilityBroker>[0], native: NativeLeases, owner: NativeRegistration, service: OutboxReadService, active = () => {}) {
-  return createCapabilityBroker(database,native,{registration:owner,assertActive:active},undefined,undefined,undefined,undefined,service);
+  return createCapabilityBroker(database,native,{registration:owner,assertActive:active}, {outbox: service});
 }
 const result = {events:[],incomplete:true,plan:{relays:['wss://nos.lol'],source:'fallback' as const,missingAuthors:[],incomplete:true}};
 test('attested query uses captured identity and returns original correlation with incomplete evidence', async t => {

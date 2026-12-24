@@ -63,15 +63,14 @@ async function openFixture(): Promise<TrustedIdentityOwner> {
       return {id: event.id, pubkey: event.pubkey, created_at: event.created_at, kind: event.kind, content: event.content, tags: event.tags, sig: event.sig};
     },
   });
-  runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(), {service: approvals, destinations: () => []},
-    {sqlite: SQLite, native: loadNativePublishedTransferPort(), lookupRelays: () => ['wss://relay.example.org'],
+  runtime = createRuntimeOwner(database, transition, loadNativeCapabilityPort(), {approvals: {service: approvals, destinations: () => []}, published: {sqlite: SQLite, native: loadNativePublishedTransferPort(), lookupRelays: () => ['wss://relay.example.org'],
       source: {query: async coordinate => {
         if (coordinate.kind !== 35129 || coordinate.pubkey !== SIGNED_UPLOAD_EVENT.pubkey || coordinate.identifier !== 'signed-upload-lab') throw Error('Unknown local artifact');
         return [SIGNED_UPLOAD_EVENT];
       }, readHtml: async expectedHash => {
         if (expectedHash !== SIGNED_UPLOAD_EVENT.tags.find(tag => tag[0] === 'path')?.[2]) throw Error('Unknown local bytes');
         return signedUploadBytes();
-      }}}, undefined, undefined, undefined, uploads);
+      }}}, uploads});
   return Object.freeze({transition, formatNpub, approvals, uploads, uploadSettings, runtime, relaySettings: null, resourceSettings: null});
 }
 function Fixture() {

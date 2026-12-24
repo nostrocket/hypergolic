@@ -60,7 +60,7 @@ function useCase(scenario:Scenario) {
         if(event.type!=='capability'||event.sessionId!==config.sessionId)return;
         if(generation===null) {
           generation=event.generation;const owner={registration:{...config,generation},assertActive(){if(!live||!ownerActive)throw new Error('Diagnostic owner revoked');}};
-          streams=createRelaySubscriptionBroker(native,manager,owner);ordinary=createCapabilityBroker(database,base,owner,undefined,request=>streams?.close(request));
+          streams=createRelaySubscriptionBroker(native,manager,owner);ordinary=createCapabilityBroker(database,base,owner, {closeRelay: request=>streams?.close(request)});
         }
         if(generation!==event.generation)return;
         if(event.lane==='subscription')streams!.dispatch(event.token);else if(event.lane===undefined)void ordinary!.dispatch(event.token);

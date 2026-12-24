@@ -65,7 +65,7 @@ export function ResourceMatrix() {
       receiver.current=event=> {
         if(event.type!=='capability'||event.sessionId!==config.sessionId||event.lane!==undefined)return;
         if(generation===null){generation=event.generation;broker=createCapabilityBroker(database,observed,{registration:{...config,generation} as NativeRegistration,
-          assertActive(){if(!ownerActive||!mounted)throw Error('Owner epoch revoked');}},undefined,undefined,{service,transfers:createResourceTransfers(base.newInstanceId)});}
+          assertActive(){if(!ownerActive||!mounted)throw Error('Owner epoch revoked');}}, {resources: {service,transfers:createResourceTransfers(base.newInstanceId)}});}
         if(event.generation!==generation)return;
         // Hold before native take; the original native lease and broker perform their own final checks on release.
         if(scenario.startsWith('chunk-') && staged===1 && heldChunk===null && !requests.has(event.token)) {

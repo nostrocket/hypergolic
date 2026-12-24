@@ -63,9 +63,9 @@ async function openFixture():Promise<TrustedIdentityOwner>{
  const notify=new NotifyBroker(capability,native,await openNotifyPermissions(SQLite,platform));
  const config=new ConfigBroker(capability,native,await openNativeConfigStore());
  const routing=Object.freeze({broker,catalog,reviews,settings:createRoutingSettings(transition,native,catalog,broker)});
- runtime=createRuntimeOwner(database,transition,capability,undefined,{sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
+ runtime=createRuntimeOwner(database,transition,capability, {published: {sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
   source:{async query(coordinate, _lookupRelays, pinnedEventId){const candidates=SIGNED_PRESENTATION_ARTIFACTS.filter(value=>value.event.pubkey===coordinate.pubkey&&value.appId===coordinate.identifier);const value=pinnedEventId!==null?candidates.find(value=>value.event.id===pinnedEventId):candidates.find(value=>!value.role.startsWith('config-')||value.role==='config-peer'||value.role==='config-collision'||value.role===configurationRevision);if(!value)throw Error('Unknown signed local artifact');return [value.event];},
-   async readHtml(hash){const value=SIGNED_PRESENTATION_ARTIFACTS.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}},query,undefined,loadNativeResourceHost(()=>[],query),undefined,undefined,routing,notify,config);
+   async readHtml(hash){const value=SIGNED_PRESENTATION_ARTIFACTS.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}}, queries: query, resources: loadNativeResourceHost(()=>[],query), routing, notify, config});
  return Object.freeze({transition,formatNpub,runtime,routing,notify,config,notificationSettings:createNotificationSettings(transition,native,notify),relaySettings:null,resourceSettings:null});
 }
 /** Explicit trusted QA-only erase, confined to the public samples in this isolated package. */

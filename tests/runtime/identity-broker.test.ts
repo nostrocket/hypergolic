@@ -14,14 +14,14 @@ test('original native correlation and captured identity reach the profile resolv
   const {sqlite,database}=await setup(t), cache=await openIdentityCache(sqlite,'android'), native=new NativeLeases();
   const signed=JSON.parse(JSON.stringify(finalizeEvent({kind:0,content:'{"name":"Known profile"}',tags:[],created_at:10},secret)));
   const service=createIdentityDataService(cache,{async query(filters){assert.deepEqual(filters[0]!.authors,[config.user]);return [{event:signed}];}});
-  const broker=createCapabilityBroker(database,native,{registration:config,assertActive(){}},undefined,undefined,undefined,service);
+  const broker=createCapabilityBroker(database,native,{registration:config,assertActive(){}}, {identityData: service});
   const token=native.add(config,wire);await broker.dispatch(token);
   assert.deepEqual(native.results.get(token),{type:'identity.getProfile.result',id:wire.id,profile:{name:'Known profile'}});
 });
 for(const cause of ['native','broker','identity']) test(`pending profile ${cause} revocation denies a late reply`,async t=>{
   const {sqlite,database}=await setup(t),cache=await openIdentityCache(sqlite,'android'),native=new NativeLeases(),held=deferred();let called=false,live=true,aborted=false;
   const service=createIdentityDataService(cache,{async query(_,signal){called=true;signal.addEventListener('abort',()=>{aborted=true;},{once:true});await held.promise;return [];}});
-  const broker=createCapabilityBroker(database,native,{registration:config,assertActive(){if(!live)throw Error('revoked');}},undefined,undefined,undefined,service);
+  const broker=createCapabilityBroker(database,native,{registration:config,assertActive(){if(!live)throw Error('revoked');}}, {identityData: service});
   const token=native.add(config,wire),pending=broker.dispatch(token);
   while(!called)await new Promise(resolve=>setImmediate(resolve));
   if(cause==='native')native.revoke(token);else if(cause==='broker')broker.revoke();else live=false;
@@ -36,7 +36,7 @@ test('forged ownership and missing identity grant never invoke the data resolver
     [ungranted,ungranted,wire,null],
     [config,config,{...wire,user:hex(9)},{type:'identity.getProfile.result', id:wire.id, profile:null, error:'invalid identity request'}],
   ] as const){
-    const broker=createCapabilityBroker(database,native,{registration:owner,assertActive(){}},undefined,undefined,undefined,service);
+    const broker=createCapabilityBroker(database,native,{registration:owner,assertActive(){}}, {identityData: service});
     const token=native.add(captured,request);await broker.dispatch(token);assert.deepEqual(native.results.get(token),expected);
   }
   assert.equal(calls,0);
@@ -47,7 +47,7 @@ test('blocked-user reads return the exact correlated unsupported result without 
   const cache = await openIdentityCache(sqlite, 'android');
   const native = new NativeLeases();
   const service = createIdentityDataService(cache, {async query() {assert.fail('Unexpected identity query');}});
-  const broker = createCapabilityBroker(database, native, {registration:config, assertActive() {}}, undefined, undefined, undefined, service);
+  const broker = createCapabilityBroker(database, native, {registration:config, assertActive() {}}, {identityData: service});
   const token = native.add(config, {type:'identity.getBlocked', id:'blocked-list'});
   await broker.dispatch(token);
   assert.deepEqual(native.results.get(token), {type:'identity.getBlocked.result', id:'blocked-list', pubkeys:[], error:'identity block list unsupported'});
