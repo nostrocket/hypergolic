@@ -32,19 +32,30 @@ final class CapabilityTests: XCTestCase {
 
   func testUpload() throws {
     try lab("upload-lab", "Request PNG upload")
-    try web("Request PNG upload"); try until("the upload review") { self.app.buttons["upload-approve"].exists && self.app.buttons["upload-approve"].isEnabled }
+    try request()
     capture("upload-review")
     try tap("upload-reject")
     try until("a rejected upload") { self.text("Upload cancelled").exists }
     capture("rejected-upload-is-refused")
     if app.buttons["upload-outcome"].exists { try tap("upload-outcome") }
-    try web("Request PNG upload"); try tap("upload-approve")
+    try request(); try tap("upload-approve")
     try until("an upload result", timeout: 90) {
       if self.app.buttons["signer.approve"].exists && self.app.buttons["signer.approve"].isHittable { self.capture("upload-signing-review"); self.app.buttons["signer.approve"].tap() }
       return self.app.buttons["upload-outcome"].exists
     }
     print("STEP UPLOAD " + app.buttons["upload-outcome"].label)
     capture("approved-upload-is-attempted")
+  }
+
+  /// The lab says what it is waiting for, which separates a tap that did nothing from a review that never came.
+  private func request() throws {
+    for attempt in 1...3 {
+      pause(2); try web("Request PNG upload")
+      if (try? until("the upload review", timeout: 25) { self.app.buttons["upload-approve"].exists && self.app.buttons["upload-approve"].isEnabled }) != nil { print("STEP review came on tap \(attempt)"); return }
+      let status = ["Ready to request", "Waiting for trusted", "Upload ", "failed", "denied"].filter { self.text($0).exists }.map { self.text($0).label }
+      print("STEP no review after tap \(attempt): \(status)")
+    }
+    throw Failure(description: "The upload review never came")
   }
 
   func testShortwave() throws {
