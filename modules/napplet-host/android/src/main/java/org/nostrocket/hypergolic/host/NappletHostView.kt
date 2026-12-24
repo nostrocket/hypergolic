@@ -586,7 +586,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (!active) restoreEditorFocus = false
     refreshImeViewport()
     if (!active) SelectedFilePicker.revoke(generation)
-    ApprovalTransport.focus(generation, active)
+    ApprovalTransport.focus(generation, active); CapabilityTransport.focus(generation, active)
     UploadTransport.focus(generation, active)
     RoutingTransport.focus(generation, active)
     LinkTransport.focus(generation, active)
@@ -705,7 +705,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
       if (!UploadTransport.register(generation, config)) { fail("upload-unavailable"); return }
       if (!CvmTransport.register(generation, config)) { fail("cvm-unavailable"); return }
       configuration = config
-      ApprovalTransport.focus(generation, active)
+      ApprovalTransport.focus(generation, active); CapabilityTransport.focus(generation, active)
     UploadTransport.focus(generation, active)
     RoutingTransport.focus(generation, active)
     LinkTransport.focus(generation, active)
@@ -944,7 +944,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     if (configuration != null && !CapabilityTransport.leases.register(generation)) { fail("capability-unavailable"); return }
     if (configuration != null && !ApprovalTransport.register(generation)) { fail("approval-unavailable"); return }
-    ApprovalTransport.focus(generation, active)
+    ApprovalTransport.focus(generation, active); CapabilityTransport.focus(generation, active)
     UploadTransport.focus(generation, active)
     RoutingTransport.focus(generation, active)
     LinkTransport.focus(generation, active)

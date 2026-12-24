@@ -1,3 +1,4 @@
+import {authorityEvents} from '../../src/runtime/authority-events.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {finalizeEvent,getPublicKey} from 'nostr-tools/pure';
@@ -78,7 +79,7 @@ test('background, close and revision revoke unresolved preparation before late r
  if(action==='background')h.service.background();else if(action==='close')h.service.close('one');else h.service.revisionChanged(2);finish();await new Promise(resolve=>setTimeout(resolve,1));assert.equal(h.service.getSnapshot().pending,0);assert.equal(h.service.getSnapshot().current,null);assert.equal(h.signs(),0);assert.equal(h.native.sent.length,0);}
 });
 test('native lease expiry during discovery cancels preparation and suppresses late review',async()=>{
- let finish!:()=>void;const h=harness(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return {list:own,source:'cache',incomplete:false};}),lease=h.native.issue('one',{});h.service.enqueue('one',[]);h.native.state(lease).live=false;await new Promise(resolve=>setTimeout(resolve,35));finish();await new Promise(resolve=>setTimeout(resolve,1));assert.equal(h.service.getSnapshot().pending,0);assert.equal(h.signs(),0);
+ let finish!:()=>void;const h=harness(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return {list:own,source:'cache',incomplete:false};}),lease=h.native.issue('one',{});h.service.enqueue('one',[]);h.native.state(lease).live=false;authorityEvents.changed();assert.equal(h.service.getSnapshot().pending,0);finish();await new Promise(resolve=>setTimeout(resolve,1));assert.equal(h.service.getSnapshot().pending,0);assert.equal(h.signs(),0);
 });
 test('malformed primary native receipts report the unknown outcome',async()=>{
  const h=harness();h.native.malformed=true;h.native.issue('one');const item=await settled(h);await assert.rejects(h.service.approve(item!.id),PublicationUncertainError);assert.equal(h.native.sent.length,1);

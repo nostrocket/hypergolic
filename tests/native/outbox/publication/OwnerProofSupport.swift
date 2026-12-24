@@ -2,6 +2,7 @@ import Foundation
 
 // Host composition only; native capability, approval, plan and publication classes are production.
 enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
+enum AuthorityEvents { struct Stub: Sendable { func changed() {} }; static let shared = Stub() }
 
 func proofWire(_ value: Any) throws -> String {
   String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)

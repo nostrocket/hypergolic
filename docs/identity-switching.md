@@ -42,7 +42,7 @@ fresh authority. Data stays scoped to the selected account.
 Account switching carries the open cards in opening order, their focus and the
 current Home or overview selection. Returning to an account leaves previously
 closed cards closed. Each account keeps its own Home shortcuts, game-control
-preferences and saved napplet data. A new account starts with the Discover
+preferences, recently closed list and saved napplet data. A new account starts with the Discover
 shortcut. Removing every shortcut keeps Home empty across switches and restarts.
 Same-account method changes also flush/restart sessions. Selection has no automatic signer fallback.
 

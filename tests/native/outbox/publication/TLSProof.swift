@@ -2,6 +2,7 @@ import Foundation
 import Network
 
 enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
+enum AuthorityEvents { struct Stub: Sendable { func changed() {} }; static let shared = Stub() }
 private final class Box: @unchecked Sendable {
  let lock=NSLock();var result:Result<[String],Error>?
  func store(_ value:Result<[String],Error>){lock.withLock{result=value}}

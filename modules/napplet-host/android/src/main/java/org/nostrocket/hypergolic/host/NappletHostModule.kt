@@ -99,7 +99,7 @@ class NappletHostModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished", "onAuthorityChanged")
     registerNeighborFunctions()
     AsyncFunction("readDevelopmentSnapshot") Coroutine { eventId: String ->
       DevelopmentSnapshot.read(requireNotNull(appContext.reactContext), eventId)
@@ -123,6 +123,7 @@ class NappletHostModule : Module() {
       appContext.runtime.reactContext?.cacheDir?.let(PublishedBodyStore::configure)
       appContext.runtime.reactContext?.cacheDir?.let(NativeFiniteVideo::removeAbandonedDownload)
       appContext.runtime.reactContext?.cacheDir?.let(IndependentAudioSave::removeAbandonedFile)
+      AuthorityEvents.observe { sendEvent("onAuthorityChanged", mapOf("changed" to true)) }
       RoutingTransport.observeLifecycle { snapshot -> sendEvent("onRoutingLifecycle", mapOf("snapshot" to snapshot)) }
       UploadTransport.configureRecovery(appContext.runtime.reactContext?.noBackupFilesDir)
       UploadTransport.observeProgress { event -> sendEvent("onUploadProgress", event) }
@@ -250,6 +251,7 @@ class NappletHostModule : Module() {
       PublishedBodyStore.foreground(false)
       SelectedFilePicker.cancel()
       RoutingTransport.observeLifecycle(null)
+      AuthorityEvents.observe(null)
       UploadTransport.observeProgress(null)
       neighbor.destroy()
       SelectedFilePicker.foreground(false)

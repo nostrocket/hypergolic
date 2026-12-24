@@ -67,6 +67,7 @@ public final class CapabilityLeaseProof {
   private static void waitingBounds() {
     CapabilityLeaseRegistry owner = new CapabilityLeaseRegistry(() -> 1000);
     owner.register("first"); owner.register("second"); owner.register("third");
+    owner.focus("second", true);
     for (int sequence = 1; sequence <= 8; sequence++) {
       check(owner.enqueue("first", sequence, "a") != null, "per-view waiting admit");
       check(owner.enqueue("second", sequence, "b") != null, "process waiting admit");
@@ -83,6 +84,56 @@ public final class CapabilityLeaseProof {
     check(bytes.enqueue("second", 2, "overflow") == null, "queued byte budget shared");
     bytes.revoke("first");
     check(bytes.enqueue("second", 3, half) != null, "revoked waiting bytes returned");
+  }
+
+  private static void focusedCapacity() {
+    CapabilityLeaseRegistry owner = new CapabilityLeaseRegistry(() -> 1000);
+    for (String id : List.of("front", "back", "other", "late")) owner.register(id);
+    List<String> background = new ArrayList<>();
+    for (int i = 1; i <= 4; i++) background.add(owner.admit("back", i, "x"));
+    for (int i = 1; i <= 2; i++) background.add(owner.admit("other", i, "x"));
+    check(!background.contains(null), "background may use six places");
+    check(owner.admit("other", 3, "x") == null, "the last two places stay reserved while nothing is focused");
+    owner.focus("front", true);
+    check(owner.admit("late", 1, "x") == null, "background cannot take the reservation");
+    check(owner.admit("front", 1, "x") != null && owner.admit("front", 2, "x") != null, "focused uses the reservation");
+    check(owner.admit("front", 3, "x") == null, "the process limit still holds");
+    String early = owner.enqueue("late", 2, "early");
+    String first = owner.enqueue("front", 4, "first"), second = owner.enqueue("front", 5, "second");
+    for (String token : background.subList(0, 2)) { owner.take(token); owner.finish(token); }
+    check(owner.promote().equals(List.of(first, second)), "focused work passes older background work in its own order");
+    owner.take(background.get(2)); owner.finish(background.get(2));
+    check(owner.promote().equals(List.of(early)), "background work follows");
+
+    CapabilityLeaseRegistry moved = new CapabilityLeaseRegistry(() -> 1000);
+    for (String id : List.of("one", "two", "three")) moved.register(id);
+    for (int i = 1; i <= 4; i++) moved.admit("one", i, "x");
+    for (int i = 1; i <= 2; i++) moved.admit("two", i, "x");
+    String waiting = moved.enqueue("three", 1, "x");
+    check(moved.promote().isEmpty(), "background waits");
+    moved.focus("missing", true); moved.focus("three", true); moved.focus("two", false);
+    check(moved.promote().equals(List.of(waiting)), "taking focus releases its waiting work");
+    moved.focus("three", false);
+    check(moved.admit("three", 2, "x") == null, "losing focus returns the reservation");
+    moved.focus("three", true); moved.revoke("three"); moved.register("three");
+    check(moved.admit("three", 1, "x") == null, "a new session does not inherit focus");
+
+    CapabilityLeaseRegistry queue = new CapabilityLeaseRegistry(() -> 1000);
+    for (String id : List.of("front", "back", "other")) queue.register(id);
+    queue.focus("front", true);
+    for (int i = 1; i <= 8; i++) check(queue.enqueue("back", i, "x") != null, "background waiting");
+    for (int i = 1; i <= 4; i++) check(queue.enqueue("other", i, "x") != null, "background waiting");
+    check(queue.enqueue("other", 5, "x") == null, "four waiting places stay reserved");
+    for (int i = 1; i <= 4; i++) check(queue.enqueue("front", i, "x") != null, "focused waiting");
+    check(queue.enqueue("front", 5, "x") == null, "the waiting limit still holds");
+
+    CapabilityLeaseRegistry bytes = new CapabilityLeaseRegistry(() -> 1000);
+    bytes.register("front"); bytes.register("back"); bytes.focus("front", true);
+    String half = "x".repeat(CapabilityLeaseRegistry.MAX_BYTES / 2);
+    check(bytes.enqueue("back", 1, half) != null && bytes.enqueue("back", 2, half) != null, "background fills the byte budget");
+    check(bytes.enqueue("front", 1, half) != null && bytes.enqueue("front", 2, half) != null, "focused bytes are counted alone");
+    check(bytes.enqueue("front", 3, "x") == null, "focused bytes stay bounded");
+    check(bytes.enqueue("back", 3, "x") == null, "background bytes stay bounded");
   }
 
   public static void main(String[] args) throws Exception {
@@ -116,6 +167,7 @@ public final class CapabilityLeaseProof {
     ArrayList<String> pending = new ArrayList<>();
     for (int i = 1; i <= 4; i++) { pending.add(bounded.admit("one", i, "x")); check(pending.get(i - 1) != null, "per-view admit"); }
     check(bounded.admit("one", 5, "overflow") == null, "per-view bound");
+    bounded.focus("two", true);
     for (int i = 1; i <= 4; i++) check(bounded.admit("two", i, "x") != null, "global admit");
     check(bounded.admit("three", 1, "overflow") == null, "global bound");
     bounded.take(pending.get(0)); bounded.finish(pending.get(0));
@@ -157,6 +209,7 @@ public final class CapabilityLeaseProof {
     check("fresh".equals(lifetime.take(fresh)) && lifetime.finish(fresh), "new foreground request succeeds");
     waitingAdmission();
     waitingBounds();
+    focusedCapacity();
     System.out.println("{\"language\":\"Java\",\"checks\":" + checks + ",\"failed\":0}");
   }
 }
