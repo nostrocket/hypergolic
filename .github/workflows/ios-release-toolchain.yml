@@ -1,0 +1,20 @@
+name: iPhone build on Xcode 27.1
+# The Xcode that ships. release-android.yml needs this to pass for the exact commit.
+# GitHub drops the job when no xcode-27 runner is free: rerun it, or start it by hand on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+# A run that has started finishes, and only the newest commit waits behind it.
+concurrency:
+  group: ios-release-toolchain-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  ios-compile:
+    uses: ./.github/workflows/ios-compile.yml
+    with:
+      runner: xcode-27
+      xcode: '27.1'
+      sdk: '27.1'

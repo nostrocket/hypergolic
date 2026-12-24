@@ -104,3 +104,25 @@ test('a review opened from Home explains a missing screen lock', async t => {
   assert.match(screen.text(), /Set a screen lock or passcode/);
   assert.deepEqual(screen.names(), ['Cancel']);
 });
+
+test('leaving the app during a review reads the signing methods only after returning', async t => {
+  const {props} = rig();
+  const screen = await open(t, 'IdentityBackup', props);
+  let reads = 0;
+  const transition = {cancelRemotePreparation() {}, async getSigningMethods() {
+    reads++;
+    if (appState !== 'active') throw new Error('Native storage refuses reads in the background');
+    return {selectedMethod: 'local', methods: [{kind: 'local'}]};
+  }};
+  let appState: 'active' | 'background' = 'active';
+  const move = (next: typeof appState) => screen.act(() => { appState = next; device.setAppState(next); });
+  await move('background');
+  await screen.replace('SignerSettings', {transition, session, actions: props.actions, format: () => 'npub1test', onBackup() {}, onCloseBackup() {}});
+  assert.equal(reads, 0);
+  await move('active');
+  assert.equal(reads, 1);
+  assert.ok(screen.names().includes('Back up selected identity'), screen.text());
+  await move('background');
+  await move('active');
+  assert.equal(reads, 1);
+});

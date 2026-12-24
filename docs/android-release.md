@@ -61,7 +61,8 @@ before approving access to that environment.
 ## Candidate process
 
 1. Merge the reviewed source, fingerprint and version into `main`. Wait for the
-   existing **CI** workflow to succeed for that exact commit.
+   **CI** and **iPhone build on Xcode 27.1** workflows to succeed for that exact
+   commit. If GitHub drops the iPhone build before it starts, rerun it.
 2. Manually run **Android release candidate** on `main`. Other branches and forks
    cannot run its build job. A concurrent candidate run waits rather than
    interrupting an in-progress signer.

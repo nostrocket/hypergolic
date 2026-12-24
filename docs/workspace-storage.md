@@ -255,6 +255,26 @@ last removed shortcut to its position. Done closes editing, and All napplets
 opens the switcher. Screen readers offer an Unpin action on each shortcut.
 The minus remains visible with reduced motion enabled.
 
+### Recently closed
+
+Home lists the last five published napplets that were closed without a shortcut,
+newest first. Tapping one reopens the saved card with its exact revision and
+instance ID, through the same artifact verification and access review as a
+shortcut. An entry grants no access and does not keep an **Always allow** choice
+for private messages. Its artwork comes from memory only.
+
+The list is an optional `closed` array in the same version 2 snapshot. Older
+snapshots without it open with an empty list. Each app has at most one entry, and
+only while it is neither open nor on Home. So opening a newer version from a link,
+updating or rolling back drops the older entry, and closing the card records the
+version last used.
+
+An entry goes away when its napplet is opened or pinned, when five newer ones push
+it out, or when the person taps **Clear**. Clear removes the list only, not saved
+data or access. The list has no storage of its own and goes with the identity's
+workspace row. If opening a newer version from a link fails, the older entry is
+not put back.
+
 ### Signed shortcut artwork
 
 Home can show a verified image from memory immediately. Otherwise the shortcut
