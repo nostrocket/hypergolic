@@ -25,7 +25,14 @@ private final class ResultBox: @unchecked Sendable {
         _ = try PublishedPinnedHTTPS.vetResolvedAddresses([PublishedPinnedHTTPS.Address(host: .ipv4(IPv4Address("127.0.0.1")!), bytes: Data([127,0,0,1])),
           PublishedPinnedHTTPS.Address(host: .ipv4(IPv4Address("10.0.0.1")!), bytes: Data([10,0,0,1]))])
         preconditionFailure("Mixed DNS accepted")
-      } catch { print("{\"language\":\"Swift\",\"error\":\"policy denied\",\"dispatched\":false}"); return }
+      } catch { print("{\"language\":\"Swift\",\"error\":\"\(UploadPinnedHTTPS.resolutionFailureCode(error))\",\"dispatched\":false}"); return }
+    }
+    if mode == "no-dns" {
+      do {
+        // RFC 6761 reserves .invalid, so this lookup fails with or without a connection.
+        _ = try PublishedPinnedHTTPS.resolve("files.invalid")
+        preconditionFailure("Reserved name resolved")
+      } catch { print("{\"language\":\"Swift\",\"error\":\"\(UploadPinnedHTTPS.resolutionFailureCode(error))\",\"dispatched\":false}"); return }
     }
     let semaphore = DispatchSemaphore(value: 0), box = ResultBox()
     do {

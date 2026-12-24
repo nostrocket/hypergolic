@@ -15,6 +15,13 @@ enum UploadPinnedHTTPS {
     let code: String
     let dispatched: Bool
   }
+  /// A lookup that found no address, as with no connection, is not a refusal. Android reports the same codes.
+  static func resolutionFailureCode(_ error: Error) -> String {
+    switch error {
+    case PublishedPinnedHTTPS.Failure.privateAddress, PublishedPinnedHTTPS.Failure.invalidURL: "policy denied"
+    default: "upload failed"
+    }
+  }
   typealias Completion = @Sendable (Result<PublishedHTTPResponse, Failure>) -> Void
   static func put(_ authority: NativeUploadAuthority, grant: NativeUploadAuthority.Grant,
                   permit: NativeBlossomPermit, progress: @escaping @Sendable (Int) -> Void,
@@ -83,7 +90,7 @@ enum UploadPinnedHTTPS {
           guard !self.ended else { return }
           switch resolved {
           case .success(let addresses): self.addresses = VettedAddressCursor(addresses); self.connectNext()
-          case .failure(let error): self.fail(error is PublishedPinnedHTTPS.Failure ? "policy denied" : "upload failed")
+          case .failure(let error): self.fail(UploadPinnedHTTPS.resolutionFailureCode(error))
           }
         }
       }

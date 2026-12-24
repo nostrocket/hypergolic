@@ -34,7 +34,7 @@ def certificate(out, host):
 def serve(listener, cert, key, mode, observed, errors):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(cert), str(key))
-    listener.settimeout(3.0 if mode not in ['cancel-before', 'mixed-dns'] else 1.0)
+    listener.settimeout(3.0 if mode not in ['cancel-before', 'mixed-dns', 'no-dns'] else 1.0)
     try:
         raw, _ = listener.accept()
         observed['connections'] += 1
@@ -85,7 +85,7 @@ def serve(listener, cert, key, mode, observed, errors):
                          b'Content-Type: application/json\r\nContent-Length: ' + str(len(receipt)).encode() +
                          b'\r\nConnection: close\r\n\r\n' + receipt)
     except (socket.timeout, ConnectionError, ssl.SSLError, OSError) as error:
-        if mode not in ['untrusted', 'wrong-host', 'cancel-before', 'mixed-dns', 'cancel-after']:
+        if mode not in ['untrusted', 'wrong-host', 'cancel-before', 'mixed-dns', 'no-dns', 'cancel-after']:
             errors.append(str(error))
     except (AssertionError, ValueError) as error:
         errors.append(str(error))
@@ -120,7 +120,7 @@ def main():
         rows = []
         for language in languages:
             for mode in ['valid', 'existing', 'switch', 'denied', 'large', 'quota', 'redirect', 'loss-ack',
-                         'cancel-before', 'cancel-after', 'mixed-dns', 'untrusted', 'wrong-host']:
+                         'cancel-before', 'cancel-after', 'mixed-dns', 'no-dns', 'untrusted', 'wrong-host']:
                 key, pem, der = (wrong_key, wrong_pem, wrong_der) if mode == 'wrong-host' else (good_key, good_pem, good_der)
                 listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 listener.bind(('127.0.0.1', 0)); listener.listen(1)
@@ -139,12 +139,12 @@ def main():
                 else:
                     expected = {'denied': 'server rejected', 'large': 'file too large', 'quota': 'quota exceeded',
                                 'redirect': 'outcome unknown', 'loss-ack': 'outcome unknown', 'cancel-after': 'outcome unknown',
-                                'cancel-before': 'policy denied', 'mixed-dns': 'policy denied', 'untrusted': 'upload failed', 'wrong-host': 'upload failed'}[mode]
+                                'cancel-before': 'policy denied', 'mixed-dns': 'policy denied', 'no-dns': 'upload failed', 'untrusted': 'upload failed', 'wrong-host': 'upload failed'}[mode]
                     assert result.get('error') == expected, (language, mode, result)
                     assert result['dispatched'] == (mode in ['denied', 'large', 'quota', 'redirect', 'loss-ack', 'cancel-after']), (language, mode, result)
-                no_request = mode in ['cancel-before', 'mixed-dns', 'untrusted', 'wrong-host']
+                no_request = mode in ['cancel-before', 'mixed-dns', 'no-dns', 'untrusted', 'wrong-host']
                 assert observed['requests'] == (0 if no_request else 1), (language, mode, observed)
-                if mode in ['cancel-before', 'mixed-dns']:
+                if mode in ['cancel-before', 'mixed-dns', 'no-dns']:
                     assert observed['connections'] == 0, (language, mode, observed)
                 rows.append({'language': language, 'mode': mode, **result, 'observer': observed})
                 print(json.dumps(rows[-1]), flush=True)
