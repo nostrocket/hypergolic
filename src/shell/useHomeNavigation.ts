@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { isPinned, pinnedNapplets, pinKey, pinNapplet, restoreHomePin, showHome, unpinNapplet, type RemovedHomePin } from './pins';
+import { clearRecentlyClosed } from './recently-closed';
 import { openNapplet, type NappletDescriptor, type Workspace } from './workspace';
 
 export function useHomeNavigation({dismissForNavigation, blocked, busyRef, closeChecks, current, clearMenu, change, progress, focusSession, discover}: {
@@ -49,5 +50,10 @@ export function useHomeNavigation({dismissForNavigation, blocked, busyRef, close
       return false;
     }
   };
-  return {openHome, openPin, togglePin, unpin, undoUnpin};
+  const clearClosed = () => {
+    if (blocked) return;
+    change(clearRecentlyClosed(current.current));
+    AccessibilityInfo.announceForAccessibility('Recently closed cleared');
+  };
+  return {clearClosed, openHome, openPin, togglePin, unpin, undoUnpin};
 }

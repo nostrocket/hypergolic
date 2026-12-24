@@ -2,6 +2,7 @@ import { clearIntentTrail } from './intent-navigation.ts';
 import { pinArtwork } from './pin-artwork.ts';
 import type { PublishedLaunchIcon } from '../napplets/verified-launch-metadata.ts';
 import { defaultPins, pinnedNapplets, pinKey } from './pins.ts';
+import { MAX_CLOSED, recentlyClosed, withClosed } from './recently-closed.ts';
 import {supportsLegacyReadOnly} from '../napplets/legacy-read-only.ts';
 import {matchesPublishedAppKey,snapshotEventId} from '../napplets/published-identity.ts';
 
@@ -32,6 +33,8 @@ export interface Workspace {
   readonly home?: boolean;
   readonly gameControls?: readonly string[];
   readonly pins?: readonly NappletDescriptor[];
+  /** Unpinned published cards, newest first. Entries grant no access. */
+  readonly closed?: readonly NappletDescriptor[];
   readonly sessions: readonly NappletDescriptor[];
   readonly focusedId: string | null;
   readonly overview: boolean;
@@ -85,11 +88,12 @@ export function adjacentNapplet(state: Workspace, direction: -1 | 1): string | n
 }
 /** Remove the session after an explicit close gesture or a completed close check. */
 export function closeNapplet(state: Workspace, id: string): Workspace {
-  if (!state.sessions.some(session => session.id === id)) return state;
+  const closing = state.sessions.find(session => session.id === id);
+  if (!closing) return state;
   const sessions = state.sessions.filter(session => session.id !== id);
   // Keep an existing focus as the return destination, but never leave overview.
   const focusedId = state.focusedId === id ? null : state.focusedId;
-  return { ...clearIntentTrail(state), sessions, focusedId, overview: true, home: sessions.length === 0 };
+  return withClosed({ ...clearIntentTrail(state), sessions, focusedId, overview: true, home: sessions.length === 0 }, [closing, ...state.closed ?? []]);
 }
 export function showOverview(state: Workspace): Workspace { return { ...clearIntentTrail(state), overview: true, home: false }; }
 
@@ -97,13 +101,15 @@ export interface WorkspaceSnapshot {
   readonly schema: 1 | 2;
   readonly gameControls?: readonly string[];
   readonly pins?: readonly NappletDescriptor[];
+  readonly closed?: readonly NappletDescriptor[];
   readonly home?: boolean;
   readonly sessions: readonly NappletDescriptor[];
   readonly lastActiveId: string | null;
 }
 export function snapshotWorkspace(state: Workspace): WorkspaceSnapshot {
+  const closed = recentlyClosed(state);
   return { schema: 2, ...(state.gameControls?.length ? {gameControls: state.gameControls} : {}), sessions: state.sessions.map(item => ({ ...item })), lastActiveId: state.focusedId,
-    pins: pinnedNapplets(state).map(item => ({...item})), home: state.home ?? state.sessions.length === 0 };
+    pins: pinnedNapplets(state).map(item => ({...item})), ...(closed.length ? {closed: closed.map(item => ({...item}))} : {}), home: state.home ?? state.sessions.length === 0 };
 }
 const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
 export function restoreWorkspace(value: unknown): Workspace {
@@ -130,14 +136,19 @@ export function restoreWorkspace(value: unknown): Workspace {
   });
   if (snapshot.lastActiveId !== null && (typeof snapshot.lastActiveId !== 'string' || !ids.has(snapshot.lastActiveId))) throw new Error('Invalid focus');
   let pins: readonly NappletDescriptor[] = defaultPins();
+  let closed: readonly NappletDescriptor[] = [];
   let home = sessions.length === 0;
   if (snapshot.schema === 2) {
     if (!Array.isArray(snapshot.pins) || typeof snapshot.home !== 'boolean') throw new Error('Invalid Home');
     pins = restoreWorkspace({schema: 1, sessions: snapshot.pins, lastActiveId: null}).sessions;
     if (new Set(pins.map(pinKey)).size !== pins.length) throw new Error('Duplicate shortcut');
+    if (snapshot.closed !== undefined) {
+      closed = restoreWorkspace({schema: 1, sessions: snapshot.closed, lastActiveId: null}).sessions;
+      if (closed.length > MAX_CLOSED || new Set(closed.map(pinKey)).size !== closed.length) throw new Error('Invalid recently closed list');
+    }
     home = snapshot.home;
   }
   const controls = snapshot.gameControls;
   if (controls !== undefined && (!Array.isArray(controls) || !controls.every(key => bounded(key, 2400)))) throw new Error('Invalid game controls');
-  return { ...(controls?.length ? {gameControls: Object.freeze([...controls])} : {}), sessions, pins, home, focusedId: snapshot.lastActiveId as string | null, overview: home || sessions.length === 0 || snapshot.lastActiveId === null };
+  return { ...(controls?.length ? {gameControls: Object.freeze([...controls])} : {}), ...(closed.length ? {closed} : {}), sessions, pins, home, focusedId: snapshot.lastActiveId as string | null, overview: home || sessions.length === 0 || snapshot.lastActiveId === null };
 }

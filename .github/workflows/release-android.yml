@@ -20,6 +20,12 @@ jobs:
         run: |
           conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" --jq '.workflow_runs[0].conclusion')
           test "$conclusion" = success
+      - name: Require an iPhone build with the shipping Xcode for this exact main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios-release-toolchain.yml/runs?head_sha=$GITHUB_SHA&branch=main&per_page=1" --jq '.workflow_runs[0].conclusion')
+          test "$conclusion" = success
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}

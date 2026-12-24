@@ -39,6 +39,6 @@ test('every downloaded pod has a podspec checksum and no machine path is recorde
 });
 
 test('CI installs pods in deployment mode', () => {
-  const workflow = readFileSync(path.join(root, '.github/workflows/check.yml'), 'utf8');
+  const workflow = readFileSync(path.join(root, '.github/workflows/ios-compile.yml'), 'utf8');
   assert.match(workflow, /^ +pod install --deployment$/m);
 });
