@@ -15,8 +15,16 @@ import { useShellStyles, type ShellPalette, type ShellFonts, HANDLE_GUTTER } fro
 import { runtimeStatus } from './runtime-status';
 import type {ZoomResetRegistration} from './zoom-reset';
 
+const STARTING = 'Starting runtime';
 function hideRuntimeStatus(status: string) {
   return !status || status === 'Runtime connected';
+}
+
+/** A card that is loaded again must not show how its last view ended. */
+function useViewStatus(loaded: boolean) {
+  const [status, setStatus] = useState(STARTING);
+  if (!loaded && status !== STARTING) setStatus(STARTING);
+  return [status, setStatus] as const;
 }
 
 interface LiveProps {
@@ -44,7 +52,7 @@ interface LiveProps {
 }
 const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameControls, gutter, session, closeCheck, idleCheck, index, size, rect, progress, position, scrollY, swipeY, swipeId, active, inputBlocked, raised, onZoomTarget, onHostEvent }: LiveProps) {
   const { styles } = useShellStyles(createStyles);
-  const [status, setStatus] = useState('Starting runtime');
+  const [status, setStatus] = useViewStatus(loaded);
   const target = cardTransform(size, rect);
   const sessionId = session.id;
   const { x, y, scale } = target;
