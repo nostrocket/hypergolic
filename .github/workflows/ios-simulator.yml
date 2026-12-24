@@ -104,6 +104,8 @@ jobs:
             kill "$guard" 2>/dev/null || true
             xcrun simctl terminate "$DEVICE" org.nostrocket.hypergolic.dev || true
             sudo pfctl -d
+            # The runner renews its job every minute. Without time online between tests it cancels itself.
+            sleep 90
           done
           saved=$(find "$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data" -name 'hypergolic-backup-*.txt' -print -quit 2>/dev/null)
           node tests/native/backup-text.mjs open throwaway-journey-pass "$saved"
