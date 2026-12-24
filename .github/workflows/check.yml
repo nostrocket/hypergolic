@@ -364,92 +364,10 @@ jobs:
         run: test "$SHARED" = success && test "$LABS" = success && test "$RUNTIME" = success
 
   ios-compile:
-    # Pull requests build on Intel Macs, because GitHub often drops xcode-27 jobs that find no runner.
-    # main keeps the Xcode that releases use, and a release needs a passing run there.
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'xcode-27' }}
-    env:
-      HYPERGOLIC_FIPS: '1'
-      XCODE: ${{ github.event_name == 'pull_request' && '26.6' || '27.1' }}
-      IPHONE_SDK: ${{ github.event_name == 'pull_request' && '26.5' || '27.1' }}
-      DEVELOPER_DIR: /Applications/Xcode_${{ github.event_name == 'pull_request' && '26.6' || '27.1' }}.app/Contents/Developer
-      EXPO_NO_TELEMETRY: '1'
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            runtime/pnpm-lock.yaml
-      - name: Install the pinned Rust iPhone target and library notices
-        run: rustup toolchain install "$(cat native/fips/rust-version)" --profile minimal --component rust-docs --target aarch64-apple-ios
-      - name: Exercise real FIPS nodes on UDP and TCP and replay the Lean peer-role fixture
-        run: |
-          python3 -B native/fips/prepare.py
-          python3 -B native/fips/toolchain.py cargo test --workspace --locked --all-features --manifest-path native/fips/Cargo.toml --lib
-      - name: Verify selected Apple toolchain
-        run: |
-          test "$(xcodebuild -version | head -n 1)" = "Xcode $XCODE"
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "$IPHONE_SDK"
-      - name: Verify native CVM reply filter and initialization correlation
-        run: |
-          xcrun swiftc -swift-version 6 -warnings-as-errors \
-            modules/signer-core/ios/NativeCvmReplySubscription.swift \
-            modules/signer-core/ios/NativeCvmInitialization.swift \
-            tests/native/cvm/ios/CvmInitializationProof.swift \
-            -o "$RUNNER_TEMP/cvm-initialization-proof"
-          "$RUNNER_TEMP/cvm-initialization-proof"
-      - name: Verify native CVM foreground authority
-        run: |
-          xcrun swiftc -swift-version 6 -warnings-as-errors \
-            modules/napplet-host/ios/NativeCvmServiceAuthority.swift \
-            tests/native/cvm/ios/CvmForegroundAuthorityProof.swift \
-            -o "$RUNNER_TEMP/cvm-foreground-proof"
-          "$RUNNER_TEMP/cvm-foreground-proof"
-      - run: pnpm install --frozen-lockfile
-      - name: Replay Nearby invitations through the iOS Bluetooth codec
-        run: python3 -B tools/conformance/neighbor/check.py --wire-only --platform ios
-      - name: Verify finite Media range and file handling on iOS
-        run: python3 -B tests/native/finite-media/prove.py --platform ios
-      - name: Verify delayed neighborhood publication acknowledgements on iOS
-        run: python3 -B tests/native/outbox/publication/neighbor_receipt_run.py --output "$RUNNER_TEMP/ios-neighbor-outbox"
-      - name: Verify revoked neighborhood Upload results on iOS
-        run: python3 -B tests/native/upload-authority/neighbor_receipt.py --platform ios
-      - name: Verify native published body ownership and signed mirror reservations
-        run: |
-          python3 tests/native/published-body/run.py
-          python3 tests/native/published-https/run.py
-      - name: Native proofs that run on macOS
-        run: node scripts/run-native-proofs.mjs macos
-      - run: pnpm run runtime:install
-      - run: pnpm run prebuild:ios:production
-      - name: Install exactly the pods in the reviewed lockfile
-        id: pods
-        working-directory: ios
-        run: |
-          # Deployment mode also compares the CocoaPods version, which the runner image decides.
-          test ! -f Podfile.lock || sed -i '' "s/^COCOAPODS: .*/COCOAPODS: $(pod --version)/" Podfile.lock
-          pod install --deployment
-      - name: Resolve the pods again after a lockfile failure
-        if: ${{ failure() && steps.pods.outcome == 'failure' }}
-        working-directory: ios
-        run: |
-          pod install
-          diff -uN ../native/ios/Podfile.lock Podfile.lock || true
-      - name: Offer the resolved lockfile for review
-        if: ${{ failure() && steps.pods.outcome == 'failure' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: resolved-podfile-lock
-          path: ios/Podfile.lock
-          if-no-files-found: warn
-      - name: Compile unsigned iPhoneOS Release
-        run: >-
-          xcodebuild -workspace ios/Hypergolic.xcworkspace -scheme Hypergolic
-          -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
-          -derivedDataPath "$RUNNER_TEMP/hypergolic-ios-build"
-          CODE_SIGNING_ALLOWED=NO build
-      - name: Verify FIPS is linked and its notices ship in the iPhone app
-        run: python3 -B native/fips/verify-package.py "$RUNNER_TEMP/hypergolic-ios-build/Build/Products/Release-iphoneos/Hypergolic.app"
+    # GitHub often drops xcode-27 jobs that find no runner, so CI builds on Intel Macs.
+    # ios-release-toolchain.yml builds main with the Xcode that ships, and a release requires it.
+    uses: ./.github/workflows/ios-compile.yml
+    with:
+      runner: macos-26-intel
+      xcode: '26.6'
+      sdk: '26.5'

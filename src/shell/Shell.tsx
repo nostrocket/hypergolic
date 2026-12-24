@@ -213,7 +213,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     change(showOverview(current.current));
     runAnimation(progress, 1, () => overview.current?.focusCard(current.current.focusedId));
   }, [busyRef, blocked, change, closeChecks, dismissForNavigation, progress, runAnimation]);
-  const {openHome, openPin, togglePin, unpin, undoUnpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
+  const {clearClosed, openHome, openPin, togglePin, unpin, undoUnpin} = useHomeNavigation({dismissForNavigation, blocked: navigationBlocked, busyRef, closeChecks, current,
     clearMenu, change, progress, focusSession, discover: () => openDiscovery()});
   const returnToCaller = useCallback(() => {
     const state = current.current;
@@ -287,7 +287,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <FeedNotice workspace={workspace} hidden={stageBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onAudioOpen={focusSession}
+        <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onClearClosed={clearClosed} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} onBackup={() => openSettings('backup')} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}

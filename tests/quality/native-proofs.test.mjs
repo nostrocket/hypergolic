@@ -5,7 +5,7 @@ import { selectProofs } from '../../scripts/run-native-proofs.mjs';
 import { planChecks } from '../../scripts/verify.mjs';
 
 const registry = JSON.parse(readFileSync('tests/native/proofs.json', 'utf8'));
-const workflow = readFileSync('.github/workflows/check.yml', 'utf8');
+const workflow = ['check', 'ios-compile'].map(name => readFileSync(`.github/workflows/${name}.yml`, 'utf8')).join('\n');
 const emulator = readFileSync('.github/workflows/android-emulator.yml', 'utf8');
 const nativeTool = /\b(?:javac|swiftc|kotlinc|xcodebuild|gradlew|clang|cmake|adb|simctl)\b/;
 const manual = registry.manual.flatMap(group => group.scripts);
