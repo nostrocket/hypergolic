@@ -13,6 +13,7 @@ export {IdentityListReview} from '../../src/shell/IdentityListReview';
 export {SavedDataSettings} from '../../src/shell/SavedDataSettings';
 export {DeleteIdentity} from '../../src/shell/DeleteIdentity';
 export {IdentityBackup} from '../../src/shell/IdentityBackup';
+export {SignerSettings} from '../../src/shell/SignerSettings';
 export {FirstRun} from '../../src/shell/FirstRun';
 export {BackupReminder} from './backup-reminder';
 export {Home} from '../../src/shell/Home';
