@@ -254,19 +254,24 @@ class Journey:
         self.driver.wait(lambda rows: find(rows, 'focused-napplet-name') is not None
                          and label(find(rows, 'focused-napplet-name')) == title, title)
 
+    def title(self):
+        return label(self.wait('focused-napplet-name'))
+
     def memory(self):
-        """Open more napplets than can stay loaded. State Lab 2 is open and idle when this starts."""
+        """Open more napplets than can stay loaded. State Lab is open and idle when this starts."""
+        idle = self.title()
         self.open_lab('close-lab')
         self.type_text(self.marker)
         self.expect_text(lambda text: text == 'Unsaved', 'an unsaved draft')
+        unsaved = self.title()
         for _ in range(8):
             self.open_lab('ux-lab')
             self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
-        self.open_card('State Lab 2')
-        notice = 'State Lab 2 was reloaded to free up memory. Unsaved changes may have been lost.'
+        self.open_card(idle)
+        notice = idle + ' was reloaded to free up memory. Unsaved changes may have been lost.'
         self.driver.wait(lambda rows: app_text(lambda text: text == notice)(rows) is not None, 'the reload notice')
         self.step('an-idle-napplet-was-unloaded-and-says-so', {'notice': notice})
-        self.open_card('Close Lab 1')
+        self.open_card(unsaved)
         self.expect_text(lambda text: text == 'Unsaved', 'the draft kept in memory')
         nodes = self.driver.nodes()[1]
         if find(nodes, 'reload-notice') is not None or not any(node.get('text') == self.marker for node in in_napplet(nodes)):
