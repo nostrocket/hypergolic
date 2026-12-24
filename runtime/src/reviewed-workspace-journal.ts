@@ -12,31 +12,16 @@ function journalEditor() {
     !document.querySelector('.note-bar, .confirm, .error');
   let lastField = 1, edits = 0;
   let composing = false;
-  let inputAllowed = false;
-  let restoredField: Control | undefined;
+  // Every guest gives this field focus again after a review sheet closes. See guest-input.ts.
   const restoredMarker = 'data-hypergolic-restored-editor';
-  function clearRestoredField() {
-    restoredField?.removeAttribute(restoredMarker);
-    restoredField = undefined;
-  }
-  function focusRestoredField() {
-    const field = restoredField;
-    if (!inputAllowed || !field?.isConnected || (document.activeElement === field && document.hasFocus())) return;
-    const {selectionStart, selectionEnd, selectionDirection} = field;
-    field.focus({preventScroll: true});
-    if (selectionStart !== null && selectionEnd !== null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? 'none');
-  }
-  window.addEventListener('focus', event => { if (event.target === window) focusRestoredField(); });
   window.addEventListener('focusin', event => {
-    if (event.target instanceof HTMLElement && event.target !== restoredField &&
-        event.target !== document.body && event.target !== document.documentElement) clearRestoredField();
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
       lastField = fields().findIndex(field => field === event.target);
   }, true);
-  window.addEventListener('compositionstart', () => { clearRestoredField(); composing = true; edits++; }, true);
-  window.addEventListener('compositionend', () => { clearRestoredField(); composing = false; edits++; }, true);
+  window.addEventListener('compositionstart', () => { composing = true; edits++; }, true);
+  window.addEventListener('compositionend', () => { composing = false; edits++; }, true);
   for (const type of ['input', 'pointerdown', 'keydown']) {
-    window.addEventListener(type, event => { if (event.isTrusted) { edits++; clearRestoredField(); } }, true);
+    window.addEventListener(type, event => { if (event.isTrusted) edits++; }, true);
   }
   function capture(): Draft | null {
     if (!isNewEntry() || composing) return null;
@@ -56,23 +41,18 @@ function journalEditor() {
     const active = controls[lastField]!;
     active.setSelectionRange(draft.cursor.start, draft.cursor.end, draft.cursor.direction);
     controls[1]!.scrollTop = draft.scroll;
-    // Startup consent can occlude the editor even after focus first succeeds.
-    // Keep only the field, never a stale cursor, until the user's next input.
-    clearRestoredField();
-    restoredField = active;
-    focusRestoredField();
+    // A startup consent sheet may cover the editor now or just after this.
+    active.setAttribute(restoredMarker, '');
+    active.focus({preventScroll: true});
+    active.setSelectionRange(draft.cursor.start, draft.cursor.end, draft.cursor.direction);
     const actual = capture();
-    const matches = !!actual && restoredField === active && actual.values.length === draft.values.length &&
+    const matches = !!actual && active.hasAttribute(restoredMarker) && actual.values.length === draft.values.length &&
       actual.values.every((value, index) => value === draft.values[index]) && actual.cursor.field === draft.cursor.field &&
       actual.cursor.start === draft.cursor.start && actual.cursor.end === draft.cursor.end;
-    if (matches) active.setAttribute(restoredMarker, '');
-    else clearRestoredField();
+    if (!matches) active.removeAttribute(restoredMarker);
     return matches;
   }
-  return {editor, capture, apply, revision: () => edits, setInputAllowed(allowed: boolean) {
-    inputAllowed = allowed;
-    if (allowed) focusRestoredField();
-  }};
+  return {editor, capture, apply, revision: () => edits};
 }
 
 // The signed app catches its own entry/query write errors. A successful write
@@ -149,7 +129,6 @@ function installJournalCheckpoint(wire: GuestBindingTransport, createEditor: typ
   }
   wire.listen(async value => {
     if (!value || typeof value !== 'object' || !('type' in value)) return;
-    if (value.type === 'hypergolic.private.media-active') form.setInputAllowed('inputBlocked' in value && value.inputBlocked === false);
     if (!('id' in value)) return;
     const {type, id} = value;
     if ((type !== 'hypergolic.checkpoint' && type !== 'hypergolic.restoreCheckpoint') ||

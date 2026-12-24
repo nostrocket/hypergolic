@@ -252,11 +252,24 @@ class Journey:
         self.driver.wait(lambda rows: find(rows, 'focused-napplet-name') is not None
                          and label(find(rows, 'focused-napplet-name')) == title, title)
 
+    def type_after_menu(self):
+        """Cover a field that has a draft with the napplet menu, then type without tapping the field again."""
+        self.press('shell-napplet-menu')
+        self.press('shell-menu-done')
+        self.driver.wait(lambda rows: find(rows, 'shell-menu-done') is None and bool(in_napplet(rows)), 'the napplet')
+        time.sleep(1)
+        self.adb('shell', 'input', 'text', 'More')
+        draft = self.marker + 'More'
+        self.driver.wait(lambda rows: any(node.get('text') == draft for node in in_napplet(rows)), 'text typed after the menu closed')
+        self.step('typing-continues-after-a-menu', {'text': draft})
+        return draft
+
     def memory(self):
         """Open more napplets than can stay loaded. State Lab 2 is open and idle when this starts."""
         self.open_lab('close-lab')
         self.type_text(self.marker)
         self.expect_text(lambda text: text == 'Unsaved', 'an unsaved draft')
+        draft = self.type_after_menu()
         for _ in range(8):
             self.open_lab('ux-lab')
             self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
@@ -267,9 +280,9 @@ class Journey:
         self.open_card('Close Lab 1')
         self.expect_text(lambda text: text == 'Unsaved', 'the draft kept in memory')
         nodes = self.driver.nodes()[1]
-        if find(nodes, 'reload-notice') is not None or not any(node.get('text') == self.marker for node in in_napplet(nodes)):
+        if find(nodes, 'reload-notice') is not None or not any(node.get('text') == draft for node in in_napplet(nodes)):
             raise CheckFailed('The napplet with unsaved work was reloaded')
-        self.step('unsaved-work-stays-loaded', {'draft': self.marker})
+        self.step('unsaved-work-stays-loaded', {'draft': draft})
 
     def run(self):
         npub, seconds = self.launch(first=True)

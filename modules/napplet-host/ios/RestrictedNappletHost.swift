@@ -58,7 +58,6 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private var closeCheckDeadline: TimeInterval = 0
   private var restoredEditorArmed = false
   private var guestFrame: WKFrameInfo?
-  private var verifiedJournal = false
   private var editingAtDeparture = false
   private var keyboardDismissed = false
   private var keyboardVisible = false
@@ -187,7 +186,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       let view = webView, let expectedURL, view.url == expectedURL else { return }
     let hasEditing = value["editing"] != nil
     guard Set(value.keys) == (hasEditing ? ["id", "generation", "editing"] : ["id", "generation"]),
-      !hasEditing || (verifiedJournal && (id.hasPrefix("restore-") || id.hasPrefix("resume-")) && (value["editing"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true) else { return }
+      !hasEditing || ((id.hasPrefix("restore-") || id.hasPrefix("resume-")) && (value["editing"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true) else { return }
     requestEditorInput = value["editing"] as? Bool
     closeCheckId = id
     if id.hasPrefix("resume-"), active || !RoutingTransport.shared.armCheckpoint(generation, id: id) { return }
@@ -231,7 +230,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
       else if id.hasPrefix("resume-"), active || !RoutingTransport.shared.finishCheckpoint(generation, id: id) { guarded = "unknown" }
     }
     var receipt: [String: Any] = ["type": "close-check", "sessionId": sessionId ?? "", "generation": generation, "id": id, "state": guarded]
-    if guarded == "clean", verifiedJournal {
+    if guarded == "clean" {
       if id.hasPrefix("resume-") {
         let intent = requestEditorInput ?? editingAtDeparture
         receipt["editing"] = intent
@@ -253,8 +252,8 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     updateInputActivity()
   }
   private func traceEditor(_ message: String) {
-    if ProcessInfo.processInfo.environment["HYPERGOLIC_JOURNAL_FOCUS_TRACE"] == "1" {
-      FileHandle.standardError.write(Data(("Journal editor " + message + "\n").utf8))
+    if ProcessInfo.processInfo.environment["HYPERGOLIC_EDITOR_FOCUS_TRACE"] == "1" {
+      FileHandle.standardError.write(Data(("Editor focus " + message + "\n").utf8))
     }
   }
 
@@ -282,7 +281,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }
   private static func textResponder(in view: WKWebView) -> Bool { responder(in: view) is UITextInput }
   private func captureEditing() {
-    if verifiedJournal && active && !inputBlocked, let view = webView {
+    if active && !inputBlocked, let view = webView {
       editingAtDeparture = !keyboardDismissed && (keyboardVisible || Self.textResponder(in: view))
       traceEditor("departure editing=\(editingAtDeparture) keyboard=\(keyboardVisible) responder=\(Self.textResponder(in: view))")
     }
@@ -290,8 +289,12 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
 
   func setInputBlocked(_ blocked: Bool) {
     guard inputBlocked != blocked else { return }
-    if blocked { captureEditing() }
-    if verifiedJournal { traceEditor("gate blocked=\(blocked) armed=\(restoredEditorArmed) active=\(active)") }
+    if blocked {
+      captureEditing()
+      // A sheet that covers someone's typing gives the keyboard back when it closes.
+      if active && editingAtDeparture { restoredEditorArmed = true }
+    }
+    traceEditor("gate blocked=\(blocked) armed=\(restoredEditorArmed) active=\(active)")
     focusEpoch &+= 1
     inputBlocked = blocked
     if blocked { webView?.endEditing(true) }
@@ -312,7 +315,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   }
 
   // An AX-focused field or document.activeElement alone can survive a UIKit dismissal.
-  // Reacquire both responders, only for the exact field still marked by the verified restore.
+  // Reacquire both responders, only for the exact field the guest still marks.
   private func focusRestoredEditor() {
     guard restoredEditorArmed, live, ready, loaded, !disposed, active, !inputBlocked,
       settledFocusEpoch != focusEpoch, UIApplication.shared.applicationState == .active,
@@ -345,7 +348,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private func canContinueEditor(_ epoch: UInt64, view: WKWebView) -> Bool {
     if let window = view.window, let other = Self.responder(in: window), !other.isDescendant(of: view),
       other is UITextInput || other is UIControl { return false }
-    return verifiedJournal && epoch == focusEpoch && restoredEditorArmed && live && ready && loaded && !disposed &&
+    return epoch == focusEpoch && restoredEditorArmed && live && ready && loaded && !disposed &&
       active && !RoutingTransport.shared.coversInput(generation, blocked: inputBlocked) && view.url == expectedURL && UIApplication.shared.applicationState == .active &&
       view.window?.isKeyWindow == true && view.window?.rootViewController?.presentedViewController == nil
   }
@@ -363,17 +366,18 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
   private static func editorScript(focus: Bool) -> String {
     """
     (() => {
-      const field = document.querySelector('[role="group"][aria-label="Entry editor"] [data-hypergolic-restored-editor=""]');
-      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
-        !field.matches('input[aria-label="Entry title"],textarea[aria-label="Entry body"],input[aria-label="Links to notes, people or relays"]')) return false;
+      const field = document.querySelector('[data-hypergolic-restored-editor=""]');
+      const text = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+      if (!text && !(field instanceof HTMLElement && field.isContentEditable)) return false;
       const current = document.activeElement;
       if (current && current !== field && current !== document.body && current !== document.documentElement) return false;
       if (!\(focus)) return true;
+      const range = !text && getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
       const {selectionStart, selectionEnd, selectionDirection} = field;
-      if (selectionStart === null || selectionEnd === null) return false;
       field.blur();
       field.focus({preventScroll:true});
-      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection || 'none');
+      if (text && selectionStart !== null && selectionEnd !== null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection || 'none');
+      if (range && field.contains(range.startContainer)) { getSelection().removeAllRanges(); getSelection().addRange(range); }
       return document.hasFocus() && document.activeElement === field;
     })()
     """
@@ -543,11 +547,6 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     }
     configuration = publishedConfiguration
     configurationSource = input.configuration
-    verifiedJournal = publishedConfiguration?.domains.contains("storage") == true &&
-      input.claims.identifier == "workspace-journal" &&
-      input.claims.publisher == "b902388aa1e557a54b91081dfaf431fffd22739c1eac2502f3bdc9b3e6522278" &&
-      input.claims.eventId == "54ae23083f1dccfaecf88e0df7281d6c9f1502dc31f288c127379169a36f53e2" &&
-      input.claims.aggregateHash == "4b916fa338865a96e18ff1c4d9468eb6de8040a2bae4d2b90b65fccaa3819573"
     publishedReader = PublishedArtifactReadOwner(claimed: claimed, domains: publishedConfiguration?.domains ?? ["theme"], manifestFormat: input.manifestFormat, appData: publishedConfiguration?.appData, legacyReadOnly: publishedConfiguration?.legacyReadOnly?.metadata, cvmProfile: publishedConfiguration?.cvmProfile)
     publishedSource = raw
     // Loaded verified read views survive suspension. Native stream/approval/transfer
@@ -680,13 +679,11 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     controller.addUserScript(WKUserScript(source: pageDiagnosticSource(url: url),
       injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
     let view = WKWebView(frame: bounds, configuration: configuration)
-    if verifiedJournal {
-      let touch = JournalDirectTouch { [weak self] in
-        guard let self, self.active, !self.inputBlocked else { return }
-        self.cancelRestoredFocus("touch")
-      }
-      view.addGestureRecognizer(touch)
+    let touch = DirectTouch { [weak self] in
+      guard let self, self.active, !self.inputBlocked else { return }
+      self.cancelRestoredFocus("touch")
     }
+    view.addGestureRecognizer(touch)
     view.navigationDelegate = self
     view.uiDelegate = self
     view.isOpaque = false
@@ -1323,7 +1320,7 @@ private final class DiagnosticReceiver: NSObject, WKScriptMessageHandlerWithRepl
 
 
 /// Hit testing can visit a covered view without delivering the modal's tap to it.
-@MainActor private final class JournalDirectTouch: UIGestureRecognizer {
+@MainActor private final class DirectTouch: UIGestureRecognizer {
   let began: () -> Void
   init(_ began: @escaping () -> Void) {
     self.began = began

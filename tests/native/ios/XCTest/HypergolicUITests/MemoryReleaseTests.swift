@@ -28,6 +28,7 @@ final class MemoryReleaseTests: XCTestCase {
     field.tap()
     field.typeText(Self.draft)
     try until("An unsaved draft") { self.app.webViews.staticTexts["Unsaved"].firstMatch.exists }
+    let draft = try typeAfterMenu(field)
     // More than enough to need room twice. The UX Lab cannot say whether it has unsaved work.
     for _ in 0..<8 {
       _ = try open("ux-lab")
@@ -40,9 +41,21 @@ final class MemoryReleaseTests: XCTestCase {
     try until("The reload notice", timeout: 30) { notice.exists }
     capture("an-idle-napplet-was-unloaded-and-says-so")
     try show(unsaved)
-    try until("The draft kept in memory", timeout: 30) { field.exists && field.value as? String == Self.draft }
+    try until("The draft kept in memory", timeout: 30) { field.exists && field.value as? String == draft }
     XCTAssertFalse(app.buttons["reload-dismiss"].exists, "The napplet with unsaved work was reloaded")
     capture("unsaved-work-stays-loaded")
+  }
+
+  /// Covers a field that has a draft with the napplet menu, then types without tapping the field again.
+  private func typeAfterMenu(_ field: XCUIElement) throws -> String {
+    try until("The keyboard") { self.app.keyboards.firstMatch.exists }
+    try press("shell-napplet-menu")
+    try press("shell-menu-done")
+    try until("The keyboard after the menu closed", timeout: 10) { self.app.keyboards.firstMatch.exists }
+    app.typeText(" and more")
+    try until("Text typed after the menu closed") { field.value as? String == Self.draft + " and more" }
+    capture("typing-continues-after-a-menu")
+    return Self.draft + " and more"
   }
 
   /// Opens a new copy of a test napplet and returns its title.

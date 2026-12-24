@@ -418,7 +418,7 @@ Use **Save entry** for journal entries you want to keep across those transitions
 On iPhone, the checkpoint can also remember that the user was typing when they
 left Journal. This flag stays in memory. While a native permission sheet is
 open, the sheet owns keyboard input. When it closes, Journal can resume typing
-at the saved selection. Choosing **Done** before leaving keeps the keyboard
+at the saved selection, as in [any napplet](architecture.md). Choosing **Done** before leaving keeps the keyboard
 dismissed on return.
 
 To check this on a phone, leave the caret in the middle of an unfinished entry,

@@ -1,4 +1,4 @@
-import {installMappletsTouchSelection, mappletsTouchStyle} from './reviewed-mapplets-touch';
+import {installEditorFocus, installTouchDrag} from './guest-input';
 
 /** Trusted top-document control; native calls never enter the guest namespace. */
 let mediaActive = true;
@@ -87,7 +87,8 @@ function installWebAudioGate(isActive: () => boolean) {
   };
 }
 /** Executes before publisher scripts in the opaque guest. Captures the parent and DOM methods. */
-function guestMediaGate(selectors: readonly [string, string], installAudio: typeof installWebAudioGate, installInput?: (allowed: () => boolean) => () => void): void {
+function guestMediaGate(selectors: readonly [string, string], installAudio: typeof installWebAudioGate,
+  installFocus: typeof installEditorFocus, installDrag: typeof installTouchDrag): void {
   const [buttonSelector, editableSelector] = selectors;
   const owner = window.parent;
   const sourceOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype,'source')!.get!);
@@ -118,7 +119,8 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
         event.target instanceof Element && event.target.closest(buttonSelector) &&
         !event.target.closest(editableSelector)) event.preventDefault();
   }, true);
-  const cancelInput = installInput?.(() => !inputBlocked && !inputEnded && !document.hidden);
+  const mayInput = () => !inputBlocked && !inputEnded && !document.hidden;
+  const cancelDrag = installDrag(mayInput), editor = installFocus(mayInput);
   const prototype = HTMLMediaElement.prototype;
   const play = prototype.play, pause = prototype.pause;
   const query = Document.prototype.querySelectorAll.bind(document);
@@ -141,9 +143,12 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
     const wasAllowed = audioAllowed;
     active = data.active;audioAllowed = data.outputAllowed !== false;managed = data.managedOutput === true;inputBlocked = data.inputBlocked !== false;lastGesture = -Infinity;
     if (inputBlocked) {
-      cancelInput?.();
+      cancelDrag();
+      editor.hold();
       try { blur(activeElement(document)); } catch { /* Not an HTML focus target. */ }
     }
+    if (!active) editor.forget();
+    editor.resume();
     if (!active || !audioAllowed) stop();
     else if (managed && !wasAllowed) webAudio.permitResume();
     document.documentElement.toggleAttribute('data-hypergolic-game-controls', data.gameControls === true);
@@ -152,22 +157,21 @@ function guestMediaGate(selectors: readonly [string, string], installAudio: type
     if (!mayPlay() && event.target instanceof HTMLMediaElement && !getPaused.call(event.target)) pause.call(event.target);
   }, true);
   document.addEventListener('visibilitychange', event => {
-    if (document.hidden) {if (event.isTrusted) cancelInput?.();active=false;stop();}
+    if (document.hidden) {if (event.isTrusted) cancelDrag();active=false;stop();}
   }, true);
   window.addEventListener('pagehide', event => {
-    if (event.isTrusted) {inputEnded=true;cancelInput?.();}
+    if (event.isTrusted) {inputEnded=true;cancelDrag();}
     active=false;stop();
   }, true);
 }
-export function injectResourceMediaGate(html: string, mappletsTouch = false): string {
+export function injectResourceMediaGate(html: string): string {
   const head = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
   if (!head.test(html)) throw Error('Resource gate requires the leading host CSP');
-  const install = mappletsTouch ? installMappletsTouchSelection.toString() : '';
   const [buttons, editable] = gameControlSelectors();
   const controls = `:root[data-hypergolic-game-controls] ${buttons}`;
   const style = `<style>${controls}:not(${editable}, ${editable} *), ${controls} :not(${editable}, ${editable} *) {
     -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important;
   }
   @layer hypergolic { ${controls}:not(${editable}, ${editable} *) { touch-action: manipulation; } }</style>`;
-  return html.replace(head, value => `${value}${style}${mappletsTouch ? mappletsTouchStyle : ''}<script>(${guestMediaGate.toString()})((${gameControlSelectors.toString()})(), ${installWebAudioGate.toString()}${install ? `, ${install}` : ''});</script>`);
+  return html.replace(head, value => `${value}${style}<script>(${guestMediaGate.toString()})((${gameControlSelectors.toString()})(), ${installWebAudioGate.toString()}, ${installEditorFocus.toString()}, ${installTouchDrag.toString()});</script>`);
 }
