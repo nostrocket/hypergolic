@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {recentlyClosed} from '../../src/shell/recently-closed.ts';
 import { parsePublicIdentity, formatNpub } from '../../src/security/public-identity.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
 import { initialTestWorkspace, assertBundledWorkspace, bundledUXDescriptor } from '../../src/shell/fixtures.ts';
@@ -58,6 +59,24 @@ test('public account transition revokes old authority, isolates storage and rest
   const restored = transition.sessionAuthority();
   assert.equal(await database.bindStorage(registration({ user: restored.user, assertActive: restored.assertActive })).port.get('retained'), 'original identity data');
   assert.equal(vault.getSnapshot().identities.length, 2);
+});
+
+test('each account keeps its own recently closed list', async t => {
+  const {vault} = harness();
+  await vault.open();
+  const {database} = await setup(t);
+  const transition = await IdentityTransition.open({vault, database, seed: initialTestWorkspace, assertAvailable: assertBundledWorkspace});
+  const workspace = () => transition.getSnapshot().session.workspace;
+  const closed = () => recentlyClosed(workspace().getSnapshot().workspace).map(item => item.title);
+  const app = {id: 'notes-1', title: 'Notes', publisher: 'a'.repeat(64), appId: 'notes', version: 'b'.repeat(64), source: 'published', eventId: 'c'.repeat(64)} as const;
+  workspace().change(closeNapplet(openNapplet(workspace().getSnapshot().workspace, app), app.id));
+  assert.deepEqual(closed(), ['Notes']);
+  await transition.confirm(transition.preparePublicIdentity(second));
+  assert.deepEqual(closed(), []);
+  const back = transition.prepareSelect(pubkey);
+  assert(back);
+  await transition.confirm(back);
+  assert.deepEqual(closed(), ['Notes']);
 });
 
 test('switching public accounts carries open cards and restores each Home after restart', async t => {

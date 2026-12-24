@@ -10,7 +10,7 @@ import {openRoutingCatalog} from '../../src/routing/routing-catalog.ts';
 import {createIdentityErasure} from '../../src/security/identity-erasure.ts';
 import type {VaultSnapshot} from '../../src/security/identity-vault-model.ts';
 import {builtInSettings, bundledDescriptor, resolveBundledSession} from '../../src/shell/fixtures.ts';
-import {emptyWorkspace, openNapplet, snapshotWorkspace, type NappletDescriptor, type Workspace} from '../../src/shell/workspace.ts';
+import {closeNapplet, emptyWorkspace, openNapplet, snapshotWorkspace, type NappletDescriptor, type Workspace} from '../../src/shell/workspace.ts';
 import type {ShellDatabase} from '../../src/storage/database.ts';
 import {SHELL_DATABASE} from '../../src/storage/schema.ts';
 import {ShellStorageError} from '../../src/storage/ports.ts';
@@ -153,6 +153,20 @@ function rowsFor(sqlite: DiskSQLite, user: string) {
   }
   return counts;
 }
+
+test('a recently closed napplet keeps its name, and deleting the identity finds its settings', async t => {
+  const {database} = await setup(t), {settings, records} = await openSettings();
+  const card = {id: '00000000-0000-4000-8000-000000000001', title: 'Field notes', ...app, version: hex(7), source: 'published', eventId: hex(8)} as const;
+  const closed = closeNapplet(openNapplet(emptyWorkspace(), card), card.id);
+  await save(database, at(3), 'mine');
+  assert.equal((await service(database, settings, closed).data.list())[0]!.title, 'Field notes');
+  // An older app version did not record these settings, so only the workspace leads to them.
+  await settings.change(at(7), () => record);
+  await database.bindWorkspace({user: MINE, assertActive() {}}).port.save(snapshotWorkspace(closed), null);
+  await createIdentityDataEraser({database, settings, others: []})(MINE);
+  assert.equal(records.size, 0);
+  assert.equal(await database.bindWorkspace({user: MINE, assertActive() {}}).port.load(), null);
+});
 
 test('deleting an identity erases all of its napplet data and nothing of anyone else, after any interruption', async t => {
   const {database, sqlite} = await setup(t), {settings, records, fault} = await openSettings();
