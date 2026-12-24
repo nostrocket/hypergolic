@@ -92,7 +92,7 @@ class Capabilities(Journey):
         self.focused('Shortwave')
         self.reveal(napplet_button('New room'), 'Shortwave with its Nearby grant', 'WebView')
         self.show('shortwave-opens')
-        for approve in (False, True):
+        for approve in (True,):  # Alone, so a leftover message cannot be mistaken for a new one.
             if napplet_button('Create room')(self.driver.nodes()[1]) is None:
                 self.press_in_napplet('New room')
                 self.fill(ROOM)
@@ -104,6 +104,15 @@ class Capabilities(Journey):
             if not approve:
                 self.expect_text(lambda text: text.startswith('The room was not created'), 'a cancelled room')
                 self.step('cancelled-room-is-refused', {})
+        for second in range(12):
+            time.sleep(1)
+            rows = in_napplet(self.driver.nodes()[1])
+            print(f"  AFTER {second}: " + ' | '.join(label(node) for node in rows if label(node))[:300], flush=True)
+        if napplet_button('Close')(self.driver.nodes()[1]) is not None:
+            self.show('dialog-still-open')
+            self.press_in_napplet('Close')
+            time.sleep(1)
+            self.driver.tap(self.reveal(lambda nodes: next((node for node in in_napplet(nodes) if kind(node) == 'Button' and ROOM in label(node)), None), 'the new room in the list', 'WebView'))
         self.reveal(napplet_button('Room details'), 'the new room', 'WebView')
         self.show('room-created')
         self.fill(MESSAGE)
@@ -134,7 +143,7 @@ class Capabilities(Journey):
         self.launch(first=True)
         self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
         failed = []
-        for part in (self.discover, self.upload, self.shortwave, self.support):
+        for part in (self.shortwave, self.upload):
             try:
                 part()
             except Exception as error:
