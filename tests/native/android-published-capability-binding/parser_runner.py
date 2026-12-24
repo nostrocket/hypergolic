@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="published-capability-parser-") as temp:
     operations = Path(temp) / "NativeOutboxPlan.kt"
     operations.write_text("package org.nostrocket.hypergolic.host\ninternal object NativeOutboxPlan {\n" + "\n".join(constants) + "\n}\n")
     subprocess.run(["javac", "-Xlint:all", "-Werror", "-d", str(classes),
-                    str(HOST / "PublishedCapabilityBinding.java"), str(HOST / "CapabilityLeaseRegistry.java")], check=True)
+                    str(HOST / "CapabilityDefinition.java"), str(HOST / "PublishedCapabilityBinding.java"), str(HOST / "CapabilityLeaseRegistry.java")], check=True)
     subprocess.run(["java", "-cp", COMPILER_CP, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-no-stdlib", "-no-reflect", "-classpath", f"{classes}:{STDLIB}:{JSON}",
                     "-d", str(classes), str(HOST / "NativeCanonicalJSON.kt"), str(HOST / "NativeAppDataPolicy.kt"), str(HOST / "CapabilityConfiguration.kt"), str(HOST / "LegacyReadOnlyContext.kt"),

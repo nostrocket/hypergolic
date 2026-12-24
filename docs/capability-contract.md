@@ -65,10 +65,18 @@ once for TypeScript, Android and iOS:
 | `fixtures` | The exact grants of each bundled napplet. |
 | `limits` | Sizes, counts and lifetimes of requests. The `ForFocused` counts are the places kept for the napplet on screen. |
 
-`tests/runtime/capability-definition.test.ts` compares the TypeScript, Java, Kotlin
-and Swift copies with this file, and runs the shell's registration check against
-every dependency. A definition entry grants nothing. Each host still checks its own
-registration before it accepts a request.
+`node scripts/generate-capabilities.mjs` turns this file into one table for each host.
+Run it after every change, and commit the results:
+
+- `src/runtime/capability-definition.ts`
+- `modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/CapabilityDefinition.java`
+- `modules/napplet-host/ios/CapabilityDefinition.swift`
+
+The tables only hold data, and an entry grants nothing. Android and iOS each keep
+their own hand-written check of a registration, and refuse it before any request runs.
+`tests/runtime/capability-definition.test.ts` fails when a table is out of date. It also
+runs the shell's registration check against every dependency, and compares the native
+request limits, which are still written by hand.
 
 ## Reviewed v0.6.0 profiles
 

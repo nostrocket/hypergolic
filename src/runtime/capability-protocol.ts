@@ -8,13 +8,13 @@ import { parseRelayQuery, type RelayQueryRequest } from '../network/relay-query-
 import { parseCountRequest, type CountRequest } from '../count/count-contract.ts';
 import { LIMITS, type Scope } from '../storage/ports.ts';
 
-import {REVIEWED_DATA_ACCESS, REVIEWED_DATA_DOMAINS} from './reviewed-data-access.ts';
-import {isCvmProfile, type CvmProfile} from '../cvm/cvm-profile.ts';
+import {CAPABILITY_DOMAINS, CAPABILITY_LIMITS, CAPABILITY_PROFILES, PUBLISHED_ONLY_DOMAINS, REQUIRED_DOMAINS, REQUIRED_PROFILES} from './capability-definition.ts';
 
-export const CAPABILITY_LIMITS = Object.freeze({ messageBytes: 2 * 1024 * 1024, sessionRequests: 1024 });
-export const SUPPORTED_CAPABILITY_DOMAINS = Object.freeze(['identity', 'storage', 'theme', 'relay', 'resource', 'upload', 'link', 'intent', 'inc', 'notify', 'config', 'outbox', 'keys', 'media', 'common', 'cvm', 'lists', 'fs', 'gamepad', 'neighbor', 'count', 'catalog', 'system']);
+export {CAPABILITY_LIMITS};
 // Published and bundled admission use the same reviewed domain set; operations still enforce grants.
-const NATIVE_CAPABILITY_DOMAINS = SUPPORTED_CAPABILITY_DOMAINS;
+export const SUPPORTED_CAPABILITY_DOMAINS: readonly string[] = Object.freeze([...CAPABILITY_DOMAINS]);
+type ProfileName = keyof typeof CAPABILITY_PROFILES;
+export type SelectedProfiles = {readonly [Name in ProfileName]?: typeof CAPABILITY_PROFILES[Name]['values'][number]};
 export const IDENTITY_OPERATIONS = ['identity.getPublicKey', 'identity.getRelays', 'identity.getProfile',
   'identity.getFollows', 'identity.getMutes', 'identity.getBlocked', 'identity.getList',
   'identity.getZaps', 'identity.getBadges'] as const;
@@ -31,13 +31,12 @@ export function canDeferCapability(type: string): boolean {
 export type IdentityOperation = typeof IDENTITY_OPERATIONS[number];
 export type StorageOperation = typeof STORAGE_OPERATIONS[number];
 export type CapabilityOperation = IdentityOperation | StorageOperation | CommonOperation | 'count.query' | 'relay.query' | 'outbox.query' | 'outbox.getEvent' | 'outbox.resolveRelays';
-export interface NativeRegistration {
+export interface NativeRegistration extends SelectedProfiles {
   readonly sessionId: string; readonly generation: string; readonly epoch: number;
   readonly user: string; readonly publisher: string; readonly appId: string;
   readonly version: string; readonly instanceId: string;
   readonly root?: RootIdentity; readonly snapshot?: SnapshotIdentity;
-  readonly dataAccessProfile?: typeof REVIEWED_DATA_ACCESS;
-  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext; readonly commonProfile?: 'social-v1'; readonly cvmProfile?: CvmProfile; readonly mediaProfile?: 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'; readonly fsProfile?: 'documents-tree-v1'; readonly resourceProfile?: 'hashtree-read-v1';
+  readonly fixture: string; readonly domains: readonly string[]; readonly appData?: AppDataContext; readonly legacyReadOnly?: LegacyReadOnlyContext;
 }
 export type CapabilityRequest = CountRequest | CommonRequest | OutboxReadRequest | RelayQueryRequest | Readonly<{ type: IdentityOperation; id: string; listType?: string }>
   | Readonly<{ type: StorageOperation; id: string; key?: string; value?: string; scope: Scope }>;
@@ -57,41 +56,51 @@ function fields(value: Record<string, unknown>, required: readonly string[], opt
   const allowed = new Set([...required, ...optional]);
   if (required.some(key => !Object.prototype.hasOwnProperty.call(value, key)) || Object.keys(value).some(key => !allowed.has(key))) invalid();
 }
+/** Whether a napplet's grants and fixture allow a reviewed profile. */
+export function meetsProfile(name: ProfileName, domains: readonly string[], fixture = 'published'): boolean {
+  const {allOf, anyOf, fixtures}: Readonly<Record<'allOf' | 'anyOf' | 'fixtures', readonly string[]>> = CAPABILITY_PROFILES[name];
+  const granted = new Set(domains);
+  return fixtures.includes(fixture) && allOf.every(domain => granted.has(domain)) &&
+    (!anyOf.length || anyOf.some(domain => granted.has(domain)));
+}
+function selectedProfiles(data: Record<string, unknown>, domains: readonly string[]): SelectedProfiles {
+  const selected: Record<string, unknown> = {};
+  for (const [name, {values}] of Object.entries(CAPABILITY_PROFILES)) {
+    if (!Object.prototype.hasOwnProperty.call(data, name)) continue;
+    if (!values.some(value => value === data[name]) || !meetsProfile(name as ProfileName, domains, String(data.fixture))) return invalid();
+    selected[name] = data[name];
+  }
+  const granted = new Set(domains);
+  if (Object.entries(REQUIRED_PROFILES).some(([domain, name]) => granted.has(domain) && !(name in selected))) return invalid();
+  return selected as SelectedProfiles;
+}
+function validDomains(value: unknown, fixture: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  const granted = new Set(value);
+  return granted.size === value.length && value.every(domain => SUPPORTED_CAPABILITY_DOMAINS.includes(domain) &&
+    (REQUIRED_DOMAINS[domain] ?? []).every(required => granted.has(required)) &&
+    (fixture === 'published' || !PUBLISHED_ONLY_DOMAINS.includes(domain)));
+}
 export function decodeNativeRegistration(value: unknown): NativeRegistration {
   const data = record(value);
-  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],['dataAccessProfile','fsProfile','root','snapshot','commonProfile','cvmProfile','mediaProfile','resourceProfile','appData','legacyReadOnly']);
+  fields(data, ['sessionId', 'generation', 'epoch', 'user', 'publisher', 'appId', 'version', 'instanceId', 'fixture', 'domains'],[...Object.keys(CAPABILITY_PROFILES),'root','snapshot','appData','legacyReadOnly']);
   const appId=text(data.appId,1024), snapshot=captureSnapshotIdentity(data.snapshot,appId);
   const root = captureRootIdentity(data.root,appId,data.publisher);
   if ((snapshot || root) && (data.fixture !== 'published' || Object.prototype.hasOwnProperty.call(data,'appData') || Object.prototype.hasOwnProperty.call(data,'legacyReadOnly'))) return invalid();
-  if (!Array.isArray(data.domains) || data.domains.length > NATIVE_CAPABILITY_DOMAINS.length ||
-      data.domains.some(domain => !NATIVE_CAPABILITY_DOMAINS.includes(domain)) || new Set(data.domains).size !== data.domains.length ||
-      data.domains.includes('neighbor') && data.fixture !== 'published' ||
-      data.domains.includes('lists') && !data.domains.includes('relay')) return invalid();
-  const domains = data.domains as string[];
-  const reviewedData = Object.prototype.hasOwnProperty.call(data, 'dataAccessProfile');
-  if (reviewedData && (data.dataAccessProfile !== REVIEWED_DATA_ACCESS || data.fixture !== 'published' ||
-      !REVIEWED_DATA_DOMAINS.some(domain => domains.includes(domain)))) return invalid();
-  if(Object.prototype.hasOwnProperty.call(data,'commonProfile')&&(data.commonProfile!=='social-v1'||data.fixture!=='published'||!data.domains.includes('common')||!data.domains.includes('identity')||!data.domains.some(d=>d==='relay'||d==='outbox')))return invalid();
-  const cvmProfile = isCvmProfile(data.cvmProfile) ? data.cvmProfile : undefined;
-  if (Object.prototype.hasOwnProperty.call(data, 'cvmProfile') && (!cvmProfile || data.fixture !== 'published' || !data.domains.includes('cvm'))) return invalid();
-  if (domains.includes('cvm') && !cvmProfile) return invalid();
-  const appData=Object.prototype.hasOwnProperty.call(data,'appData')?captureAppDataContext(data.appData,{publisher:publicKey(data.publisher),appId:text(data.appId,1024),fixture:identifier(data.fixture),domains:data.domains as string[]}):null;
+  if (!validDomains(data.domains, data.fixture)) return invalid();
+  const {domains} = data;
+  const profiles = selectedProfiles(data, domains);
+  const appData=Object.prototype.hasOwnProperty.call(data,'appData')?captureAppDataContext(data.appData,{publisher:publicKey(data.publisher),appId:text(data.appId,1024),fixture:identifier(data.fixture),domains}):null;
   const legacy = data.legacyReadOnly;
   if (legacy !== undefined && data.fixture !== 'published') return invalid();
   const legacyReadOnly = legacy === undefined ? undefined : captureLegacyReadOnly(legacy, {
     publisher: publicKey(data.publisher), appId: text(data.appId, 1024), version: publicKey(data.version),
     eventId: publicKey(record(legacy).eventId), htmlHash: publicKey(record(legacy).htmlHash),
-  }, data.domains as string[]);
-  const tree = Object.prototype.hasOwnProperty.call(data,'fsProfile');
-  if (tree && (data.fsProfile !== 'documents-tree-v1' || data.fixture !== 'published' || !data.domains.includes('fs'))) return invalid();
-  const hashtree=Object.prototype.hasOwnProperty.call(data,'resourceProfile');
-  if(hashtree && (data.resourceProfile !== 'hashtree-read-v1' || !['published','resource-lab'].includes(String(data.fixture)) || !data.domains.includes('resource'))) return invalid();
-  const liveMedia=Object.prototype.hasOwnProperty.call(data,'mediaProfile');
-  if(liveMedia&&(data.mediaProfile!=='finite-live-mp3-v1'&&data.mediaProfile!=='owners-foreground-v1'&&data.mediaProfile!=='owners-progressive-audio-v1'&&data.mediaProfile!=='owners-background-audio-v1'||data.fixture!=='published'||!data.domains.includes('media')))return invalid();
-  return Object.freeze({ ...(reviewedData ? {dataAccessProfile: REVIEWED_DATA_ACCESS} : {}), ...(tree ? {fsProfile:'documents-tree-v1' as const} : {}), ...(hashtree?{resourceProfile:'hashtree-read-v1' as const}:{}),...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),...(liveMedia?{mediaProfile:data.mediaProfile as 'finite-live-mp3-v1' | 'owners-foreground-v1' | 'owners-progressive-audio-v1' | 'owners-background-audio-v1'}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
+  }, domains);
+  return Object.freeze({ ...profiles, ...(root?{root}:{}),...(snapshot?{snapshot}:{}),...(legacyReadOnly?{legacyReadOnly}:{}),...(appData?{appData}:{}),sessionId: identifier(data.sessionId), generation: identifier(data.generation),
     epoch: revision(data.epoch), user: publicKey(data.user), publisher: publicKey(data.publisher),
     appId, version: publicKey(data.version), instanceId: identifier(data.instanceId),
-    fixture: identifier(data.fixture), ...(cvmProfile ? {cvmProfile} : {}), ...(data.commonProfile==='social-v1'?{commonProfile:'social-v1' as const}:{}), domains: Object.freeze([...data.domains].sort()) });
+    fixture: identifier(data.fixture), domains: Object.freeze([...domains].sort()) });
 }
 export function parseCapabilityRequest(value: unknown): CapabilityRequest {
   const data = record(value);

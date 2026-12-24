@@ -1,5 +1,5 @@
 import type {NostrEvent} from 'nostr-tools/pure';
-import type {NativeRegistration} from '../runtime/capability-protocol.ts';
+import {meetsProfile,type NativeRegistration} from '../runtime/capability-protocol.ts';
 import {captureEventSnapshot} from '../security/event-snapshot.ts';
 import {verifyQueryEvent,parseQueryFilters,type QueryFilter} from '../network/relay-query-contract.ts';
 import type {RelayQueryResult} from '../network/native-relay-query.ts';
@@ -7,7 +7,7 @@ import {latestIdentityEvent} from '../identity/identity-contract.ts';
 import {assertOutboxEventFrameFits} from '../outbox/publication-contract.ts';
 import type {OutboxPublicationPlan} from '../outbox/publication-plan.ts';
 import {parseCommonRequest,CommonError,type CommonSocialRequest} from './common-contract.ts';
-import {COMMON_SOCIAL_PROFILE,deriveCommonSocial,validateCommonSocialIntent} from './social-template.ts';
+import {deriveCommonSocial,validateCommonSocialIntent} from './social-template.ts';
 export type CommonSocialPlan=Readonly<{request:CommonSocialRequest;route:'relay'|'outbox';basis:NostrEvent|null;
   target:NostrEvent|null;publication:OutboxPublicationPlan|null}>;
 export type CommonSocialPlanner=ReturnType<typeof createCommonSocialPlanner>;
@@ -17,8 +17,7 @@ export type CommonPlanningPort=Readonly<{
   publication(event:unknown,id:string,registration:NativeRegistration,signal:AbortSignal,active:()=>void):Promise<OutboxPublicationPlan>;
 }>;
 export function hasCommonSocial(registration:NativeRegistration):boolean{
-  const d=registration.domains;
-  return registration.fixture==='published'&&registration.commonProfile===COMMON_SOCIAL_PROFILE&&d.includes('common')&&d.includes('identity')&&(d.includes('relay')||d.includes('outbox'));
+  return registration.commonProfile!==undefined&&meetsProfile('commonProfile',registration.domains,registration.fixture);
 }
 async function boundedSocial<T>(signal:AbortSignal,assertActive:()=>void,work:(signal:AbortSignal,active:()=>void)=>Promise<T>):Promise<T>{
   const controller=new AbortController(),stop=()=>controller.abort();let closed=false;
