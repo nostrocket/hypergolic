@@ -16,6 +16,10 @@
     "android-published-wss/runner.py": {
       "linux": []
     },
+    "capability-lease/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
+    },
     "event-summary/run.py": {
       "linux": ["--platform", "android"],
       "macos": ["--platform", "ios"]

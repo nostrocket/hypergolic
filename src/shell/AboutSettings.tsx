@@ -6,7 +6,7 @@ import { useShellStyles, type ShellFonts, type ShellPalette } from './theme';
 
 const repository = 'https://github.com/nostrocket/hypergolic';
 const links = [
-  ['Website', 'https://hypergolic.space'],
+  ['Website', 'https://hypergolic.sh'],
   ['Releases and downloads', `${repository}/releases`],
   ['Help and feedback', `${repository}/issues`],
   ['Privacy', `${repository}/blob/main/docs/privacy.md`],

@@ -50,8 +50,8 @@ export function createSavedDataService({database, settings, identity, native}: S
       const apps = await binding.port.apps(), rows: SavedNapplet[] = [];
       await inTurn(apps, async app => {
         if (!app.bytes && !await hasSettings(settings, owner, await binding.port.versions(app))) return;
-        const {sessions, pins = []} = workspace(), cards = sessions.filter(same(app));
-        const known = cards[0] ?? pins.find(same(app)), ours = builtInTitle(app.publisher, app.appId);
+        const {sessions, pins = [], closed = []} = workspace(), cards = sessions.filter(same(app));
+        const known = cards[0] ?? [...pins, ...closed].find(same(app)), ours = builtInTitle(app.publisher, app.appId);
         rows.push(Object.freeze({...app, title: ours ?? known?.title ?? publishedAppLabel(app.appId), openCards: cards.length, builtIn: ours !== undefined}));
       });
       owner.assertActive();
@@ -93,7 +93,7 @@ export function createIdentityDataEraser({database, settings, others, caches}: S
         if (error instanceof ShellStorageError && error.code === 'CORRUPT_STORAGE') return null;
         throw error;
       });
-      const published = [...record?.snapshot.sessions ?? [], ...record?.snapshot.pins ?? []].filter(item => item.source === 'published');
+      const published = [...record?.snapshot.sessions ?? [], ...record?.snapshot.pins ?? [], ...record?.snapshot.closed ?? []].filter(item => item.source === 'published');
       await clearSettings(settings, owner, [...versions, ...published, ...builtInSettings]);
       await inTurn(stores, store => store.eraseUser(user));
       // The database goes after the settings because it records which ones exist.

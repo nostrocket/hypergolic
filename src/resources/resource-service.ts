@@ -2,6 +2,7 @@ import {readHashtree, type HashtreeDecrypt} from './hashtree-read.ts';
 import {resolveHashtreeRoot} from './hashtree-root.ts';
 import {MAX_HTML_BYTES} from '../napplets/artifact-limits.ts';
 import {UPDATE_RESOURCE_MS, updateResourceMime} from './resource-update.ts';
+import {authorityEvents} from '../runtime/authority-events.ts';
 import { RequestHistory } from '../runtime/request-history.ts';
 import { createResourceScheduler } from './resource-scheduler.ts';
 import { mapResourceItems } from './bounded-map.ts';
@@ -61,7 +62,7 @@ authority = {nativeToken: original.nativeToken, assertActive() {
   return remaining;
 }};
 pending.set(request.id, controller);
-const watcher = setInterval(() => { try { active(undefined, authority); } catch { controller.abort(); } }, 25);
+const unwatch = authorityEvents.abortWith(controller, () => active(undefined, authority));
 try {
   // A verified sibling may keep the batch alive. Each item keeps its own original
   // deadline unless this item independently proves a signed, scoped version file.
@@ -99,7 +100,7 @@ try {
     aggregate += item.value.bytes.byteLength;if(!item.value.updateHash)publicBytes+=item.value.bytes.byteLength;return item;
   });
   return { type: 'resource.bytesMany.result', id: request.id, items };
-} finally { controller.abort(); clearTimeout(timer); clearInterval(watcher); pending.delete(request.id); }
+} finally { controller.abort(); clearTimeout(timer); unwatch(); pending.delete(request.id); }
 }
 async function nostr(resolvers: ResourceResolvers, active: Active, reference: string, signal: AbortSignal, authority: ResourceAuthority): Promise<Uint8Array<ArrayBuffer>> {
   if (!resolvers.query) throw new ResourceError('unsupported-scheme');

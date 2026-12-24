@@ -1,5 +1,6 @@
 import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
+import {authorityEvents} from '../../src/runtime/authority-events.ts';
 import {finalizeEvent} from 'nostr-tools/pure';
 import {createRelaySubscriptions,type NativeRelayStreamPort} from '../../src/network/relay-subscriptions.ts';
 import {createRelaySubscriptionBroker,type NativeRelaySubscriptionPort} from '../../src/runtime/relay-subscription-broker.ts';
@@ -45,9 +46,9 @@ test('native pause winning the RN race retains intent and does not lose an event
   const h=harness(t),token=h.admit();h.setForeground(false);h.frame();assert.equal(h.calls[0]!.stopped,1);assert.ok(h.native.isActive(token));assert.deepEqual(h.messages,[]);
   h.setForeground(true);h.manager.setForeground(true);assert.equal(h.calls.length,2);h.frame(1);assert.equal(h.messages.length,1);h.frame();assert.equal(h.messages.length,1);
 });
-test('native revocation stops live socket intent even when no frame or identity callback reaches RN',async t=> {
+test('native revocation stops live socket intent even when no frame or identity callback reaches RN',t=> {
   const h=harness(t),token=h.admit();h.rows.get(token)!.active=false;
-  await new Promise(resolve=>setTimeout(resolve,40));assert.equal(h.calls[0]!.stopped,1);h.frame();assert.deepEqual(h.messages,[]);
+  authorityEvents.changed();assert.equal(h.calls[0]!.stopped,1);h.frame();assert.deepEqual(h.messages,[]);
   h.manager.setForeground(false);h.manager.setForeground(true);assert.equal(h.calls.length,1);
 });
 test('owner revocation while suspended denies reconnect and old-generation delivery',t=> {
@@ -83,12 +84,12 @@ test('configured-destination denial sends a terminal only through the exact acce
   assert.equal(h.messages.length,1);
 });
 
-test('renderer capacity holds raw stream messages until an acknowledgement frees a slot',async t=>{
+test('renderer capacity holds raw stream messages until an acknowledgement frees a slot',t=>{
   const h=harness(t);let capacity=false;h.native.canSend=()=>capacity;
   const token=h.admit();h.frame();
   h.calls[0]!.frame(JSON.stringify(['EOSE',h.calls[0]!.sub]));
   assert.deepEqual(h.messages,[]);assert.ok(h.native.isActive(token));
   capacity=true;
-  await new Promise(resolve=>setTimeout(resolve,40));
+  authorityEvents.changed();
   assert.deepEqual(h.messages.map(message=>(message as {type:string}).type),['relay.event','relay.eose']);
 });
