@@ -1,3 +1,4 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {CommonSocialPlan,CommonSocialPlanner} from './social-plan.ts';
 import {CommonError} from './common-contract.ts';
@@ -25,14 +26,14 @@ export class CommonApprovalPreparation{
     if(!this.foreground()||!this.rows.includes(row)||row.controller.signal.aborted||!this.native.isLive(row.taken.lease))throw new CommonError('user-denied');
   }
   private async resolve(row:Preparing){
-    const watch=setInterval(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===row.taken.origin);}},25);
+    const unwatch=authorityEvents.watch(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===row.taken.origin);}});
     const deadline=setTimeout(()=>row.controller.abort(),15_000);let plan:CommonSocialPlan|undefined,transferred=false;
     try{
       this.active(row);plan=await this.planner!.plan(row.taken.commonRequest,row.taken.commonRegistration!,row.controller.signal,()=>this.active(row));this.active(row);
       if(!plan.publication){if(!this.native.completeCommonNoop!(row.taken.lease,plan))throw new CommonError('user-denied');}
       else{if(!this.native.prepareCommon!(row.taken.lease,plan))throw new CommonError('user-denied');this.active(row);this.ready(row.taken,plan);transferred=true;}
     }catch(error){if(this.rows.includes(row))try{this.native.failCommon!(row.taken.lease,error instanceof CommonError?error.message:'relay-timeout');}catch{try{this.native.cancel(row.taken.lease);}catch{/* Native teardown still revokes its source. */}try{this.native.finish(row.taken.lease);}catch{/* Expiry remains authoritative. */}}}
-    finally{clearInterval(watch);clearTimeout(deadline);row.controller.abort();if(plan&&!transferred)this.planner!.release(plan);this.rows=this.rows.filter(value=>value!==row);this.changed();}
+    finally{unwatch();clearTimeout(deadline);row.controller.abort();if(plan&&!transferred)this.planner!.release(plan);this.rows=this.rows.filter(value=>value!==row);this.changed();}
   }
   cancel(matches:(origin:ApprovalOrigin)=>boolean){
     const removed=this.rows.filter(row=>matches(row.taken.origin));this.rows=this.rows.filter(row=>!matches(row.taken.origin));

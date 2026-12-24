@@ -30,9 +30,8 @@ Other selected capabilities have their own references: [links](external-links.md
 [intent/INC](intent-inc.md) and [notifications/configuration](notifications-configuration.md).
 NAP-IDENTITY is read-only; NAP-KEYS concerns keyboard bindings. There is no
 `identity.signEvent` or `keys.sign`. Required domain tags are bare names, not ACL
-strings. Supported published domains are identity, storage, theme, relay,
-resource, upload, link, intent, inc, notify, config, outbox, keys, media, common,
-cvm, lists, fs, gamepad, neighbor, count, catalog and system. The Outbox grant
+strings. The supported published domains are listed in
+[`config/capabilities.json`](../config/capabilities.json). The Outbox grant
 covers selected Outbox operations. Raw Relay operations require a separate grant.
 [Tolerant admission](nap-support.md) never grants an unavailable domain. Keys
 allows up to 32 registered actions per verified frame. The trusted binding only
@@ -53,6 +52,23 @@ releases the shortcut for a subsequent registration.
 The selected SDK/core exports accept an unsigned `EventTemplate`. The NAP 0.31.1
 `RelayPublishMessage` signed-event type disagrees with that owning draft/API;
 never add a dummy signature to satisfy the type.
+
+## Shared definition
+
+[`config/capabilities.json`](../config/capabilities.json) defines each capability
+once for TypeScript, Android and iOS:
+
+| Section | Meaning |
+| --- | --- |
+| `domains` | Every capability a published napplet can be granted. `requiresDomains` names other grants it needs. `requiresProfile` names a profile that must accompany it. `publishedOnly` keeps it from bundled napplets. |
+| `profiles` | Named variants of a grant that the person has reviewed. A profile needs every domain in `allOf`, at least one in `anyOf`, and one of the listed `fixtures`. |
+| `fixtures` | The exact grants of each bundled napplet. |
+| `limits` | Sizes, counts and lifetimes of requests. The `ForFocused` counts are the places kept for the napplet on screen. |
+
+`tests/runtime/capability-definition.test.ts` compares the TypeScript, Java, Kotlin
+and Swift copies with this file, and runs the shell's registration check against
+every dependency. A definition entry grants nothing. Each host still checks its own
+registration before it accepts a request.
 
 ## Reviewed v0.6.0 profiles
 
@@ -135,6 +151,13 @@ budget is eight requests per generation, sixteen per process and 2 MiB of
 serialized snapshots across all waiting requests. Waiting uses the original
 25-second native deadline. Close, generation revocation and background cancel
 waiting requests. Returning to the foreground requires a new request.
+
+The focused napplet comes first. Background napplets together can hold at most
+six of the eight active places and twelve of the sixteen waiting places, even
+while no napplet is focused. When a place opens, the focused napplet's waiting
+requests start before older background requests. Its waiting bytes are counted
+alone, so background work cannot use up its 2 MiB. Background napplets share one
+2 MiB budget. Changing focus does not cancel requests that already hold a lease.
 
 Storage retains arrival order among eligible calls from the same generation.
 An expired call fails under its own correlation and is never resubmitted. Public

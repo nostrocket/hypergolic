@@ -363,6 +363,7 @@ public final class BoundaryInstrumentation extends Instrumentation {
   private void bounds() throws Exception {
     step="actual-native-queue-bounds";int before=assertions;Probe first=new Probe(),second=new Probe(),third=new Probe();
     first.send(1,2,3,4,5);check(first.response(5).isNull("response"),"Fifth own request denied");
+    leases.focus(second.generation,true);
     second.send(1,2,3,4);until("eight total native leases",()->{try{return tokens(first).size()==4&&tokens(second).size()==4;}catch(Exception error){return false;}});
     third.send(1);check(third.response(1).isNull("response"),"Ninth global request denied");check(tokens(third).isEmpty(),"Global overload creates no authority");
     List<String> firstTokens=tokens(first), secondTokens=tokens(second);

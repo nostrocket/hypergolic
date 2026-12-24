@@ -101,7 +101,7 @@ object CapabilityConfigurationProof {
     val old = CapabilityConfiguration(raw("ux-lab", listOf("theme")), "old-generation")
     checkProof(old.fixture == "ux-lab" && old.grantedDomains == listOf("theme"))
     checkProof(old.snapshot.contains("old-generation"))
-    checkProof(CapabilityConfiguration(raw("feed-lab", listOf("identity", "relay", "theme")), "feed-generation").grantedDomains.size == 3)
+    denied(raw("feed-lab", listOf("identity", "relay", "theme")))
     checkProof(CapabilityConfiguration(raw("feed-lab", listOf("identity", "outbox", "relay", "theme")), "outbox-generation").grantedDomains.size == 4)
     checkProof(CapabilityConfiguration(raw("nap-support", listOf("link", "theme")), "support-generation").grantedDomains == listOf("link", "theme"))
     val archive = CapabilityConfiguration(raw("approval-lab-v1", listOf("identity", "relay", "theme")), "archive-generation")

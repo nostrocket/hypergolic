@@ -92,12 +92,10 @@ struct CapabilityConfiguration {
     case "system-lab": expected = ["storage", "system"]
     case "nap-support": expected = ["link", "theme"]
     case "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1": expected = ["intent", "inc", "notify", "config", "theme"]
-    case "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
-    case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
+    case "feed-lab", "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count", "catalog", "system"]
-      if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
+      let supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "neighbor", "count", "catalog", "system"]
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {
         throw Invalid.configuration
@@ -135,7 +133,10 @@ struct CapabilityConfiguration {
       guard let profile = rawProfile as? String, ["free-foreground-v1", "directory-free-v2"].contains(profile),
         fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
       self.cvmProfile = profile
-    } else { self.cvmProfile = nil }
+    } else {
+      guard !expected.contains("cvm") else { throw Invalid.configuration }
+      self.cvmProfile = nil
+    }
     if let profile = value["legacyReadOnly"] {
       guard let fields = profile as? [String: Any] else { throw Invalid.configuration }
       self.legacyReadOnly = try LegacyReadOnlyContext(fields, publisher: publisher, appId: appId, version: version, fixture: fixture, domains: expected)
@@ -209,6 +210,7 @@ enum CapabilityTransport {
     LinkTransport.foreground(value)
     UploadTransport.foreground(value, retaining: retainingUpload)
     let revoked = leases.setForeground(value)
+    AuthorityEvents.shared.changed()
     Task { @MainActor in
       for token in revoked { pending.removeValue(forKey: token)?.reply(nil) }
     }
@@ -225,6 +227,11 @@ enum CapabilityTransport {
                       dispatch: @escaping @MainActor @Sendable (String) -> Void) {
     guard let token = leases.enqueue(generation, sequence: sequence, snapshot: snapshot) else { reply(nil); return }
     remember(token, Pending(generation: generation, access: nil, reply: reply, dispatch: dispatch), lifetime: 25)
+    drain()
+  }
+  /// The focused napplet keeps reserved capacity, and its waiting requests start first.
+  static func focus(_ generation: String, active: Bool) {
+    leases.focus(generation, active: active)
     drain()
   }
   private static func drain() {
@@ -246,16 +253,21 @@ enum CapabilityTransport {
     pending[token] = request
     DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) {
       // ContinuousClock in the registry, not this cleanup timer, controls expiry during sleep.
-      if !leases.retained(token) { pending.removeValue(forKey: token)?.reply(nil) }
+      if !leases.retained(token) { expire(token) }
       else if let remaining = leases.remaining(token), remaining > .zero {
         Task { @MainActor in
           try? await Task.sleep(for: remaining)
-          if !leases.retained(token) { pending.removeValue(forKey: token)?.reply(nil) }
+          if !leases.retained(token) { expire(token) }
           drain()
         }
       }
       drain()
     }
+  }
+  private static func expire(_ token: String) {
+    guard let request = pending.removeValue(forKey: token) else { return }
+    request.reply(nil)
+    AuthorityEvents.shared.changed()
   }
   nonisolated static func finish(_ token: String, response: String?) {
     let bounded = response.flatMap { $0.utf8.count <= CapabilityLeaseRegistry.maxBytes ? $0 : nil }
@@ -272,10 +284,36 @@ enum CapabilityTransport {
     leases.revoke(generation)
     ResourceHTTPSBridgeOwner.shared.revoke(generation)
     RelaySubscriptionTransport.shared.revoke(generation)
+    AuthorityEvents.shared.changed()
     for token in pending.filter({ $0.value.generation == generation }).keys {
       pending.removeValue(forKey: token)?.reply(nil)
     }
     drain()
   }
   #endif
+}
+
+/// Tells JavaScript to check native authority again. The event carries no token and grants nothing.
+final class AuthorityEvents: @unchecked Sendable {
+  static let shared = AuthorityEvents()
+  private let lock = NSLock()
+  private var queued = false
+  private var sink: (@Sendable () -> Void)?
+  func observe(_ value: (@Sendable () -> Void)?) { lock.withLock { sink = value } }
+  /// Changes made in the same main-thread turn share one event. Safe to call while holding another lock.
+  func changed() {
+    let first = lock.withLock { () -> Bool in
+      guard sink != nil, !queued else { return false }
+      queued = true
+      return true
+    }
+    guard first else { return }
+    DispatchQueue.main.async {
+      let current = self.lock.withLock { () -> (@Sendable () -> Void)? in
+        self.queued = false
+        return self.sink
+      }
+      current?()
+    }
+  }
 }

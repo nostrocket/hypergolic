@@ -168,7 +168,7 @@ test('a recently closed napplet keeps its name, and deleting the identity finds 
   // An older app version did not record these settings, so only the workspace leads to them.
   await settings.change(at(7), () => record);
   await database.bindWorkspace({user: MINE, assertActive() {}}).port.save(snapshotWorkspace(closed), null);
-  await createIdentityDataEraser({database, settings, others: []})(MINE);
+  await createIdentityDataEraser({database, settings, others: [], caches: []})(MINE);
   assert.equal(records.size, 0);
   assert.equal(await database.bindWorkspace({user: MINE, assertActive() {}}).port.load(), null);
 });

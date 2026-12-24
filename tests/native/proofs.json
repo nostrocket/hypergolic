@@ -1,5 +1,5 @@
 {
-  "comment": "Every script under tests/native that uses a compiler or a device tool. ci runs through scripts/run-native-proofs.mjs; workflow is called by its own step in check.yml or android-emulator.yml.",
+  "comment": "Every script under tests/native that uses a compiler or a device tool. ci runs through scripts/run-native-proofs.mjs; workflow is called by its own step in check.yml, ios-compile.yml or android-emulator.yml.",
   "ci": {
     "android-approval-authority/runner.py": {
       "linux": ["--output", "{output}"]
@@ -15,6 +15,10 @@
     },
     "android-published-wss/runner.py": {
       "linux": []
+    },
+    "capability-lease/run.py": {
+      "linux": ["--platform", "android"],
+      "macos": ["--platform", "ios"]
     },
     "event-summary/run.py": {
       "linux": ["--platform", "android"],

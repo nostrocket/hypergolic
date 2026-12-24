@@ -114,9 +114,9 @@ to those exceptions.
 3. **Never promise more than the code does.** Text that says data or access is
    kept, removed or unchanged needs a test that proves it.
 4. **Define a capability once.** Capability names, dependencies, profiles and
-   limits belong in one shared definition. Until that file exists, change every
-   copy in the same PR and test that they agree. Once it exists, edit only the
-   file and never a TypeScript, Kotlin, Java or Swift copy.
+   limits belong in `config/capabilities.json`. The TypeScript, Kotlin, Java and
+   Swift copies must match it, so change them in the same PR.
+   `tests/runtime/capability-definition.test.ts` fails when they differ.
 5. **No new napplet-specific fixes in the shell.** Fix the general cause, or send
    the problem to the napplet's author. Every existing exception needs an owner
    and a condition for removing it.
