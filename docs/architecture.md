@@ -13,9 +13,12 @@ the signed manifest and content, requests access consent and pins the accepted
 version. Updates require a separate review. Verification establishes artifact
 integrity and publisher identity; it does not grant native authority.
 
-The reviewed Mapplets release `3a5eeb98b3251a48a3ff1e32cb92ce76b7488b721dd492ae1659e90eeffe76f5` accepts a single finger drag when its rectangle tool is armed. The host translates this gesture into the guest’s existing local rectangle events under the trusted input gate. A second finger, cancellation, or loss of input ends the unfinished drag. Ordinary map gestures still use MapLibre’s handlers. Opening the editor requires a separate activation of **Edit** and the usual Intent review.
+Two input rules in [`guest-input.ts`](../runtime/src/guest-input.ts) apply to every napplet:
 
-The reviewed Emoji Browser release `24b16ab3eb550d50eff01a3c42c6e56c3a81da4cf6914b11dc766d8575767381` refreshes its image cache during retry, revoking Blob URLs while other images still use them. Its guest-only compatibility layer defers those revocations until the last image reference is removed or replaced. Unused URLs revoke immediately; unloading the document releases remaining URLs. The original artifact hashes and CSP remain unchanged, and other apps or versions receive no override.
+- When a review sheet covers a text field the user was typing in, the field gets focus and its caret back when the sheet closes. Typing, tapping or moving focus cancels this, and so does leaving the card.
+- When one finger drags over an element whose CSS cursor is `crosshair`, the page receives the matching `mousedown`, `mousemove` and `mouseup` events. Browsers send none for a finger drag, so an area tool written for a mouse would otherwise do nothing. A page that cancels the touch event keeps full control. A second finger, a cancelled touch or a review sheet ends the drag at the point where it started.
+
+Fixes that apply to one napplet are listed in [`napplet-fixes.json`](../config/napplet-fixes.json), each with an owner and the condition for removing it. `tests/quality/napplet-fixes.test.mjs` fails when shipped code names a napplet or a release that is not listed, and when the list grows.
 
 Android WebView and iOS WKWebView host the packaged runtime. Native code stages
 verified artifact bytes through a one-use registry. The runtime mediates guest
@@ -103,7 +106,7 @@ where each one applies. Update the last column when a change removes an exceptio
 | 2. Every store has an end of life | `src/storage/saved-data.ts`, `src/security/identity-erasure.ts`, the stores above, plus files and secure records owned by `modules/` | Offline audio is not deleted with its identity |
 | 3. Never promise more than the code does | Update, permission, deletion and recovery screens | Some of this text has no test |
 | 4. Define a capability once | [`config/capabilities.json`](capability-contract.md#shared-definition) for the rules, `src/runtime/capability-registry.ts` for the shell's handler, wording and icon | The native request limits in both `CapabilityLeaseRegistry` files are written by hand, and a test compares them with the file |
-| 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |
+| 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The fixes listed in [`napplet-fixes.json`](../config/napplet-fixes.json) |
 | 6. Pass services by name | `src/runtime/capability-services.ts` names the services for `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` | None |
 | 7. React to revocation events | `src/runtime/authority-events.ts`, `AuthorityEvents` in both native hosts | Signing, upload and routing reviews refresh every 250 ms while one is open |
 | 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | `RelaySubscriptionRegistry` shares its eight live streams without regard to focus |

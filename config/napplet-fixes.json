@@ -1,0 +1,185 @@
+{
+  "fixes": [
+    {
+      "id": "phone-layout",
+      "what": "Restyles five napplets whose controls overflow or lack contrast on a phone.",
+      "owner": "macro88",
+      "removeWhen": "Each author publishes a release that fits a 320 px screen with readable controls. Remove that napplet's styles then.",
+      "releases": [
+        {
+          "app": "emoji-browser",
+          "event": "215099f7b55eb6cf0ec945f77b8c259f4a899b469f0b297f19df395cf9ec20fd",
+          "version": "24b16ab3eb550d50eff01a3c42c6e56c3a81da4cf6914b11dc766d8575767381"
+        },
+        {
+          "app": "creator-signals",
+          "event": "c05896275c4bd64890117e0ac5897331626829fad9b5d7e9c1b253d3c3ca4e1a",
+          "version": "a3320b9d78a3506bca07cb3ffcc09c2db3f36e5493574834c3cb14fc96ebac58"
+        },
+        {
+          "app": "mapplets",
+          "event": "5554f5f5588da293c977c74bf276438e35cf9a1476ff130f4c664702e682ce25",
+          "version": "3a5eeb98b3251a48a3ff1e32cb92ce76b7488b721dd492ae1659e90eeffe76f5"
+        },
+        {
+          "app": "feed-builder",
+          "event": "2f7e777131a6f7ab8b4ecb1a000c970584ea7bbe567a27be143115960268a257",
+          "version": "a45d5c2ad7316386e9604f0502c7b053be7d2a0b2f1ca8a941e74a1dd72c7754"
+        },
+        {
+          "app": "emoji-pack-creator",
+          "event": "f38225422900e11bc99360c19066580bd3dc067d86971d01feedc624ca47e600",
+          "version": "1533e892517b313b316b6137759580cbae0a82ca1c9d1de23f6b2f0f2dea6dea"
+        }
+      ],
+      "files": [
+        "runtime/src/reviewed-presentation-pin.ts",
+        "runtime/src/reviewed-presentation.ts"
+      ]
+    },
+    {
+      "id": "emoji-images",
+      "what": "Keeps an image address valid while Emoji Browser still shows the image.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes a release that revokes an image address only after its last use.",
+      "releases": [
+        {
+          "app": "emoji-browser",
+          "event": "215099f7b55eb6cf0ec945f77b8c259f4a899b469f0b297f19df395cf9ec20fd",
+          "version": "24b16ab3eb550d50eff01a3c42c6e56c3a81da4cf6914b11dc766d8575767381"
+        }
+      ],
+      "files": [
+        "runtime/src/reviewed-presentation-pin.ts",
+        "runtime/src/reviewed-emoji-images.ts"
+      ]
+    },
+    {
+      "id": "emoji-pack-upload",
+      "what": "Makes Emoji Pack Creator wait for the final upload result.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes a release that follows upload status events after a pending result.",
+      "releases": [
+        {
+          "app": "emoji-pack-creator",
+          "event": "f38225422900e11bc99360c19066580bd3dc067d86971d01feedc624ca47e600",
+          "version": "1533e892517b313b316b6137759580cbae0a82ca1c9d1de23f6b2f0f2dea6dea"
+        }
+      ],
+      "files": [
+        "runtime/src/reviewed-presentation-pin.ts",
+        "runtime/src/reviewed-creator-upload.ts"
+      ]
+    },
+    {
+      "id": "map-workers",
+      "what": "Lets Mapplets run the local workers that draw its map.",
+      "owner": "macro88",
+      "removeWhen": "Local workers become available to every napplet through a general rule, or the author publishes a release that draws without them.",
+      "releases": [
+        {
+          "app": "mapplets",
+          "event": "5554f5f5588da293c977c74bf276438e35cf9a1476ff130f4c664702e682ce25",
+          "version": "3a5eeb98b3251a48a3ff1e32cb92ce76b7488b721dd492ae1659e90eeffe76f5"
+        }
+      ],
+      "files": [
+        "runtime/src/reviewed-presentation-pin.ts",
+        "runtime/src/main.ts"
+      ]
+    },
+    {
+      "id": "journal-draft",
+      "what": "Saves an unfinished Workspace Journal entry so its view can be unloaded.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes a release that saves its own draft and answers the general close check.",
+      "releases": [
+        {
+          "app": "workspace-journal",
+          "event": "54ae23083f1dccfaecf88e0df7281d6c9f1502dc31f288c127379169a36f53e2",
+          "version": "4b916fa338865a96e18ff1c4d9468eb6de8040a2bae4d2b90b65fccaa3819573",
+          "publisher": "b902388aa1e557a54b91081dfaf431fffd22739c1eac2502f3bdc9b3e6522278"
+        }
+      ],
+      "files": [
+        "src/napplets/workspace-journal-checkpoint.ts",
+        "runtime/src/reviewed-workspace-journal.ts"
+      ]
+    },
+    {
+      "id": "legacy-read-only",
+      "what": "Runs two napplets that predate the current napplet API, with reading only.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes releases that use the current API, or nobody has either release saved any longer.",
+      "releases": [
+        {
+          "app": "recipe-cards",
+          "event": "b70911af4382baded327ce6af4b595197ff7a4781e3704b9f066a74f68b48a07",
+          "version": "92d5639e1da2a0b9ac6bbb9d41d67b0026c15ed614e2d553f8ad2e4e4e896ecc",
+          "publisher": "c2f1ab4e6a577dd8980b57e15986ed92830b95a94f374192235563532b5cac20",
+          "html": "9067048a9ce80d7e79ea76b960acc88aa53645754ec4e7549de1c1525a690194"
+        },
+        {
+          "app": "longform",
+          "event": "5fff2ec459ffb1a2d2966fc9815bc8ba45db96a669dfe4924d6c63e65b08a24e",
+          "version": "3ba5049444dd249abbe671f818d555b4e3c90b7cab88a70187bc3a012f9afd67",
+          "publisher": "c2f1ab4e6a577dd8980b57e15986ed92830b95a94f374192235563532b5cac20",
+          "html": "d5558df7e1f3823c0ad5c64273d57802fe304c1e2266bab8e5151fbf05ad51f4"
+        }
+      ],
+      "files": [
+        "src/napplets/legacy-read-only.ts",
+        "modules/napplet-host/ios/LegacyReadOnlyContext.swift",
+        "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/LegacyReadOnlyContext.kt",
+        "runtime/src/legacy-readonly.ts",
+        "runtime/src/legacy-mount.ts",
+        "runtime/src/main.ts"
+      ]
+    },
+    {
+      "id": "legacy-recipe-modules",
+      "what": "Supplies the four code modules that Recipe Cards loads from the web.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes a release that contains its own modules. Remove together with legacy-read-only.",
+      "releases": [
+        {
+          "app": "recipe-cards",
+          "event": "b70911af4382baded327ce6af4b595197ff7a4781e3704b9f066a74f68b48a07",
+          "version": "92d5639e1da2a0b9ac6bbb9d41d67b0026c15ed614e2d553f8ad2e4e4e896ecc",
+          "publisher": "c2f1ab4e6a577dd8980b57e15986ed92830b95a94f374192235563532b5cac20",
+          "html": "9067048a9ce80d7e79ea76b960acc88aa53645754ec4e7549de1c1525a690194"
+        }
+      ],
+      "files": [
+        "src/napplets/legacy-read-only.ts",
+        "modules/napplet-host/ios/LegacyReadOnlyContext.swift",
+        "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/LegacyReadOnlyContext.kt",
+        "runtime/src/legacy-modules.ts",
+        "runtime/src/legacy-recipe-modules.ts",
+        "runtime/src/main.ts"
+      ]
+    },
+    {
+      "id": "legacy-longform-layout",
+      "what": "Fits the main picture of a Longform article to the card width.",
+      "owner": "macro88",
+      "removeWhen": "The author publishes a release that sizes its main picture. Remove together with legacy-read-only.",
+      "releases": [
+        {
+          "app": "longform",
+          "event": "5fff2ec459ffb1a2d2966fc9815bc8ba45db96a669dfe4924d6c63e65b08a24e",
+          "version": "3ba5049444dd249abbe671f818d555b4e3c90b7cab88a70187bc3a012f9afd67",
+          "publisher": "c2f1ab4e6a577dd8980b57e15986ed92830b95a94f374192235563532b5cac20",
+          "html": "d5558df7e1f3823c0ad5c64273d57802fe304c1e2266bab8e5151fbf05ad51f4"
+        }
+      ],
+      "files": [
+        "src/napplets/legacy-read-only.ts",
+        "modules/napplet-host/ios/LegacyReadOnlyContext.swift",
+        "modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/LegacyReadOnlyContext.kt",
+        "runtime/src/legacy-readonly.ts",
+        "runtime/src/main.ts"
+      ]
+    }
+  ]
+}
