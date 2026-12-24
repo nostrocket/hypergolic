@@ -1,5 +1,6 @@
 import type {NappletDescriptor} from '../shell/workspace.ts';
 import type {SQLiteModule, TrustedUser} from '../storage/ports.ts';
+import {rowsBetweenUses} from '../storage/erase.ts';
 import {isPublishedEventId} from './published-identity.ts';
 
 export const DAY = 24 * 60 * 60 * 1000;
@@ -10,9 +11,12 @@ export type HistoryEntry = Readonly<{
 export type UpdateHistory = {manualOnly:boolean; records: readonly HistoryEntry[]};
 export const installedKey = (pin: NappletDescriptor) => JSON.stringify([pin.publisher,pin.appId,pin.eventId,pin.version]);
 
+const DATABASE = 'hypergolic-pin-updates-v1.db';
 const table = `CREATE TABLE IF NOT EXISTS pin_updates (
   owner TEXT PRIMARY KEY, manual INTEGER NOT NULL CHECK(manual IN (0,1)),
   records TEXT NOT NULL CHECK(length(records)<=131072))`;
+
+export const updateHistoryRows = (sqlite: SQLiteModule) => rowsBetweenUses(sqlite, DATABASE, 'pin_updates', 'owner');
 
 function valid(entry: HistoryEntry, now: number) {
   return entry && typeof entry.key === 'string' && entry.key.length <= 2048 &&
@@ -29,7 +33,7 @@ export function createUpdateHistory(sqlite: SQLiteModule) {
   function access(owner: TrustedUser, now:number, write?:UpdateHistory) {
     const job = tail.then(async () => {
       owner.assertActive();
-      const db = await sqlite.openDatabaseAsync('hypergolic-pin-updates-v1.db',{useNewConnection:true, enableChangeListener:false});
+      const db = await sqlite.openDatabaseAsync(DATABASE,{useNewConnection:true, enableChangeListener:false});
       try {
         await db.execAsync('PRAGMA trusted_schema = OFF');
         await db.execAsync(table);

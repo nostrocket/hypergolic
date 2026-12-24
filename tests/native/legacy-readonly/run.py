@@ -49,14 +49,14 @@ def main():
   with (out/(name+'.log')).open('w') as log:
    result=subprocess.run(list(map(str,command)),cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,timeout=180,env={**os.environ,'CLANG_MODULE_CACHE_PATH':str(out/'clang-cache')})
   runs.append(dict(name=name,exitCode=result.returncode));assert result.returncode==0,str(out/(name+'.log'))
- run('java-compile',['javac','-d',classes,*[ANDROID/n for n in ['PublishedCapabilityBinding.java','RelaySubscriptionRegistry.java','NeighborResourceTarget.java','CapabilityLeaseRegistry.java']]])
+ run('java-compile',['javac','-d',classes,*[ANDROID/n for n in ['CapabilityDefinition.java','PublishedCapabilityBinding.java','RelaySubscriptionRegistry.java','NeighborResourceTarget.java','CapabilityLeaseRegistry.java']]])
  stub=out/'CapabilityTransport.kt';stub.write_text('package org.nostrocket.hypergolic.host\ninternal object CapabilityTransport {var now=0L;val leases=CapabilityLeaseRegistry{now}}\n')
  run('android-compile',['java','-cp',':'.join(map(str,compiler)),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',f'{classes}:{stdlib}:{jsonjar}','-d',classes,*[ANDROID/n for n in ['CapabilityConfiguration.kt','LegacyReadOnlyContext.kt','NativeAppDataPolicy.kt','NativeCanonicalJSON.kt','ResourceCapability.kt']],stub,HERE/'Proof.kt'])
  run('android-proof',['java','-cp',f'{classes}:{stdlib}:{jsonjar}','org.nostrocket.hypergolic.host.Proof',fixture])
  production=(IOS/'CapabilityTransport.swift').read_text();config=out/'Configuration.swift';config.write_text('import Foundation\nimport CoreFoundation\n'+production[production.index('struct CapabilityConfiguration {'):production.index('/// Lease queries are synchronous')])
  resource=(IOS/'ResourceHTTPSBridgeOwner.swift').read_text();method=resource[resource.index('  static func admission('):resource.index('  func fetch(')]
  admission=out/'ResourceAdmission.swift';admission.write_text('import Foundation\nfinal class ResourceHTTPSBridgeOwner {enum Failure:Error {case policy}\n'+method+'}\nenum CapabilityTransport {static let clock=ClockBox();static let leases=CapabilityLeaseRegistry(now:{clock.instant})}\n')
- run('swift-compile',['xcrun','swiftc','-swift-version','6','-warnings-as-errors','-parse-as-library','-module-cache-path',out/'swift-cache',*[IOS/n for n in ['LegacyReadOnlyContext.swift','NativeAppDataPolicy.swift','NativeCanonicalJSON.swift','RelaySubscriptionRegistry.swift','CapabilityLeaseRegistry.swift']],config,admission,HERE/'Proof.swift','-o',out/'swift-proof'])
+ run('swift-compile',['xcrun','swiftc','-swift-version','6','-warnings-as-errors','-parse-as-library','-module-cache-path',out/'swift-cache',*[IOS/n for n in ['CapabilityDefinition.swift','LegacyReadOnlyContext.swift','NativeAppDataPolicy.swift','NativeCanonicalJSON.swift','RelaySubscriptionRegistry.swift','CapabilityLeaseRegistry.swift']],config,admission,HERE/'Proof.swift','-o',out/'swift-proof'])
  run('swift-proof',[out/'swift-proof',fixture])
  receipt=dict(scope=__doc__,runs=runs,passed=True);(out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');print(json.dumps(receipt))
 if __name__=='__main__':main()

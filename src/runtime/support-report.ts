@@ -1,3 +1,5 @@
+import { REQUIRED_DOMAINS } from './capability-definition.ts';
+import { capabilityText } from './capability-registry.ts';
 import { SUPPORTED_CAPABILITY_DOMAINS } from './capability-protocol.ts';
 import { REVIEWED_DATA_DOMAINS, REVIEWED_DATA_FINGERPRINTS } from './reviewed-data-access.ts';
 
@@ -6,7 +8,6 @@ export type SupportAvailability = 'available' | 'unavailable' | 'unknown';
 const PROFILE_PREFIX = 'hypergolic-native-2026-11-06';
 const BASE_SUPPORT_PROFILE = `${PROFILE_PREFIX}-v1`;
 const INTENT_SUPPORT_PROFILE = 'hypergolic-native-2026-11-06-intent-v1';
-export const MEDIA_ACCESS_DETAIL = 'Media access lets this napplet register its own foreground player or offer public HTTPS videos, finite MP3 and AAC audio, and MP3 radio for playback in the shell. Play in the shell authorizes a video download up to 256 MiB, finite audio up to 256 MiB, or foreground radio up to 15 minutes and 32 MiB. Finite audio can keep playing when the screen locks. Stop it in the system media controls or close the card. Sources may redirect to other public HTTPS sites.';
 const MEDIA_SUPPORT_PROFILE = `${PROFILE_PREFIX}-media-file-v1`;
 const LIVE_MEDIA_SUPPORT_PROFILE = `${PROFILE_PREFIX}-media-live-mp3-v1`;
 const BACKGROUND_MEDIA_SUPPORT_PROFILE = 'background-audio-v1';
@@ -28,37 +29,10 @@ const beforeCommonDomains = Object.freeze(beforeListsDomains.filter(domain => do
 const legacyDomains = Object.freeze(['identity', 'storage', 'theme', 'relay', 'resource', 'upload',
   'link', 'intent', 'inc', 'notify', 'config', 'outbox']);
 
-const notes: Readonly<Record<string, string>> = Object.freeze({
-  shell: 'Handshake and scoped discovery are implemented. Availability is not a full conformance assessment.',
-  theme: 'Shell colours are delivered; the selected theme profile is bounded.',
-  identity: 'Read public profile information and requested lists. Public list data, hard blocks and received zap receipts need separate approval.',
-  neighbor: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
-  system: 'Read the napplet’s scoped grant, service status and resource use. The presence of a capability does not grant separately reviewed operations.',
-  catalog: 'Read verified named napplets available locally for this account, including their roles and current handlers.',
-  count: 'Count matching public events on your first network relay. Some relays cannot report an exact count.',
-  gamepad: 'Read connected controllers. Only the focused napplet receives live button and stick values.',
-  fs: 'Read, create, move, delete and watch files and folders private to this napplet and account. Browse device files imports a copy of one file you select.',
-  storage: 'Each account and napplet gets isolated storage by version and scope. Each namespace holds up to 1 MiB, with at most 512 KiB per value.',
-  relay: 'Query and subscribe to public events. Each publication needs approval. A compatible signer can encrypt NIP-04 and NIP-44 kind 4 messages for a selected recipient. Reading decrypted messages through a query or subscription requires separate approval and a verified private guest channel.',
-  resource: 'Bounded HTTPS, Blossom, verified Hashtree file reads, one-hop Nostr and data bytes. Selected SVGs render as PNG. Audio and video support depends on format.',
-  upload: 'Blossom only; selected files, metadata sanitation and approval for every upload.',
-  lists: 'With Relay access, add or remove batches of public napplet recommendations after review. Public membership changes for mute lists, follow sets and starter packs require Identity access. Private event bookmarks also need Identity access. Both require a compatible signer and approval for each change.',
-  link: 'HTTPS uses the device handler after review. Named napplet links open through verified shell review. Other references are unavailable.',
-  intent: 'Reviewed dispatch to installed napplets, including NIP-5D intent delivery. Uninstalled handler discovery is unavailable.',
-  inc: 'Selected session-bound messages and channels; no background delivery.',
-  notify: 'Foreground shell notifications. OS push is unavailable.',
-  config: 'Register a configuration schema and edit retained settings in the shell. Schemas support four object levels within a 32 KiB JSON envelope.',
-  outbox: 'Query up to 200 public events, subscribe and review individual publications. For an eligible public delivery, Hypergolic can retry the same signed event at the approved destinations while open. Raw Relay operations require a separate grant.',
-  keys: 'Hardware keyboard actions for the focused napplet. Ordinary suggested shortcuts can work outside text entry.',
-  media: 'Foreground napplet-owned playback and shell-owned HTTPS MP4, progressive MP3 and AAC, and bounded MP3 radio. Shell-owned sources require native Play for their first fetch. Finite audio supports system media controls and playback while locked. Radio is limited to 15 minutes and 32 MiB.',
-  cvm: 'Discover public providers and tool schemas through your configured relays. Each encrypted request to a free tool needs foreground review of the provider and arguments. Requests can run for up to 2 minutes.',
-  common: 'Public NIP-19 helpers. Profile lookup needs a Relay or Outbox grant; follows needs Identity. Social writes need renewed Common access, Identity and Relay or Outbox, a selected signing method and exact event approval. A reviewed follow replacement can use a 960 KiB publication frame. Other publications keep their own limits.',
-});
-
 export function supportForDomain(domain: string): Readonly<{status: SupportAvailability; detail: string}> {
   const available = domain === 'shell' || SUPPORTED_CAPABILITY_DOMAINS.includes(domain);
   return Object.freeze({status: available ? 'available' : 'unavailable',
-    detail: notes[domain] ?? 'This shell does not provide this NAP. No permission can enable it.'});
+    detail: capabilityText(domain)?.support ?? 'This shell does not provide this NAP. No permission can enable it.'});
 }
 
 function supportProfile(requested: readonly string[], policy: ReviewedSupportProfile,granted:readonly string[]): string {
@@ -108,7 +82,10 @@ function supportProfile(requested: readonly string[], policy: ReviewedSupportPro
 export function capabilityCompatibility(requested: readonly string[], available: readonly string[] = SUPPORTED_CAPABILITY_DOMAINS,
   policy: ReviewedSupportProfile = 'current',combinedRequested:readonly string[]=requested) {
   const offered = new Set(available);
-  if (!combinedRequested.includes('relay')) offered.delete('lists');
+  const wanted = new Set(combinedRequested);
+  for (const [domain, required] of Object.entries(REQUIRED_DOMAINS)) {
+    if (!required.every(other => wanted.has(other))) offered.delete(domain);
+  }
   const domains = Object.freeze([...requested].filter(domain => offered.has(domain)).sort());
   const unsupportedDomains = Object.freeze([...requested].filter(domain => domain !== 'shell' && !offered.has(domain)).sort());
   const granted = combinedRequested.filter(domain => offered.has(domain));

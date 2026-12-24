@@ -42,9 +42,9 @@ struct CapabilityConfiguration {
   let version: String
   init(_ raw: String, generation: String, expectedSnapshot: [String: Any]? = nil, expectedRoot: [String: Any]? = nil) throws {
     enum Invalid: Error { case configuration }
-    guard raw.utf8.count <= 8192, let bytes = raw.data(using: .utf8),
+    guard raw.utf8.count <= CapabilityDefinition.configurationBytes, let bytes = raw.data(using: .utf8),
       var value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-      Set(value.keys).subtracting(["dataAccessProfile","fsProfile","commonProfile","cvmProfile","mediaProfile","resourceProfile","appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
+      Set(value.keys).subtracting(CapabilityDefinition.profiles.keys).subtracting(["appData","legacyReadOnly","snapshot","root"]) == Set(["sessionId", "epoch", "user", "publisher", "appId", "version", "instanceId", "fixture", "domains"])
       else { throw Invalid.configuration }
     for name in ["sessionId", "instanceId", "fixture"] {
       guard let text = value[name] as? String, text.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { throw Invalid.configuration }
@@ -79,63 +79,33 @@ struct CapabilityConfiguration {
         else { throw Invalid.configuration }
       value["snapshot"] = expectedSnapshot
     } else if value["snapshot"] != nil { throw Invalid.configuration }
-    let expected: Set<String>
-    switch fixture {
-    case "keyboard-lab": expected = ["keys"]
-    case "catalog-lab": expected = ["catalog", "intent"]
-    case "ux-lab", "close-lab": expected = ["theme"]
-    case "napplet-discovery": expected = ["relay", "resource", "theme", "link", "lists"]
-    case "state-lab", "state-lab-peer", "state-lab-v1", "state-lab-peer-v1": expected = ["identity", "storage", "theme"]
-    case "approval-lab", "approval-lab-v1", "approval-lab-v2", "approval-lab-v3": expected = ["identity", "relay", "theme"]
-    case "upload-lab", "upload-queue-lab": expected = ["upload", "theme"]
-    case "resource-lab", "resource-lab-v1": expected = ["resource", "link", "theme"]
-    case "system-lab": expected = ["storage", "system"]
-    case "nap-support": expected = ["link", "theme"]
-    case "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1": expected = ["intent", "inc", "notify", "config", "theme"]
-    case "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
-    case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
-    case "published":
-      expected = Set(domains)
-      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count", "catalog", "system"]
-      if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
-      guard domains.count <= supported.count, expected.isSubset(of: supported),
-            !expected.contains("lists") || expected.contains("relay") else {
-        throw Invalid.configuration
-      }
-    default: throw Invalid.configuration
+    let expected = Set(domains)
+    if fixture == "published" {
+      guard expected.isSubset(of: CapabilityDefinition.domains),
+        CapabilityDefinition.requiredDomains.allSatisfy({ !expected.contains($0.key) || $0.value.isSubset(of: expected) })
+        else { throw Invalid.configuration }
+    } else {
+      guard CapabilityDefinition.fixtures[fixture] == expected else { throw Invalid.configuration }
     }
-    if fixture != "published" && Set(domains) != expected { throw Invalid.configuration }
-    let reviewedData = value["dataAccessProfile"]
-    if let reviewedData {
-      guard reviewedData as? String == "reviewed-data-v1", fixture == "published",
-        !expected.isDisjoint(with: ["identity", "lists", "outbox", "relay"]) else { throw Invalid.configuration }
+    // A profile is never accepted on its own. Its fixture and grants must allow it.
+    for (name, profile) in CapabilityDefinition.profiles {
+      guard let supplied = value[name] else { continue }
+      guard let selected = supplied as? String, profile.values.contains(selected), profile.fixtures.contains(fixture),
+        profile.allOf.isSubset(of: expected), profile.anyOf.isEmpty || !profile.anyOf.isDisjoint(with: expected)
+        else { throw Invalid.configuration }
     }
-    self.reviewedData = reviewedData != nil
-    if let profile = value["fsProfile"] {
-      guard profile as? String == "documents-tree-v1", fixture == "published", domains.contains("fs") else { throw Invalid.configuration }
-    }
-    if let profile = value["resourceProfile"] {
-      guard profile as? String == "hashtree-read-v1", ["published", "resource-lab"].contains(fixture), domains.contains("resource") else { throw Invalid.configuration }
-    }
-    if let profile = value["mediaProfile"] {
-      guard let profile = profile as? String, ["finite-live-mp3-v1", "owners-foreground-v1", "owners-progressive-audio-v1", "owners-background-audio-v1"].contains(profile), fixture == "published", expected.contains("media") else { throw Invalid.configuration }
-    }
+    guard CapabilityDefinition.requiredProfiles.allSatisfy({ !expected.contains($0.key) || value[$0.value] != nil })
+      else { throw Invalid.configuration }
+    self.reviewedData = value["dataAccessProfile"] != nil
     self.mediaProfile = value["mediaProfile"] as? String
+    self.commonProfile = value["commonProfile"] as? String
+    self.cvmProfile = value["cvmProfile"] as? String
     value["generation"] = generation
     self.snapshot = String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
     self.user = value["user"] as! String
     self.epoch = epoch.uint64Value
     self.sessionId = sessionId
     self.fixture = fixture
-    if let profile=value["commonProfile"]{
-      guard profile as? String=="social-v1",fixture=="published",expected.contains("common"),expected.contains("identity"),!expected.isDisjoint(with:["relay","outbox"]) else{throw Invalid.configuration}
-      self.commonProfile="social-v1"
-    }else{self.commonProfile=nil}
-    if let rawProfile = value["cvmProfile"] {
-      guard let profile = rawProfile as? String, ["free-foreground-v1", "directory-free-v2"].contains(profile),
-        fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
-      self.cvmProfile = profile
-    } else { self.cvmProfile = nil }
     if let profile = value["legacyReadOnly"] {
       guard let fields = profile as? [String: Any] else { throw Invalid.configuration }
       self.legacyReadOnly = try LegacyReadOnlyContext(fields, publisher: publisher, appId: appId, version: version, fixture: fixture, domains: expected)

@@ -63,7 +63,7 @@ export function QueryMatrix() {
       receiver.current=event=> {
         if(event.type!=='capability'||event.sessionId!==config.sessionId||event.lane!==undefined)return;
         if(generation===null){generation=event.generation;broker=createCapabilityBroker(database,observed,{registration:{...config,generation} as NativeRegistration,
-          assertActive(){if(!ownerActive||!mounted)throw new Error('Owner epoch revoked');}},queries);}
+          assertActive(){if(!ownerActive||!mounted)throw new Error('Owner epoch revoked');}}, {queries});}
         if(event.generation!==generation)return;
         void broker!.dispatch(event.token).then(()=> {
           if(!mounted||!queryTokens.has(event.token))return;

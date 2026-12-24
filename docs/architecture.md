@@ -102,9 +102,9 @@ where each one applies. Update the last column when a change removes an exceptio
 | 1. Saved data follows the user | `src/storage/version-data.ts` moves saved strings between napplet versions; `src/napplets/settings-carry.ts` moves settings on an update | Opening another version without an update starts with that version's own settings |
 | 2. Every store has an end of life | `src/storage/saved-data.ts`, `src/security/identity-erasure.ts`, the stores above, plus files and secure records owned by `modules/` | Offline audio is not deleted with its identity |
 | 3. Never promise more than the code does | Update, permission, deletion and recovery screens | Some of this text has no test |
-| 4. Define a capability once | `src/runtime/capability-protocol.ts`, `PublishedCapabilityBinding.java`, and `CapabilityTransport` on both platforms | Each keeps its own list |
+| 4. Define a capability once | [`config/capabilities.json`](capability-contract.md#shared-definition) for the rules, `src/runtime/capability-registry.ts` for the shell's handler, wording and icon | The native request limits in both `CapabilityLeaseRegistry` files are written by hand, and a test compares them with the file |
 | 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |
-| 6. Pass services by name | `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` in `src/runtime/` | All three take long positional lists |
+| 6. Pass services by name | `src/runtime/capability-services.ts` names the services for `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` | None |
 | 7. React to revocation events | `src/runtime/authority-events.ts`, `AuthorityEvents` in both native hosts | Signing, upload and routing reviews refresh every 250 ms while one is open |
 | 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | `RelaySubscriptionRegistry` shares its eight live streams without regard to focus |
 

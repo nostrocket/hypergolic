@@ -55,11 +55,11 @@ async function openFixture():Promise<TrustedIdentityOwner>{
  let runtime:RuntimeOwner|null=null;
  const broker=new RoutingBroker(capability,native,catalog,reviews,createRoutingTargets(transition,()=>runtime,reviews,native));
  const routing=Object.freeze({broker,catalog,reviews,settings:createRoutingSettings(transition,native,catalog,broker)});
- runtime=createRuntimeOwner(database,transition,capability,undefined,{sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
+ runtime=createRuntimeOwner(database,transition,capability, {published: {sqlite:SQLite,native:loadNativePublishedTransferPort(),lookupRelays:()=>['wss://relay.example.org'],
   source:{async query(coordinate,_relays,pin){
    if (coordinate.kind === 5129) return [];
    return signedArtifacts.filter(value=>value.event.kind===coordinate.kind && value.event.pubkey===coordinate.pubkey && value.appId===coordinate.identifier && (!pin || value.event.id===pin)).map(value=>value.event);
-  },async readHtml(hash){const value=signedArtifacts.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}},query,undefined,loadNativeResourceHost(()=>[],query),undefined,undefined,routing);
+  },async readHtml(hash){const value=signedArtifacts.find(value=>value.htmlHash===hash);if(!value)throw Error('Unknown local bytes');return new TextEncoder().encode(value.html);}}}, queries: query, resources: loadNativeResourceHost(()=>[],query), routing});
  return Object.freeze({transition,formatNpub,runtime,routing,relaySettings:null,resourceSettings:null});
 }
 function Fixture(){

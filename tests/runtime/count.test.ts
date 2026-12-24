@@ -77,7 +77,7 @@ test('Count-only consent, grant upgrades, request replay and revocation are enfo
   assert.deepEqual(publishedCapabilityCompatibility(['count'],[],'before-count').domains,[]);
   let calls = 0;
   const service = {query:async()=>[],count:async()=>{calls++;return {ok:true as const,count:0};}};
-  const broker = createCapabilityBroker(database,native,{registration:owner,assertActive(){}}, service);
+  const broker = createCapabilityBroker(database,native,{registration:owner,assertActive(){}}, {queries: service});
   const first = native.add(owner,request);
   await broker.dispatch(first);
   assert.deepEqual(native.results.get(first),{type:'count.query.result',id:'c1',ok:true,count:0});
@@ -88,19 +88,19 @@ test('Count-only consent, grant upgrades, request replay and revocation are enfo
   await broker.dispatch(malformed);
   assert.deepEqual(native.results.get(malformed),{type:'count.query.result',id:'bad',ok:false,error:'invalid-filter'});
   const denied = {...owner,domains:['relay']};
-  const other = createCapabilityBroker(database,native,{registration:denied,assertActive(){}},service);
+  const other = createCapabilityBroker(database,native,{registration:denied,assertActive(){}}, {queries: service});
   const token = native.add(denied,request);
   await other.dispatch(token);
   assert.equal(native.results.get(token),null);
   assert.equal(calls,1);
   let start!:()=>void;
   const started=new Promise<void>(resolve=>{start=resolve;});
-  const pending=createCapabilityBroker(database,native,{registration:owner,assertActive(){}},{...service,
+  const pending=createCapabilityBroker(database,native,{registration:owner,assertActive(){}}, {queries: {...service,
     count:async(_token,_request,signal)=>{
       start();
       await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));
       return {ok:true,count:5};
-    }});
+    }}});
   const late=native.add(owner,{...request,id:'late'});const work=pending.dispatch(late);
   await started;pending.revoke();await work;
   assert.equal(native.results.get(late),null);

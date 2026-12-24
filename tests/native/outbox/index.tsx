@@ -66,7 +66,7 @@ function Fixture({caseName,selected}:{caseName:CaseName;selected:boolean}) {
       receiver.current=event=> {
         if(event.type!=='capability'){if(event.type==='error')broker?.revoke();setStatus(event.type==='ready'?'Native Outbox host connected':'Native Outbox host failed');return;}
         if(event.sessionId!==config.sessionId||event.lane!==undefined&&event.lane!=='outbox-subscription')return;
-        if(generation===null){generation=event.generation;const owner={registration:{...config,generation,publisher:caseName==='owner-mismatch'?'e'.repeat(64):config.publisher} as NativeRegistration,assertActive(){if(!live)throw Error('fixture revoked');}};if(config.domains.includes('outbox'))streams=createOutboxSubscriptionBroker(capability.subscriptions!,streamManager!,owner);broker=createCapabilityBroker(database!,capability,owner,undefined,undefined,undefined,undefined,outbox,request=>streams?.close(request));}
+        if(generation===null){generation=event.generation;const owner={registration:{...config,generation,publisher:caseName==='owner-mismatch'?'e'.repeat(64):config.publisher} as NativeRegistration,assertActive(){if(!live)throw Error('fixture revoked');}};if(config.domains.includes('outbox'))streams=createOutboxSubscriptionBroker(capability.subscriptions!,streamManager!,owner);broker=createCapabilityBroker(database!,capability,owner, {outbox, closeOutbox: request=>streams?.close(request)});}
         if(event.generation===generation){if(event.lane==='outbox-subscription')streams?.dispatch(event.token);else void broker!.dispatch(event.token);}
       };
       setPrepared(true);setStatus('Outbox fixture ready · Lookup nos.lol · Network mostro');

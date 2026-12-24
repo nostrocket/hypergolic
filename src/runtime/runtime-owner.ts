@@ -3,19 +3,8 @@ import {createSessionDiagnostics} from './session-diagnostics.ts';
 import {type NappletDiagnostics, type DiagnosticEntry} from './napplet-diagnostics.ts';
 import {supportsWorkspaceJournalCheckpoint} from '../napplets/workspace-journal-checkpoint.ts';
 import {createSessionCheckpoint, type SessionCheckpoint} from './session-checkpoint.ts';
-import type {CvmService} from '../cvm/cvm-service';
-import type {createOutboxSubscriptions} from '../outbox/subscriptions.ts';
-import type { OutboxReadService } from '../outbox/read-service';
-import type {ConfigBroker} from '../presentation/config-broker.ts';
-import type { NotifyBroker } from '../presentation/notify-broker.ts';
-import type { RoutingBroker } from '../routing/routing-broker.ts';
-import type { RoutingCatalog, CatalogHandler } from '../routing/routing-catalog.ts';
-import type { IdentityDataPort } from '../identity/identity-service.ts';
-import type { UploadService } from '../uploads/upload-service.ts';
-import type { ResourceHost } from '../resources/resource-broker.ts';
+import type { CatalogHandler } from '../routing/routing-catalog.ts';
 import {type NativeRelaySubscriptionPort} from './relay-subscription-broker.ts';
-import {createRelaySubscriptions} from '../network/relay-subscriptions.ts';
-import type { RelayQueryService } from '../network/native-relay-query';
 import type { IdentityTransition } from '../security/identity-transition.ts';
 import type { ShellDatabase } from '../storage/database.ts';
 import { ShellStorageError } from '../storage/ports.ts';
@@ -26,16 +15,17 @@ import type {ApprovalOrigin} from '../security/approval-service.ts';
 import { identifier } from '../storage/codec.ts';
 import {createPinUpdates} from '../napplets/pin-updates.ts';
 import {captureUpdateTarget, watchHomeUpdate} from './update-target.ts';
-import { createPublishedSessionCoordinator, type PreparedPublishedSession, type PublishedSessionDependencies, type PublishedUpdateProgress, type PublishedUpdateReview } from '../napplets/published-session.ts';
+import { createPublishedSessionCoordinator, type PreparedPublishedSession, type PublishedUpdateProgress, type PublishedUpdateReview } from '../napplets/published-session.ts';
 import type {ConsentReview, ReviewAnswer} from '../napplets/saved-data-offer.ts';
 import {installWithSettings} from '../napplets/settings-carry.ts';
 import type {SavedDataOffer} from '../storage/version-data.ts';
-import type { NappletLinkBroker } from '../links/napplet-link-broker.ts';
 import type { VerifiedNappletArtifact } from '../napplets/verified-artifact.ts';
-import type { NativeRegistration } from './capability-protocol.ts';
-import {capabilityReceiver, type ApprovalPorts} from './capability-receiver.ts';
+import { meetsProfile, type NativeRegistration } from './capability-protocol.ts';
+import {capabilityReceiver} from './capability-receiver.ts';
+import type {RuntimeServices} from './capability-services.ts';
 
-export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; generation: string; token: string; lane?: 'approval' | 'outbox-subscription' | 'subscription' | 'upload' | 'routing' | 'presentation' | 'configuration' | 'napplet-link' | 'cvm' | 'legacy-subscription' | 'legacy' | 'legacy-image' }
+export type CapabilityLane = 'approval' | 'outbox-subscription' | 'subscription' | 'upload' | 'routing' | 'presentation' | 'configuration' | 'napplet-link' | 'cvm' | 'legacy-subscription' | 'legacy' | 'legacy-image';
+export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; generation: string; token: string; lane?: CapabilityLane }
 export interface RuntimeBinding { readonly configuration: string; receive(event: NativeCapabilityEvent): void; revoke(): void }
 type PinnedStartup = ReturnType<NappletDiagnostics['pinnedStartup']>;
 type PublishedCapabilities = Readonly<{requiredDomains: readonly string[]; optionalDomains: readonly string[]}>;
@@ -85,9 +75,8 @@ function configurationUser(ready: PreparedPublishedSession): string {
 
 /** The process-owned database and identity authority remain outside React/WebView props. */
 export function createRuntimeOwner(database: ShellDatabase,
-  identity: Pick<IdentityTransition, 'getSnapshot' | 'sessionAuthority'>, native: RuntimeNativePort,
-  approvals?: ApprovalPorts,
-  published?: Omit<PublishedSessionDependencies, 'identity' | 'database' | 'newInstanceId'>, queries?: RelayQueryService, subscriptions?: ReturnType<typeof createRelaySubscriptions>, resources?: ResourceHost, uploads?: UploadService, identityData?: IdentityDataPort, routing?: Readonly<{broker: RoutingBroker; catalog: RoutingCatalog}>, notify?: NotifyBroker, config?: ConfigBroker, outbox?: OutboxReadService, outboxStreams?:ReturnType<typeof createOutboxSubscriptions>, nappletLinks?: NappletLinkBroker,cvm?:CvmService): RuntimeOwner {
+  identity: Pick<IdentityTransition, 'getSnapshot' | 'sessionAuthority'>, native: RuntimeNativePort, services: RuntimeServices = {}): RuntimeOwner {
+  const {published, approvals, uploads, routing, cvm} = services;
   const coordinator = published ? createPublishedSessionCoordinator({
     ...published, identity, database, currentWorkspace: () => identity.getSnapshot().session.workspace.getSnapshot().workspace, newInstanceId: () => native.newInstanceId(),
   }) : null;
@@ -143,7 +132,6 @@ export function createRuntimeOwner(database: ShellDatabase,
     const {hostInput, assertActive: assertPreparedActive, revoke: revokePrepared} = ready;
     const host = JSON.parse(hostInput) as { configuration: string };
     const configuration = JSON.parse(host.configuration) as Omit<NativeRegistration, 'generation'>;
-    const entry = nappletLinks ? { broker: nappletLinks, source: selected } : undefined;
     const assertActive = () => {
       if (revoked || updating.has(selected.id)) throw new ShellStorageError('REVOKED');
       assertPreparedActive();
@@ -158,7 +146,7 @@ export function createRuntimeOwner(database: ShellDatabase,
     };
     const currentTrace = diagnostics();
     if (currentTrace) describeAccess(currentTrace);
-    const receiver = capabilityReceiver(database, native, approvals, selected, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, entry, cvm, diagnostics, readCatalog);
+    const receiver = capabilityReceiver(database, native, services, {session: selected, configuration, assertActive, readDiagnostics: diagnostics, readCatalog});
     const sessions = identity.getSnapshot().session.workspace.getSnapshot().workspace.sessions;
     for (const [id, item] of suspended) if (!sessions.some(card => samePublishedPin(card, item.session))) suspended.delete(id);
     const previous = suspended.get(selected.id);
@@ -196,7 +184,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void {
         assertActive();
         receiver.assertGeneration(origin.generation);
-        if (domain==='common'&&(configuration.commonProfile!=='social-v1'||!configuration.domains.includes('identity')||!configuration.domains.some(value=>value==='relay'||value==='outbox')))throw new ShellStorageError('REVOKED');
+        if (domain==='common'&&(!configuration.commonProfile||!meetsProfile('commonProfile',configuration.domains)))throw new ShellStorageError('REVOKED');
         if (!configuration.domains.includes(domain ?? 'relay') ||
             origin.sessionId !== configuration.sessionId || origin.epoch !== configuration.epoch ||
             origin.user !== configuration.user || origin.publisher !== configuration.publisher ||
@@ -430,7 +418,7 @@ export function createRuntimeOwner(database: ShellDatabase,
           current.version !== descriptor.version || current.source !== descriptor.source || current.title !== descriptor.title) throw new ShellStorageError('REVOKED');
     };
     assertActive();
-    const receiver = capabilityReceiver(database, native, approvals, descriptor, configuration, assertActive, queries, subscriptions, resources, uploads, identityData, routing?.broker, notify, config, outbox, outboxStreams, nappletLinks ? { broker: nappletLinks, source: descriptor } : undefined, undefined, undefined, readCatalog);
+    const receiver = capabilityReceiver(database, native, {...services, cvm: undefined}, {session: descriptor, configuration, assertActive, readCatalog});
     return Object.freeze({ configuration: JSON.stringify(configuration),
       revoke(): void { revoked = true; receiver.revoke(); closeCapabilityReviews(descriptor.id); },
       receive: receiver.receive,

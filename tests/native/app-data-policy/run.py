@@ -147,15 +147,15 @@ def main():
         runs.append({"name":name,"exitCode":result.returncode})
         if result.returncode:
             raise RuntimeError(f"{name} failed; see {work/(name+'.log')}")
-    sources = [android/name for name in ["PublishedCapabilityBinding.java", "CapabilityLeaseRegistry.java", "CapabilityConfiguration.kt", "NativeAppDataPolicy.kt", "NativeCanonicalJSON.kt"]]
+    sources = [android/name for name in ["CapabilityDefinition.java", "PublishedCapabilityBinding.java", "CapabilityLeaseRegistry.java", "CapabilityConfiguration.kt", "NativeAppDataPolicy.kt", "NativeCanonicalJSON.kt"]]
     sources += [ios/name for name in ["NativeAppDataPolicy.swift", "NativeCanonicalJSON.swift", "PublishedArtifactRegistry.swift", "PublishedArtifactTransfer.swift", "PublishedArtifactHost.swift"]]
     try:
-        run("android-java", ["javac", "-d", classes, *sources[:2], android/"PublishedArtifactRegistry.java"])
+        run("android-java", ["javac", "-d", classes, *sources[:3], android/"PublishedArtifactRegistry.java"])
         run("android-compile", ["java", "-cp", ":".join(map(str,compiler)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
-            "-classpath", f"{classes}:{stdlib}:{jsonjar}", "-d", classes, *sources[2:5], android/"LegacyReadOnlyContext.kt", work/"Projection.kt", HERE/"PolicyProof.kt"])
+            "-classpath", f"{classes}:{stdlib}:{jsonjar}", "-d", classes, *sources[3:6], android/"LegacyReadOnlyContext.kt", work/"Projection.kt", HERE/"PolicyProof.kt"])
         run("android-test", ["java", "-cp", f"{classes}:{stdlib}:{jsonjar}", "org.nostrocket.hypergolic.host.PolicyProof", work/"cases.json"])
         run("swift-compile", ["xcrun", "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library", "-module-cache-path", work/"swift-cache",
-            *sources[5:], ios/"LegacyReadOnlyContext.swift", work/"Configuration.swift", HERE/"PolicyProof.swift", "-o", work/"swift-proof"])
+            *sources[6:], ios/"CapabilityDefinition.swift", ios/"LegacyReadOnlyContext.swift", work/"Configuration.swift", HERE/"PolicyProof.swift", "-o", work/"swift-proof"])
         run("swift-test", [work/"swift-proof", work/"cases.json"])
     finally:
         receipt = {"scope":"Host-executed production native policy/config and extracted projection checks; no WebView/device/effects", "casesPerPlatform":len(rows),

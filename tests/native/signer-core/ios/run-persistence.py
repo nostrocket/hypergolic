@@ -45,6 +45,7 @@ EXTRA = [
     'modules/napplet-host/ios/NativeSignerRelayPolicy.swift',
     'modules/napplet-host/ios/NativeApprovalAuthority.swift',
     'modules/napplet-host/ios/CapabilityLeaseRegistry.swift',
+    'modules/napplet-host/ios/CapabilityDefinition.swift',
     'modules/napplet-host/ios/CapabilityTransport.swift',
     'modules/napplet-host/ios/LegacyReadOnlyContext.swift',
     'modules/napplet-host/ios/ApprovalTransport.swift',

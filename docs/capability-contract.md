@@ -30,9 +30,8 @@ Other selected capabilities have their own references: [links](external-links.md
 [intent/INC](intent-inc.md) and [notifications/configuration](notifications-configuration.md).
 NAP-IDENTITY is read-only; NAP-KEYS concerns keyboard bindings. There is no
 `identity.signEvent` or `keys.sign`. Required domain tags are bare names, not ACL
-strings. Supported published domains are identity, storage, theme, relay,
-resource, upload, link, intent, inc, notify, config, outbox, keys, media, common,
-cvm, lists, fs, gamepad, neighbor, count, catalog and system. The Outbox grant
+strings. The supported published domains are listed in
+[`config/capabilities.json`](../config/capabilities.json). The Outbox grant
 covers selected Outbox operations. Raw Relay operations require a separate grant.
 [Tolerant admission](nap-support.md) never grants an unavailable domain. Keys
 allows up to 32 registered actions per verified frame. The trusted binding only
@@ -53,6 +52,42 @@ releases the shortcut for a subsequent registration.
 The selected SDK/core exports accept an unsigned `EventTemplate`. The NAP 0.31.1
 `RelayPublishMessage` signed-event type disagrees with that owning draft/API;
 never add a dummy signature to satisfy the type.
+
+## Shared definition
+
+[`config/capabilities.json`](../config/capabilities.json) defines each capability
+once for TypeScript, Android and iOS:
+
+| Section | Meaning |
+| --- | --- |
+| `domains` | Every capability a published napplet can be granted. `requiresDomains` names other grants it needs. `requiresProfile` names a profile that must accompany it. `publishedOnly` keeps it from bundled napplets. |
+| `profiles` | Named variants of a grant that the person has reviewed. A profile needs every domain in `allOf`, at least one in `anyOf`, and one of the listed `fixtures`. |
+| `fixtures` | The exact grants of each bundled napplet. |
+| `limits` | Sizes, counts and lifetimes of requests. The `ForFocused` counts are the places kept for the napplet on screen. |
+
+`node scripts/generate-capabilities.mjs` turns this file into one table for each host.
+Run it after every change, and commit the results:
+
+- `src/runtime/capability-definition.ts`
+- `modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/CapabilityDefinition.java`
+- `modules/napplet-host/ios/CapabilityDefinition.swift`
+
+The tables only hold data, and an entry grants nothing. Android and iOS each keep
+their own hand-written check of a registration, and refuse it before any request runs.
+`tests/runtime/capability-definition.test.ts` fails when a table is out of date. It also
+runs the shell's registration check against every dependency, and compares the native
+request limits, which are still written by hand.
+
+### Adding a capability
+
+1. Add it to `config/capabilities.json` and run the generator.
+2. Add its entry to `src/runtime/capability-registry.ts`: name, access wording, support
+   wording, icon and handler. The typecheck fails until the entry exists.
+3. Put an ordinary request handler in `src/runtime/capability-handlers.ts`. The registry
+   chooses the handler by the name before the first dot, and the handler still checks its
+   own grant. If the native host sends the requests on a separate lane, list the lane in
+   the entry and handle it in `src/runtime/capability-receiver.ts`.
+4. If it needs a new service, add it by name in `src/runtime/capability-services.ts`.
 
 ## Reviewed v0.6.0 profiles
 

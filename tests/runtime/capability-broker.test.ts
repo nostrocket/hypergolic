@@ -337,7 +337,7 @@ for (const name of ['relay-query', 'relay-query-signed']) {
     const owner = registration({user: signed.pubkey, domains: ['relay']});
     const {database} = await setup(t);
     const native = new NativeLeases();
-    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, service);
+    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {queries: service});
     const token = native.add(owner, {...request.input.msg, filters});
     await broker.dispatch(token);
     const actual = native.results.get(token) as {events: Record<string, unknown>[]};
@@ -363,7 +363,7 @@ test('Lean identity-teardown discards the pending follows reply after revocation
   const {database} = await setup(t);
   const owner = registration();
   const native = new NativeLeases();
-  const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, undefined, undefined, undefined, {
+  const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {identityData: {
     async read(request, registration, signal) {
       assert.equal(registration.generation, owner.generation);
       assert.equal(request.type, read.input.msg.type);
@@ -371,7 +371,7 @@ test('Lean identity-teardown discards the pending follows reply after revocation
       await ready.promise;
       return {type: 'identity.getFollows.result', id: request.id, pubkeys: late.input.reply.json.pubkeys};
     }
-  });
+  }});
   const token = native.add(owner, read.input.msg);
   const pending = broker.dispatch(token);
   const signal = await started.promise;
@@ -395,10 +395,10 @@ for (const name of ['identity', 'identity-examples']) {
     const owner = registration({user: hex(17)});
     const {database} = await setup(t);
     const native = new NativeLeases();
-    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}},undefined,undefined,undefined,{
+    const broker = createCapabilityBroker(database, native, {registration: owner, assertActive() {}}, {identityData: {
       publicKey(user,epoch) { assert.equal(user,owner.user); assert.equal(epoch,owner.epoch); return owner.user; },
       read:async()=>assert.fail('public key uses the connected signer snapshot'),
-    });
+    }});
     const token = native.add(owner, read.input.msg);
     await broker.dispatch(token);
     // The example has a shortened key. The trusted registration supplies a full key.
