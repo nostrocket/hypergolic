@@ -16,6 +16,8 @@ struct SystemDeviceDeletionAuthentication: DeviceDeletionAuthentication {
   @MainActor func authenticate(attemptID: UInt64, canPresent: @escaping @Sendable () -> Bool) async throws {
     try await DeviceAuthenticationProcess.shared.authenticate(action: .deletion, attemptID: attemptID,
       reason: "Authenticate to delete this identity.", canPresent: canPresent)
+    // The caller deletes only while the app is active, so an early reply would refuse an approved deletion.
+    try await waitUntilActive(canPresent: canPresent)
   }
   @MainActor func cancel(attemptID: UInt64) {
     DeviceAuthenticationProcess.shared.cancel(action: .deletion, attemptID: attemptID)
@@ -28,16 +30,20 @@ struct SystemDeviceBackupAuthentication: DeviceBackupAuthentication {
     canPresent: @escaping @Sendable () -> Bool) async throws {
     try await DeviceAuthenticationProcess.shared.authenticate(action: .backup, attemptID: attemptID,
       reason: "Authenticate to reveal the backup for your selected identity.", canPresent: canPresent)
-    // Face ID's reply can precede UIKit becoming active. Do not read backup
-    // material until presentation is active and the same native attempt is live.
-    try await BackupForegroundGate.wait(canPresent: canPresent) {
-      guard UIApplication.shared.isProtectedDataAvailable,
-        UIApplication.shared.applicationState != .background else { return .revoked }
-      return UIApplication.shared.applicationState == .active ? .active : .inactive
-    }
+    // Do not read backup material until presentation is active and the same native attempt is live.
+    try await waitUntilActive(canPresent: canPresent)
   }
   @MainActor func cancelBackupAuthentication(attemptID: UInt64) {
     DeviceAuthenticationProcess.shared.cancel(action: .backup, attemptID: attemptID)
+  }
+}
+
+/// Face ID's reply can precede UIKit becoming active.
+@MainActor private func waitUntilActive(canPresent: @escaping @Sendable () -> Bool) async throws {
+  try await BackupForegroundGate.wait(canPresent: canPresent) {
+    guard UIApplication.shared.isProtectedDataAvailable,
+      UIApplication.shared.applicationState != .background else { return .revoked }
+    return UIApplication.shared.applicationState == .active ? .active : .inactive
   }
 }
 
