@@ -63,7 +63,7 @@ once for TypeScript, Android and iOS:
 | `domains` | Every capability a published napplet can be granted. `requiresDomains` names other grants it needs. `requiresProfile` names a profile that must accompany it. `publishedOnly` keeps it from bundled napplets. |
 | `profiles` | Named variants of a grant that the person has reviewed. A profile needs every domain in `allOf`, at least one in `anyOf`, and one of the listed `fixtures`. |
 | `fixtures` | The exact grants of each bundled napplet. |
-| `limits` | Sizes, counts and lifetimes of requests. |
+| `limits` | Sizes, counts and lifetimes of requests. The `ForFocused` counts are the places kept for the napplet on screen. |
 
 `tests/runtime/capability-definition.test.ts` compares the TypeScript, Java, Kotlin
 and Swift copies with this file, and runs the shell's registration check against

@@ -93,8 +93,10 @@
     "openSessions": 64,
     "activeRequests": 8,
     "activeRequestsPerSession": 4,
+    "activeRequestsForFocused": 2,
     "waitingRequests": 16,
     "waitingRequestsPerSession": 8,
+    "waitingRequestsForFocused": 4,
     "requestSeconds": 25,
     "userSelectionSeconds": 120,
     "neighborResourceSeconds": 310

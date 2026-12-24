@@ -150,12 +150,14 @@ test('both native request registries use the limits in the definition', () => {
   for (const expected of [
     `int MAXBYTES = ${mebibytes};`, `int MAXSESSIONS = ${limits.openSessions};`, `int MAXPENDING = ${limits.activeRequests};`,
     `int MAXPERSESSION = ${limits.activeRequestsPerSession};`, `int MAXWAITING = ${limits.waitingRequests};`,
-    `int MAXWAITINGPERSESSION = ${limits.waitingRequestsPerSession};`, `long LIFETIMEMS = ${limits.requestSeconds! * 1000}L;`,
+    `int MAXWAITINGPERSESSION = ${limits.waitingRequestsPerSession};`, `int FOCUSEDPENDING = ${limits.activeRequestsForFocused};`,
+    `int FOCUSEDWAITING = ${limits.waitingRequestsForFocused};`, `long LIFETIMEMS = ${limits.requestSeconds! * 1000}L;`,
     `snapshot, ${limits.userSelectionSeconds! * 1000}L)`, `request.admitted + ${limits.neighborResourceSeconds! * 1000}L;`,
   ]) assert(java.includes(expected), `Android: ${expected}`);
   for (const expected of [
-    `maxBytes = ${mebibytes}`, `sessions.count < ${limits.openSessions} `, `requests.count < ${limits.activeRequests} `,
-    `.count < ${limits.activeRequestsPerSession}\n`, `maxWaiting = ${limits.waitingRequests}\n`,
+    `maxBytes = ${mebibytes}`, `sessions.count < ${limits.openSessions} `, `maxPending = ${limits.activeRequests}\n`,
+    `maxPerSession = ${limits.activeRequestsPerSession}\n`, `focusedPending = ${limits.activeRequestsForFocused}\n`,
+    `focusedWaiting = ${limits.waitingRequestsForFocused}\n`, `maxWaiting = ${limits.waitingRequests}\n`,
     `maxWaitingPerSession = ${limits.waitingRequestsPerSession}\n`, `.seconds(${limits.requestSeconds})`,
     `.seconds(userSelection ? ${limits.userSelectionSeconds} : ${limits.requestSeconds})`, `.seconds(${limits.neighborResourceSeconds})`,
   ]) assert(swift.includes(expected), `iOS: ${expected}`);
