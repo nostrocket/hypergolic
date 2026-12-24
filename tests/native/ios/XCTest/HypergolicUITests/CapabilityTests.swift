@@ -65,6 +65,14 @@ final class CapabilityTests: XCTestCase {
     try web("Create room")
     try until("the Nearby review") { self.app.buttons["neighbor-review-approve"].exists }
     capture("nearby-review"); try tap("neighbor-review-approve")
+    pause(8)
+    // Shortwave can leave its dialog open although the room was created.
+    if button("Close").exists {
+      capture("dialog-still-open"); try web("Close"); pause(1)
+      let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Testroom'")).firstMatch
+      try until("the new room in the list") { row.exists && row.isHittable }
+      row.tap()
+    }
     try until("the new room", timeout: 30) { self.button("Room details").exists }
     capture("room-created")
     let composer = app.webViews.textViews.firstMatch
