@@ -4,7 +4,7 @@ import argparse, json, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from driver import CheckFailed, Driver, label
-from launch_journey import (Journey, app_text, dialog_button, find, identifier, in_napplet, kind, napplet_button,
+from launch_journey import (Journey, app_text, dialog_button, find, identifier, in_napplet, kind, napplet_button, napplet_field,
                             require_disposable_offline, summary, visible)
 
 ROOM, MESSAGE = 'Testroom', 'Hello' + str(int(time.time()))
@@ -64,6 +64,24 @@ class Capabilities(Journey):
         print('  UPLOAD ' + text, flush=True)
         self.step('approved-upload-is-attempted', {'outcome': text})
 
+    def fill(self, value):
+        """The keyboard moves the page while it opens, so tap, wait, and check what the field holds."""
+        for attempt in range(4):
+            time.sleep(2)
+            field = self.reveal(napplet_field(), 'text field', 'WebView')
+            if field.get('text') == value:
+                break
+            print(f"  TYPING try {attempt + 1}: field {field.get('text')!r} focused {field.get('focused')}", flush=True)
+            if field.get('focused') != 'true' or attempt:
+                self.driver.tap(field)
+                time.sleep(2)
+            self.adb('shell', 'input', 'text', value)
+        else:
+            raise CheckFailed('The field never held the typed text')
+        if 'mInputShown=true' in self.adb('shell', 'dumpsys', 'input_method'):
+            self.adb('shell', 'input', 'keyevent', '4')
+            time.sleep(1)
+
     def shortwave(self):
         self.press('shell-settings')
         self.press('settings-section-defaults')
@@ -77,7 +95,7 @@ class Capabilities(Journey):
         for approve in (False, True):
             if napplet_button('Create room')(self.driver.nodes()[1]) is None:
                 self.press_in_napplet('New room')
-                self.type_text(ROOM)
+                self.fill(ROOM)
             self.press_in_napplet('Create room')
             self.wait('neighbor-review-approve')
             if approve:
@@ -88,7 +106,7 @@ class Capabilities(Journey):
                 self.step('cancelled-room-is-refused', {})
         self.reveal(napplet_button('Room details'), 'the new room', 'WebView')
         self.show('room-created')
-        self.type_text(MESSAGE)
+        self.fill(MESSAGE)
         self.press_in_napplet('Send message')
         nodes = self.driver.wait(lambda rows: dialog_button(rows, 'Approve once') is not None or
                                  any('connection' in label(node) or label(node) in ('Sent', 'Not sent', 'Send unconfirmed') for node in in_napplet(rows)), 'the message result')[1]
