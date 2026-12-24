@@ -92,12 +92,10 @@ struct CapabilityConfiguration {
     case "system-lab": expected = ["storage", "system"]
     case "nap-support": expected = ["link", "theme"]
     case "routing-lab", "routing-lab-peer", "routing-lab-v1", "routing-lab-peer-v1": expected = ["intent", "inc", "notify", "config", "theme"]
-    case "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
-    case "feed-lab": expected = Set(domains).contains("outbox") ? ["identity", "outbox", "relay", "theme"] : ["identity", "relay", "theme"]
+    case "feed-lab", "feed-lab-v1", "feed-lab-v2": expected = ["identity", "outbox", "relay", "theme"]
     case "published":
       expected = Set(domains)
-      var supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "count", "catalog", "system"]
-      if ["space.hypergolic", "org.nostrocket.hypergolic.dev"].contains(Bundle.main.bundleIdentifier ?? "") { supported.insert("neighbor") }
+      let supported: Set<String> = ["identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "neighbor", "count", "catalog", "system"]
       guard domains.count <= supported.count, expected.isSubset(of: supported),
             !expected.contains("lists") || expected.contains("relay") else {
         throw Invalid.configuration
@@ -135,7 +133,10 @@ struct CapabilityConfiguration {
       guard let profile = rawProfile as? String, ["free-foreground-v1", "directory-free-v2"].contains(profile),
         fixture == "published", expected.contains("cvm") else { throw Invalid.configuration }
       self.cvmProfile = profile
-    } else { self.cvmProfile = nil }
+    } else {
+      guard !expected.contains("cvm") else { throw Invalid.configuration }
+      self.cvmProfile = nil
+    }
     if let profile = value["legacyReadOnly"] {
       guard let fields = profile as? [String: Any] else { throw Invalid.configuration }
       self.legacyReadOnly = try LegacyReadOnlyContext(fields, publisher: publisher, appId: appId, version: version, fixture: fixture, domains: expected)

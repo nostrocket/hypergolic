@@ -74,6 +74,7 @@ export function decodeNativeRegistration(value: unknown): NativeRegistration {
   if(Object.prototype.hasOwnProperty.call(data,'commonProfile')&&(data.commonProfile!=='social-v1'||data.fixture!=='published'||!data.domains.includes('common')||!data.domains.includes('identity')||!data.domains.some(d=>d==='relay'||d==='outbox')))return invalid();
   const cvmProfile = isCvmProfile(data.cvmProfile) ? data.cvmProfile : undefined;
   if (Object.prototype.hasOwnProperty.call(data, 'cvmProfile') && (!cvmProfile || data.fixture !== 'published' || !data.domains.includes('cvm'))) return invalid();
+  if (domains.includes('cvm') && !cvmProfile) return invalid();
   const appData=Object.prototype.hasOwnProperty.call(data,'appData')?captureAppDataContext(data.appData,{publisher:publicKey(data.publisher),appId:text(data.appId,1024),fixture:identifier(data.fixture),domains:data.domains as string[]}):null;
   const legacy = data.legacyReadOnly;
   if (legacy !== undefined && data.fixture !== 'published') return invalid();

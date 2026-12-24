@@ -25,6 +25,15 @@ import Foundation
     input.removeValue(forKey:"mediaProfile")
     let old=try CapabilityConfiguration(raw(input),generation:"old")
     check(old.mediaProfile==nil && old.commonProfile=="social-v1" && old.cvmProfile=="free-foreground-v1")
+    var unprofiled=input;unprofiled.removeValue(forKey:"cvmProfile")
+    check((try? CapabilityConfiguration(raw(unprofiled),generation:"unprofiled-cvm"))==nil)
+    var plain:[String:Any]=["sessionId":"session","instanceId":"instance","epoch":1,"user":String(repeating:"1",count:64),"publisher":String(repeating:"2",count:64),"appId":"test","version":String(repeating:"3",count:64)]
+    func grants(_ fixture:String,_ domains:[String])throws->Bool{plain["fixture"]=fixture;plain["domains"]=domains;return (try? CapabilityConfiguration(raw(plain),generation:"plain"))?.domains==Set(domains)}
+    // Neighbor follows the shared definition. This proof has no app bundle, so an identifier check would refuse it.
+    check(try grants("published",["neighbor"]))
+    check(try grants("published",["lists","relay"]));check(try !grants("published",["lists"]));check(try !grants("published",["unknown"]))
+    check(try grants("feed-lab",["identity","outbox","relay","theme"]));check(try !grants("feed-lab",["identity","relay","theme"]))
+    check(try !grants("feed-lab",["identity","neighbor","outbox","relay","theme"]))
     print("LiveMP3ConfigurationProof: \(count) checks passed (actual extracted configuration struct)")
   }
 }
