@@ -28,6 +28,14 @@ generation, request and lifetime. Account changes, teardown and relevant lifecyc
 events revoke authority. Async completion must recheck that binding before
 delivering a result or performing a subsequent effect.
 
+Both native hosts send `onAuthorityChanged` when a lease, stream or approval ends,
+when the app moves between foreground and background, and when a full stream has
+room again. The event has no token and grants nothing. Account and open-card
+changes send the same signal inside JavaScript. Waiting work then checks its own
+authority and stops if it is gone. One shared timer repeats the check every second
+while work is waiting, in case an event is missed. Every check before an effect
+stays in place.
+
 A separately selected [legacy read-only profile](legacy-read-only.md) supplies
 bounded public relay reads and reviewed local compatibility libraries to two
 immutable legacy publications. It retains an opaque sandbox and their original
@@ -97,7 +105,7 @@ where each one applies. Update the last column when a change removes an exceptio
 | 4. Define a capability once | `src/runtime/capability-protocol.ts`, `PublishedCapabilityBinding.java`, and `CapabilityTransport` on both platforms | Each keeps its own list |
 | 5. No napplet-specific fixes | `runtime/src/reviewed-*` and `runtime/src/legacy-*`, selected by exact release | The releases listed in [reviewed presentation](reviewed-presentation.md) and [legacy read-only](legacy-read-only.md) |
 | 6. Pass services by name | `runtime-owner.ts`, `capability-receiver.ts` and `capability-broker.ts` in `src/runtime/` | All three take long positional lists |
-| 7. React to revocation events | `src/runtime/capability-read-admission.ts` and the subscription and preparation brokers | They check on a 25 ms timer |
+| 7. React to revocation events | `src/runtime/authority-events.ts`, `AuthorityEvents` in both native hosts | Signing, upload and routing reviews refresh every 250 ms while one is open |
 | 8. The focused napplet comes first | `CapabilityLeaseRegistry` on both platforms and `src/shell/workspace-views.ts` | Request slots are shared without regard to focus |
 
 ## Selected contracts

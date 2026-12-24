@@ -97,6 +97,7 @@ internal object ApprovalTransport {
   }
   private fun deliver(token: String, response: String?) {
     val request = pending.remove(token) ?: return
+    AuthorityEvents.changed()
     if (!CapabilityTransport.leases.sessionActive(request.generation)) { request.reply(null); return }
     val exact = runCatching {
       val parsed = JSONObject(response ?: error("Denied"))

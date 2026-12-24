@@ -1,3 +1,4 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
 import {allowsReviewedData} from '../runtime/reviewed-data-access.ts';
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import type {OutboxPublicationPlan,createOutboxPublicationPlanner} from './publication-plan.ts';
@@ -32,7 +33,7 @@ export class OutboxApprovalPreparation {
     if(!this.foreground()||!this.rows.includes(row)||row.controller.signal.aborted||!this.native.isLive(row.taken.lease))throw new Error('APPROVAL_DENIED');
   }
   private async resolve(row:Preparing):Promise<void>{
-    const {taken,controller}=row,watch=setInterval(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===taken.origin);}},25);
+    const {taken,controller}=row,unwatch=authorityEvents.watch(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===taken.origin);}});
     let reservation: DeliveryReservation | undefined;
     try {
       this.active(row);
@@ -68,7 +69,7 @@ export class OutboxApprovalPreparation {
       reservation=undefined;
     } catch(error) {
       if(this.rows.includes(row))try{this.native.failOutbox!(taken.lease,error instanceof OutboxPublicationError || error instanceof DurableDeliveryError ? error.message : 'approval denied');}catch{try{this.native.cancel(taken.lease);this.native.finish(taken.lease);}catch{/* Native revocation wins. */}}
-    } finally {reservation?.release();clearInterval(watch);controller.abort();this.rows=this.rows.filter(value=>value!==row);this.changed();}
+    } finally {reservation?.release();unwatch();controller.abort();this.rows=this.rows.filter(value=>value!==row);this.changed();}
   }
   cancel(matches:(origin:ApprovalOrigin)=>boolean):void {
     const removed=this.rows.filter(row=>matches(row.taken.origin));this.rows=this.rows.filter(row=>!matches(row.taken.origin));

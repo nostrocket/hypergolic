@@ -1,3 +1,5 @@
+import {authorityEvents} from './authority-events.ts';
+
 export class CapabilityReadBusy extends Error {}
 
 type WaitingRead = Readonly<{start(): void; cancel(): void}>;
@@ -14,10 +16,10 @@ export class CapabilityReadAdmission {
     assertActive();
     const controller = new AbortController();
     this.active.add(controller);
-    const watcher = setInterval(() => {try {assertActive();} catch {controller.abort();}}, 25);
+    const unwatch = authorityEvents.abortWith(controller, assertActive);
     try {return await read(controller.signal);}
     finally {
-      clearInterval(watcher);
+      unwatch();
       this.active.delete(controller);
       this.drain();
     }
@@ -28,13 +30,13 @@ export class CapabilityReadAdmission {
     if (this.waiting.size >= waitingLimit) return Promise.reject(new CapabilityReadBusy());
     return new Promise((resolve, reject) => {
       const job: WaitingRead = {
-        start: () => {clearInterval(watcher); void this.run(assertActive, read).then(resolve, reject);},
-        cancel: () => {clearInterval(watcher); reject(new Error('Capability read expired or revoked'));},
+        start: () => {unwatch(); void this.run(assertActive, read).then(resolve, reject);},
+        cancel: () => {unwatch(); reject(new Error('Capability read expired or revoked'));},
       };
-      const watcher = setInterval(() => {
+      const unwatch = authorityEvents.watch(() => {
         try {assertActive();}
         catch {this.waiting.delete(job); job.cancel();}
-      }, 25);
+      });
       this.waiting.add(job);
       this.drain();
     });

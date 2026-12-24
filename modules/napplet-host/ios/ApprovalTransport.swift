@@ -408,6 +408,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   }
 
   func revoke(_ generation: String) {
+    defer { AuthorityEvents.shared.changed() }
     lock.withLock {
       guard let session = sessions.removeValue(forKey: generation) else { return }
       _ = authority.teardown(session)
@@ -471,6 +472,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   }
 
   private func dispatch(_ deliveries: [Delivery]) {
+    if !deliveries.isEmpty { AuthorityEvents.shared.changed() }
     for delivery in deliveries {
       Task { @MainActor in delivery.reply(delivery.response) }
     }
