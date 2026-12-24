@@ -30,10 +30,12 @@ export function createViewRelease({native, services, exactSession, workspace, ac
   const retire = (binding: PublishedRuntimeBinding | undefined) => {
     try { binding?.revoke(); } catch { /* Native view destruction releases its remaining resources. */ }
   };
+  // Bundled napplets have no published pin to compare.
+  const open = (session: NappletDescriptor): boolean => session.source === 'published' ? Boolean(exactSession(session)) :
+    workspace().sessions.some(card => card.id === session.id && card.source === 'bundled');
   const idle: RuntimeOwner['idle'] = (session, answer, release) => {
     try {
-      exactSession(session);
-      if (inUse(session)) return null;
+      if (!open(session) || inUse(session)) return null;
       const binding = running.get(session.id);
       if (session.source === 'published' && !binding) return prepared.has(session.id) ? null : 'empty';
       // A guest with checkpoint support is released only by its checkpoint. Without one, its work is not saved.

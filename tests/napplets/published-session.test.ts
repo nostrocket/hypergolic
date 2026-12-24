@@ -487,6 +487,12 @@ test('reopening an old display title refreshes it only after exact pin verificat
   assert.equal(owner.idle(saved, null, false), 'empty', 'Nothing runs in this card any more');
   assert.equal(owner.idle(wrong, null, false), null);
   binding.revoke();
+  current = answer.id;
+  const bundled = {id: 'bundled-1', source: 'bundled', title: 'UX Lab', appId: 'ux-lab', version: 'a'.repeat(64)} as (typeof workspace.sessions)[number];
+  assert.equal(owner.idle(bundled, answer, true), null, 'The card is not open');
+  workspace = {...workspace, sessions: [...workspace.sessions, bundled]};
+  assert.equal(owner.idle(bundled, null, true), null, 'No answer yet');
+  assert.equal(owner.idle(bundled, answer, true), 'answered', 'A bundled napplet can be unloaded too');
 });
 
 test('published relay approval needs the live verified session and its native generation', async t => {
