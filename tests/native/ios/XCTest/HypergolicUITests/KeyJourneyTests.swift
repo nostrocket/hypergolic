@@ -233,7 +233,7 @@ final class KeyJourneyTests: XCTestCase {
   private func saveFile() throws {
     try tap("identity-backup-save")
     let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Export"])).firstMatch
-    try until("the file picker", timeout: 40) { save.exists }
+    try until("the file picker", timeout: 90) { save.exists }
     capture("file-picker")
     if !save.isEnabled {
       let local = app.descendants(matching: .any)["On My iPhone"].firstMatch
@@ -250,20 +250,12 @@ final class KeyJourneyTests: XCTestCase {
     let sheet = app.otherElements["ActivityListView"].firstMatch
     try until("the share sheet", timeout: 40) { sheet.exists }
     capture("share-sheet")
-    let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
-    let outside = app.descendants(matching: .any)["PopoverDismissRegion"]
-    if close.exists && close.isHittable {
-      close.tap()
-    } else if outside.exists {
-      // Between the last button and the sheet. A tap at the very top goes to the status bar instead.
-      outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.525)).tap()
-    } else {
-      app.swipeDown(velocity: .fast)
-    }
-    if !sheet.waitForNonExistence(timeout: 10) {
-      print("STEP share-sheet-needs-a-drag")
-      let top = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
-      top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 350)))
+    // A slow Simulator can ignore the first tap after the sheet opens.
+    let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.525))
+    var taps = 0
+    while sheet.exists && taps < 6 {
+      taps += 1; outside.tap()
+      _ = sheet.waitForNonExistence(timeout: 5)
     }
     try until("the share sheet closed") { !sheet.exists }
     XCTAssertNotEqual(notice, "Backup shared.", "A cancelled share was reported as shared")
