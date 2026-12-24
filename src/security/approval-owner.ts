@@ -17,7 +17,8 @@ function createCapabilityOwner(identity: Pick<IdentityTransition, 'getSnapshot' 
       return;
     }
     const catalog = resolveBundledSession(session);
-    if (!catalog.domains.includes(requestedDomain ?? domain) || catalog.publisher !== origin.publisher || catalog.appId !== origin.appId ||
+    const granted: readonly string[] = catalog.domains;
+    if (!granted.includes(requestedDomain ?? domain) || catalog.publisher !== origin.publisher || catalog.appId !== origin.appId ||
         catalog.version !== origin.version || catalog.instanceId !== origin.instanceId) throw new Error('APPROVAL_DENIED');
   } });
 }

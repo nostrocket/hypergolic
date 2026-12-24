@@ -1,22 +1,31 @@
 package org.nostrocket.hypergolic.host;
 
 import java.util.Collection;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
 /** Small host-side binding rules shared by the Android parser and its JVM proof. */
 final class PublishedCapabilityBinding {
-  private static final Set<String> DOMAINS = Collections.unmodifiableSet(
-      new HashSet<>(Arrays.asList("identity", "storage", "theme", "relay", "resource", "upload", "link", "intent", "inc", "notify", "config", "outbox", "keys", "media", "common", "cvm", "lists", "fs", "gamepad", "neighbor", "count", "catalog", "system")));
-
   private PublishedCapabilityBinding() { }
 
   static boolean validDomains(Collection<String> domains) {
-    return domains != null && domains.size() <= DOMAINS.size() &&
-        new HashSet<>(domains).size() == domains.size() && DOMAINS.containsAll(domains) &&
-        (!domains.contains("lists") || domains.contains("relay"));
+    return domains != null && new HashSet<>(domains).size() == domains.size() &&
+        domains.stream().allMatch(domain -> CapabilityDefinition.DOMAINS.contains(domain) &&
+            domains.containsAll(CapabilityDefinition.REQUIRED_DOMAINS.getOrDefault(domain, Set.of())));
+  }
+
+  /** A profile is never accepted on its own. Its fixture and grants must allow it. */
+  static boolean validProfile(String name, String value, String fixture, Collection<String> domains) {
+    CapabilityDefinition.Profile profile = CapabilityDefinition.PROFILES.get(name);
+    return profile != null && profile.values().contains(value) && profile.fixtures().contains(fixture) &&
+        domains.containsAll(profile.allOf()) &&
+        (profile.anyOf().isEmpty() || domains.stream().anyMatch(profile.anyOf()::contains));
+  }
+
+  /** Some grants are only meaningful with the profile that the person reviewed. */
+  static boolean hasRequiredProfiles(Collection<String> domains, Collection<String> profiles) {
+    return CapabilityDefinition.REQUIRED_PROFILES.entrySet().stream()
+        .allMatch(rule -> !domains.contains(rule.getKey()) || profiles.contains(rule.getValue()));
   }
 
   static boolean matches(String fixture, String configSession, String configPublisher,

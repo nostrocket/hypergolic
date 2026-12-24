@@ -1,5 +1,6 @@
-export const CVM_DIRECT_PROFILE = 'free-foreground-v1';
-export const CVM_DIRECTORY_PROFILE = 'directory-free-v2';
+import {CAPABILITY_PROFILES} from '../runtime/capability-definition.ts';
+
+export const [CVM_DIRECT_PROFILE, CVM_DIRECTORY_PROFILE] = CAPABILITY_PROFILES.cvmProfile.values;
 export type CvmProfile = typeof CVM_DIRECT_PROFILE | typeof CVM_DIRECTORY_PROFILE;
 
 export function isCvmProfile(value: unknown): value is CvmProfile {

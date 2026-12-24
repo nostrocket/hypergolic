@@ -1,11 +1,13 @@
-export const REVIEWED_DATA_ACCESS = 'reviewed-data-v1';
+import {CAPABILITY_PROFILES} from './capability-definition.ts';
+
+export const [REVIEWED_DATA_ACCESS] = CAPABILITY_PROFILES.dataAccessProfile.values;
 
 export const REVIEWED_DATA_FINGERPRINTS = Object.freeze({
   identity: 'scoped-identity-data-v1',
   lists: 'public-private-list-mutations-v2',
   outbox: 'durable-outbox-v1',
   relay: 'encrypted-relay-v1',
-});
+} satisfies Record<typeof CAPABILITY_PROFILES.dataAccessProfile.anyOf[number], string>);
 type ReviewedDataDomain = keyof typeof REVIEWED_DATA_FINGERPRINTS;
 export const REVIEWED_DATA_DOMAINS = Object.freeze(Object.keys(REVIEWED_DATA_FINGERPRINTS) as ReviewedDataDomain[]);
 

@@ -13,6 +13,6 @@ JAVA = str(JDK / "java") if (JDK / "java").is_file() else "java"
 
 with tempfile.TemporaryDirectory(prefix="published-capability-proof-") as temp:
     subprocess.run([JAVAC, "-Xlint:all", "-Werror", "-d", temp,
-                    str(HOST / "PublishedCapabilityBinding.java"), str(PROOF)], check=True)
+                    str(HOST / "CapabilityDefinition.java"), str(HOST / "PublishedCapabilityBinding.java"), str(PROOF)], check=True)
     subprocess.run([JAVA, "-cp", temp,
                     "org.nostrocket.hypergolic.host.PublishedCapabilityBindingProof"], check=True)
