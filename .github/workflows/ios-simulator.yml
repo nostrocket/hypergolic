@@ -130,7 +130,7 @@ jobs:
             -only-testing:HypergolicUITests/MemoryReleaseTests -resultBundlePath "$RUNNER_TEMP/unloading.xcresult" \
             -collect-test-diagnostics never &
           test=$!
-          ( sleep 450; kill "$test" ) 2>/dev/null &
+          ( sleep 540; kill "$test" ) 2>/dev/null &
           guard=$!
           wait "$test"
           kill "$guard" 2>/dev/null || true

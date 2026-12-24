@@ -21,16 +21,17 @@ final class MemoryReleaseTests: XCTestCase {
     try until("The first screen", timeout: 90) { create.exists || settings.exists }
     if create.exists { create.tap() }
 
-    let idle = try open("state-lab")
-    let unsaved = try open("close-lab")
     let field = app.webViews.textViews.firstMatch
-    try until("The draft field", timeout: 60) { field.exists && field.isHittable }
+    let uxReady = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Ready")).firstMatch
+    let idle = try open("state-lab", showing: app.webViews.buttons["Write"].firstMatch)
+    let unsaved = try open("close-lab", showing: field)
+    try until("The draft field") { field.isHittable }
     field.tap()
     field.typeText(Self.draft)
     try until("An unsaved draft") { self.app.webViews.staticTexts["Unsaved"].firstMatch.exists }
     // More than enough to need room twice. The UX Lab cannot say whether it has unsaved work.
     for _ in 0..<8 {
-      _ = try open("ux-lab")
+      _ = try open("ux-lab", showing: uxReady)
       // A background napplet has 1.5 seconds to answer before the next one needs its room.
       RunLoop.current.run(until: Date().addingTimeInterval(3))
     }
@@ -45,15 +46,22 @@ final class MemoryReleaseTests: XCTestCase {
     capture("unsaved-work-stays-loaded")
   }
 
-  /// Opens a new copy of a test napplet and returns its title.
-  private func open(_ lab: String) throws -> String {
+  /// Opens a new copy of a test napplet, waits until it has started and returns its title. A shared Mac can be too
+  /// slow to start a napplet within the app's limit. A copy that did not start has nothing to lose, so open another.
+  private func open(_ lab: String, showing content: XCUIElement) throws -> String {
     let title = app.descendants(matching: .any)["focused-napplet-name"].firstMatch
-    let before = title.exists ? title.label : ""
-    try press("shell-settings", timeout: 60)
-    try press("settings-section-developer")
-    try press("settings-open-" + lab)
-    try until(lab, timeout: 30) { title.exists && title.label != before }
-    return title.label
+    let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Runtime unavailable:")).firstMatch
+    for _ in 0..<3 {
+      let before = title.exists ? title.label : ""
+      try press("shell-settings", timeout: 60)
+      try press("settings-section-developer")
+      try press("settings-open-" + lab)
+      try until(lab, timeout: 30) { title.exists && title.label != before }
+      try until(lab + " to start", timeout: 60) { content.exists || unavailable.exists }
+      if content.exists { return title.label }
+      print(title.label + " did not start in time: " + unavailable.label)
+    }
+    throw Failure(description: lab + " did not start")
   }
 
   private func show(_ title: String) throws {
