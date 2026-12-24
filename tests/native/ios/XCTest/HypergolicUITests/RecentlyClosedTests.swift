@@ -67,6 +67,9 @@ final class RecentlyClosedTests: XCTestCase {
 
     try tap("shell-settings"); try tap("settings-section-identity")
     try tap("identity-delete-" + mine); try tap("identity-delete-confirm")
+    let question = app.alerts["Delete this identity?"]
+    try until("the native deletion question", timeout: 30) { question.exists }
+    capture("native-deletion-question"); question.buttons["Delete identity"].tap()
     try faceID()
     try until("the deleted identity to go", timeout: 60) { !self.app.buttons["identity-delete-" + mine].exists && !self.app.buttons["identity-delete-cancel-auth"].exists && !self.app.buttons["identity-delete-confirm"].exists }
     try until("the deleted identity's rows to go", timeout: 30) { ((try? self.users()) ?? [mine]).contains(mine) == false }
@@ -188,7 +191,12 @@ final class RecentlyClosedTests: XCTestCase {
     try tap("shell-settings"); try tap("settings-section-identity"); try tap("settings-public-identity")
     let field = app.descendants(matching: .any)["identity-public-key"].firstMatch
     try until("the public key field") { field.exists && field.isHittable }
-    field.tap(); field.typeText(Self.other)
+    // The simulated keyboard can put fast typing in the wrong order.
+    for attempt in 1...4 where field.value as? String != Self.other {
+      if attempt > 1 { print("STEP retyping the key"); field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 70)) } else { field.tap() }
+      field.typeText(Self.other); pause(1)
+    }
+    XCTAssertEqual(field.value as? String, Self.other)
     try tap("identity-public-review"); try tap("identity-change-confirm")
     let alert = app.alerts["Use public identity?"]
     try until("the native confirmation", timeout: 30) { alert.exists }
@@ -282,6 +290,9 @@ final class RecentlyClosedTests: XCTestCase {
     let button = app.buttons[identifier].firstMatch
     try until(identifier, timeout: timeout) { button.exists }
     for attempt in 0..<16 {
+      // Profile can ask for its topic long after it opened.
+      let topic = app.buttons["routing-approve"].firstMatch
+      if topic.exists && topic.isHittable { print("STEP topic review allowed"); topic.tap(); pause(1.5) }
       if button.exists && button.isHittable && button.isEnabled { button.tap(); return }
       if attempt < 2 { pause(0.5) } else if attempt < 9 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
     }
