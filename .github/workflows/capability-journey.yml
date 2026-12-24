@@ -104,7 +104,11 @@ jobs:
   iphone:
     if: contains(github.event.head_commit.message, '[iphone]')
     runs-on: macos-26-intel
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [CapabilityTests/testDiscover, CapabilityTests/testUpload, CapabilityTests/testShortwave, SigningReviewTests]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       HYPERGOLIC_SIMULATOR_IDENTITY: '1'
@@ -155,14 +159,14 @@ jobs:
           done
           uptime
       - name: Run the journey with no way out to the internet
-        timeout-minutes: 40
+        timeout-minutes: 14
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
           app="$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"; bundle=org.nostrocket.hypergolic.dev
           printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
           trap 'xcrun simctl shutdown "$DEVICE" || true; xcrun simctl delete "$DEVICE"; sudo pfctl -d || true' EXIT
           failed=0
-          for name in CapabilityTests/testDiscover CapabilityTests/testUpload CapabilityTests/testShortwave SigningReviewTests; do
+          for name in ${{ matrix.test }}; do
             log="$RUNNER_TEMP/${name##*/}"
             sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"; sudo pfctl -F states
             xcrun simctl install "$DEVICE" "$app"
@@ -171,13 +175,13 @@ jobs:
               -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
               -only-testing:"HypergolicUITests/$name" -resultBundlePath "$log.xcresult" \
               -collect-test-diagnostics never > "$log.log" 2>&1 &
-            test=$!; ( sleep 480; kill "$test" ) 2>/dev/null & guard=$!
+            test=$!; ( sleep 420; kill "$test"; sleep 15; kill -9 "$test" ) > /dev/null 2>&1 & guard=$!
             ok=1; wait "$test" || { failed=1; ok=0; echo "FAILED $name"; }
             kill "$guard" 2>/dev/null || true
             echo "== $name"; grep -E "STEP|error:|Test Case|Failure|On screen" "$log.log" | head -80
             [ "$ok" = 1 ] || tail -n 600 "$log.log" | cut -c1-300
             # The network returns between tests, so the runner is not lost, but only once the app and anything waiting are gone.
-            xcrun simctl uninstall "$DEVICE" "$bundle" && ! xcrun simctl get_app_container "$DEVICE" "$bundle" && { sudo pfctl -d; sleep 30; }
+            xcrun simctl uninstall "$DEVICE" "$bundle" && ! xcrun simctl get_app_container "$DEVICE" "$bundle" && { sudo pfctl -d; }
           done
           exit "$failed"
       - name: Print the screenshots
