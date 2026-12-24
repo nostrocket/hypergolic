@@ -1,3 +1,4 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
 import type {ApprovalOrigin,NativeTakenApproval,NativeApprovalLeasePort,TrustedApprovalOwner} from '../security/approval-service.ts';
 import {AppDataPublicationError,appDataFailure,type AppDataPlan,type AppDataPlanner} from './app-data-plan.ts';
 type Preparing=Readonly<{taken:NativeTakenApproval;controller:AbortController}>;
@@ -24,7 +25,7 @@ export class AppDataApprovalPreparation{
     if(!this.foreground()||!this.rows.includes(row)||row.controller.signal.aborted||!this.native.isLive(row.taken.lease))throw new AppDataPublicationError('app-data-cancelled');
   }
   private async resolve(row:Preparing):Promise<void>{
-    const watch=setInterval(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===row.taken.origin);}},25);
+    const unwatch=authorityEvents.watch(()=>{try{this.active(row);}catch{this.cancel(origin=>origin===row.taken.origin);}});
     const timer=setTimeout(()=>row.controller.abort(),15_000);let plan:AppDataPlan|undefined,transferred=false;
     try{
       this.active(row);plan=await this.planner!.plan(row.taken.appDataRequest,row.taken.appDataRegistration!,row.controller.signal,()=>this.active(row));this.active(row);
@@ -36,7 +37,7 @@ export class AppDataApprovalPreparation{
         try{this.native.failOutbox!(row.taken.lease,code);}
         catch{try{this.native.cancel(row.taken.lease);}catch{/* Keep independent cleanup. */}try{this.native.finish(row.taken.lease);}catch{/* Native expiry is still authoritative. */}}
       }
-    }finally{clearInterval(watch);clearTimeout(timer);row.controller.abort();if(plan&&!transferred)this.planner!.release(plan);this.rows=this.rows.filter(value=>value!==row);this.changed();}
+    }finally{unwatch();clearTimeout(timer);row.controller.abort();if(plan&&!transferred)this.planner!.release(plan);this.rows=this.rows.filter(value=>value!==row);this.changed();}
   }
   cancel(matches:(origin:ApprovalOrigin)=>boolean):void{
     const removed=this.rows.filter(row=>matches(row.taken.origin));this.rows=this.rows.filter(row=>!matches(row.taken.origin));

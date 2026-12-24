@@ -58,11 +58,16 @@ internal object RelaySubscriptionTransport {
   @Synchronized fun acknowledge(generation: String, streamSequence: Long, delivery: Long) {
     val entry = rows.entries.firstOrNull { it.value.generation == generation && it.value.sequence == streamSequence } ?: return
     val row = entry.value
+    val full = !hasCapacity(entry.key)
     if (!registry.isActive(entry.key) || delivery != row.acknowledged + 1 || row.sizes.remove(delivery) == null) { close(entry.key); return }
     row.acknowledged = delivery; row.payloads.remove(delivery); row.pushed.remove(delivery); row.sensitive.remove(delivery)
     if (row.terminal && row.sizes.isEmpty()) close(entry.key)
+    else if (full && hasCapacity(entry.key)) AuthorityEvents.changed()
   }
-  @Synchronized fun close(token: String) { registry.close(token); rows.remove(token); RelayStreamWssOwner.cancelToken(token) }
+  @Synchronized fun close(token: String) {
+    registry.close(token); RelayStreamWssOwner.cancelToken(token)
+    if (rows.remove(token) != null) AuthorityEvents.changed()
+  }
   @Synchronized fun revoke(generation: String) { rows.filterValues { it.generation == generation }.keys.toList().forEach(::close); registry.revoke(generation) }
   private fun dispatch(token: String, row: Row, delivery: Long) {
     main.post {
@@ -86,6 +91,7 @@ internal object RelaySubscriptionTransport {
       if (active) row.payloads.keys.sorted().forEach { dispatch(token, row, it) }
     }
     lifecycleSink?.invoke(lifecycle())
+    AuthorityEvents.changed()
   }
-  @Synchronized fun revokeAll() { registry.revokeAll(); rows.clear(); RelayStreamWssOwner.revokeAll() }
+  @Synchronized fun revokeAll() { registry.revokeAll(); rows.clear(); RelayStreamWssOwner.revokeAll(); AuthorityEvents.changed() }
 }

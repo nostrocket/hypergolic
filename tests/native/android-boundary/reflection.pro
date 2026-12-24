@@ -12,6 +12,7 @@
     public java.lang.String take(java.lang.String);
     public boolean isActive(java.lang.String);
     public boolean sessionActive(java.lang.String);
+    public void focus(java.lang.String, boolean);
 }
 
 -keep class org.nostrocket.hypergolic.host.CapabilityLeaseRegistry$Request {

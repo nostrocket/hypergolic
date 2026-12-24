@@ -1,3 +1,4 @@
+import {authorityEvents} from './authority-events.ts';
 import type {NativeCapabilityPort} from './capability-broker.ts';
 import {captureLegacyReadOnly} from '../napplets/legacy-read-only.ts';
 import {decodeNativeRegistration,decodeNativeRequest} from './capability-protocol.ts';
@@ -15,11 +16,11 @@ export function createLegacySubscriptionBroker(native:NativeRelaySubscriptionPor
   captureLegacyReadOnly(context,{publisher:registration.publisher,appId:registration.appId,version:registration.version,eventId:context.eventId,htmlHash:context.htmlHash},registration.domains);
   const session=manager.legacySession({registration,assertActive:owner.assertActive},token=>native.isActive(token));
   const tokens=new Map<string,string>();
-  let disposed=false,watcher:ReturnType<typeof setInterval>|null=null;
+  let disposed=false,unwatch:(()=>void)|null=null;
   const active=()=>{if(disposed)throw new Error('Relay owner revoked');owner.assertActive();};
   function forget(subId:string) {
     tokens.delete(subId);
-    if(tokens.size===0&&watcher!==null){clearInterval(watcher);watcher=null;}
+    if(tokens.size===0){unwatch?.();unwatch=null;}
   }
   const stop=(subId:string)=> {
     const token=tokens.get(subId);if(!token)return;
@@ -29,7 +30,7 @@ export function createLegacySubscriptionBroker(native:NativeRelaySubscriptionPor
   function revoke() {
     if(disposed)return;disposed=true;
     for(const token of tokens.values())try{native.close(token);}catch{/* Native generation teardown is terminal too. */}
-    tokens.clear();session.revoke();if(watcher!==null)clearInterval(watcher);watcher=null;
+    tokens.clear();session.revoke();unwatch?.();unwatch=null;
   }
   return Object.freeze({
     revoke,
@@ -72,10 +73,10 @@ export function createLegacySubscriptionBroker(native:NativeRelaySubscriptionPor
           }catch{stop(selected.subId);return false;}
         },token);
         handled=true;
-        if(tokens.size>0&&watcher===null)watcher=setInterval(()=> {
+        if(tokens.size>0)unwatch??=authorityEvents.watch(()=> {
           try{active();for(const [subId,current] of tokens)if(!native.isActive(current))stop(subId);}
           catch{revoke();}
-        },25);
+        });
       }catch(error){
         trace?.rejected(error instanceof Error && error.message === 'relay destination denied');
         // Only an exact, accepted native token can report a rejected stream start.

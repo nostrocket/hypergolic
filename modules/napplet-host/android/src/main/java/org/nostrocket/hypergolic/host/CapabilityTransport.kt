@@ -25,6 +25,12 @@ internal object CapabilityTransport {
     drain()
   }
 
+  /** The focused napplet keeps reserved capacity, and its waiting requests start first. */
+  fun focus(generation: String, active: Boolean) {
+    leases.focus(generation, active)
+    drain()
+  }
+
   private fun drain() {
     for (token in leases.promote()) {
       val request = pending[token] ?: continue
@@ -51,7 +57,7 @@ internal object CapabilityTransport {
       if (leases.retained(token)) {
         val remaining = leases.remaining(token)
         if (remaining > 0) scheduleCleanup(token, remaining)
-      } else pending.remove(token)?.reply?.invoke(null)
+      } else pending.remove(token)?.let { it.reply(null); AuthorityEvents.changed() }
       drain()
     }, lifetimeMs)
   }
@@ -69,6 +75,7 @@ internal object CapabilityTransport {
     RoutingTransport.foreground(value)
     LinkTransport.foreground(value)
     val revoked = leases.setForeground(value, SelectedFilePicker.awaitingDocumentToken())
+    AuthorityEvents.changed()
     main.post { for (token in revoked) pending.remove(token)?.reply?.invoke(null) }
   }
   fun revoke(generation: String) {
@@ -77,6 +84,7 @@ internal object CapabilityTransport {
     leases.revoke(generation)
     ResourceHttpsRequestOwner.INSTANCE.revokeGeneration(generation)
     RelaySubscriptionTransport.revoke(generation)
+    AuthorityEvents.changed()
     check(Looper.myLooper() == Looper.getMainLooper())
     val tokens = pending.filterValues { it.generation == generation }.keys.toList()
     for (token in tokens) pending.remove(token)?.reply?.invoke(null)

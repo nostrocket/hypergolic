@@ -1,3 +1,4 @@
+import {authorityEvents} from './authority-events.ts';
 import {allowsReviewedData} from './reviewed-data-access.ts';
 import type {createDirectReceiver} from '../relay/direct-receive.ts';
 import {utf8Bytes} from '../storage/codec.ts';
@@ -64,12 +65,12 @@ export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort
   const session=manager.session({registration,assertActive:owner.assertActive});
   const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();
   const permissions = new Map<string, AbortController>();
-  let disposed=false,watcher:ReturnType<typeof setInterval>|null=null;
+  let disposed=false,unwatch:(()=>void)|null=null;
   const active=()=>{if(disposed)throw new Error('Relay owner revoked');owner.assertActive();};
   function forget(subId:string) {
     tokens.delete(subId);queues.delete(subId);
     permissions.get(subId)?.abort(); permissions.delete(subId);
-    if(tokens.size===0&&watcher!==null){clearInterval(watcher);watcher=null;}
+    if(tokens.size===0){unwatch?.();unwatch=null;}
   }
   const stop=(subId:string)=> {
     const token=tokens.get(subId);if(!token)return;
@@ -80,7 +81,7 @@ export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort
     if(disposed)return;disposed=true;
     for(const token of tokens.values())try{native.close(token);}catch{/* Native generation teardown is terminal too. */}
     for (const controller of permissions.values()) controller.abort();
-    permissions.clear(); tokens.clear();queues.clear();session.revoke();if(watcher!==null)clearInterval(watcher);watcher=null;
+    permissions.clear(); tokens.clear();queues.clear();session.revoke();unwatch?.();unwatch=null;
   }
   function directStream(request: RelaySubscribeRequest, token: string, queue: ReturnType<typeof createStreamDeliveryQueue>) {
     const {subId} = request;
@@ -150,10 +151,10 @@ export function createRelaySubscriptionBroker(native:NativeRelaySubscriptionPort
           },token);
         }
         handled=true;
-        if(tokens.size>0&&watcher===null)watcher=setInterval(()=> {
+        if(tokens.size>0)unwatch??=authorityEvents.watch(()=> {
           try{active();for(const [subId,current] of tokens)if(!native.isActive(current))stop(subId);else queues.get(subId)?.drain();}
           catch{revoke();}
-        },25);
+        });
       }catch(error){
         trace?.rejected(error instanceof Error && error.message === 'relay destination denied');
         // Only an exact, accepted native token can report a rejected stream start.

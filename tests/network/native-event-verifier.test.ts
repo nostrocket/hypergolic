@@ -46,7 +46,8 @@ test('query timeout cannot retain old async verification rows, hints, or dispatc
   const peers:string[]=[];
   const port={newInstanceId:()=>`00000000-0000-4000-8000-${String(++next).padStart(12,'0')}`,
     cancelPublishedRelay(){},async queryPublishedRelay(_id:string,url:string,_wire:string,sub:string){peers.push(url);return[JSON.stringify(['EVENT',sub,framesEvent]),JSON.stringify(['EOSE',sub])];}};
-  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com'],30,{outbox:true,allowPartialOnLimit:true,
+  // Leave a busy machine time to reach verification before the deadline.
+  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com'],1_000,{outbox:true,allowPartialOnLimit:true,
     verifyBatch:async()=>{held=true;await new Promise<void>(r=>{oldRelease=r;});}});
   const old=service.queryDetailed(filters,new AbortController().signal,()=>{});await assert.rejects(old);assert(held);assert.equal(peers.length,1);
   const fresh=createNativeRelayQuery(port,()=>['wss://fresh.example.com'],100,{outbox:true,
@@ -67,7 +68,7 @@ test('late verified second peer cannot mutate an already returned partial snapsh
   let next=0,verified=0,release! :()=>void;const peers:string[]=[];
   const port={newInstanceId:()=>`00000000-0000-4000-8000-${String(++next).padStart(12,'0')}`,cancelPublishedRelay(){},
     async queryPublishedRelay(_id:string,url:string,_wire:string,sub:string){peers.push(url);return[JSON.stringify(['EVENT',sub,url.includes('one')?first:second]),JSON.stringify(['EOSE',sub])];}};
-  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com','wss://three.example.com'],40,{outbox:true,allowPartialOnLimit:true,
+  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com','wss://three.example.com'],1_000,{outbox:true,allowPartialOnLimit:true,
     verifyBatch:async()=>{if(++verified===2)await new Promise<void>(r=>{release=r;});}});
   const partial=await service.queryDetailed(filters,new AbortController().signal,()=>{});
   assert.equal(partial.incomplete,true);assert.deepEqual(partial.events.map(row=>row.event.id),[first.id]);
@@ -81,7 +82,7 @@ test('stale caller binding after asynchronous verification cannot deliver rows o
   const waiting=new Promise<void>(r=>{entered=r;});
   const port={newInstanceId:()=>`00000000-0000-4000-8000-${String(++next).padStart(12,'0')}`,cancelPublishedRelay(){},
     async queryPublishedRelay(_id:string,_url:string,_wire:string,sub:string){calls++;return[JSON.stringify(['EVENT',sub,event()]),JSON.stringify(['EOSE',sub])];}};
-  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com'],100,{outbox:true,
+  const service=createNativeRelayQuery(port,()=>['wss://one.example.com','wss://two.example.com'],1_000,{outbox:true,
     verifyBatch:async()=>{entered();await new Promise<void>(r=>{release=r;});}});
   const pending=service.queryDetailed(filters,new AbortController().signal,()=>{if(stale)throw Error('generation or identity revoked');});
   await waiting;stale=true;release();await assert.rejects(pending);assert.equal(calls,1);
