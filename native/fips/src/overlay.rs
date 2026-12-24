@@ -66,6 +66,19 @@ async fn pump(
     Ok(())
 }
 
+// The node lists its direct peers once a second, so a dial can arrive just
+// before the peer is listed. A peer that stays unlisted is still refused.
+async fn becomes_direct(direct: impl Fn() -> bool) -> bool {
+    let listed = async {
+        while !direct() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(3), listed)
+        .await
+        .is_ok()
+}
+
 async fn service(
     stack: Netstack,
     peers: impl Fn() -> Vec<Ipv6Addr>,
@@ -81,7 +94,9 @@ async fn service(
             arrival = listener.accept() => {
                 let (stream, source) = arrival?;
                 let peer = *source.ip();
-                if app_role(local, peer, peers().contains(&peer)) == Some(Role::Server) {
+                if app_role(local, peer, true) == Some(Role::Server)
+                    && becomes_direct(|| peers().contains(&peer)).await
+                {
                     let _ = pump(stream, Role::Server, &ready, || peers().contains(&peer)).await;
                 }
             }

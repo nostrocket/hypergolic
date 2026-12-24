@@ -144,3 +144,66 @@ async fn routed_stream_ends_when_direct_proximity_is_lost() {
     // The overlay endpoint stayed open; the direct-peer lease closed the pump.
     assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
 }
+
+// Two app network stacks joined in memory. The listening side sees its peer as
+// direct only once `direct_after` has passed, as it does between node updates.
+async fn dial_before_peer_is_listed(direct_after: Option<Duration>) -> Option<bool> {
+    use fips_host::netstack::{Config as StackConfig, Netstack};
+    use std::net::{Ipv6Addr, SocketAddrV6};
+    use std::sync::{Arc, OnceLock};
+    use std::time::Instant;
+    let addr = |last| Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, last);
+    let (dialer, listener) = (addr(1), addr(2));
+    let start = |local, to: Arc<OnceLock<Netstack>>| {
+        Netstack::start(
+            StackConfig::new(local),
+            Box::new(move |packet| {
+                if let Some(stack) = to.get() {
+                    let _ = stack.offer(packet);
+                }
+            }),
+            &tokio::runtime::Handle::current(),
+        )
+    };
+    let (dialing, listening) = (Arc::new(OnceLock::new()), Arc::new(OnceLock::new()));
+    let near = start(dialer, Arc::clone(&listening));
+    let far = start(listener, Arc::clone(&dialing));
+    let _ = dialing.set(near.clone());
+    let _ = listening.set(far.clone());
+
+    let began = Instant::now();
+    let peers = move || match direct_after {
+        Some(delay) if began.elapsed() >= delay => vec![dialer],
+        _ => vec![],
+    };
+    let (tx, rx) = sync_channel(1);
+    let service = tokio::spawn(super::service(far, peers, tx));
+    let remote = SocketAddrV6::new(listener, super::NEIGHBOR_PORT, 0, 0);
+    let stream = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(stream) = near.connect(remote).await {
+                break stream;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("dial");
+    let attached = tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(6)))
+        .await
+        .unwrap();
+    drop(stream);
+    service.abort();
+    attached.ok().map(|(_, inbound)| inbound)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dial_just_before_the_peer_is_listed_is_kept() {
+    let attached = dial_before_peer_is_listed(Some(Duration::from_millis(2500))).await;
+    assert_eq!(attached, Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_that_never_becomes_direct_is_refused() {
+    assert_eq!(dial_before_peer_is_listed(None).await, None);
+}
