@@ -25,7 +25,10 @@ final class SigningReviewTests: XCTestCase {
       throw Failure(description: "The Simulator can reach \(host). The approved test note would be published.")
     }
     app.launch()
-    try press("first-run-create", timeout: 90)
+    // Another test may have created the identity already.
+    let create = app.buttons["first-run-create"].firstMatch, settings = app.buttons["shell-settings"].firstMatch
+    try until("The first screen", timeout: 90) { create.exists || settings.exists }
+    if create.exists { create.tap() }
     try openApprovalLab()
 
     try send("Send note", creating: 1)

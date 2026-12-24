@@ -25,6 +25,8 @@ export type HostEvent = { type: 'ready'; sessionId: string; generation?: string 
 interface Props extends ViewProps {
   session: NappletDescriptor;
   closeCheck?: string;
+  /** Asked while the card is in the background. A close check or a checkpoint goes first. */
+  idleCheck?: string;
   onZoomTarget?: ZoomResetRegistration;
   active?: boolean;
   inputBlocked?: boolean;
@@ -110,7 +112,7 @@ function DiscoverNappletHost(props: Props) {
   return <BundledNappletHost key={revision} {...props} />;
 }
 
-function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
+function BundledNappletHost({ session, onHostEvent, onZoomTarget, idleCheck, ...props }: Props) {
   const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
   const runtime = useContext(RuntimeContext);
   const [binding] = useState(() => {
@@ -135,7 +137,7 @@ function BundledNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Pr
   }, [liveBinding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
   if (unavailable) return <Text>This bundled version is unavailable. Close this card to open the current version.</Text>;
   if (NativeHost === null) return <Text>Napplet execution is available in the Android and iOS builds.</Text>;
-  return <NativeHost {...props} {...zoomNativeProps} ref={zoomRef} {...(liveBinding ? { configuration: liveBinding.configuration } : { sessionId: session.id })} onHostEvent={receive} />;
+  return <NativeHost {...props} {...zoomNativeProps} closeCheck={props.closeCheck || idleCheck || ''} ref={zoomRef} {...(liveBinding ? { configuration: liveBinding.configuration } : { sessionId: session.id })} onHostEvent={receive} />;
 }
 
 const noCheckpoint = () => '';
@@ -168,7 +170,7 @@ function watchCheckpoint(binding: PublishedRuntimeBinding, background: boolean,
 }
 
 function usePublishedCheckpoint(binding: PublishedRuntimeBinding | null, ready: PublishedRuntimeBinding | null,
-  runtime: RuntimeOwner | null, pinned: NappletDescriptor, {active, closeCheck}: Pick<Props, 'active' | 'closeCheck'>,
+  runtime: RuntimeOwner | null, pinned: NappletDescriptor, {active, closeCheck, idleCheck}: Pick<Props, 'active' | 'closeCheck' | 'idleCheck'>,
   error: string | null, setError: (message: string) => void) {
   const checkpoint = binding?.checkpoint;
   const checkpointCommand = useSyncExternalStore(checkpoint?.subscribe ?? noCheckpointSubscription, checkpoint?.getSnapshot ?? noCheckpoint);
@@ -178,7 +180,9 @@ function usePublishedCheckpoint(binding: PublishedRuntimeBinding | null, ready: 
     return watchCheckpoint(binding, !active && !closeCheck,
       () => runtime?.canSuspend(pinned) === true, () => setError(publishedOpenFailureText(new PublishedOpenError('restore'))));
   }, [ready, binding, checkpoint, active, closeCheck, isRestoring, runtime, pinned, error, setError]);
-  return {checkpointCommand, isRestoring};
+  // The host answers one command at a time. A guest with checkpoint support needs no background check.
+  const background = checkpoint ? checkpointCommand : idleCheck;
+  return {hostCheck: (isRestoring ? checkpointCommand : closeCheck || background) || '', isRestoring};
 }
 
 function OpeningState({waiting, onCancel}: {waiting: AbortController | null; onCancel(): void}) {
@@ -196,7 +200,7 @@ function OpeningState({waiting, onCancel}: {waiting: AbortController | null; onC
   </View>;
 }
 
-function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: Props) {
+function PublishedNappletHost({ session, onHostEvent, onZoomTarget, idleCheck, ...props }: Props) {
   const {zoomRef, zoomReady, clearZoomTarget, zoomReply, zoomNativeProps} = useNativeZoomTarget(session.id, props.active === true, onZoomTarget);
   const { styles, colors } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
@@ -211,7 +215,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   useLayoutEffect(() => {
     if (binding && !error) return () => audio?.clear(binding);
   }, [audio, binding, error]);
-  const {checkpointCommand, isRestoring} = usePublishedCheckpoint(binding, ready, runtime, pinned, props, error, setError);
+  const {hostCheck, isRestoring} = usePublishedCheckpoint(binding, ready, runtime, pinned, {...props, idleCheck}, error, setError);
   const decision = useRef<((answer: ReviewAnswer) => void) | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -274,7 +278,7 @@ function PublishedNappletHost({ session, onHostEvent, onZoomTarget, ...props }: 
   }, [audio, binding, onHostEvent, session.id, zoomReady, clearZoomTarget, zoomReply]);
   if (NativeHost === null) return <Text>Napplet execution is available in the Android and iOS builds.</Text>;
   return <View style={[props.style, styles.container]}>
-    {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={isRestoring ? checkpointCommand : props.closeCheck || checkpointCommand} ref={zoomRef}
+    {binding && !error ? <NativeHost {...props} {...zoomNativeProps} closeCheck={hostCheck} ref={zoomRef}
       importantForAccessibility={isRestoring ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={isRestoring}
       style={styles.fill} active={props.active} publishedArtifact={binding.publishedArtifact} onHostEvent={receive} /> :
       error || !runtime ? <ScrollView contentContainerStyle={styles.failure}><Text accessibilityRole="header" style={styles.heading}>Couldn’t open {session.title}</Text><Text testID="published-open-failure" accessibilityLiveRegion="polite" style={styles.detail}>{error ?? publishedOpenFailureText(new PublishedOpenError('unavailable'))}</Text>

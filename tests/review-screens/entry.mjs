@@ -21,3 +21,4 @@ export {IdentityRecovery} from '../../src/shell/IdentityRecovery';
 export {SavedIdentities} from '../../src/shell/SavedIdentities';
 export {IdentityListSettings} from '../../src/shell/IdentityListSettings';
 export {WaitingInviteSheet} from '../../src/shell/NearbyInvite';
+export {ReloadNotice} from '../../src/shell/ReloadNotice';

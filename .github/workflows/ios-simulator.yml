@@ -1,14 +1,20 @@
 name: iOS Simulator
-# Reports only, and only when the signing review or this test changes. It uses an Intel runner because
+# Reports only, and only when the signing review, card unloading or these tests change. It uses an Intel runner because
 # the Apple silicon runners that compile the release build are scarce.
 on:
   pull_request:
     paths:
       - .github/workflows/ios-simulator.yml
+      - modules/napplet-host/ios/RestrictedNappletHost.swift
+      - modules/napplet-host/ios/RoutingTransport.swift
       - modules/signer-core/ios/**
       - src/shell/ApprovalWorkspace.tsx
       - src/shell/NativeReview.tsx
+      - src/shell/background-work.ts
       - src/shell/native-review-context.ts
+      - src/shell/useWorkspaceViews.ts
+      - src/shell/workspace-views.ts
+      - tests/native/ios/XCTest/HypergolicUITests/MemoryReleaseTests.swift
       - tests/native/ios/XCTest/HypergolicUITests/SigningReviewTests.swift
   workflow_dispatch:
 permissions:
@@ -71,8 +77,8 @@ jobs:
             sleep 10
           done
           uptime
-      - name: Review, decline, leave, pause and approve with no way out to the internet
-        timeout-minutes: 12
+      - name: Unload an idle napplet, then review, decline, leave, pause and approve, with no way out to the internet
+        timeout-minutes: 18
         run: |
           # The test approves a real signature. The runner loses its own connection too, so the block is short,
           # and the Simulator is deleted before the network returns: a waiting note must never be sent.
@@ -86,10 +92,10 @@ jobs:
           done
           xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj \
             -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
-            -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" \
+            -only-testing:HypergolicUITests/MemoryReleaseTests -only-testing:HypergolicUITests/SigningReviewTests -resultBundlePath "$RUNNER_TEMP/review.xcresult" \
             -collect-test-diagnostics never &
           test=$!
-          ( sleep 480; kill "$test" ) 2>/dev/null &
+          ( sleep 840; kill "$test" ) 2>/dev/null &
           wait "$test"
       - name: Collect the screenshots
         if: ${{ !cancelled() }}

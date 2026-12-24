@@ -23,7 +23,7 @@ type Screen = 'ApprovalSheet' | 'ApprovalWorkspace' | 'NativeReview' | 'Workspac
   | 'UpdateVersionReview' | 'UpdateAccessReview' | 'UpdatePublishedNapplet' | 'IdentityListReview'
   | 'IdentityBackup' | 'SignerSettings' | 'FirstRun' | 'BackupReminder' | 'IdentityRecovery'
   | 'SavedIdentities' | 'WaitingInviteSheet' | 'IdentityListSettings'
-  | 'SavedDataSettings' | 'DeleteIdentity' | 'Home';
+  | 'SavedDataSettings' | 'DeleteIdentity' | 'Home' | 'ReloadNotice';
 type Bundle = Record<Screen, unknown> & {
   act(work: () => unknown): Promise<void>; device: Device; viewOf(target: object | null): object | null;
   createElement(type: unknown, props: Props): unknown;

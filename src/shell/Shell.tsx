@@ -18,6 +18,7 @@ import { useWorkspaceDiscovery } from './useWorkspaceDiscovery';
 import { DiscoveryAccessReview } from './DiscoveryAccessReview';
 import { useFullscreenExit } from './useFullscreenExit';
 import { FeedNotice } from './FeedNotice';
+import { ReloadNotice } from './ReloadNotice';
 import { LinkOpenNotice } from './LinkOpenNotice';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
@@ -148,7 +149,8 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const owner = useContext(OwnerContext);
   const [localWorkspace, setLocalWorkspace] = useState(() => initialWorkspace ?? initialWorkspaceForBuild());
   const workspace = controlledWorkspace ?? localWorkspace;
-  const views = useWorkspaceViews(workspace, managedViews, runtime, pendingApprovals, canCloseWithoutWarning);
+  const [audio] = useState(() => new ShellAudio());
+  const {views, background, idleChecks} = useWorkspaceViews(workspace, managedViews, {runtime, audio, pendingApprovals, canCloseWithoutWarning});
   const fullscreen = useWorkspaceFullscreen(workspace);
   const current = useRef(workspace);
   useLayoutEffect(() => { current.current = workspace; }, [workspace]);
@@ -165,10 +167,9 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const overview = useRef<OverviewHandle>(null);
   const identityKey = identity?.npub;
   const updates = usePinUpdates(runtime, workspace, identityKey, !blocked);
-  const [audio] = useState(() => new ShellAudio());
   const {closeChecks, closeCheck, receiveHostEvent, requestClose: checkClose} = useCloseChecks({
     workspace: current, blocked, identity: identityKey, lifetime: runtime,
-    pendingApprovals, canCloseWithoutWarning, onClean: closeSession, onWarning: setClosingId, onHostEvent,
+    pendingApprovals, canCloseWithoutWarning, onClean: closeSession, onWarning: setClosingId, onHostEvent, background,
   });
   const focusedIndex = Math.max(0, workspace.sessions.findIndex(session => session.id === workspace.focusedId));
   const focused = workspace.sessions.find(session => session.id === workspace.focusedId);
@@ -286,8 +287,9 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
         {!obscured && reviewBanner}
         <LinkOpenNotice workspace={workspace} hidden={inputBlocked} />
         <FeedNotice workspace={workspace} hidden={stageBlocked} />
+        <ReloadNotice workspace={workspace} views={views} hidden={inputBlocked} />
         <PublishedUpdateContext value={checkPublishedUpdate}>
-        <WorkspaceStage views={views} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onClearClosed={clearClosed} onAudioOpen={focusSession}
+        <WorkspaceStage views={views} idleChecks={idleChecks} home={<Home idleViews={idleViews} updates={updates} key={identityKey} workspace={workspace} disabled={stageBlocked} onOpen={openPin} onClearClosed={clearClosed} onAudioOpen={focusSession}
           onUnpin={unpin} onUndo={undoUnpin} onOverview={openOverview} onDiscover={openDiscovery} onBackup={() => openSettings('backup')} />} fullscreen={fullscreen} onZoomTarget={registerZoomTarget} closeCheck={closeCheck} workspace={workspace} progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} busy={busy} blocked={stageBlocked} hostActivityBlocked={isHostActivityBlocked(hostActivityBlocked, obscured)} interactive={!handleDragging}
           pending={pendingApprovals ?? noPending} ref={overview} onHostEvent={receiveHostEvent} onFocus={focusSession} onClose={requestClose} onActions={openCard} onDiagnostics={inspect} onHome={openHome}
           onDragEnd={onDragEnd}

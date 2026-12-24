@@ -27,6 +27,7 @@ interface LiveProps {
   gutter: number;
   session: NappletDescriptor;
   closeCheck: string;
+  idleCheck?: string;
   index: number;
   size: Size;
   rect: Rect;
@@ -41,7 +42,7 @@ interface LiveProps {
   onZoomTarget: ZoomResetRegistration;
   onHostEvent?: (event: HostEvent) => void;
 }
-const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameControls, gutter, session, closeCheck, index, size, rect, progress, position, scrollY, swipeY, swipeId, active, inputBlocked, raised, onZoomTarget, onHostEvent }: LiveProps) {
+const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameControls, gutter, session, closeCheck, idleCheck, index, size, rect, progress, position, scrollY, swipeY, swipeId, active, inputBlocked, raised, onZoomTarget, onHostEvent }: LiveProps) {
   const { styles } = useShellStyles(createStyles);
   const [status, setStatus] = useState('Starting runtime');
   const target = cardTransform(size, rect);
@@ -66,9 +67,9 @@ const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameCon
   return (
     <Animated.View collapsable={false} pointerEvents={active && !inputBlocked ? 'auto' : 'none'} importantForAccessibility={active && !inputBlocked ? 'auto' : 'no-hide-descendants'} accessibilityElementsHidden={!active || inputBlocked}
       style={[styles.live, { width, height, zIndex: raised ? 2 : 1, opacity: Number(!hidden) }, movement]}>
-      {loaded ? <NappletHost covered={covered} gameControls={gameControls} onZoomTarget={onZoomTarget} closeCheck={closeCheck} active={active} inputBlocked={inputBlocked} session={session} onHostEvent={onNativeEvent} style={[styles.host, {marginHorizontal: gutter}]} />
+      {loaded ? <NappletHost covered={covered} gameControls={gameControls} onZoomTarget={onZoomTarget} closeCheck={closeCheck} idleCheck={idleCheck} active={active} inputBlocked={inputBlocked} session={session} onHostEvent={onNativeEvent} style={[styles.host, {marginHorizontal: gutter}]} />
         : <View style={styles.unloaded}><Text style={styles.reopen}>{raised
-            ? `Up to ${MAX_LOADED_VIEWS} napplets can stay loaded. Close a loaded napplet in All napplets, then open this card.`
+            ? `All ${MAX_LOADED_VIEWS} loaded napplets have unsaved work or are busy. Save your work, or close one in All napplets, to open this card.`
             : 'Open to load'}</Text></View>}
       <Text testID={`runtime-status-${session.id}`} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'} accessibilityElementsHidden={!active} accessibilityLiveRegion={active ? 'polite' : 'none'} style={[styles.runtimeStatus, loaded && hideRuntimeStatus(status) && styles.connected]}>{loaded ? status : 'Not loaded'}</Text>
     </Animated.View>
@@ -77,6 +78,7 @@ const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameCon
 
 interface StageProps {
   views: WorkspaceViews;
+  idleChecks: ReadonlyMap<string, string>;
   home?: ReactNode;
   fullscreen: boolean;
   onZoomTarget: ZoomResetRegistration;
@@ -103,7 +105,7 @@ interface StageProps {
   onHandleEnd: (side: HandleSide, result: 'overview' | 'switch' | 'cancel') => void;
 }
 
-export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function WorkspaceStage({ views, home, fullscreen, onZoomTarget, workspace, closeCheck, progress, position, scrollY, swipeY, swipeId, busy, blocked, hostActivityBlocked = blocked, interactive, pending, onHostEvent, onFocus, onActions, onDiagnostics, onClose, onHome, onDragEnd, onHandleStart, onHandleEnd }, ref) {
+export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function WorkspaceStage({ views, idleChecks, home, fullscreen, onZoomTarget, workspace, closeCheck, progress, position, scrollY, swipeY, swipeId, busy, blocked, hostActivityBlocked = blocked, interactive, pending, onHostEvent, onFocus, onActions, onDiagnostics, onClose, onHome, onDragEnd, onHandleStart, onHandleEnd }, ref) {
   const { styles } = useShellStyles(createStyles);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [measured, setMeasured] = useState<Record<string, CardMeasurement>>({});
@@ -121,7 +123,7 @@ export const WorkspaceStage = forwardRef<OverviewHandle, StageProps>(function Wo
     setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
   }}>
     {size.width > 0 && size.height > 0 && <>
-      {workspace.sessions.map((session, index) => <LiveSession covered={homeVisible(workspace) || (!workspace.overview && !busy && interactive && workspace.focusedId !== session.id)} loaded={loadedViews.has(session.id)} gameControls={usesGameControls(workspace, session)} hidden={homeVisible(workspace)} key={session.id} gutter={fullscreen || widePortrait ? 0 : HANDLE_GUTTER} onZoomTarget={onZoomTarget} session={session} closeCheck={closeCheck?.sessionId === session.id ? JSON.stringify({id: closeCheck.id, generation: closeCheck.generation}) : ''} index={index} size={size} rect={resolveCardRect(geometry.cards[index], measured[session.id])}
+      {workspace.sessions.map((session, index) => <LiveSession covered={homeVisible(workspace) || (!workspace.overview && !busy && interactive && workspace.focusedId !== session.id)} loaded={loadedViews.has(session.id)} gameControls={usesGameControls(workspace, session)} hidden={homeVisible(workspace)} key={session.id} gutter={fullscreen || widePortrait ? 0 : HANDLE_GUTTER} onZoomTarget={onZoomTarget} session={session} idleCheck={idleChecks.get(session.id)} closeCheck={closeCheck?.sessionId === session.id ? JSON.stringify({id: closeCheck.id, generation: closeCheck.generation}) : ''} index={index} size={size} rect={resolveCardRect(geometry.cards[index], measured[session.id])}
         progress={progress} position={position} scrollY={scrollY} swipeY={swipeY} swipeId={swipeId} {...workspaceSessionActivity({focused: workspace.focusedId === session.id, overview: workspace.overview, busy, interactive, blocked, checkingClose: closeCheck !== null, hostActivityBlocked})}
         raised={workspace.focusedId === session.id} onHostEvent={onHostEvent} />)}
       {!homeVisible(workspace) && <Overview key={geometry.columns} ref={ref} loaded={loadedViews} sessions={workspace.sessions} geometry={geometry} size={size} visible={workspace.overview && !homeVisible(workspace)} busy={disabled} focusedId={workspace.focusedId}

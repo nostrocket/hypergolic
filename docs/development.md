@@ -349,6 +349,8 @@ app on a disposable Android 15 emulator and runs one short journey: cold
 launch with a new identity, typing in UX Lab, saved napplet data, the signing
 review, then a restart that must keep the identity and the data. In the signing
 review it opens the details, declines, leaves the app, pauses and approves once.
+Last, it opens more napplets than can stay loaded: an idle one must be unloaded
+and say so on return, and one with unsaved work must keep it.
 It reports only, and `main` does not require it until it has proved stable. The
 `android-emulator-journey` artifact holds the screenshots and device log. To run
 the same journey on your own disposable emulator, cut the emulator off from the
@@ -363,9 +365,10 @@ emulator in a network namespace that has no route out, and the script refuses to
 start while the emulator can reach the internet. Airplane mode is not enough: an
 emulator stays connected.
 
-`ios-simulator.yml` runs the same signing review steps in the whole app on an
-iPhone Simulator, with the simulator identity build described above. It runs when
-the review or its test (`SigningReviewTests.swift`) changes, reports only, and
+`ios-simulator.yml` runs the same signing review and unloading steps in the whole
+app on an iPhone Simulator, with the simulator identity build described above. It
+runs when that code or its tests (`SigningReviewTests.swift`,
+`MemoryReleaseTests.swift`) change, reports only, and
 keeps its screenshots in the `ios-signing-review` artifact. The workflow blocks
 the Mac's network while the test runs, and deletes the Simulator before the
 network returns. The test also refuses to start while the internet is reachable.

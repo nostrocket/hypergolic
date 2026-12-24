@@ -1,4 +1,4 @@
-import { CLOSE_CHECK_SERVICE, CLOSE_CHECK_TIMEOUT_MS, type CloseState } from '../../src/shell/close-check';
+import { CLOSE_CHECK_SERVICE, CLOSE_CHECK_TIMEOUT_MS, IDLE_CHECK, type CloseState } from '../../src/shell/close-check';
 import type { GuestBindingTransport } from './guest-transport';
 
 export const PRIVATE_CLOSE_CHECK_SERVICE = 'hypergolic.close-check.v2';
@@ -37,7 +37,7 @@ export function installCloseCheck(source: Window | null, live: () => boolean, re
         Object.keys(value).length === 2 && typeof value.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value.id)) {
       clear();
       const restore = value.id.startsWith('restore-'), save = value.id.startsWith('resume-');
-      const timeout = restore ? 15_000 : save ? 1_500 : CLOSE_CHECK_TIMEOUT_MS;
+      const timeout = restore ? 15_000 : save || value.id.startsWith(IDLE_CHECK) ? 1_500 : CLOSE_CHECK_TIMEOUT_MS;
       pending = {id: value.id, deadline: performance.now() + timeout,
         timer: window.setTimeout(() => finish('unknown'), timeout)};
       if (save || restore) {

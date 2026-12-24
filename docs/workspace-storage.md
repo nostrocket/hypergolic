@@ -365,25 +365,51 @@ The charts make no relay probes and cannot measure a separate renderer.
 
 ### Reclaiming background views
 
-Hypergolic keeps up to eight native WebViews loaded. Opening a ninth can release
-the least recently focused background view with a confirmed checkpoint. The card
-keeps its position, instance ID and exact signed revision. Returning to the card
-opens the verified version and restores the checkpoint. The same policy can
-release eligible background views when the shell receives a system memory warning.
+Hypergolic keeps up to eight native WebViews loaded. Opening a ninth releases one
+background view. The card keeps its position, instance ID and exact signed
+revision, and returning to it opens the verified version again. The rule is the
+same for every napplet. The shell takes the first group that has a view it can
+release, and the least recently focused view in that group.
 
-The shell also checks for pending host work. A fresh guest request, an incoming
-delivery or renewed focus invalidates the native checkpoint. Views with unknown
-state stay loaded. When every view needs to stay open, opening a new published
-link offers **All napplets** immediately. An already loaded target remains
-available through the ordinary launch review.
+| Order | Background view | What the user sees on return |
+| --- | --- | --- |
+| 1 | No guest is running, because it stopped or never opened | The napplet opens |
+| 2 | The guest saved a checkpoint | **Restoring draft…**, then the draft |
+| 3 | The guest says it has no unsaved work | A notice that the napplet was reloaded |
+| 4 | The guest cannot say whether its work is saved | The same notice, with a warning that unsaved changes may have been lost |
 
-The first supported guest is Workspace Journal at signed event
+These views always stay loaded:
+
+- the selected card, including while Home or All napplets covers it
+- a guest that says it has unsaved work
+- a guest with checkpoint support whose latest checkpoint is not confirmed
+- a card with a pending approval, upload, native reply or incoming delivery, or an
+  uncertain publication or upload outcome
+- the card that owns the audio player
+- a card that has not answered yet
+
+The shell asks with the [optional close check](close-check.md#background-checks) each
+time the user moves between cards, so answers are ready before the room is needed.
+An answer counts only for the document that gave it. Focus, a new delivery, an
+account change or leaving the app makes it out of date.
+
+On a system memory warning, the shell releases every view in the first three
+groups. If there are none, it releases one view from the fourth. When every view
+must stay, opening a new published link offers **All napplets** immediately, and a
+card opened any other way explains why it is waiting. It loads as soon as a view
+can be released. An already loaded target remains available through the ordinary
+launch review.
+
+### Checkpoints
+
+A fresh guest request, an incoming delivery or renewed focus invalidates the
+native checkpoint. The first supported guest is Workspace Journal at signed event
 `54ae23083f1dccfaecf88e0df7281d6c9f1502dc31f288c127379169a36f53e2`.
 Its new-entry editor saves the unfinished title, body, links, active field and
 selection to private instance storage. **Save entry** stays under the user's
 control. An edit to an existing entry, an active input-method composition or a
-failed checkpoint keeps the editor in memory. Other releases stay loaded until
-their restoration behavior is supported.
+failed checkpoint keeps the editor in memory. Other releases follow the general
+rule above.
 
 The shell tracks which checkpoint belongs to a suspended card for the current
 account session. Process termination and account switching end that association.
