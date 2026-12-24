@@ -141,6 +141,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.20+101'
+      # Gradle still checks every cached library against the reviewed checksums.
+      - name: Restore downloaded Gradle files
+        id: gradle
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-${{ hashFiles('native/gradle/verification-metadata.xml', 'plugins/withVerifiedGradle.cjs') }}
+          restore-keys: gradle-
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:android:production
@@ -155,6 +165,14 @@ jobs:
       - name: Build unsigned native runtime proof
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      - name: Save downloaded Gradle files
+        if: github.event_name == 'push' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
       - name: Verify the merged Android release permissions
         shell: bash
         run: |

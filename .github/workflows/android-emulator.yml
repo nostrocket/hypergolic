@@ -34,6 +34,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.20+101'
+      # Gradle still checks every cached library against the reviewed checksums.
+      - name: Restore downloaded Gradle files
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-${{ hashFiles('native/gradle/verification-metadata.xml', 'plugins/withVerifiedGradle.cjs') }}
+          restore-keys: gradle-
       - run: pnpm install --frozen-lockfile
       - run: pnpm run runtime:install
       - run: pnpm run prebuild:android
