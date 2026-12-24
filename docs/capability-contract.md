@@ -152,6 +152,13 @@ serialized snapshots across all waiting requests. Waiting uses the original
 25-second native deadline. Close, generation revocation and background cancel
 waiting requests. Returning to the foreground requires a new request.
 
+The focused napplet comes first. Background napplets together can hold at most
+six of the eight active places and twelve of the sixteen waiting places, even
+while no napplet is focused. When a place opens, the focused napplet's waiting
+requests start before older background requests. Its waiting bytes are counted
+alone, so background work cannot use up its 2 MiB. Background napplets share one
+2 MiB budget. Changing focus does not cancel requests that already hold a lease.
+
 Storage retains arrival order among eligible calls from the same generation.
 An expired call fails under its own correlation and is never resubmitted. Public
 Identity and Relay reads can wait behind the two active broker reads using their

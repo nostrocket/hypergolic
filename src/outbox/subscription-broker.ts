@@ -1,3 +1,4 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
 import {decodeNativeRegistration,decodeNativeRequest} from '../runtime/capability-protocol.ts';
 import {createStreamDeliveryQueue,type NativeRelaySubscriptionPort,type RelayEventOwner} from '../runtime/relay-subscription-broker.ts';
 import {parseOutboxSubscribe,parseOutboxClose} from './subscription-contract.ts';
@@ -6,9 +7,9 @@ import {createOutboxSubscriptions} from './subscriptions.ts';
 export function createOutboxSubscriptionBroker(native:NativeRelaySubscriptionPort,manager:ReturnType<typeof createOutboxSubscriptions>,
   owner: RelayEventOwner) {
   const registration=decodeNativeRegistration(owner.registration),expected=JSON.stringify(registration),session=manager.session(owner);
-  const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();let disposed=false,watcher:ReturnType<typeof setInterval>|null=null;
+  const tokens=new Map<string,string>(),queues=new Map<string,ReturnType<typeof createStreamDeliveryQueue>>();let disposed=false,unwatch:(()=>void)|null=null;
   const active=()=>{if(disposed)throw new Error('Outbox owner revoked');owner.assertActive();};
-  const idle=()=>{if(tokens.size===0&&watcher!==null){clearInterval(watcher);watcher=null;}};
+  const idle=()=>{if(tokens.size===0){unwatch?.();unwatch=null;}};
   function stop(subId:string) {
     const token=tokens.get(subId);if(!token)return;tokens.delete(subId);queues.delete(subId);
     try{native.close(token);session.close({type:'outbox.close',id:'outbox-owner-close',subId});}catch{revoke();}idle();
@@ -37,9 +38,9 @@ export function createOutboxSubscriptionBroker(native:NativeRelaySubscriptionPor
           }catch{stop(request.subId);return false;}
         },token,()=>{active();if(!native.isActive(token))throw new Error('Native stream revoked');});
         accepted=true;
-        if(tokens.size&&watcher===null)watcher=setInterval(()=> {
+        if(tokens.size)unwatch??=authorityEvents.watch(()=> {
           try{active();for(const [subId,current] of tokens)if(!native.isActive(current))stop(subId);else queues.get(subId)?.drain();}catch{revoke();}
-        },25);
+        });
       }catch{/* A failed native capture acquires no guest recipient or transport. */}
       finally{if(!accepted)try{native.close(token);for(const [subId,current] of tokens)if(current===token)stop(subId);}catch{revoke();}}
     },

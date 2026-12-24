@@ -1,19 +1,17 @@
 # Native capability lease proofs
 
 These standalone, host-executed programs exercise the production Java and Swift
-registry implementations, with an injected monotonic clock. Each reports 107
-assertions: exact expiry, admission limits, sequence consumption/replay/gaps,
-UTF-8 bounds, one-use claim, generation revocation and concurrent claim ownership.
+registry implementations, with an injected monotonic clock. They cover exact
+expiry, admission limits, places reserved for the focused napplet, waiting order,
+sequence consumption/replay/gaps, UTF-8 bounds, one-use claim, generation
+revocation and concurrent claim ownership.
 They do not instantiate a WebView or exercise Expo modules.
 
-On macOS with the configured JDK and Xcode toolchains, from the repository root:
+CI runs the Java half on Linux and the Swift half on macOS. To run both on a Mac,
+or one with `--platform android` or `--platform ios`, from the repository root:
 
 ```sh
-proof_directory=$(mktemp -d)
-javac -d "$proof_directory" modules/napplet-host/android/src/main/java/org/nostrocket/hypergolic/host/CapabilityLeaseRegistry.java tests/native/capability-lease/CapabilityLeaseProof.java
-java -cp "$proof_directory" CapabilityLeaseProof
-xcrun swiftc -swift-version 6 -warnings-as-errors -parse-as-library modules/napplet-host/ios/CapabilityLeaseRegistry.swift tests/native/capability-lease/CapabilityLeaseProof.swift -o "$proof_directory/swift-proof"
-"$proof_directory/swift-proof"
+python3 -B tests/native/capability-lease/run.py
 ```
 
 See [native admission evidence](../../../docs/native-capabilities.md) for the real

@@ -159,6 +159,7 @@ final class BoundaryTests: XCTestCase {
     let perSessionDenial = try await response(first, sequence: 5)
     XCTAssertTrue(perSessionDenial["response"] is NSNull)
     XCTAssertEqual(tokens(first).count, 4)
+    CapabilityTransport.focus(try second.generation, active: true)
     try await send(second, sequences: [1,2,3,4])
     try await second.until("eight total queued actual WK requests") { self.tokens(second).count == 4 }
     try await send(third, sequences: [1])

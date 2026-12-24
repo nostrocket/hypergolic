@@ -1,3 +1,4 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
 
 export interface NeighborChoice {id: string; name: string; selected: boolean}
@@ -21,10 +22,10 @@ export const neighborReview = {
     if (current) return Promise.reject(Error('denied'));
     return new Promise(resolve => {
       const deadline = setTimeout(() => finish(null), 22_000);
-      const watch = setInterval(() => { try { active(); } catch { finish(null); } }, 150);
+      const unwatch = authorityEvents.watch(() => { try { active(); } catch { finish(null); } });
       function finish(selected: readonly string[] | null) {
         if (current?.finish !== finish) return;
-        clearTimeout(deadline); clearInterval(watch);
+        clearTimeout(deadline); unwatch();
         current = null;
         changed();
         try { active(); resolve(selected); } catch { resolve(null); }

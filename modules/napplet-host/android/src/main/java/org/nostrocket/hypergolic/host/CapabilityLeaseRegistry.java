@@ -19,6 +19,9 @@ public final class CapabilityLeaseRegistry {
   private static final int MAX_PER_SESSION = 4;
   private static final int MAX_WAITING = 16;
   private static final int MAX_WAITING_PER_SESSION = 8;
+  /** Places in each shared limit that only the focused generation can use, even while none is focused. */
+  private static final int FOCUSED_PENDING = 2;
+  private static final int FOCUSED_WAITING = 4;
   private static final long MAX_SEQUENCE = 9_007_199_254_740_991L;
   private static final long LIFETIME_MS = 25_000L;
   private final LongSupplier elapsedRealtime;
@@ -26,6 +29,7 @@ public final class CapabilityLeaseRegistry {
   private final Map<String, Request> requests = new HashMap<>();
   private final Map<String, Request> waiting = new LinkedHashMap<>();
   private boolean foreground = true;
+  private String focused = null;
   private long backgroundRevision = 0;
 
   public synchronized long backgroundRevision() { return backgroundRevision; }
@@ -69,9 +73,15 @@ public final class CapabilityLeaseRegistry {
     if (!identifier(generation) || sessions.containsKey(generation) || sessions.size() >= MAX_SESSIONS) return false;
     sessions.put(generation, new Session()); return true;
   }
+  /** Focus changes only the order and share of capacity. It never grants a capability. */
+  public synchronized void focus(String generation, boolean active) {
+    if (active && sessions.containsKey(generation)) focused = generation;
+    else if (!active && generation.equals(focused)) focused = null;
+  }
   public synchronized boolean sessionActive(String generation) { return sessions.containsKey(generation); }
   public synchronized void revoke(String generation) {
     sessions.remove(generation);
+    if (generation.equals(focused)) focused = null;
     requests.entrySet().removeIf(entry -> entry.getValue().generation.equals(generation));
     waiting.entrySet().removeIf(entry -> entry.getValue().generation.equals(generation));
   }
@@ -97,10 +107,13 @@ public final class CapabilityLeaseRegistry {
   public synchronized String enqueue(String generation, long sequence, String snapshot) {
     prune();
     if (!consumeSequence(generation, sequence)) return null;
-    if (!foreground || snapshot == null || snapshot.length() > MAX_BYTES || waiting.size() >= MAX_WAITING ||
-        waiting.values().stream().filter(request -> request.generation.equals(generation)).count() >= MAX_WAITING_PER_SESSION) return null;
+    if (!foreground || snapshot == null || snapshot.length() > MAX_BYTES ||
+        !hasRoom(waiting, generation, MAX_WAITING, FOCUSED_WAITING, MAX_WAITING_PER_SESSION)) return null;
     int bytes = snapshot.getBytes(StandardCharsets.UTF_8).length;
-    if (bytes > MAX_BYTES - waiting.values().stream().mapToInt(request -> request.waitingBytes).sum()) return null;
+    // Bytes held by background work cannot refuse the focused generation.
+    boolean own = generation.equals(focused);
+    long held = waiting.values().stream().filter(request -> !own || request.generation.equals(generation)).mapToLong(request -> request.waitingBytes).sum();
+    if (bytes > MAX_BYTES - held) return null;
     long now = elapsedRealtime.getAsLong();
     if (now < 0 || now > Long.MAX_VALUE - LIFETIME_MS) return null;
     String token = UUID.randomUUID().toString();
@@ -111,25 +124,35 @@ public final class CapabilityLeaseRegistry {
     prune();
     List<String> promoted = new ArrayList<>();
     if (!foreground) return promoted;
+    promote(promoted, true);
+    promote(promoted, false);
+    return promoted;
+  }
+  /** The focused generation goes first. Each generation keeps its own arrival order. */
+  private void promote(List<String> promoted, boolean own) {
     Iterator<Map.Entry<String, Request>> entries = waiting.entrySet().iterator();
-    while (entries.hasNext() && requests.size() < MAX_PENDING) {
+    while (entries.hasNext()) {
       Map.Entry<String, Request> entry = entries.next();
       Request request = entry.getValue();
-      if (!canAdmit(request.generation)) continue;
+      if (request.generation.equals(focused) != own || !canAdmit(request.generation)) continue;
       String token = entry.getKey();
       entries.remove();
       requests.put(token, request);
       promoted.add(token);
     }
-    return promoted;
   }
   public synchronized boolean retained(String token) {
     prune();
     return requests.containsKey(token) || waiting.containsKey(token);
   }
   private boolean canAdmit(String generation) {
-    return requests.size() < MAX_PENDING &&
-        requests.values().stream().filter(request -> request.generation.equals(generation)).count() < MAX_PER_SESSION;
+    return hasRoom(requests, generation, MAX_PENDING, FOCUSED_PENDING, MAX_PER_SESSION);
+  }
+  private boolean hasRoom(Map<String, Request> held, String generation, int limit, int reserved, int perSession) {
+    if (held.size() >= limit) return false;
+    if (held.values().stream().filter(request -> request.generation.equals(generation)).count() >= perSession) return false;
+    return generation.equals(focused) ||
+        held.values().stream().filter(request -> !request.generation.equals(focused)).count() < limit - reserved;
   }
   /** Shared counter for ordinary and approval lanes; rejection still consumes an observed sequence. */
   public synchronized boolean consumeSequence(String generation, long sequence) {
