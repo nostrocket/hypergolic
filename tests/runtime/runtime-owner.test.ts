@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {redactedSummary} from '../../src/runtime/napplet-diagnostics.ts';
 import type {NativePublishedTransferPort} from '../../src/napplets/native-transfer.ts';
 import {ResourceError} from '../../src/resources/resource-contract.ts';
+import {bindAuthorityEvents} from '../../src/runtime/authority-events.ts';
 import {createRelaySubscriptions} from '../../src/network/relay-subscriptions.ts';
 import type {NativeRelaySubscriptionPort} from '../../src/runtime/relay-subscription-broker.ts';
 import { IdentityTransition } from '../../src/security/identity-transition.ts';
@@ -210,8 +211,9 @@ test('normal Feed Lab owner preserves streams across focus and revokes paused in
   workspace.change(focusNapplet(workspace.getSnapshot().workspace,h.primary.id));await workspace.flush();
   assert.equal(calls[0]!.stopped,0);
   manager.setForeground(false);assert.equal(calls[0]!.stopped,1);
+  t.after(bindAuthorityEvents(h.transition,{addListener:()=>({remove(){}})}));
   const change=await h.transition.prepareImport();assert(change);await h.transition.confirm(change);
-  await new Promise(resolve=>setTimeout(resolve,40));assert.ok(closed.has('stream-token'));
+  assert.ok(closed.has('stream-token'));
   manager.setForeground(true);assert.equal(calls.length,1);frame(0);assert.equal(deliveries.length,1);
   assert.equal(JSON.parse(owner.open(descriptor).configuration).user,pubkey(2));
 });

@@ -1,3 +1,5 @@
+import {authorityEvents} from '../runtime/authority-events.ts';
+
 export const DEVICE_FILE = Symbol('device file');
 type Selection = string | string[] | typeof DEVICE_FILE | null;
 export interface FileChoice {
@@ -20,11 +22,11 @@ export const filePicker = {
     active();
     if (current) return Promise.resolve(null);
     return new Promise(resolve => {
-      const timer = setInterval(() => { try { active(); } catch { finish(null); } }, 100);
+      const unwatch = authorityEvents.watch(() => { try { active(); } catch { finish(null); } });
       const deadline = setTimeout(() => finish(null),choice.deviceFiles ? 115_000 : 22_000);
       function finish(name: Selection) {
         if (current?.finish !== finish) return;
-        clearInterval(timer); clearTimeout(deadline);
+        unwatch(); clearTimeout(deadline);
         current = null;
         notify();
         try { active(); resolve(name); } catch { resolve(null); }

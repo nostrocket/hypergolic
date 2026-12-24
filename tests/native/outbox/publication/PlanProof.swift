@@ -3,6 +3,7 @@ import CryptoKit
 
 // Composition stub only for the static facade; tested registries receive the actual native lease core.
 enum CapabilityTransport { static let leases = CapabilityLeaseRegistry() }
+enum AuthorityEvents { struct Stub: Sendable { func changed() {} }; static let shared = Stub() }
 
 @MainActor @main struct PlanProof {
   static var assertions = 0

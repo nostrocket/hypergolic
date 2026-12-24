@@ -68,8 +68,10 @@ final class CapabilityDefinition {
   static final int OPEN_SESSIONS = 64;
   static final int ACTIVE_REQUESTS = 8;
   static final int ACTIVE_REQUESTS_PER_SESSION = 4;
+  static final int ACTIVE_REQUESTS_FOR_FOCUSED = 2;
   static final int WAITING_REQUESTS = 16;
   static final int WAITING_REQUESTS_PER_SESSION = 8;
+  static final int WAITING_REQUESTS_FOR_FOCUSED = 4;
   static final int REQUEST_SECONDS = 25;
   static final int USER_SELECTION_SECONDS = 120;
   static final int NEIGHBOR_RESOURCE_SECONDS = 310;

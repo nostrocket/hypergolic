@@ -63,7 +63,7 @@ once for TypeScript, Android and iOS:
 | `domains` | Every capability a published napplet can be granted. `requiresDomains` names other grants it needs. `requiresProfile` names a profile that must accompany it. `publishedOnly` keeps it from bundled napplets. |
 | `profiles` | Named variants of a grant that the person has reviewed. A profile needs every domain in `allOf`, at least one in `anyOf`, and one of the listed `fixtures`. |
 | `fixtures` | The exact grants of each bundled napplet. |
-| `limits` | Sizes, counts and lifetimes of requests. |
+| `limits` | Sizes, counts and lifetimes of requests. The `ForFocused` counts are the places kept for the napplet on screen. |
 
 `node scripts/generate-capabilities.mjs` turns this file into one table for each host.
 Run it after every change, and commit the results:
@@ -170,6 +170,13 @@ budget is eight requests per generation, sixteen per process and 2 MiB of
 serialized snapshots across all waiting requests. Waiting uses the original
 25-second native deadline. Close, generation revocation and background cancel
 waiting requests. Returning to the foreground requires a new request.
+
+The focused napplet comes first. Background napplets together can hold at most
+six of the eight active places and twelve of the sixteen waiting places, even
+while no napplet is focused. When a place opens, the focused napplet's waiting
+requests start before older background requests. Its waiting bytes are counted
+alone, so background work cannot use up its 2 MiB. Background napplets share one
+2 MiB budget. Changing focus does not cancel requests that already hold a lease.
 
 Storage retains arrival order among eligible calls from the same generation.
 An expired call fails under its own correlation and is never resubmitted. Public

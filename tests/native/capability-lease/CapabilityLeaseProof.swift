@@ -14,6 +14,56 @@ private final class Counter: @unchecked Sendable {
 }
 @main
 private struct CapabilityLeaseProof {
+  private static func registry(_ sessions: String...) -> CapabilityLeaseRegistry {
+    let instant = ContinuousClock.now, owner = CapabilityLeaseRegistry(now: { instant })
+    for session in sessions { _ = owner.register(session) }
+    return owner
+  }
+  private static func focusedCapacity(_ check: (Bool, String) throws -> Void) throws {
+    let owner = registry("front", "back", "other", "late")
+    let background = (1...4).compactMap { owner.admit("back", sequence: $0, snapshot: "x") }
+      + (1...2).compactMap { owner.admit("other", sequence: $0, snapshot: "x") }
+    try check(background.count == 6, "background may use six places")
+    try check(owner.admit("other", sequence: 3, snapshot: "x") == nil, "the last two places stay reserved while nothing is focused")
+    owner.focus("front", active: true)
+    try check(owner.admit("late", sequence: 1, snapshot: "x") == nil, "background cannot take the reservation")
+    try check(owner.admit("front", sequence: 1, snapshot: "x") != nil && owner.admit("front", sequence: 2, snapshot: "x") != nil, "focused uses the reservation")
+    try check(owner.admit("front", sequence: 3, snapshot: "x") == nil, "the process limit still holds")
+    let early = owner.enqueue("late", sequence: 2, snapshot: "early")!
+    let first = owner.enqueue("front", sequence: 4, snapshot: "first")!, second = owner.enqueue("front", sequence: 5, snapshot: "second")!
+    for token in background[0..<2] { _ = owner.take(token); _ = owner.finish(token) }
+    try check(owner.promote() == [first, second], "focused work passes older background work in its own order")
+    _ = owner.take(background[2]); _ = owner.finish(background[2])
+    try check(owner.promote() == [early], "background work follows")
+
+    let moved = registry("one", "two", "three")
+    for i in 1...4 { _ = moved.admit("one", sequence: UInt64(i), snapshot: "x") }
+    for i in 1...2 { _ = moved.admit("two", sequence: UInt64(i), snapshot: "x") }
+    let waiting = moved.enqueue("three", sequence: 1, snapshot: "x")!
+    try check(moved.promote().isEmpty, "background waits")
+    moved.focus("missing", active: true); moved.focus("three", active: true); moved.focus("two", active: false)
+    try check(moved.promote() == [waiting], "taking focus releases its waiting work")
+    moved.focus("three", active: false)
+    try check(moved.admit("three", sequence: 2, snapshot: "x") == nil, "losing focus returns the reservation")
+    moved.focus("three", active: true); moved.revoke("three"); _ = moved.register("three")
+    try check(moved.admit("three", sequence: 1, snapshot: "x") == nil, "a new session does not inherit focus")
+
+    let queue = registry("front", "back", "other")
+    queue.focus("front", active: true)
+    for i in 1...8 { try check(queue.enqueue("back", sequence: UInt64(i), snapshot: "x") != nil, "background waiting") }
+    for i in 1...4 { try check(queue.enqueue("other", sequence: UInt64(i), snapshot: "x") != nil, "background waiting") }
+    try check(queue.enqueue("other", sequence: 5, snapshot: "x") == nil, "four waiting places stay reserved")
+    for i in 1...4 { try check(queue.enqueue("front", sequence: UInt64(i), snapshot: "x") != nil, "focused waiting") }
+    try check(queue.enqueue("front", sequence: 5, snapshot: "x") == nil, "the waiting limit still holds")
+
+    let bytes = registry("front", "back")
+    bytes.focus("front", active: true)
+    let half = String(repeating: "x", count: CapabilityLeaseRegistry.maxBytes / 2)
+    try check(bytes.enqueue("back", sequence: 1, snapshot: half) != nil && bytes.enqueue("back", sequence: 2, snapshot: half) != nil, "background fills the byte budget")
+    try check(bytes.enqueue("front", sequence: 1, snapshot: half) != nil && bytes.enqueue("front", sequence: 2, snapshot: half) != nil, "focused bytes are counted alone")
+    try check(bytes.enqueue("front", sequence: 3, snapshot: "x") == nil, "focused bytes stay bounded")
+    try check(bytes.enqueue("back", sequence: 3, snapshot: "x") == nil, "background bytes stay bounded")
+  }
   static func main() throws {
     var checks = 0
     func check(_ value: Bool, _ message: String) throws {
@@ -63,6 +113,7 @@ private struct CapabilityLeaseProof {
       try check(token != nil, "per-view admit"); pending.append(token!)
     }
     try check(bounded.admit("one", sequence: 5, snapshot: "overflow") == nil, "per-view bound")
+    bounded.focus("two", active: true)
     for i in 1...4 { try check(bounded.admit("two", sequence: UInt64(i), snapshot: "x") != nil, "global admit") }
     try check(bounded.admit("three", sequence: 1, snapshot: "overflow") == nil, "global bound")
     _ = bounded.take(pending[0]); _ = bounded.finish(pending[0])
@@ -144,6 +195,7 @@ private struct CapabilityLeaseProof {
 
     let queueBounds = CapabilityLeaseRegistry(now: clock.now)
     _ = queueBounds.register("first"); _ = queueBounds.register("second"); _ = queueBounds.register("third")
+    queueBounds.focus("second", active: true)
     for sequence in 1...8 {
       try check(queueBounds.enqueue("first", sequence: UInt64(sequence), snapshot: "a") != nil, "per-view waiting admit")
       try check(queueBounds.enqueue("second", sequence: UInt64(sequence), snapshot: "b") != nil, "process waiting admit")
@@ -190,6 +242,7 @@ private struct CapabilityLeaseProof {
     try check(source.isActive(privateToken) && source.extendNeighborResource(privateToken,address:address,hash:blob),"valid until fixed deadline")
     clock.advance(1)
     try check(!source.isActive(privateToken) && !source.extendNeighborResource(privateToken,address:address,hash:blob),"deadline cannot slide or revive")
+    try focusedCapacity(check)
     print("{\"language\":\"Swift\",\"checks\":\(checks),\"failed\":0}")
   }
 }

@@ -51,7 +51,7 @@ public final class NappletHostModule: Module {
     // which schedules payload conversion and module lookup on Expo's JavaScriptActor.
     nonisolated(unsafe) weak let streamEmitter = self
     Name("HypergolicNappletHost")
-    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished")
+    Events("onRelayStream", "onRelayLifecycle", "onRelayNetwork", "onUploadProgress", "onRoutingLifecycle", "onNeighborState", "onNeighborPacket", "onNeighborPublished", "onAuthorityChanged")
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
@@ -126,6 +126,7 @@ public final class NappletHostModule: Module {
       }, report: { route, frame in neighbor.reportPublished(route, frame: frame) })
       Task { @MainActor in RestrictedNappletHost.removeAbandonedRules() }
       UploadTransport.observeProgress { event in streamEmitter?.emit(event: "onUploadProgress", payload: ["token": event.token, "bytesSent": event.bytesSent, "bytesTotal": event.bytesTotal]) }
+      AuthorityEvents.shared.observe { streamEmitter?.emit(event: "onAuthorityChanged", payload: ["changed": true]) }
       RoutingTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRoutingLifecycle", payload: ["snapshot": snapshot]) }
       _ = CapabilityTransport.lifecycle
       RelaySubscriptionTransport.shared.observeLifecycle { snapshot in streamEmitter?.emit(event: "onRelayLifecycle", payload: ["snapshot": snapshot]) }
@@ -137,6 +138,7 @@ public final class NappletHostModule: Module {
       neighbor.close(); neighbor.observe(nil)
       PublishedBodyStore.shared.clear()
       RoutingTransport.shared.observeLifecycle(nil)
+      AuthorityEvents.shared.observe(nil)
       UploadTransport.observeProgress(nil)
       CapabilityTransport.foreground(false)
       CvmTransport.shared.foreground(false)
