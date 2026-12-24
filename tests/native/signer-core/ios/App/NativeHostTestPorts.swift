@@ -11,7 +11,12 @@ enum CvmTransport {
   static let shared = Stub()
 }
 enum LinkTransport { static func foreground(_ value: Bool) {} }
-enum UploadTransport { static func foreground(_ value: Bool) {} }
+enum UploadTransport { static func foreground(_ value: Bool, retaining token: String?) {} }
+enum NativeSigningSourceFacade { static func promptingToken(kind: String) -> String? { nil } }
+enum OutboxPublicationOwner {
+  struct Stub: Sendable { func redeliveryForeground(_ value: Bool) {} }
+  static let shared = Stub()
+}
 enum IdentityListAccess {
   struct Ticket: Sendable {}
   struct Stub: Sendable {
