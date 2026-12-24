@@ -71,7 +71,7 @@ const LiveSession = memo(function LiveSession({ loaded, hidden, covered, gameCon
     if (nativeEvent.sessionId !== session.id) return;
     if (nativeEvent.type !== 'close-check') setStatus(runtimeStatus(nativeEvent));
     onHostEvent?.(nativeEvent);
-  }, [onHostEvent, session.id]);
+  }, [onHostEvent, session.id, setStatus]);
   return (
     <Animated.View collapsable={false} pointerEvents={active && !inputBlocked ? 'auto' : 'none'} importantForAccessibility={active && !inputBlocked ? 'auto' : 'no-hide-descendants'} accessibilityElementsHidden={!active || inputBlocked}
       style={[styles.live, { width, height, zIndex: raised ? 2 : 1, opacity: Number(!hidden) }, movement]}>
