@@ -22,7 +22,7 @@
     "modules/identity-store/ios/NativeIdentityAuthorizationServices.swift": "e9497f9e94972bf91b2bb7eab8d1d43d4dd9765706aa0313b5347ae12b48fcb7",
     "modules/identity-store/ios/NativeIdentityRuntimeLease.swift": "1d817b2c7f8946099d9251c5c35083540f2d146968fb86270c950322b6bbd67b",
     "modules/identity-store/ios/NostrSecretBech32.swift": "24195cd8a4e26922ec48730ccd8f5aca1e5e724a96767d31ed264731ec037821",
-    "modules/identity-store/ios/SystemDeviceAuthentication.swift": "f69883e4fdb03a2301a9af6f3632a072e3232ceefcca122207f6ab33742e18c5",
+    "modules/identity-store/ios/SystemDeviceAuthentication.swift": "eb7c24e5c0b2a0adec707dba475f614514e222aa088c4097d20de03e769a5814",
     "modules/identity-store/ios/SystemKeychain.swift": "a95ea43438fd9bf54d8987bcd7d245b6b644ae7bf46ceabf87e60c883e4710cf",
     "modules/identity-store/ios/IdentityStoreAvailability.swift": "29d7cc586326d47a94fc8fa067980db108c59ef00bf48033d4cb83bd1d664530"
   },

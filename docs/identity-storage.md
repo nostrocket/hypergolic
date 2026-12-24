@@ -152,6 +152,8 @@ so that check runs first and leaves one native permit for the next action of the
 permit lasts two minutes and ends if the app leaves the foreground again. iOS uses fresh
 `deviceOwnerAuthentication` with passcode fallback and no biometric reuse window;
 missing passcode or Face ID usage description leaves the action unavailable.
+Face ID can answer before the app is active again, so backup and deletion both wait
+up to five seconds for it before they go on.
 
 iOS carries one absolute 60-second monotonic deadline through authentication,
 backup read and both deletion permits. Delayed timers cannot extend it.
