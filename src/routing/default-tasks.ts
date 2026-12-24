@@ -24,6 +24,7 @@ export async function packagedChoices(entries: readonly PackagedPublication[], s
       const {title, appId} = verifiedPublicationIdentity(artifact.manifest);
       const roles = modernRoles(artifact.manifest).flatMap(role => role.conventions.some(value =>
         supportsConvention(role, value)) ? [role.archetype] : []);
+      if (!roles.length) roles.push('chat'); // Scratch only: Shortwave handles no shared task.
       if (roles.length) return {title, publisher:artifact.manifest.pubkey, appId, eventId, address, roles};
     } catch { active(); } // An invalid package cannot hide independently installed choices.
   }));
