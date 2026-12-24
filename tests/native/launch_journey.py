@@ -246,7 +246,9 @@ class Journey:
         self.step('approved-request-is-signed', {'request': 4, 'outcome': signed_outcome(nodes)})
 
     def open_card(self, title):
-        self.press('shell-overview')
+        self.press('shell-napplet-menu')
+        self.press('shell-menu-overview')
+        time.sleep(1)  # The cards move into place.
         self.driver.tap(self.reveal(lambda nodes: only([node for node in nodes if label(node) == 'Open ' + title
                                                         and visible(node)], title), title, 'ScrollView'))
         self.driver.wait(lambda rows: find(rows, 'focused-napplet-name') is not None

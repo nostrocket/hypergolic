@@ -57,7 +57,10 @@ final class MemoryReleaseTests: XCTestCase {
   }
 
   private func show(_ title: String) throws {
-    try press("shell-overview")
+    try press("shell-napplet-menu")
+    try press("shell-menu-overview")
+    // The cards move into place.
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
     let card = app.buttons["Open " + title].firstMatch
     try reveal(card, title).tap()
     let name = app.descendants(matching: .any)["focused-napplet-name"].firstMatch
