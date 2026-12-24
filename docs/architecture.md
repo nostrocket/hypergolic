@@ -15,7 +15,7 @@ integrity and publisher identity; it does not grant native authority.
 
 Two input rules in [`guest-input.ts`](../runtime/src/guest-input.ts) apply to every napplet:
 
-- When a review sheet covers a text field the user was typing in, the field gets focus and its caret back when the sheet closes. Typing, tapping or moving focus cancels this, and so does leaving the card.
+- When a review sheet covers a text field the user was typing in, the field gets focus and its caret back when the sheet closes. Typing, tapping or moving focus cancels this, and so does opening the napplet menu or leaving the card.
 - When one finger drags over an element whose CSS cursor is `crosshair`, the page receives the matching `mousedown`, `mousemove` and `mouseup` events. Browsers send none for a finger drag, so an area tool written for a mouse would otherwise do nothing. A page that cancels the touch event keeps full control. A second finger, a cancelled touch or a review sheet ends the drag at the point where it started.
 
 Fixes that apply to one napplet are listed in [`napplet-fixes.json`](../config/napplet-fixes.json), each with an owner and the condition for removing it. `tests/quality/napplet-fixes.test.mjs` fails when shipped code names a napplet or a release that is not listed, and when the list grows.
