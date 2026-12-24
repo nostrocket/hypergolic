@@ -73,8 +73,10 @@ enum CapabilityDefinition {
   static let openSessions = 64
   static let activeRequests = 8
   static let activeRequestsPerSession = 4
+  static let activeRequestsForFocused = 2
   static let waitingRequests = 16
   static let waitingRequestsPerSession = 8
+  static let waitingRequestsForFocused = 4
   static let requestSeconds = 25
   static let userSelectionSeconds = 120
   static let neighborResourceSeconds = 310
