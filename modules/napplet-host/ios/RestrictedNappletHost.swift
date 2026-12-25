@@ -191,7 +191,7 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     requestEditorInput = value["editing"] as? Bool
     closeCheckId = id
     if id.hasPrefix("resume-"), active || !RoutingTransport.shared.armCheckpoint(generation, id: id) { return }
-    let timeout = id.hasPrefix("restore-") ? 16.0 : id.hasPrefix("resume-") ? 2.0 : 0.5
+    let timeout = id.hasPrefix("restore-") ? 16.0 : id.hasPrefix("resume-") || id.hasPrefix("idle-") ? 2.0 : 0.5
     closeCheckDeadline = ProcessInfo.processInfo.systemUptime + timeout
     let script = "if(location.href===" + jsString(expectedURL.absoluteString) + "){window.postMessage({type:'hypergolic.close-check.request',id:" + jsString(id) + "},'*')}"
     view.evaluateJavaScript(script, completionHandler: nil)
@@ -223,7 +223,10 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     pendingNativeReplies = pendingNativeReplies.filter { $0.value > now }
     var guarded = state
-    if state == "clean", !id.hasPrefix("restore-") {
+    if id.hasPrefix("idle-") {
+      // A background view is kept while the app still owes it work, whatever its guest says.
+      if !pendingNativeReplies.isEmpty || closeUnsafeUntil > now || active || !RoutingTransport.shared.finishIdle(generation, id: id) { guarded = "dirty" }
+    } else if state == "clean", !id.hasPrefix("restore-") {
       if !pendingNativeReplies.isEmpty || closeUnsafeUntil > now { guarded = "dirty" }
       else if id.hasPrefix("resume-"), active || !RoutingTransport.shared.finishCheckpoint(generation, id: id) { guarded = "unknown" }
     }

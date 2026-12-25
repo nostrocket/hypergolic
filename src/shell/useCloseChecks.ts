@@ -2,12 +2,14 @@ import {randomUUID} from 'expo-crypto';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject} from 'react';
 import {AppState} from 'react-native';
 import type {HostEvent} from '../runtime/NappletHost';
+import type {BackgroundWork} from './background-work';
 import {CloseCheckCoordinator, type CloseCheckRequest} from './close-check';
 import type {Workspace} from './workspace';
 
 type Options = {
   workspace: RefObject<Workspace>; blocked: boolean; identity?: string; lifetime: unknown;
   pendingApprovals?: ReadonlySet<string>; canCloseWithoutWarning?: (id: string) => boolean;
+  background: BackgroundWork;
   onClean(id: string): void; onWarning(id: string): void; onHostEvent?: (event: HostEvent) => void;
 };
 
@@ -22,12 +24,14 @@ export function useCloseChecks(options: Options) {
     return () => {subscription.remove(); closeChecks.cancel();};
   }, [closeChecks]);
   useEffect(() => {closeChecks.cancel();}, [closeChecks, options.identity, options.lifetime, options.blocked]);
+  const {background} = options;
   const receiveHostEvent = useCallback((event: HostEvent) => {
+    if (background.receive(event)) return;
     if (event.type === 'ready' && event.generation) closeChecks.ready(event.sessionId, event.generation);
     else if (event.type === 'error') closeChecks.forget(event.sessionId);
     else if (event.type === 'close-check') {closeChecks.receive(event); return;}
     current.current.onHostEvent?.(event);
-  }, [closeChecks]);
+  }, [background, closeChecks]);
   const requestClose = async (id: string) => {
     const captured = current.current;
     const session = captured.workspace.current.sessions.find(item => item.id === id);

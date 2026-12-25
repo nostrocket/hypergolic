@@ -1,13 +1,23 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { randomUUID } from 'expo-crypto';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import type { RuntimeOwner } from '../runtime/runtime-owner';
+import { BackgroundWork } from './background-work';
+import type { ShellAudio } from './shell-audio';
 import type { NappletDescriptor, Workspace } from './workspace';
-import { WorkspaceViews } from './workspace-views';
+import { WorkspaceViews, type IdleWork } from './workspace-views';
+
+type Options = {
+  runtime: RuntimeOwner | null; audio: ShellAudio;
+  pendingApprovals?: ReadonlySet<string>; canCloseWithoutWarning?: (id: string) => boolean;
+};
 
 export function useWorkspaceViews(workspace: Workspace, managedViews: WorkspaceViews | undefined,
-  runtime: RuntimeOwner | null, pendingApprovals?: ReadonlySet<string>, canCloseWithoutWarning?: (id: string) => boolean) {
+  {runtime, audio, pendingApprovals, canCloseWithoutWarning}: Options) {
   const [localViews] = useState(() => new WorkspaceViews(workspace));
+  const [background] = useState(() => new BackgroundWork(randomUUID));
   const views = managedViews ?? localViews;
+  const {focusedId, overview, home} = workspace;
   useLayoutEffect(() => {
     if (!managedViews) localViews.update(workspace);
   }, [localViews, managedViews, workspace]);
@@ -19,14 +29,34 @@ export function useWorkspaceViews(workspace: Workspace, managedViews: WorkspaceV
         return false;
       }
     };
+    const idle = (session: NappletDescriptor, release: boolean): IdleWork | null => {
+      if (!runtime || !safe(session) || audio.getHeaderSnapshot()?.sessionId === session.id) return null;
+      if (background.stopped(session.id)) return 'empty';
+      const answer = background.answer(session.id);
+      const state = runtime.idle(session, answer, release);
+      if (state !== 'answered') return state;
+      return answer && answer.state !== 'dirty' ? answer.state : null;
+    };
     return views.bind({
       canSuspend: session => safe(session) && runtime?.canSuspend(session) === true,
       trySuspend: session => safe(session) && runtime?.trySuspend(session) === true,
+      idle: session => idle(session, false),
+      release: session => idle(session, true) !== null,
     });
-  }, [views, runtime, pendingApprovals, canCloseWithoutWarning]);
+  }, [views, runtime, audio, background, pendingApprovals, canCloseWithoutWarning]);
   useEffect(() => {
     const subscription = AppState.addEventListener('memoryWarning', () => views.trimBackground());
     return () => subscription.remove();
   }, [views]);
-  return views;
+  useEffect(() => {
+    // Ask at each change of screen, so an answer is ready before a new card needs the room.
+    const ask = () => { if (AppState.currentState === 'active') background.follow(views.getSnapshot(), focusedId); };
+    ask();
+    const stopViews = views.subscribe(ask);
+    const subscription = AppState.addEventListener('change', ask);
+    return () => { stopViews(); subscription.remove(); };
+  }, [background, views, focusedId, overview, home]);
+  useEffect(() => background.subscribe(() => views.retry()), [background, views]);
+  const idleChecks = useSyncExternalStore(background.subscribe, background.getSnapshot);
+  return {views, background, idleChecks};
 }

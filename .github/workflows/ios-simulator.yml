@@ -1,10 +1,12 @@
 name: iOS Simulator
-# Reports only, and only when the signing review, key screens or these tests change. It uses an Intel runner because
-# the Apple silicon runners that compile the release build are scarce.
+# Reports only, and only when the signing review, key screens, card unloading or these tests change. It
+# uses an Intel runner because the Apple silicon runners that compile the release build are scarce.
 on:
   pull_request:
     paths:
       - .github/workflows/ios-simulator.yml
+      - modules/napplet-host/ios/RestrictedNappletHost.swift
+      - modules/napplet-host/ios/RoutingTransport.swift
       - modules/identity-owner/ios/**
       - modules/identity-store/ios/**
       - modules/signer-core/ios/**
@@ -13,7 +15,11 @@ on:
       - src/shell/IdentityBackup.tsx
       - src/shell/IdentityRecovery.tsx
       - src/shell/NativeReview.tsx
+      - src/shell/background-work.ts
       - src/shell/native-review-context.ts
+      - src/shell/useWorkspaceViews.ts
+      - src/shell/workspace-views.ts
+      - tests/native/ios/XCTest/HypergolicUITests/MemoryReleaseTests.swift
       - tests/native/ios/XCTest/HypergolicUITests/KeyJourneyTests.swift
       - tests/native/ios/XCTest/HypergolicUITests/SigningReviewTests.swift
   workflow_dispatch:
@@ -111,6 +117,27 @@ jobs:
           node tests/native/backup-text.mjs open throwaway-journey-pass "$saved"
           xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev
           xcrun simctl install "$DEVICE" "$app"
+      - name: Unload an idle napplet with no way out to the internet
+        timeout-minutes: 12
+        run: |
+          # A short block of its own, with time online after it, for the same reason as above.
+          trap 'sudo pfctl -d || true' EXIT
+          printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
+          sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"
+          sudo pfctl -F states
+          xcodebuild test-without-building -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj \
+            -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test" \
+            -only-testing:HypergolicUITests/MemoryReleaseTests -resultBundlePath "$RUNNER_TEMP/unloading.xcresult" \
+            -collect-test-diagnostics never &
+          test=$!
+          ( sleep 540; kill "$test" ) 2>/dev/null &
+          guard=$!
+          wait "$test"
+          kill "$guard" 2>/dev/null || true
+          xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev
+          sudo pfctl -d
+          sleep 90
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
       - name: Review, decline, leave, pause and approve with no way out to the internet
         timeout-minutes: 12
         run: |
@@ -135,7 +162,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/review"
-          for name in review testCreateAndBackUp testRecoverFromABackup testFirstRunOpensABackupFromNostrTools; do
+          for name in review unloading testCreateAndBackUp testRecoverFromABackup testFirstRunOpensABackupFromNostrTools; do
             [ ! -d "$RUNNER_TEMP/$name.xcresult" ] || xcrun xcresulttool export attachments \
               --path "$RUNNER_TEMP/$name.xcresult" --output-path "$RUNNER_TEMP/review/$name"
           done

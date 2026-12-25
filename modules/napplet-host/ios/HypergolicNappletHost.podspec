@@ -59,6 +59,10 @@ export PATH="$(dirname "${NODE_BINARY:-node}"):$PATH"
   else
     s.script_phase = runtime_phase
   end
+  # Simulator-only test builds: `HYPERGOLIC_SIMULATOR_IDENTITY=1 pod install`. Device builds then fail to compile.
+  if ENV['HYPERGOLIC_SIMULATOR_IDENTITY'] == '1'
+    settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = [settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] || '$(inherited)', 'HYPERGOLIC_SIMULATOR_IDENTITY'].join(' ')
+  end
   s.resource_bundles = bundles
   s.pod_target_xcconfig = settings
 end

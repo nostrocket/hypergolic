@@ -66,8 +66,8 @@ incoming signer service to other applications.
 SQLite stores ordinary application data, access grants, configuration and
 workspace state with their documented scopes. It is not an encrypted user-data
 vault. Workspace state includes opening order, selected napplet and an explicitly
-empty workspace. Switching normally retains live state. The shell can reclaim a background WebView
-after a supported guest saves its place. The [workspace policy](workspace-storage.md#reclaiming-background-views) describes draft restoration and its lifetime.
+empty workspace. Switching normally retains live state. When room is needed, the shell unloads an idle
+background WebView and tells the user when that card reloads. The [workspace policy](workspace-storage.md#reclaiming-background-views) sets the order, and what always stays loaded.
 
 Published loading, relay operations, resources and uploads use native transport
 owners with selected HTTPS/WSS destination, size and lifetime policies. Lookup,

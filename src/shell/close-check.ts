@@ -1,5 +1,7 @@
 export const CLOSE_CHECK_SERVICE = 'hypergolic.close-check.v1';
 export const CLOSE_CHECK_TIMEOUT_MS = 500;
+/** Starts the ID of a check on a background view. Both native hosts and the runtime recognise it. */
+export const IDLE_CHECK = 'idle-';
 export type CloseState = 'clean' | 'dirty' | 'unknown';
 export type CloseCheckRequest = Readonly<{sessionId: string; generation: string; id: string}>;
 export type CloseCheckEvent = CloseCheckRequest & Readonly<{type: 'close-check'; state: CloseState; editing?: boolean}>;

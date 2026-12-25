@@ -23,6 +23,7 @@ import type { VerifiedNappletArtifact } from '../napplets/verified-artifact.ts';
 import { meetsProfile, type NativeRegistration } from './capability-protocol.ts';
 import {capabilityReceiver} from './capability-receiver.ts';
 import type {RuntimeServices} from './capability-services.ts';
+import {createViewRelease, type SuspendedCard} from './view-release.ts';
 
 export type CapabilityLane = 'approval' | 'outbox-subscription' | 'subscription' | 'upload' | 'routing' | 'presentation' | 'configuration' | 'napplet-link' | 'cvm' | 'legacy-subscription' | 'legacy' | 'legacy-image';
 export interface NativeCapabilityEvent { type: 'capability'; sessionId: string; generation: string; token: string; lane?: CapabilityLane }
@@ -40,6 +41,8 @@ export interface RuntimeOwner {
   recordNavigationKeyboard?(sessionId: string, visible: boolean): void;
   canSuspend(session: NappletDescriptor): boolean;
   trySuspend(session: NappletDescriptor): boolean;
+  /** Whether a background card can lose its view: 'empty' when no guest runs, 'answered' while this answer still holds. */
+  idle(session: NappletDescriptor, answer: Readonly<{generation: string; id: string}> | null, release: boolean): 'empty' | 'answered' | null;
   publishedCapabilities(session: NappletDescriptor): PublishedCapabilities | null;
   resolveNappletLink(link: string, signal: AbortSignal, active: () => void, networkReadGranted?: boolean, waiting?: (value: boolean) => void): Promise<VerifiedNappletArtifact>;
   prepareNappletLink(artifact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
@@ -83,7 +86,7 @@ export function createRuntimeOwner(database: ShellDatabase,
   const readCatalog = routing && coordinator ? createCatalogRead(routing.catalog, coordinator.cachedCatalogEntry,
     handler => !conflictsWithPublishedRevision(identity.getSnapshot().session.workspace.getSnapshot().workspace, handler)) : undefined;
   // A checkpoint is restored only after this owner actually reclaimed its exact card.
-  const suspended = new Map<string, {session: NappletDescriptor; user: string; epoch: number; id: string; editing?: boolean}>();
+  const suspended = new Map<string, SuspendedCard>();
   const diagnosticSessions = createSessionDiagnostics();
   const prepared = new Map<string, PreparedPublishedSession>();
   const running = new Map<string, PublishedRuntimeBinding>();
@@ -209,25 +212,8 @@ export function createRuntimeOwner(database: ShellDatabase,
     });
     return binding;
   };
-  const suspend = (session: NappletDescriptor, consume: boolean): boolean => {
-    try {
-      exactSession(session);
-      const workspace = identity.getSnapshot().session.workspace.getSnapshot().workspace;
-      const binding = running.get(session.id), checkpoint = binding?.checkpoint?.saved();
-      if (!binding || !checkpoint || binding.readyGeneration() !== checkpoint.generation || (workspace.focusedId === session.id && !workspace.home && !workspace.overview) ||
-          approvals?.service.hasCloseRisk(session.id) || uploads?.hasCloseRisk(session.id) ||
-          uploads?.recovery?.hasUnresolvedOutcome(session.publisher, session.appId) ||
-          cvm?.getSnapshot().pendingSessionIds.includes(session.id)) return false;
-      const {user, epoch} = identity.sessionAuthority();
-      if (!native.checkpointAvailable?.(checkpoint.generation, checkpoint.id, consume)) return false;
-      if (consume) {
-        suspended.set(session.id, {session, user, epoch, ...checkpoint});
-        // Once native fences this generation, the stage must retire its WebView even if teardown reports an error.
-        try { binding.revoke(); } catch { /* Native view destruction releases its remaining resources. */ }
-      }
-      return true;
-    } catch {return false;}
-  };
+  const release = createViewRelease({native, services, exactSession, running, prepared, suspended,
+    workspace: () => identity.getSnapshot().session.workspace.getSnapshot().workspace, account: () => identity.sessionAuthority()});
   return Object.freeze({
     pinUpdates,
     diagnostics(session: NappletDescriptor, enabled?: boolean) {
@@ -245,8 +231,7 @@ export function createRuntimeOwner(database: ShellDatabase,
       } catch { return null; }
     },
     recordNavigationKeyboard: (id: string, visible: boolean) => running.get(id)?.checkpoint?.recordNavigationKeyboard(visible),
-    canSuspend: (session: NappletDescriptor) => suspend(session, false),
-    trySuspend: (session: NappletDescriptor) => suspend(session, true),
+    ...release,
     async openPublishedLink(link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void) {
       if (!coordinator) throw new ShellStorageError('REVOKED');
       const ready = await coordinator.openLink(link, signal, review, packagedEventId, waiting);

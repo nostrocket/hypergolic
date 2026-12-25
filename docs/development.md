@@ -196,8 +196,10 @@ camera shows a virtual scene, so QR scanning screens render but cannot scan.
 The normal app refuses the Simulator (`Use a physical iPhone`). For test builds
 only, install pods with `HYPERGOLIC_SIMULATOR_IDENTITY=1`. That defines a Swift
 condition which lets the identity store run on the Simulator and accepts a missing
-data-protection attribute. It is guarded by `#error`, so a device build with the
-flag fails to compile. Without the variable the production checks are unchanged.
+data-protection attribute there and on the upload records. Without those records the
+app keeps every background napplet loaded, in case one has an unresolved upload.
+The flag is guarded by `#error`, so a device build with it fails to compile. Without
+the variable the production checks are unchanged.
 
 The app must also be ad-hoc signed, or the Simulator keychain returns an
 entitlement error and the app shows `Your identity needs attention`.
@@ -349,6 +351,8 @@ app on a disposable Android 15 emulator and runs one short journey: cold
 launch with a new identity, typing in UX Lab, saved napplet data, the signing
 review, then a restart that must keep the identity and the data. In the signing
 review it opens the details, declines, leaves the app, pauses and approves once.
+Last, it opens more napplets than can stay loaded: an idle one must be unloaded
+and say so on return, and one with unsaved work must keep it.
 It reports only, and `main` does not require it until it has proved stable. The
 `android-emulator-journey` artifact holds the screenshots and device log. To run
 the same journey on your own disposable emulator, cut the emulator off from the
@@ -371,10 +375,11 @@ emulator in a network namespace that has no route out, and the script refuses to
 start while the emulator can reach the internet. Airplane mode is not enough: an
 emulator stays connected.
 
-`ios-simulator.yml` runs the same signing review and key steps in the whole app on an
-iPhone Simulator, with the simulator identity build described above and simulated Face
-ID. It runs when the review, the key screens or their tests (`SigningReviewTests.swift`,
-`KeyJourneyTests.swift`) change, reports only, and
+`ios-simulator.yml` runs the same signing review, unloading and key steps in the whole
+app on an iPhone Simulator, with the simulator identity build described above and
+simulated Face ID. It runs when the review, the key screens, card unloading or their
+tests (`SigningReviewTests.swift`, `KeyJourneyTests.swift`, `MemoryReleaseTests.swift`)
+change, reports only, and
 keeps its screenshots in the `ios-signing-review` artifact. The workflow blocks
 the Mac's network while the test runs, and deletes the Simulator before the
 network returns. The test also refuses to start while the internet is reachable.

@@ -129,7 +129,7 @@ export class WorkspaceStartupError extends Error {
 function reportCapacity(reason: 'cards' | 'views', openOverview: () => void): void {
   const message = reason === 'cards'
     ? 'All 64 cards are in use. Close a card in All napplets, then try again.'
-    : `All ${MAX_LOADED_VIEWS} loaded napplets need to stay open. Save your work and close a loaded card in All napplets, then try again.`;
+    : `All ${MAX_LOADED_VIEWS} loaded napplets have unsaved work or are busy. Save your work or close a loaded card in All napplets, then try again.`;
   Alert.alert('Workspace is full', message,
     [{text: 'Cancel', style: 'cancel'}, {text: 'All napplets', onPress: openOverview}]);
 }

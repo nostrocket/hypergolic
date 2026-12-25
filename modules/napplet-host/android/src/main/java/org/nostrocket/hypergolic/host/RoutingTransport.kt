@@ -9,7 +9,7 @@ internal object RoutingTransport {
   private val endpoints = RoutingEndpointRegistry()
   private val main = Handler(Looper.getMainLooper())
   private data class Row(val config: CapabilityConfiguration, var push: ((String) -> Unit)? = null,
-    var checkpoint: String? = null, var suspended: Boolean = false,
+    var checkpoint: String? = null, var idle: String? = null, var suspended: Boolean = false,
     var delivery: Long = 0, val credits: RoutingPushCredits = RoutingPushCredits(),
     var offlineSaveUsable: Boolean = true)
   private val rows = mutableMapOf<String, Row>()
@@ -22,7 +22,7 @@ internal object RoutingTransport {
     val replaced = user != endpoints.user() || epoch != endpoints.epoch()
     if (!endpoints.synchronizeOwner(user, epoch, available)) return false
     if (before != endpoints.revision()) {
-      rows.values.forEach { it.checkpoint = null }
+      rows.values.forEach { it.checkpoint = null; it.idle = null }
       if (replaced || !available) {
         rows.values.forEach { it.offlineSaveUsable = false }
         IndependentAudioSave.ownerChanged(user, epoch, available)
@@ -38,7 +38,7 @@ internal object RoutingTransport {
   @Synchronized fun foreground(value: Boolean) {
     val before = endpoints.revision(); endpoints.foreground(value)
     if (before != endpoints.revision()) {
-      rows.values.forEach { it.checkpoint = null }
+      rows.values.forEach { it.checkpoint = null; it.idle = null }
       resumeIntents(); sink?.invoke(state())
     }
   }
@@ -51,7 +51,7 @@ internal object RoutingTransport {
   }
   @Synchronized fun ready(generation: String) { endpoints.ready(generation) }
   @Synchronized fun focus(generation: String, value: Boolean) { if (endpoints.focus(generation, value)) {
-    rows[generation]?.checkpoint = null
+    rows[generation]?.let { it.checkpoint = null; it.idle = null }
     sink?.invoke(state())
   } }
   // The same lock admits incoming deliveries and the final one-shot suspension.
@@ -67,15 +67,24 @@ internal object RoutingTransport {
     row.checkpoint = id
     return true
   }
+  /** Records an answer to a background check. Focus or a new delivery makes it out of date. */
+  @Synchronized fun finishIdle(generation: String, id: String): Boolean {
+    val row = rows[generation] ?: return true
+    if (row.suspended || !row.credits.isIdle || !endpoints.available()) return false
+    row.idle = id
+    return true
+  }
   @Synchronized fun allowGuestWork(generation: String): Boolean {
     val row = rows[generation] ?: return true
     if (row.checkpoint?.startsWith("resume-") == true) row.checkpoint = null
     return !row.suspended
   }
   @Synchronized fun checkpointAvailable(generation: String, id: String, consume: Boolean): Boolean {
-    val row = rows[generation] ?: return false
-    if (!id.startsWith("resume-") || row.checkpoint != id || row.suspended || !endpoints.available()) return false
-    if (consume) {row.suspended = true; row.checkpoint = null}
+    // A view without routing has no row, so no delivery can be waiting for it.
+    val row = rows[generation] ?: return id.startsWith("idle-") && CapabilityTransport.leases.sessionActive(generation)
+    val current = if (id.startsWith("idle-")) row.idle else if (id.startsWith("resume-")) row.checkpoint else null
+    if (current != id || row.suspended || !endpoints.available()) return false
+    if (consume) {row.suspended = true; row.checkpoint = null; row.idle = null}
     return true
   }
   @Synchronized fun revoke(generation: String) { endpoints.revoke(generation); rows.remove(generation) }
@@ -171,6 +180,7 @@ internal object RoutingTransport {
     val envelope = JSONObject().put("type", "routing.event").put("sessionId", generation).put("delivery", delivery).put("response", raw).toString()
     if (!row.credits.reserve(delivery, if (retained) envelope else null)) return false
     row.checkpoint = null
+    row.idle = null
     row.delivery = delivery
     if (retained) {
       scheduleIntent(generation, row, delivery)

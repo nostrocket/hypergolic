@@ -45,6 +45,13 @@ test('silent and unsupported guests time out to unknown', async ({page}) => {
   await open(page, false, 'ux-lab'); await request(page, 'unsupported');
   await expect.poll(() => results(page)).toContainEqual({type: 'close-check.result', sessionId: generation, id: 'unsupported', state: 'unknown'});
 });
+test('a background check always gets an answer, and gives a slow guest longer than a close check', async ({page}) => {
+  const frame = await open(page); await frame.locator('#draft').fill('unsaved');
+  await request(page, 'idle-dirty'); await expect.poll(() => results(page)).toContainEqual({type: 'close-check.result', sessionId: generation, id: 'idle-dirty', state: 'dirty'});
+  await frame.locator('#mode').selectOption('silent'); await request(page, 'idle-silent');
+  await page.waitForTimeout(700); expect((await results(page)).some((result: any) => result.id === 'idle-silent')).toBe(false);
+  await expect.poll(() => results(page)).toContainEqual({type: 'close-check.result', sessionId: generation, id: 'idle-silent', state: 'unknown'});
+});
 test('guest cannot forge a trusted control and sibling cannot report clean', async ({page}) => {
   const frame = await open(page); await frame.locator('#mode').selectOption('silent');
   await frame.locator('body').evaluate(() => window.parent.postMessage({type: 'hypergolic.close-check.request', id: 'forged'}, '*'));

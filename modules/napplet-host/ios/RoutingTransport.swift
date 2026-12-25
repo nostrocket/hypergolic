@@ -7,6 +7,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     let config: CapabilityConfiguration
     var push: Push?
     var checkpoint: String?
+    var idle: String?
     var suspended = false
     var offlineSaveUsable: Bool
     var delivery: UInt64 = 0
@@ -29,7 +30,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     let before = endpoints.state()
     guard endpoints.synchronizeOwner(user, epoch: epoch, available: available) else { return false }
     if before.revision != endpoints.state().revision {
-      for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil }
+      for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil; rows[generation]?.idle = nil }
       if before.user != user || before.epoch != epoch || !available {
         OfflineAudioSaveAuthority.shared.revokeAccount()
         let generations = Set(rows.keys)
@@ -51,7 +52,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
   func foreground(_ value: Bool) { lock.withLock {
     let before = endpoints.state().revision; endpoints.setForeground(value)
     if before != endpoints.state().revision {
-      for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil }
+      for generation in Array(rows.keys) { rows[generation]?.checkpoint = nil; rows[generation]?.idle = nil }
       resumeIntents(); sink?(state())
     }
   } }
@@ -85,7 +86,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     rows[generation] = Row(config: config, offlineSaveUsable: OfflineAudioSaveAuthority.shared.stableGrant(owner)); return true
   } }
   func ready(_ generation: String) { lock.withLock { endpoints.ready(generation) } }
-  func focus(_ generation: String, _ value: Bool) { lock.withLock { if endpoints.focus(generation, value) { rows[generation]?.checkpoint = nil; sink?(state()) } } }
+  func focus(_ generation: String, _ value: Bool) { lock.withLock { if endpoints.focus(generation, value) { rows[generation]?.checkpoint = nil; rows[generation]?.idle = nil; sink?(state()) } } }
   // The same lock admits incoming deliveries and the final one-shot suspension.
   func armCheckpoint(_ generation: String, id: String) -> Bool { lock.withLock {
     guard let row = rows[generation], !row.suspended, row.credits.isIdle, endpoints.state().available else { return false }
@@ -97,14 +98,24 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     rows[generation]?.checkpoint = id
     return true
   } }
+  /// Records an answer to a background check. Focus or a new delivery makes it out of date.
+  func finishIdle(_ generation: String, id: String) -> Bool { lock.withLock {
+    guard let row = rows[generation] else { return true }
+    guard !row.suspended, row.credits.isIdle, endpoints.state().available else { return false }
+    rows[generation]?.idle = id
+    return true
+  } }
   func allowGuestWork(_ generation: String) -> Bool { lock.withLock {
     guard let row = rows[generation] else { return true }
     if row.checkpoint?.hasPrefix("resume-") == true { rows[generation]?.checkpoint = nil }
     return !row.suspended
   } }
   func checkpointAvailable(_ generation: String, id: String, consume: Bool) -> Bool { lock.withLock {
-    guard id.hasPrefix("resume-"), let row = rows[generation], row.checkpoint == id, !row.suspended, endpoints.state().available else { return false }
-    if consume { rows[generation]?.suspended = true; rows[generation]?.checkpoint = nil }
+    let idle = id.hasPrefix("idle-")
+    // A view without routing has no row, so no delivery can be waiting for it.
+    guard let row = rows[generation] else { return idle && CapabilityTransport.leases.sessionActive(generation) }
+    guard idle || id.hasPrefix("resume-"), (idle ? row.idle : row.checkpoint) == id, !row.suspended, endpoints.state().available else { return false }
+    if consume { rows[generation]?.suspended = true; rows[generation]?.checkpoint = nil; rows[generation]?.idle = nil }
     return true
   } }
   func revoke(_ generation: String) { lock.withLock { endpoints.revoke(generation); _ = rows.removeValue(forKey: generation) } }
@@ -199,6 +210,7 @@ final class RoutingTransportRegistry: @unchecked Sendable {
     let envelope = String(decoding: bytes, as: UTF8.self)
     guard row.credits.reserve(delivery, envelope: retained ? envelope : nil) else { return false }
     row.checkpoint = nil
+    row.idle = nil
     row.delivery = delivery
     rows[generation] = row
     if retained {

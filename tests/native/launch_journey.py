@@ -2,8 +2,8 @@
 """Launch the standalone development app on a disposable emulator and run one short journey.
 
 Cold launch, the first-run choice, a new identity, typing in UX Lab, saved data, the signing
-review (details, declining, leaving the app, pausing and one approval), then a restart that
-must keep the identity and the data.
+review (details, declining, leaving the app, pausing and one approval), a restart that must keep
+the identity and the data, then more napplets than can stay loaded.
 The approved test note is real, so the journey refuses to start while the emulator can
 reach the internet. Airplane mode is not enough: it leaves an emulator connected.
 """
@@ -245,6 +245,39 @@ class Journey:
         nodes = self.driver.wait(lambda rows: signed_outcome(rows) is not None, 'the signed outcome')[1]
         self.step('approved-request-is-signed', {'request': 4, 'outcome': signed_outcome(nodes)})
 
+    def open_card(self, title):
+        self.press('shell-napplet-menu')
+        self.press('shell-menu-overview')
+        time.sleep(1)  # The cards move into place.
+        self.driver.tap(self.reveal(lambda nodes: only([node for node in nodes if label(node) == 'Open ' + title
+                                                        and visible(node)], title), title, 'ScrollView'))
+        self.driver.wait(lambda rows: find(rows, 'focused-napplet-name') is not None
+                         and label(find(rows, 'focused-napplet-name')) == title, title)
+
+    def title(self):
+        return label(self.wait('focused-napplet-name'))
+
+    def memory(self):
+        """Open more napplets than can stay loaded. State Lab is open and idle when this starts."""
+        idle = self.title()
+        self.open_lab('close-lab')
+        self.type_text(self.marker)
+        self.expect_text(lambda text: text == 'Unsaved', 'an unsaved draft')
+        unsaved = self.title()
+        for _ in range(8):
+            self.open_lab('ux-lab')
+            self.expect_text(lambda text: text.startswith('Ready'), 'UX Lab readiness')
+        self.open_card(idle)
+        notice = idle + ' was reloaded to free up memory. Unsaved changes may have been lost.'
+        self.driver.wait(lambda rows: app_text(lambda text: text == notice)(rows) is not None, 'the reload notice')
+        self.step('an-idle-napplet-was-unloaded-and-says-so', {'notice': notice})
+        self.open_card(unsaved)
+        self.expect_text(lambda text: text == 'Unsaved', 'the draft kept in memory')
+        nodes = self.driver.nodes()[1]
+        if find(nodes, 'reload-notice') is not None or not any(node.get('text') == self.marker for node in in_napplet(nodes)):
+            raise CheckFailed('The napplet with unsaved work was reloaded')
+        self.step('unsaved-work-stays-loaded', {'draft': self.marker})
+
     def run(self):
         npub, seconds = self.launch(first=True)
         self.step('cold-launch-with-new-identity', {'seconds': seconds})
@@ -269,6 +302,7 @@ class Journey:
         self.press_in_napplet('Read')
         self.expect_text(lambda text: text == self.marker, 'data saved before the restart')
         self.step('restart-keeps-identity-and-data', {'seconds': seconds, 'text': self.marker})
+        self.memory()
 
 
 def require_disposable_offline(driver):

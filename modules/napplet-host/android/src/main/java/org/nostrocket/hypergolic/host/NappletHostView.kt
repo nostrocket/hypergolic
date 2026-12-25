@@ -473,7 +473,7 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     closeCheckId = id
     if (id.startsWith("resume-") && (active || !RoutingTransport.armCheckpoint(generation, id))) return
     closeCheckDeadline = android.os.SystemClock.elapsedRealtime() + when {
-      id.startsWith("resume-") -> 2000
+      id.startsWith("resume-") || id.startsWith("idle-") -> 2000
       id.startsWith("restore-") -> 16000
       else -> 500
     }
@@ -491,6 +491,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     pendingNativeReplies.entries.removeAll { it.value <= now }
     val pendingWork = pendingNativeReplies.isNotEmpty() || closeUnsafeUntil > now
     val guarded = when {
+      // A background view is kept while the app still owes it work, whatever its guest says.
+      id.startsWith("idle-") -> if (pendingWork || active || !RoutingTransport.finishIdle(generation, id)) "dirty" else state
       state != "clean" -> state
       id.startsWith("restore-") -> state
       pendingWork -> "dirty"

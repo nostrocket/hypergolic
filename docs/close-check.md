@@ -88,7 +88,7 @@ Dirty or unknown opens the existing trusted warning with **Keep open** as the
 default. Keep open preserves the loaded guest and draft. Close anyway uses the
 existing approval cancellation, capability revocation and workspace removal path.
 Background/inactive, identity changes, destruction and content replacement invalidate
-pending checks; no clean declaration is saved or reused after restoration.
+pending checks. No answer is reused after restoration, or to close a card.
 
 Pending approvals/preparation, active uploads and outstanding native replies block
 immediate clean close. Each native host tracks up to 64 pending replies and uses
@@ -103,6 +103,23 @@ network check authority. Closing a session does not erase the native upload jour
 A guest may lie about its own unsaved state. This advisory extension cannot promise
 honest guest retention; keys, side effects and other sessions retain their independent
 native authority. It does not publish or otherwise commit a guest's work.
+
+## Background checks
+
+The shell also sends this check to loaded background cards when the user moves
+between cards. The answer decides whether a card can be unloaded when
+[room is needed](workspace-storage.md#reclaiming-background-views). The guest sees
+the same message and answers in the same way. It has 1.5 seconds instead of 500 ms,
+because a background page can be slow.
+
+- `dirty` keeps the card loaded.
+- `clean` lets the shell unload the card. The user is told that it was reloaded.
+- `unknown`, or no answer from the guest, also lets the shell unload it, after the
+  cards that answered `clean`. The user is warned that changes may have been lost.
+
+A napplet with unsaved work should therefore answer this check. If the app still
+owes the card a reply or a delivery, the native host reports `dirty` whatever the
+guest says. A background answer never closes a card: closing always asks again.
 
 ## Development verification and remaining acceptance
 
