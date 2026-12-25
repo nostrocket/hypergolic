@@ -123,6 +123,8 @@ jobs:
         run: |
           # The runner renews its job every minute. Without time online between tests it cancels itself.
           sleep 90
+          # The Simulator can shut down after a test. This starts it again if it did.
+          xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev || true
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
           trap 'sudo pfctl -d || true' EXIT
@@ -145,6 +147,8 @@ jobs:
         run: |
           # The runner renews its job every minute. Without time online between tests it cancels itself.
           sleep 90
+          # The Simulator can shut down after a test. This starts it again if it did.
+          xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev || true
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
           # The test approves a real signature. The runner loses its own connection too, so the block is short,
