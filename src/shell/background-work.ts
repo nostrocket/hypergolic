@@ -3,6 +3,23 @@ import {IDLE_CHECK, type CloseCheckEvent, type CloseState} from './close-check.t
 type HostSignal = CloseCheckEvent | {type: 'ready'; sessionId: string; generation?: string} | {type: 'error'; sessionId: string};
 export type IdleAnswer = Readonly<{id: string; generation: string; state: CloseState}>;
 
+/** Longer than either native host waits for an answer, so asking again never cuts one off. */
+export const ASK_AGAIN_MS = 6_000;
+
+/** Asks now, and again while the focused card waits for room. A lost answer must not leave it waiting for good. */
+export class RepeatedAsk {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly ask: () => void;
+  private readonly waiting: () => boolean;
+  constructor(ask: () => void, waiting: () => boolean) { this.ask = ask; this.waiting = waiting; }
+  run = () => {
+    this.ask();
+    this.stop();
+    if (this.waiting()) this.timer = setTimeout(this.run, ASK_AGAIN_MS);
+  };
+  stop() { clearTimeout(this.timer); }
+}
+
 /** Asks each background napplet whether it has unsaved work, before room is needed.
  * An answer counts only for the native generation that gave it, and only until the card is focused again. */
 export class BackgroundWork {

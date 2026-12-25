@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {BackgroundWork} from './background-work.ts';
+import {ASK_AGAIN_MS, BackgroundWork, RepeatedAsk} from './background-work.ts';
 import type {CloseState} from './close-check.ts';
+import {bundledUXDescriptor} from './fixtures.ts';
+import {MAX_LOADED_VIEWS} from './workspace-activity.ts';
+import {WorkspaceViews} from './workspace-views.ts';
+import {emptyWorkspace, openNapplet} from './workspace.ts';
 
 function setup() {
   let next = 0;
@@ -64,4 +68,33 @@ test('a stopped guest is known until it starts again', () => {
   assert.equal(asked('a'), null);
   ready('a', 'g-2');
   assert.equal(work.stopped('a'), false);
+});
+
+test('a card waiting for room is given it even when every first answer is lost', t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const {work, ready, asked, reply} = setup();
+  let workspace = emptyWorkspace();
+  const views = new WorkspaceViews(workspace);
+  for (let i = 1; i <= MAX_LOADED_VIEWS + 1; ++i) {
+    workspace = openNapplet(workspace, bundledUXDescriptor(i));
+    views.update(workspace);
+    ready(workspace.focusedId!);
+  }
+  const waiting = workspace.focusedId!, [oldest] = workspace.sessions;
+  views.bind({canSuspend: () => false, trySuspend: () => false,
+    idle: session => work.answer(session.id)?.state === 'unknown' ? 'unknown' : null, release: () => true});
+  work.subscribe(() => views.retry());
+  const asking = new RepeatedAsk(() => work.follow(views.getSnapshot(), waiting), () => !views.getSnapshot().has(waiting));
+  asking.run();
+  views.subscribe(asking.run);
+  const lost = asked(oldest.id)!;
+  t.mock.timers.tick(ASK_AGAIN_MS);
+  assert.equal(views.getSnapshot().has(waiting), false);
+  assert.notDeepEqual(asked(oldest.id), lost, 'The card asks again');
+  reply(oldest.id, 'unknown');
+  assert.equal(views.getSnapshot().has(waiting), true);
+  assert.equal(views.getSnapshot().has(oldest.id), false);
+  const last = work.getSnapshot();
+  t.mock.timers.tick(ASK_AGAIN_MS * 3);
+  assert.equal(work.getSnapshot(), last, 'Nothing asks again once the card has room');
 });

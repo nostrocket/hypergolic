@@ -190,7 +190,8 @@ final class RestrictedNappletHost: UIView, WKNavigationDelegate, WKUIDelegate {
     requestEditorInput = value["editing"] as? Bool
     closeCheckId = id
     if id.hasPrefix("resume-"), active || !RoutingTransport.shared.armCheckpoint(generation, id: id) { return }
-    let timeout = id.hasPrefix("restore-") ? 16.0 : id.hasPrefix("resume-") || id.hasPrefix("idle-") ? 2.0 : 0.5
+    // A hidden page runs its timers up to a second late, so its 1.5 second fallback to an idle check needs 5 seconds.
+    let timeout = id.hasPrefix("restore-") ? 16.0 : id.hasPrefix("idle-") ? 5.0 : id.hasPrefix("resume-") ? 2.0 : 0.5
     closeCheckDeadline = ProcessInfo.processInfo.systemUptime + timeout
     let script = "if(location.href===" + jsString(expectedURL.absoluteString) + "){window.postMessage({type:'hypergolic.close-check.request',id:" + jsString(id) + "},'*')}"
     view.evaluateJavaScript(script, completionHandler: nil)
