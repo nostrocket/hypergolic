@@ -72,6 +72,7 @@ jobs:
           xcodebuild -quiet build-for-testing -project tests/native/ios/XCTest/HypergolicUITests.xcodeproj
           -scheme HypergolicUITests -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/test"
       - name: Start the Simulator and install the app
+        id: installed
         run: |
           # Not earlier: a starting Simulator slows the build and its downloads until they time out.
           xcrun simctl boot "$DEVICE"
@@ -115,12 +116,15 @@ jobs:
           done
           saved=$(find "$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data" -name 'hypergolic-backup-*.txt' -print -quit 2>/dev/null)
           node tests/native/backup-text.mjs open throwaway-journey-pass "$saved"
-          xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev
-          xcrun simctl install "$DEVICE" "$app"
       - name: Unload an idle napplet with no way out to the internet
-        timeout-minutes: 12
+        # One failed test must not hide the others, so this step starts from a new installation.
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
+        timeout-minutes: 14
         run: |
-          # A short block of its own, with time online after it, for the same reason as above.
+          # The runner renews its job every minute. Without time online between tests it cancels itself.
+          sleep 90
+          xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev || true
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
           trap 'sudo pfctl -d || true' EXIT
           printf 'set skip on lo0\nblock drop all\n' > "$RUNNER_TEMP/offline.conf"
           sudo pfctl -E -f "$RUNNER_TEMP/offline.conf"
@@ -134,13 +138,15 @@ jobs:
           guard=$!
           wait "$test"
           kill "$guard" 2>/dev/null || true
-          xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev
-          sudo pfctl -d
-          sleep 90
-          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
       - name: Review, decline, leave, pause and approve with no way out to the internet
-        timeout-minutes: 12
+        # One failed test must not hide the others, so this step starts from a new installation.
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
+        timeout-minutes: 14
         run: |
+          # The runner renews its job every minute. Without time online between tests it cancels itself.
+          sleep 90
+          xcrun simctl uninstall "$DEVICE" org.nostrocket.hypergolic.dev || true
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/app/Build/Products/Release-iphonesimulator/Hypergolic.app"
           # The test approves a real signature. The runner loses its own connection too, so the block is short,
           # and the Simulator is deleted before the network returns: a waiting note must never be sent.
           reconnect() { xcrun simctl shutdown "$DEVICE" || true; xcrun simctl delete "$DEVICE" && sudo pfctl -d; }
