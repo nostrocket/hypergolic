@@ -120,8 +120,9 @@ to those exceptions.
    enforce the rules itself. Register the shell's handler, wording and icon for
    it together in `src/runtime/capability-registry.ts`.
 5. **No new napplet-specific fixes in the shell.** Fix the general cause, or send
-   the problem to the napplet's author. Every existing exception needs an owner
-   and a condition for removing it.
+   the problem to the napplet's author. `config/napplet-fixes.json` lists every
+   existing exception with its owner and the condition for removing it. A quality
+   test fails when that list grows.
 6. **Pass services by name.** Do not add another positional parameter to the
    runtime owner, capability receiver or capability broker. Add a new service to
    the named objects in `src/runtime/capability-services.ts`.

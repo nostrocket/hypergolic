@@ -1,6 +1,6 @@
 # Reviewed publication presentation
 
-Five reviewed signed publications receive app-specific layout corrections. Hypergolic checks the signed event ID, app ID and verified HTML version before applying a correction. Publishing the same HTML in a new event requires a separate review. The same rule selects the Emoji Browser image helper, the Emoji Pack Creator upload helper and the Mapplets touch helper. [Reviewed release identities](../runtime/src/reviewed-presentation-pin.ts)
+Five reviewed signed publications receive app-specific layout corrections. Hypergolic checks the signed event ID, app ID and verified HTML version before applying a correction. Publishing the same HTML in a new event requires a separate review. The same rule selects the Emoji Browser image helper and the Emoji Pack Creator upload helper. [Owners and removal conditions](../config/napplet-fixes.json). [Reviewed release identities](../runtime/src/reviewed-presentation-pin.ts)
 
 | Publication | Aggregate hash | Correction |
 | --- | --- | --- |
@@ -38,8 +38,8 @@ installed-app touch journeys remain separate evidence.
 
 Mapplets tests expose its selected-state Edit control only to check presentation
 and hit bounds. They exercise the original Route and Reload handlers, but do not
-claim map rendering, selection or editor handoff. The unchanged rectangular
-selection implementation uses mouse events; this CSS does not add touch support.
+claim map rendering, selection or editor handoff. A finger can use the rectangle
+tool through the [general drag rule](architecture.md).
 
 Feed Manager tests use its unchanged New/JSON/name/relay fields and Save handler.
 They capture and reject the native publication request through a test double;

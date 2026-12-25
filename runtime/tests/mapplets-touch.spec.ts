@@ -114,7 +114,6 @@ async function expectNoIntent(page:Page) {
 test('exact Mapplets selects a rectangle with trusted touch without sending an Intent',async({page},info)=>{
   const frame=await openMap(page), map=await selection(frame,page);
   await map.arm();
-  await expect(map.canvas).toHaveCSS('touch-action','none');
   await map.canvas.evaluate(canvas=>canvas.dispatchEvent(new Event('touchstart',{bubbles:true,cancelable:true})));
   await expect(map.overlay).toBeHidden();
   await map.touch('touchStart',map.start);await map.touch('touchMove',map.end);
@@ -171,8 +170,7 @@ test('exact Mapplets keeps ordinary touch pan, pinch and armed mouse selection',
   await expect(map.edit).toBeVisible();await expectNoIntent(page);
 });
 
-for (const variant of ['new-version', 'new-event'] as const) test(`Mapplets ${variant} receives neither the worker nor the touch override`,async({page})=>{
-  const frame=await openMap(page,variant);
-  await expect(frame.locator('style').filter({hasText:'html body #map .maplibregl-canvas.is-selecting'})).toHaveCount(0);
+for (const variant of ['new-version', 'new-event'] as const) test(`Mapplets ${variant} does not receive the worker`,async({page})=>{
+  await openMap(page,variant);
   await expectNoIntent(page);
 });

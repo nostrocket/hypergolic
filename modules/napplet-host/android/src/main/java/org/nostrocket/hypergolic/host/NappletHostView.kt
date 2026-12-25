@@ -516,6 +516,8 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     if (disposed || inputBlocked == blocked) return
     inputBlocked = blocked
     if (blocked) {
+      // A sheet that covers a focused napplet gives focus back when it closes.
+      if (active && webView.hasFocus()) restoreEditorFocus = true
       val token = webView.windowToken
       webView.clearFocus()
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)

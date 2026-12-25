@@ -254,6 +254,23 @@ class Journey:
         self.driver.wait(lambda rows: find(rows, 'focused-napplet-name') is not None
                          and label(find(rows, 'focused-napplet-name')) == title, title)
 
+    def type_after_review(self):
+        """Let a signing review interrupt typing, decline it, then type again without tapping the field."""
+        send = self.reveal(napplet_button('Send after 5 seconds'), 'the delayed request', 'WebView')
+        field = napplet_field()(self.driver.nodes()[1])
+        if field is None:
+            raise CheckFailed('The note field and the delayed request are not on screen together')
+        self.driver.tap(send)
+        self.driver.tap(field)
+        self.adb('shell', 'input', 'text', 'One')
+        self.choose('Decline')
+        self.driver.wait(lambda rows: napplet_field()(rows) is not None, 'the note field')
+        time.sleep(1)
+        self.adb('shell', 'input', 'text', 'Two')
+        self.driver.wait(lambda rows: any('OneTwo' in node.get('text', '') for node in in_napplet(rows)
+                                          if kind(node) == 'EditText'), 'text typed after the review closed')
+        self.step('typing-continues-after-a-review', {'typed': 'OneTwo'})
+
     def title(self):
         return label(self.wait('focused-napplet-name'))
 
@@ -294,6 +311,7 @@ class Journey:
 
         self.open_lab('approval-lab')
         self.signing()
+        self.type_after_review()
 
         restored, seconds = self.launch()
         if restored != npub:

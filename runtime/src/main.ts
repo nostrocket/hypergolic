@@ -18,7 +18,6 @@ import {supportsWorkspaceJournalCheckpoint} from '../../src/napplets/workspace-j
 import {journalBinding} from './reviewed-workspace-journal';
 import {injectEmojiImages} from './reviewed-emoji-images';
 import {reviewedPresentationApp} from './reviewed-presentation-pin';
-import {supportsMappletsTouchSelection} from './reviewed-mapplets-touch';
 import {createGuestPort} from './guest-port';
 import {installPortLiveness} from './port-lifetime';
 import {validEnvelope, rejectEnvelope} from './guest-envelope';
@@ -267,7 +266,7 @@ function mount(artifact: RuntimeMetadata) {
     return () => !stopped && entry !== undefined && bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId) === entry;
   }, artifact, account.read, shellTheme.theme, routing.setContext);
   const { bridge, frame, source, media, environment, policy, destroyFrame } = createGuestEndpoint(artifact, hooks,
-    privatePort && (artifact.domains.includes('keys') || artifact.journalCheckpoint) ? sendGuest : undefined);
+    privatePort && artifact.domains.includes('keys') ? sendGuest : undefined);
   const gamepad = artifact.legacyReadOnly ? undefined : createGamepadSession(sessionId, artifact.domains.includes('gamepad'), sendGuest, live, isRuntimeGamepadFocused);
   const hasMedia = artifact.published && artifact.domains.includes('media');
   const startup = guestStartup();
@@ -288,7 +287,7 @@ function mount(artifact: RuntimeMetadata) {
     enforcePrivateChannel ? sendGuest : undefined);
   const markReady = () => {
     if (!bridge.runtime.sessionRegistry.getEntryByWindowId(sessionId) || !startup.complete()) return;
-    if ((keys || artifact.journalCheckpoint) && privatePort) media.refresh();
+    if (keys && privatePort) media.refresh();
     keys?.refresh();
     if (artifact.domains.includes('notify')) void native.notify({type: 'notify.__register'}).catch(() => {});
     routing.ready();
@@ -349,7 +348,7 @@ async function renderGuest(artifact: RuntimeMetadata, rawHtml: string): Promise<
     return;
   }
   const presentation = injectReviewedPresentation(injectEmojiImages(withCsp, artifact), artifact);
-  const guest = injectAndroidGuestHelpers(injectResourceMediaGate(presentation, supportsMappletsTouchSelection(artifact)));
+  const guest = injectAndroidGuestHelpers(injectResourceMediaGate(presentation));
   const hasMesh = artifact.published && artifact.domains.includes('mesh') && isNativeMeshContext(artifact.mesh, sessionId);
   const injected = injectNappletNamespacePrelude(injectCreatorUpload(guest, artifact), {
     ...environment.capabilities, privatePort,

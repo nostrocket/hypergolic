@@ -66,6 +66,22 @@ final class SigningReviewTests: XCTestCase {
     try until("The signed outcome", timeout: 90) { outcome.exists }
     XCTAssertTrue(Self.signedWithoutRelay.contains { outcome.label.hasPrefix($0) }, "Not signed: " + outcome.label)
     capture("approved-request-is-signed")
+    try typeAfterReview()
+  }
+
+  /// A review interrupts typing. Decline it, then type again without tapping the field.
+  private func typeAfterReview() throws {
+    let field = app.webViews.textViews.firstMatch
+    try send("Send after 5 seconds", creating: 5)
+    field.tap()
+    app.typeText("One")
+    let reject = app.buttons["signer.reject"]
+    try until("The delayed review", timeout: 30) { reject.exists && reject.isHittable }
+    reject.tap()
+    try until("The keyboard after the review") { self.app.keyboards.firstMatch.exists }
+    app.typeText("Two")
+    try until("Text typed after the review") { (field.value as? String ?? "").contains("OneTwo") }
+    capture("typing-continues-after-a-review")
   }
 
   /// The one signing review, which must name the action and show the note before it can be approved.
