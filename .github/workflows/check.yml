@@ -102,7 +102,8 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '17.0.20+101'
+          # The runner's own Java 17, so nothing is downloaded.
+          java-version: '17'
       - name: Typecheck, every shared suite and the native proofs that run on Linux
         run: pnpm run verify
   exports:
@@ -140,7 +141,8 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '17.0.20+101'
+          # The runner's own Java 17, so nothing is downloaded.
+          java-version: '17'
       # Gradle still checks every cached library against the reviewed checksums.
       - name: Restore downloaded Gradle files
         id: gradle
