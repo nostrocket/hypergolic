@@ -1,6 +1,7 @@
 package org.nostrocket.hypergolic.host;
 
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -46,13 +47,14 @@ public final class UploadTLSProof {
       var response = UploadPinnedHttpsTransport.putWithTransport(authority, grant, permit, bytes -> {
         if (mode.equals("switch")) authority.focus(other);
         if (mode.equals("cancel-after")) { authority.setForeground(false); authority.setForeground(true); }
-      }, policy, host -> mode.equals("mixed-dns") ? new InetAddress[]{loopback, InetAddress.getByAddress(new byte[]{10,0,0,1})} : new InetAddress[]{loopback},
+      }, policy, host -> mode.equals("no-dns") ? unresolved(host) : mode.equals("mixed-dns") ? new InetAddress[]{loopback, InetAddress.getByAddress(new byte[]{10,0,0,1})} : new InetAddress[]{loopback},
         dns, factory, verify, () -> 1001);
       System.out.println("{\"language\":\"Java\",\"status\":"+response.status+",\"dispatched\":"+authority.wasDispatched(grant)+",\"receiptBytes\":"+response.body.length+"}");
     } catch (UploadPinnedHttpsTransport.Failure failure) {
       System.out.println("{\"language\":\"Java\",\"error\":\""+failure.code+"\",\"dispatched\":"+failure.dispatched+"}");
     } finally { dns.shutdownNow(); authority.revokeAll(); }
   }
+  private static InetAddress[] unresolved(String host) throws UnknownHostException { throw new UnknownHostException(host); }
   private static SSLSocketFactory trusted(Path pem) throws Exception {
     var certificate = CertificateFactory.getInstance("X.509").generateCertificate(Files.newInputStream(pem));
     KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType()); store.load(null, null); store.setCertificateEntry("disposable-proof", certificate);
