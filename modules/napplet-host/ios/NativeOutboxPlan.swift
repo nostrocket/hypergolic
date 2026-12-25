@@ -17,6 +17,25 @@ final class NativeOutboxPlan: @unchecked Sendable {
   private let identity: String
   private let hash: String
   func conversationName() -> String? { neighbor.flatMap { NativeNeighborRoutes.shared.conversationName($0) } }
+  /// The immutable plan already requires a sole explicit destination and no outbox or inbox fanout.
+  func nearbySigningTarget() -> (NativeNeighborRoutes.Binding, String)? {
+    guard let neighbor, !neighbor.link.lan, neighbor.row.peerKey == neighbor.link.peerKey,
+      neighbor.row.peers == [.init(peerKey: neighbor.link.peerKey, session: neighbor.link.session)],
+      let event = try? Self.object(template), event["kind"] as? Int == 1,
+      let text = event["content"] as? String, (1...4096).contains(text.utf8.count),
+      let tags = event["tags"] as? [[String]], tags.count == 1,
+      let tag = tags.first, tag.count == 2, tag[0] == "t",
+      ConversationEvent.valid(tag[1], punctuation: "._-", limit: 64) else { return nil }
+    return (neighbor, tag[1])
+  }
+
+  func validSessionReceipt(_ response: [String: Any], acknowledged: Bool) -> Bool {
+    guard response["event"] == nil else { return false }
+    if response["ok"] as? Bool != true { return true }
+    return acknowledged && Set(response.keys) == ["type", "id", "ok", "eventId", "relays"] &&
+      response["eventId"] as? String == hash && response["relays"] as? [String: Bool] == [destinations[0]: true]
+  }
+
   private let ownerId = UUID()
   private var consumed: Set<String> = []
   private var primary: String?
@@ -304,8 +323,21 @@ final class NativeNeighborRoutes: @unchecked Sendable {
   }
 
   func replace(_ rawRegistration: String, rows rawRows: String) throws {
-    guard rawRegistration.utf8.count <= 16384, rawRows.utf8.count <= 262144 else { throw NativeOutboxPlan.Failure.invalid }
-    let scope = try Scope(NativeOutboxPlan.object(rawRegistration))
+    guard rawRegistration.utf8.count <= 16384 else { throw NativeOutboxPlan.Failure.invalid }
+    let registration = try NativeOutboxPlan.object(rawRegistration)
+    guard let generation = registration["generation"] as? String else { throw NativeOutboxPlan.Failure.invalid }
+    do {
+      guard let grants = registration["domains"] as? [String], grants.contains("outbox"),
+        rawRows.utf8.count <= 262144 else { throw NativeOutboxPlan.Failure.invalid }
+      try replace(try Scope(registration), rawRows)
+    } catch {
+      // A withdrawn grant or malformed projection must not leave a usable older route.
+      lock.withLock { registrations = registrations.filter { $0.key.generation != generation } }
+      throw error
+    }
+  }
+
+  private func replace(_ scope: Scope, _ rawRows: String) throws {
     var rows = try JSONDecoder().decode([Row].self, from: Data(rawRows.utf8))
     guard rows.count <= 256, Set(rows.map(\.address)).count == rows.count else { throw NativeOutboxPlan.Failure.invalid }
     for i in rows.indices {
@@ -325,6 +357,8 @@ final class NativeNeighborRoutes: @unchecked Sendable {
       rows[i].peers.sort { $0.peerKey < $1.peerKey }
     }
     try lock.withLock {
+      // One document generation has one immutable source.
+      registrations = registrations.filter { $0.key.generation != scope.generation || $0.key == scope }
       if rows.isEmpty { registrations[scope] = nil; return }
       guard link?.user == scope.user, registrations[scope] != nil || registrations.count < 64 else { throw NativeOutboxPlan.Failure.revoked }
       var next = [String: Entry]()
@@ -393,11 +427,11 @@ final class NativeNeighborRoutes: @unchecked Sendable {
 
   func current(_ binding: Binding) -> Bool { withCurrent(binding) {} }
 
-  /// Orders the success notification with route withdrawal. The callback must only enqueue the notification.
-  func withCurrent(_ binding: Binding, _ notify: () -> Void) -> Bool {
-    lock.withLock {
+  /// Orders a synchronous signature or notification enqueue with route withdrawal. No re-entry.
+  func withCurrent(_ binding: Binding, _ work: () throws -> Void) rethrows -> Bool {
+    try lock.withLock {
       guard link == binding.link, registrations[binding.scope]?[binding.row.address]?.revision == binding.revision else { return false }
-      notify()
+      try work()
       return true
     }
   }
@@ -435,7 +469,7 @@ struct ConversationEvent: Sendable {
     guard let encoded = try? JSONSerialization.data(withJSONObject: tags, options: .withoutEscapingSlashes) else { return nil }
     self.metadata = tags.isEmpty ? "" : String(decoding: encoded, as: UTF8.self)
   }
-  private static func valid(_ text: String, punctuation: String, limit: Int) -> Bool {
+  fileprivate static func valid(_ text: String, punctuation: String, limit: Int) -> Bool {
     (1...limit).contains(text.utf8.count) && text.utf8.allSatisfy {
       (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || punctuation.utf8.contains($0)
     }

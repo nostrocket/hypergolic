@@ -1,4 +1,5 @@
 import {Linking, PermissionsAndroid, Platform} from 'react-native';
+import type {NearbyAttempt} from './nearby-attempt';
 import {encounterLifetime} from '../neighbor/encounter-invite';
 import {beginNeighborPair} from '../neighbor/broker';
 import {neighborLink} from '../neighbor/native';
@@ -15,7 +16,7 @@ async function allowBluetooth() {
 let discovery: {session: string; expiresAt: number} | undefined;
 
 /** Opens (or reuses) the local Bluetooth link. Rejects with a NearbyError that carries its own fix. */
-export async function openConnection(transition: IdentityTransition, mode: LinkMode = 'bluetooth', signal?: AbortSignal) {
+export async function openConnection(transition: IdentityTransition, mode: LinkMode = 'bluetooth', signal?: AbortSignal, attempt?: NearbyAttempt) {
   if (signal?.aborted) return;
   const proximity = neighborLink.proximity();
   if (proximity === 'older-android') throw new NearbyError(failure('Nearby needs Android 12 or later.', 'retry'));
@@ -27,18 +28,26 @@ export async function openConnection(transition: IdentityTransition, mode: LinkM
   if (signal?.aborted) return;
   account.assertActive();
   if (existing.phase !== 'idle') {
+    if (attempt) return existing; // Show the existing connection without claiming it.
     if (existing.transport === mode || (mode === 'bluetooth' && existing.transport === 'fips' && existing.phase === 'connected')) return existing;
     throw new NearbyError(failure('Another connection is open. Stop it, then try again.', 'retry'));
   }
   const allowed = await allowBluetooth();
   if (signal?.aborted) return;
   if (!allowed) throw new NearbyError(failure('Nearby devices access is off.', 'settings'));
+  // The permission prompt can outlive the initiating document or another search.
+  if (attempt) {
+    const latest = await neighborLink.status();
+    if (signal?.aborted || !attempt.isCurrent()) return;
+    if (latest.phase !== 'idle') return latest;
+  }
   account.assertActive();
   beginNeighborPair(transition);
   const expiresAt = Date.now() + encounterLifetime;
   try { await neighborLink[mode](account.user); }
   catch { throw new NearbyError(classifyLinkDetail((await neighborLink.status().catch(() => null))?.detail ?? '') ?? failure('Couldn’t start Bluetooth.', 'bluetooth')); }
   const started = await neighborLink.status();
+  if (started.phase !== 'idle' && started.session && started.transport === mode) attempt?.claim(started.session);
   if (signal?.aborted) return;
   account.assertActive();
   if (started.phase === 'idle' || !started.session) {

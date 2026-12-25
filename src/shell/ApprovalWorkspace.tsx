@@ -55,7 +55,7 @@ export function ApprovalWorkspace({ service, uploads, cvm, reviewSlot, epoch, wo
   const presentation = useApprovalPresentation(service, epoch, reviewSlot);
   const {shown, held, showReceipt, slot} = useReviewVisibility(reviewSlot, snapshot, presentation);
   const mayApprove = (id: string) => !reviewSlot || reviewSlot.owns('approval', id);
-  useApprovalLifecycle(service, epoch, reviewSlot, snapshot.pending);
+  useApprovalLifecycle(service, epoch, reviewSlot, snapshot.pending, Boolean(snapshot.sessionSigning));
   const homeIdleBlocked = [shell.homeIdleBlocked, slot, shown, snapshot.pending, presentation.busy,
     presentation.receipt, presentation.outcome, uploadSnapshot.current, uploadSnapshot.pending,
     uploadSnapshot.active.length, uploadSnapshot.outcomes.length].some(Boolean);
@@ -95,7 +95,7 @@ function useReviewVisibility(reviewSlot: ReviewSlot | undefined, snapshot: Appro
   return {shown, held, showReceipt, slot};
 }
 
-function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlot: ReviewSlot | undefined, pending: number) {
+function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlot: ReviewSlot | undefined, pending: number, signing: boolean) {
   useEffect(() => {
     service.revisionChanged(epoch);
     const update = (state: typeof AppState.currentState) => {
@@ -108,10 +108,10 @@ function useApprovalLifecycle(service: ApprovalService, epoch: number, reviewSlo
     return () => {subscription.remove(); reviewSlot?.setForeground(false);};
   }, [epoch, service, reviewSlot]);
   useEffect(() => {
-    if (pending === 0) return;
-    const timer = setInterval(() => service.refresh(), 250);
+    if (pending === 0 && !signing) return;
+    const timer = setInterval(() => service.refresh(), pending ? 250 : 10_000);
     return () => clearInterval(timer);
-  }, [service, pending]);
+  }, [service, pending, signing]);
 }
 
 /** The shell places manual resume above the guest viewport, including its keyboard. */

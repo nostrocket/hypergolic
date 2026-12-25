@@ -62,7 +62,7 @@ final class NeighborLinks: @unchecked Sendable {
 
   @MainActor func startBluetooth(account: String, fips: Bool = false) throws {
     guard NativeOutboxPlan.hex(account, 64) else { throw NativeOutboxPlan.Failure.invalid }
-    if !usingBluetooth, lan.status()["phase"] != "idle" { lan.close() }
+    guard status()["phase"] == "idle" else { throw NeighborLan.Failure("End the current connection before starting another.") }
     lock.withLock { bluetooth = true; owner = account }
     NeighborBluetooth.shared.emit = { [weak self] name, payload in self?.emit(name, payload, bluetooth: true) }
     try NeighborBluetooth.shared.start(account: account, fips: fips)

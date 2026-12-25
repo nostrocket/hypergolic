@@ -10,16 +10,29 @@ internal object ApprovalTransport {
   val leases = ApprovalLeaseRegistry(SystemClock::elapsedRealtime)
   private val main = Handler(Looper.getMainLooper())
   private data class Pending(val generation: String, val id: String, val resultType: String, val appData: Boolean, val reply: (String?) -> Unit) {
+    val admission = NearbySessionSigning.admission()
     @Volatile var dispatched = false
   }
   private val pending = java.util.concurrent.ConcurrentHashMap<String, Pending>()
+  fun admission(token: String) = pending[token]?.admission
+  fun disposition(token: String): String = synchronized(leases) {
+    if (!leases.isApproved(token)) "revoked" else (leases.prepared(token) as? NativeOutboxPlan)?.disposition() ?: "once"
+  }
   fun markDispatched(token: String) {
     pending[token]?.dispatched = true
   }
 
   fun register(generation: String): Boolean = leases.register(generation)
-  fun foreground(active: Boolean) { leases.foreground(active); main.post { sweep() } }
-  fun focus(generation: String, active: Boolean) { leases.focus(generation, active); main.post { sweep() } }
+  fun foreground(active: Boolean) {
+    if (!active) NearbySessionSigning.stop()
+    leases.foreground(active)
+    main.post { sweep() }
+  }
+  fun focus(generation: String, active: Boolean) {
+    NearbySessionSigning.focus(generation, active)
+    leases.focus(generation, active)
+    main.post { sweep() }
+  }
   fun resume() { leases.resume(); main.post { sweep() } }
 
   fun admit(generation: String, snapshot: String, id: String, reply: (String?) -> Unit): String? {
@@ -82,12 +95,14 @@ internal object ApprovalTransport {
   fun finish(token: String, response: String?) {
     val bounded = response?.takeIf { it.toByteArray(Charsets.UTF_8).size <= NativeApprovalAuthority.MAX_BYTES }
     main.post {
+      val plan = leases.prepared(token) as? NativeOutboxPlan
       val approved = leases.finish(token)
-      deliver(token, if (approved) bounded else null)
+      deliver(token, if (approved && plan?.acceptsReceipt(bounded) != false) bounded else null)
       sweep()
     }
   }
   fun revoke(generation: String) {
+    NearbySessionSigning.focus(generation, false)
     leases.revoke(generation)
     if (Looper.myLooper() == Looper.getMainLooper()) sweep() else main.post { sweep() }
   }

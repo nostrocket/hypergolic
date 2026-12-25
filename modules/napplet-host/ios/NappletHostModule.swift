@@ -55,6 +55,11 @@ public final class NappletHostModule: Module {
     AsyncFunction("ackNeighbor") { (session: String, wire: String, mode: String, id: String) async throws in
       try await neighbor.acknowledge(session, wireKey: wire, scope: mode, event: id)
     }
+    Function("nearbySigningStatus") { () -> String? in ApprovalTransport.registry.nearbySigningStatus() }
+    Function("stopNearbySigning") { ApprovalTransport.registry.stopNearbySigning() }
+    Function("nearbySigningDisposition") { (token: String) -> String in
+      ApprovalTransport.registry.nearbySigningDisposition(token)
+    }
     Function("setNeighborRoutes") { (registration: String, rows: String) throws in
       try NativeNeighborRoutes.shared.replace(registration, rows: rows)
     }

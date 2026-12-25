@@ -20,6 +20,7 @@ import { useFullscreenExit } from './useFullscreenExit';
 import { FeedNotice } from './FeedNotice';
 import { ReloadNotice } from './ReloadNotice';
 import { LinkOpenNotice } from './LinkOpenNotice';
+import { useWorkspaceNearby } from './WorkspaceNearby';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import {useDiagnostics} from './useDiagnostics';
 import { OverviewCardMenu, WorkspaceMenu } from './WorkspaceMenu';
@@ -143,6 +144,35 @@ function useWorkspaceAnimation() {
   return {busy, busyRef, runAnimation};
 }
 
+function useNavigationKeyboard(current: RefObject<Workspace>, blocked: boolean, hostActivityBlocked: boolean, settings: boolean) {
+  const runtime = useContext(RuntimeContext);
+  const keyboardVisible = useRef(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => { keyboardVisible.current = true; });
+    const hidden = Keyboard.addListener('keyboardDidHide', () => { keyboardVisible.current = false; });
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
+  const dismissForNavigation = useCallback(() => {
+    const state = current.current;
+    if (Platform.OS === 'ios' && AppState.currentState === 'active' && !blocked && !hostActivityBlocked &&
+        !settings && !state.home && !state.overview && state.focusedId) {
+      runtime?.recordNavigationKeyboard?.(state.focusedId, Keyboard.isVisible());
+    }
+    Keyboard.dismiss();
+  }, [blocked, current, hostActivityBlocked, runtime, settings]);
+  return {keyboardVisible, dismissForNavigation};
+}
+
+function useWorkspacePosition(workspace: Workspace, busyRef: RefObject<boolean>, focusedIndex: number, fullscreen: boolean) {
+  const progress = useSharedValue(workspace.overview ? 1 : 0);
+  const position = useSharedValue(focusedIndex);
+  const scrollY = useSharedValue(0);
+  useEffect(() => {
+    if (!busyRef.current) { position.set(focusedIndex); progress.set(workspace.overview ? 1 : 0); }
+  }, [busyRef, focusedIndex, fullscreen, position, progress, workspace.overview]);
+  return {progress, position, scrollY};
+}
+
 export function Shell({ views: managedViews, blocked = false, hostActivityBlocked = blocked, homeIdleBlocked, initialWorkspace, workspace: controlledWorkspace, getWorkspace, onWorkspaceChange, identity, pendingApprovals, canCloseWithoutWarning, onBeforeClose, onHostEvent, reviewBanner, saveNotice, footer, settingsComponent: SettingsContent }: ShellProps) {
   const { styles } = useShellStyles(createStyles);
   const runtime = useContext(RuntimeContext);
@@ -175,28 +205,9 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const focused = workspace.sessions.find(session => session.id === workspace.focusedId);
   const { session: menuSession, cardSession, openCard, visible: menuVisible, anchor: menuAnchor, dismiss: dismissMenu, open: openMenu, clear: clearMenu } =
     useWorkspaceMenu(workspace, overview, { blocked, fullscreen, busy: busyRef, dragging: handleDragging, closeChecks });
-  const navigationBlocked = blocked || busy || closeCheck !== null;
-  const progress = useSharedValue(workspace.overview ? 1 : 0);
-  const position = useSharedValue(focusedIndex);
-  const scrollY = useSharedValue(0);
-  const keyboardVisible = useRef(false);
-  useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => { keyboardVisible.current = true; });
-    const hidden = Keyboard.addListener('keyboardDidHide', () => { keyboardVisible.current = false; });
-    return () => { shown.remove(); hidden.remove(); };
-  }, []);
-  useEffect(() => {
-    if (!busyRef.current) { position.set(focusedIndex); progress.set(workspace.overview ? 1 : 0); }
-  }, [busyRef, focusedIndex, fullscreen, position, progress, workspace.overview]);
-
-  const dismissForNavigation = useCallback(() => {
-    const state = current.current;
-    if (Platform.OS === 'ios' && AppState.currentState === 'active' && !blocked && !hostActivityBlocked &&
-        !settings && !state.home && !state.overview && state.focusedId) {
-      runtime?.recordNavigationKeyboard?.(state.focusedId, Keyboard.isVisible());
-    }
-    Keyboard.dismiss();
-  }, [blocked, hostActivityBlocked, runtime, settings]);
+  const navigationBlocked = [blocked, busy, closeCheck].some(Boolean);
+  const {progress, position, scrollY} = useWorkspacePosition(workspace, busyRef, focusedIndex, fullscreen);
+  const {keyboardVisible, dismissForNavigation} = useNavigationKeyboard(current, blocked, hostActivityBlocked, settings);
   const focusSession = useCallback((id: string) => {
     if (blocked || busyRef.current || closeChecks.isPending()) return;
     const state = current.current;
@@ -263,7 +274,9 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
     blocked: navigationBlocked, dragging: handleDragging, settings, closing: closingId !== null, discovery: discovery.review !== null,
   });
   const {panel, inspect} = useDiagnostics(workspace, navigationBlocked, identityKey, clearMenu);
-  const obscured = [panel, settings, menuVisible, closingId, discovery.review].some(Boolean);
+  const panelOpen = [panel, settings, menuVisible, closingId, discovery.review].some(Boolean);
+  const nearby = useWorkspaceNearby(workspace, focused, panelOpen, navigationBlocked, handleDragging, dismissForNavigation);
+  const {obscured} = nearby;
   const inputBlocked = useStageInputBlocked(blocked || closeCheck !== null || obscured);
   const stageBlocked = busy || inputBlocked;
   const idleViews = idleHomeViews(views, pendingApprovals, stageBlocked, hostActivityBlocked,
@@ -271,7 +284,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
   const {swipeId, swipeY, onDragEnd} = useOverviewSwipe(workspace, inputBlocked, scrollY, runAnimation, closeSession);
   useWorkspaceBack({ workspace, blocked: inputBlocked, fullscreen, menuVisible, busy: busyRef, keyboard: keyboardVisible,
     closeChecks, dismissMenu, openOverview, openHome, focusSession, returnToCaller });
-  const fullscreenExit = useFullscreenExit({focusedId: workspace.focusedId, fullscreen, blocked: stageBlocked, dragging: handleDragging});
+  const fullscreenExit = useFullscreenExit({focusedId: workspace.focusedId, fullscreen, blocked: stageBlocked || nearby.reserved, dragging: handleDragging});
   const {resetZoom, registerZoomTarget, zoomResetAvailable} = useZoomReset({workspace, identity: identityKey, lifetime: runtime,
     active: AppState.currentState === 'active', blocked: navigationBlocked, dragging: handleDragging, settings,
     closing: closingId !== null, reviewing: discovery.review !== null}, clearMenu);
@@ -281,7 +294,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <ReviewFocus sessionId={workspace.focusedId} overview={workspace.overview} busy={busy} dragging={handleDragging} blocked={blocked} settings={obscured} closing={closingId !== null} />
       <ShellAudioContext value={audio}>
       <View accessibilityElementsHidden={obscured} importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'} style={styles.content}>
-        <WorkspaceHeader caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
+        <WorkspaceHeader nearby={nearby.action} signing={nearby.strip} caller={intentCaller(workspace)?.title} onReturn={returnToCaller} exitPlacement={fullscreenExit.placement} home={homeVisible(workspace)} fullscreen={fullscreen} overview={workspace.overview} focused={focused} identity={identity} disabled={navigationBlocked || handleDragging}
           menuAnchor={menuAnchor} onSettings={openSettings} onHome={openHome} onOverview={openOverview} onMenu={openMenu} onAudioOpen={focusSession} />
         {saveNotice}
         {!obscured && reviewBanner}
@@ -301,6 +314,7 @@ export function Shell({ views: managedViews, blocked = false, hostActivityBlocke
       <WorkspaceFullscreenContext value={fullscreen}>{footer}</WorkspaceFullscreenContext>
       <DiscoveryAccessReview review={discovery.review} decide={discovery.decide} />
       {panel}
+      {nearby.sheet}
       {cardSession && <OverviewCardMenu session={cardSession} onDismiss={dismissMenu}
         onOpen={() => { clearMenu(); focusSession(cardSession.id); }} onDiagnostics={() => inspect(cardSession.id)}
         onClose={() => { clearMenu(); requestClose(cardSession.id); }} />}

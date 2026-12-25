@@ -202,6 +202,7 @@ class SignerCoreModule : Module() {
 
   private fun revoke(background: Boolean) {
     val cleanup = synchronized(session.lock) {
+      NativeSigningSourceFacade.stopNearbySigning()
       session.invalidate(background)
       vault?.retireLocalLeases()
       clearImportTimer()
@@ -252,6 +253,7 @@ class SignerCoreModule : Module() {
     val (current, revokeCompleted) = synchronized(session.lock) {
       if (signing != null) throw NativeVault.Error("AUTHORIZATION_DENIED")
       val epoch = session.beginAction(::active)
+      NativeSigningSourceFacade.stopNearbySigning()
       val cancelHandoff = handoffs.cancellation()
       val cancelCompleted = completedSignings.cancellation()
       epoch to { cancelHandoff(); cancelCompleted() }
@@ -807,32 +809,40 @@ class SignerCoreModule : Module() {
               }
             }
             if (remote == null && android == null) {
+              val nearby = if (options.context?.confirmation != null || NativeDevicePrivacy.requiresSigning(activity, source.identity, false)) null
+                else source.nearbyChoice(vaultId, expected)
+              var useSession = nearby?.automatic == true
               val scope = source.conversationScope()
               val remembered = scope != null && ConversationTrust.has(activity, scope)
               var remember = false
               fun liveConversation() = scope != null && source.conversationScope() == scope
-              fun permitted() = valid() && NativeDevicePrivacy.accessible(activity) &&
+              val ownerActive = { valid() && nearby?.active() != false }
+              fun permitted() = ownerActive() && NativeDevicePrivacy.accessible(activity) &&
                 (!remembered || liveConversation() && ConversationTrust.has(activity, scope!!)) &&
-                (!remember || liveConversation())
+                (!remember || liveConversation()) &&
+                (!useSession || !NativeDevicePrivacy.requiresSigning(activity, source.identity, false))
               val sign = java.util.function.Consumer<java.util.function.Consumer<String>> { done ->
                 done.accept(source.sign {
                   synchronized(session.lock) {
                     session.require(pending.epoch, ::active)
                     if (signing !== pending || !permitted()) throw NativeVault.Error("AUTHORIZATION_DENIED")
                     records.assertRevision(appContext, vaultId, expected)
-                    val signed = current.approveOnce(appContext, review)
+                    val signed = if (useSession) checkNotNull(nearby).sign { current.approveOnce(appContext, review) }
+                      else current.approveOnce(appContext, review)
                     if (remember && (!liveConversation() || !ConversationTrust.grant(activity, scope!!))) throw NativeVault.Error("AUTHORIZATION_DENIED")
                     signed
                   }
                 })
               }
-              if (remembered) {
+              if (remembered || useSession) {
                 confirm.confirm { accepted ->
                   if (accepted && permitted() && current.canReview(appContext, review)) {
                     try { sign.accept(completed) } catch (_: RuntimeException) { completed(null) }
                   } else completed(null)
                 }
               } else {
+                options.nearby = nearby?.prompt
+                options.allowSession = Runnable { useSession = true }
                 options.conversation = scope?.let {
                   val fields = org.json.JSONArray(it)
                   val metadata = fields.getString(7)
@@ -846,7 +856,7 @@ class SignerCoreModule : Module() {
                 }
                 options.trust = java.util.function.Consumer { remember = it }
                 panel.showConfirmed(activity, current, appContext, review, source.requester, "Local protected identity",
-                  source.destinations, valid, confirm, sign, completed, options)
+                  source.destinations, ownerActive, confirm, sign, completed, options)
               }
             } else {
               val method = if (remote != null) {

@@ -6,11 +6,25 @@ import org.json.JSONObject
 
 /** Native-only source capture. JS preparation flags correlate work; only the native signer button grants consent. */
 object NativeSigningSourceFacade {
+  @JvmStatic fun stopNearbySigning() = NearbySessionSigning.stop()
+
+  class NearbyChoice internal constructor(private val choice: NearbySessionSigning.Choice) {
+    val automatic get() = choice.automatic
+    val prompt get() = choice.prompt
+    fun active() = choice.active()
+    fun sign(effect: Supplier<String>): String = choice.sign { effect.get() }
+  }
+
   class Capture internal constructor(val identity: String,val unsigned: String,val requester: String,val destinations: List<String>,
     private val monitor: Any,private val valid: () -> Boolean,private val claim: () -> Boolean,
     private val hold: (Long) -> NativeSigningHold?, private val held: (NativeSigningHold) -> Boolean,
     private val resume: (NativeSigningHold) -> Boolean,
-    private val conversation: () -> String? = { null }) {
+    private val conversation: () -> String? = { null },
+    private val plan: NativeOutboxPlan? = null, private val admission: Any? = null) {
+    fun nearbyChoice(vaultId: String, revision: Long): NearbyChoice? = synchronized(monitor) {
+      if (!valid() || plan == null || admission == null) null
+      else plan.nearbyChoice(admission, vaultId, revision)?.let(::NearbyChoice)
+    }
     fun conversationScope(): String? = synchronized(monitor) { if (valid()) conversation() else null }
     private var consumed = false
     private var handoff: NativeSigningHold? = null
@@ -55,12 +69,14 @@ object NativeSigningSourceFacade {
       "approval" -> synchronized(ApprovalTransport.leases) {
         val metadata=ApprovalTransport.leases.signingPrepared(token) as? NativeApprovalSigningData ?: error("Native source unavailable")
         require(ApprovalTransport.leases.signingFresh(token,metadata))
+        val plan = ApprovalTransport.leases.prepared(token) as? NativeOutboxPlan
         Capture(metadata.user,metadata.unsigned(),metadata.requester,metadata.destinations,ApprovalTransport.leases,
-          { ApprovalTransport.leases.isApproved(token) && ApprovalTransport.leases.signingPrepared(token)===metadata },
+          { ApprovalTransport.leases.isApproved(token) && ApprovalTransport.leases.signingPrepared(token)===metadata &&
+            plan?.disposition() != "revoked" },
           { ApprovalTransport.leases.claimNativeSigning(token,metadata) },
           { deadline -> ApprovalTransport.leases.holdSigning(token,metadata,deadline) },
           { hold -> ApprovalTransport.leases.signingHeld(token,metadata,hold) },
-          { hold -> ApprovalTransport.leases.resumeSigning(token,metadata,hold) }, metadata::conversationScope)
+          { hold -> ApprovalTransport.leases.resumeSigning(token,metadata,hold) }, metadata::conversationScope, plan, ApprovalTransport.admission(token))
       }
       "upload" -> synchronized(UploadTransport.leases) {
         val row=UploadTransport.leases.signingCapture(token) ?: error("Native upload unavailable")
@@ -117,7 +133,7 @@ object NativeSigningSourceFacade {
       .put("content","Upload reviewed file to ${review.destination}").toString()
   }
   /** The user asked in a native review to hold the remaining requests. It can only withhold reviews. */
-  @JvmStatic fun pauseReviews() = ApprovalTransport.leases.pause()
+  @JvmStatic fun pauseReviews() { stopNearbySigning(); ApprovalTransport.leases.pause() }
   @JvmStatic fun cancel(kind: String,token: String) {
     when(kind) {
       "approval" -> ApprovalTransport.cancel(token)

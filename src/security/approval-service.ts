@@ -16,6 +16,7 @@ import {CommonApprovalPreparation} from '../common/social-preparation.ts';
 import type {CommonSocialPlanner} from '../common/social-plan.ts';
 import {CommonError} from '../common/common-contract.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
+import {focusedSigning, signingForSend, stopSigning} from './nearby-signing.ts';
 import {ReviewPause} from './review-pause.ts';
 import {SigningForeground, signingHandoffState} from './signing-handoff.ts';
 import {OutboxApprovalPreparation,type OutboxPublicationPlanner} from '../outbox/approval-preparation.ts';
@@ -109,8 +110,10 @@ export class ApprovalService {
     }
     let shown: ApprovalItem | null = null;
     try { shown = current(this.entries, this.focusedSessionId, this.pause.active || !this.foregroundState.active, this.native); } catch { shown = null; }
-    const next = Object.freeze({ focusedSessionId: this.focusedSessionId, reviewPaused: this.pause.active, current: shown, pending: origins.length, waiting: origins.filter(origin => origin.sessionId === this.focusedSessionId).length, pendingSessionIds: Object.freeze([...new Set(origins.map(origin => origin.sessionId))]) });
-    if (next.focusedSessionId === this.snapshot.focusedSessionId && next.reviewPaused === this.snapshot.reviewPaused && next.pending === this.snapshot.pending && next.waiting === this.snapshot.waiting && next.current?.id === this.snapshot.current?.id && next.current?.replacement === this.snapshot.current?.replacement && next.pendingSessionIds.join() === this.snapshot.pendingSessionIds.join()) return;
+    const sessionSigning = focusedSigning(this.native, this.foregroundState.active ? this.focusedSessionId : null);
+    const next = Object.freeze({ ...(sessionSigning && {sessionSigning}), focusedSessionId: this.focusedSessionId, reviewPaused: this.pause.active, current: shown, pending: origins.length, waiting: origins.filter(origin => origin.sessionId === this.focusedSessionId).length, pendingSessionIds: Object.freeze([...new Set(origins.map(origin => origin.sessionId))]) });
+    if (JSON.stringify(sessionSigning) === JSON.stringify(this.snapshot.sessionSigning ?? null) &&
+        next.focusedSessionId === this.snapshot.focusedSessionId && next.reviewPaused === this.snapshot.reviewPaused && next.pending === this.snapshot.pending && next.waiting === this.snapshot.waiting && next.current?.id === this.snapshot.current?.id && next.current?.replacement === this.snapshot.current?.replacement && next.pendingSessionIds.join() === this.snapshot.pendingSessionIds.join()) return;
     this.snapshot = next;
     for (const listener of this.listeners) try { listener(); } catch { /* UI observers never hold approval authority. */ }
   }
@@ -206,7 +209,10 @@ export class ApprovalService {
       return false;
     }
   }
-  focus(sessionId: string | null) { for (const entry of this.entries) if (entry.controller && entry.origin.sessionId === this.focusedSessionId && sessionId !== this.focusedSessionId) this.end(entry, true); this.focusedSessionId = sessionId; this.publish(); }
+  stopSessionSigning() { stopSigning(this.native); this.publish(); }
+  focus(sessionId: string | null) {
+    if (this.focusedSessionId !== sessionId) stopSigning(this.native);
+    for (const entry of this.entries) if (entry.controller && entry.origin.sessionId === this.focusedSessionId && sessionId !== this.focusedSessionId) this.end(entry, true); this.focusedSessionId = sessionId; this.publish(); }
   foreground() {
     this.foregroundState.setActive(true);
     for (const entry of this.entries) if (entry.replacement?.status === 'unavailable' && !entry.controller) this.checkList(entry);
@@ -233,14 +239,15 @@ export class ApprovalService {
     this.end(entry, true); this.pause.choose(); this.publish();
   }
   background() {
+    stopSigning(this.native);
     this.foregroundState.setActive(false);
     this.preparing.cancel(()=>true);this.commonPreparing.cancel(()=>true);this.appDataPreparing.cancel(()=>true);
     this.pause.leave();
     for (const entry of this.entries) if (entry.controller !== null && !this.handoffPending(entry)) this.end(entry, true);
     this.publish();
   }
-  close(sessionId: string) { this.preparing.cancel(origin=>origin.sessionId===sessionId);this.commonPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPlanner?.close(sessionId); for (const entry of this.entries) if (entry.origin.sessionId === sessionId) this.end(entry, true); this.closeRisks.delete(sessionId); this.publish(); }
-  revisionChanged(epoch: number) { this.preparing.cancel(origin=>origin.epoch!==epoch);this.commonPreparing.cancel(origin=>origin.epoch!==epoch);this.appDataPreparing.cancel(origin=>origin.epoch!==epoch); for (const entry of this.entries) if (entry.origin.epoch !== epoch) this.end(entry, true); for (const [id, value] of this.closeRisks) if (value !== epoch) this.closeRisks.delete(id); this.publish(); }
+  close(sessionId: string) { if (sessionId === this.focusedSessionId) stopSigning(this.native); this.preparing.cancel(origin=>origin.sessionId===sessionId);this.commonPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPlanner?.close(sessionId); for (const entry of this.entries) if (entry.origin.sessionId === sessionId) this.end(entry, true); this.closeRisks.delete(sessionId); this.publish(); }
+  revisionChanged(epoch: number) { stopSigning(this.native); this.preparing.cancel(origin=>origin.epoch!==epoch);this.commonPreparing.cancel(origin=>origin.epoch!==epoch);this.appDataPreparing.cancel(origin=>origin.epoch!==epoch); for (const entry of this.entries) if (entry.origin.epoch !== epoch) this.end(entry, true); for (const [id, value] of this.closeRisks) if (value !== epoch) this.closeRisks.delete(id); this.publish(); }
   private handoffState(entry: Entry) {
     try { return signingHandoffState(this.effects, this.native.signingSource?.(entry.lease)); } catch { return null; }
   }
@@ -260,10 +267,11 @@ export class ApprovalService {
     };
     return Object.freeze({ ...(review && {review}), assertActive, awaitForeground: () => this.awaitForeground(entry), signal: entry.controller!.signal, nativeSource: this.native.signingSource?.(entry.lease) });
   }
-  private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority):Promise<OutboxPublicationReceipt>{
+  private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority,session:()=>boolean):Promise<OutboxPublicationReceipt>{
     if(!entry.outbox||!this.native.publishOutbox)denied();
+    session();
     const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
-    return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
+    return captureOutboxPublicationReceipt(entry.outbox,verified,primary,session());
   }
   /** True when this account's signing method reviews the request itself, so the shell sheet would only repeat it.
    * Rejects while the vault can't say. That is not a reason to show the sheet for a local key. */
@@ -385,11 +393,13 @@ export class ApprovalService {
           catch {throw new DurableDeliveryError('delivery could not be saved');}
           execution.assertActive();
         }
+        const session = signingForSend(this.native, entry.lease, entry.outbox);
         publicationStarted = true; entry.publicationStarted = true;
-        const receipt=await this.publishOutbox(entry,verified,execution);execution.assertActive();
+        const receipt=await this.publishOutbox(entry,verified,execution,session);execution.assertActive();
         const durable = entry.deliveryRecord;
         if (durable) await this.delivery?.recordInitial(durable,receipt.primary.outcomes);
         execution.assertActive();
+        session();
         response=JSON.stringify(receipt.response);
         if (receipt.primary.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
         this.receipts.set(receipt.primary.outcomes,receipt);return receipt.primary.outcomes;

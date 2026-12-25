@@ -44,12 +44,50 @@ function* chunks(filters: readonly QueryFilter[]) {
     yield filters.slice(start, start + QUERY_LIMITS.filters);
 }
 
+// A subscription replay and a simultaneous history query can request the same peer
+// data. Share only the in-flight transfer within this document, never the delivery
+// checks. Each consumer can expire or be revoked without cancelling another.
+type Reader = () => boolean;
+function liveReaders(readers: Set<Reader>) {
+  for (const check of readers) {
+    try { if (check()) continue; } catch { /* The request or subscription ended. */ }
+    readers.delete(check);
+  }
+  return readers.size > 0;
+}
+function shareHistory(remote: Remote) {
+  const pending = new Map<string, {catalog: NeighborCatalog; readers: Set<Reader>; task: Promise<readonly NostrEvent[]>}>();
+  return (catalog:NeighborCatalog, scope:NeighborScope, source:Route['peers'][number], route:Route,
+    filters:readonly QueryFilter[], deadline=Infinity) => {
+    scope.assertActive();
+    const key = JSON.stringify([scope.user,scope.publisher,scope.appId,route.channelKey,route.wireKey,route.peerKey,
+      source.peerKey,source.session,filters]);
+    const active = () => { scope.assertActive(); return Date.now() < deadline; };
+    const previous = pending.get(key);
+    if (previous?.catalog === catalog && liveReaders(previous.readers)) {
+      previous.readers.add(active);
+      return previous.task;
+    }
+    const readers = new Set([active]);
+    const shared = {...scope, assertActive() {
+      if (!liveReaders(readers)) throw new NeighborError('denied');
+    }};
+    const result = remote(catalog,shared,source,route.wireKey,route.peerKey ? 'peer' : 'neighborhood',filters);
+    if (!result) return;
+    const task = result.finally(() => {
+      if (pending.get(key)?.readers === readers) pending.delete(key);
+    });
+    pending.set(key,{catalog,readers,task});
+    return task;
+  };
+}
+
 export class NeighborOutboxReads {
   private readonly subscriptions = new Map<string, Subscription>();
-  private readonly remote: Remote;
+  private readonly remote: ReturnType<typeof shareHistory>;
   private pending = 0;
   private disposed = false;
-  constructor(remote: Remote) { this.remote = remote; }
+  constructor(remote: Remote) { this.remote = shareHistory(remote); }
 
   observe(target: ContentTarget, event: NostrEvent) {
     for (const row of this.subscriptions.values()) {
@@ -109,7 +147,7 @@ export class NeighborOutboxReads {
       const key=JSON.stringify([target.address,source.peerKey,source.session]);
       keep.add(key);
       if (sub.sources.has(key) || sub.sources.size>=16) continue;
-      const task=this.remote(catalog,scope,source,target.route.wireKey,target.route.peerKey?'peer':'neighborhood',sub.filters);
+      const task=this.remote(catalog,scope,source,target.route,sub.filters);
       if (!task) continue;
       const pending=task.then(async events=>{
         active();
@@ -165,7 +203,7 @@ export class NeighborOutboxReads {
             scope.assertActive();
             const left = deadline - Date.now();
             if (left <= 0) { incomplete = true; break; }
-            const pending = this.remote(catalog,scope,source,target.route.wireKey,target.route.peerKey ? 'peer' : 'neighborhood',query);
+            const pending = this.remote(catalog,scope,source,target.route,query,deadline);
             if (!pending) continue;
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {

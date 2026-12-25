@@ -2,6 +2,8 @@ import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 import {finalizeEvent, type NostrEvent} from 'nostr-tools/pure';
+import {setImmediate as tick} from 'node:timers/promises';
+import {createContentRequests} from '../../src/neighbor/peer-content-rpc.ts';
 import {DiskSQLite, registration} from '../storage/harness.ts';
 import {createNeighborCatalog} from '../../src/neighbor/catalog.ts';
 import {openCatalogStorage} from '../../src/neighbor/catalog-storage.ts';
@@ -113,4 +115,75 @@ test('Outbox query reports revocation only after the calling napplet’s address
   const pending=x.read(x.query([x.room.address]));
   await started;await x.catalog.leave(x.scope,x.room.id);finish([event(9)]);
   assert.deepEqual(await pending,{error:'revoked'});
+});
+
+test('a preview, room subscription and matching query fit two peer transfers without dropping live events',async t=>{
+  const rpc = createContentRequests(async()=>{},()=>randomBytes(16).toString('hex'));
+  const gate = Promise.withResolvers<void>(), history = event(10), live = event(11);
+  const pulls:string[] = [];
+  const x = await setup(t,(_catalog,owner,peer,_wire,mode)=>{
+    pulls.push(mode);
+    return rpc.transfer({...peer,owner,ephemeral:false},async()=>{
+      await gate.promise;
+      owner.assertActive();
+      return mode==='peer'?[]:[history];
+    });
+  });
+  const filters=[{kinds:[1],limit:60}];
+  const payload={type:'outbox.subscribe',id:'s',subId:'room',filters,options:{relays:[x.room.address],limit:60}};
+  const start=x.reads.dispatch(x.catalog,x.scope,{type:'neighbor.outboxStart',token:'open',payload},x.scope.assertActive);
+  assert.ok(x.other.address);
+  const preview=x.read(x.query([x.other.address],filters));
+  await tick();
+  const reading=x.read(x.query([x.room.address],filters));
+  await tick();
+  gate.resolve();
+  assert.deepEqual(await preview,{events:[]});
+  assert.deepEqual(await start,{events:[history]});
+  assert.deepEqual(await reading,{events:[{event:history}]});
+  assert.deepEqual(pulls.sort(),['neighborhood','peer']);
+  x.reads.observe(x.route,live);
+  assert.deepEqual(await x.reads.poll(x.catalog,x.scope,'open',x.scope.assertActive),{events:[live]});
+  await x.read(x.query([x.room.address],filters));
+  assert.equal(pulls.length,3,'no history cache after settlement');
+});
+
+test('closing a subscription preserves an overlapping query, and revoked readers cannot keep a pull alive',async t=>{
+  const gate=Promise.withResolvers<void>(), signed=event(8);
+  let pulls=0;
+  const x=await setup(t,async(_catalog,owner)=>{
+    pulls++;
+    await gate.promise;
+    owner.assertActive();
+    return [signed];
+  });
+  const filters=[{kinds:[1],limit:15}];
+  const subscription=x.reads.subscribe(x.catalog,x.scope,'one',filters,[x.room.address],15,x.scope.assertActive);
+  await tick();
+  const reading=x.read(x.query([x.room.address],filters));
+  await tick();
+  x.reads.stop('one');
+  const cancelled=assert.rejects(subscription,/denied/);
+  gate.resolve();
+  await cancelled;
+  assert.deepEqual(await reading,{events:[{event:signed}]});
+  assert.equal(pulls,1);
+});
+
+test('history does not reuse a timed-out pull or a different filter, even if its reply arrives late',async t=>{
+  const stale=Promise.withResolvers<NostrEvent[]>(), current=Promise.withResolvers<NostrEvent[]>();
+  const signed=event(2);
+  let pulls=0;
+  const x=await setup(t,()=>++pulls===1?stale.promise:current.promise);
+  const q=x.query([x.room.address]);
+  assert.deepEqual(await x.read({...q,options:{...q.options,timeoutMs:15}}),{events:[],incomplete:true});
+  const reading=x.read(q);
+  await tick();
+  stale.resolve([event(1)]);
+  const different=x.read(x.query([x.room.address],{kinds:[1]}));
+  await tick();
+  current.resolve([signed]);
+  assert.deepEqual(await reading,{events:[{event:signed}]});
+  assert.deepEqual(await different,{events:[{event:signed}]});
+  assert.equal(pulls,3);
 });

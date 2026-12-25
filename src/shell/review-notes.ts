@@ -1,3 +1,4 @@
+import {isNeighborhoodAddress} from '../neighbor/address.ts';
 import type {ApprovalItem} from '../security/approval-contract.ts';
 import {eventAction, eventSubjects, readableContent} from '../security/event-summary.ts';
 import {publicProfileRows} from './public-profile-review.ts';
@@ -26,6 +27,7 @@ export function requestedAction(item: ApprovalItem): string {
     if (body.deleted) return 'Unpublish public record';
     return body.previous ? 'Update public record' : 'Publish public record';
   }
+  if (isNeighborhoodAddress(item.outbox?.destinations[0]?.relay)) return 'Sign and send nearby';
   return item.common ? commonAction(item.common) : eventAction(item.event.event);
 }
 

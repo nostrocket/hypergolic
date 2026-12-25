@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.nostrocket.hypergolic.host.NativeSigningSourceFacade
 import org.nostrocket.hypergolic.identityowner.SystemDeletionAuthentication
 import java.lang.ref.WeakReference
 
@@ -158,6 +159,7 @@ internal object NativeDevicePrivacy {
     }
     if (!confirm(activity, "Change privacy settings", "$action $target") { accessible(activity) }) return false
     val key = if (mode == WORKSPACE) WORKSPACE else "$mode.$pubkey"
+    NativeSigningSourceFacade.stopNearbySigning()
     if (!settings(activity).edit().putBoolean(key, value).commit()) return false
     if (mode == WORKSPACE) { locked = false; refresh(activity) }
     return true

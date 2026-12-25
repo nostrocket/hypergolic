@@ -6,7 +6,7 @@ import {isNeighborhoodAddress} from '../neighbor/address.ts';
 export type OutboxPublicationReceipt=Readonly<{primary:Readonly<{event:VerifiedSignedEvent;outcomes:readonly RelayOutcome[];ok:boolean}>;
   response:Readonly<{type:'outbox.publish.result';id:string;ok:boolean;relays:Readonly<Record<string,boolean>>;event?:VerifiedSignedEvent;eventId?:string;error?:string}>}>;
 /** Missing ACKs are omitted from the boolean wire map and stay explicitly unknown in trusted receipts. */
-export function captureOutboxPublicationReceipt(plan:OutboxPublicationPlan,signed:unknown,primaryInput:unknown):OutboxPublicationReceipt {
+export function captureOutboxPublicationReceipt(plan:OutboxPublicationPlan,signed:unknown,primaryInput:unknown,sessionSigned=false):OutboxPublicationReceipt {
   const event=validateSignedEvent(plan.event,signed),outcomes=captureRelayOutcomes(primaryInput,plan.event.destinations,event.id);
   const accepted=new Set<string>(),relayEntries:[string,boolean][]=[];
   for(const row of outcomes){if(row.status==='accepted')accepted.add(row.relay);if(row.status!=='unknown')relayEntries.push([row.relay,row.status==='accepted']);}
@@ -20,5 +20,5 @@ export function captureOutboxPublicationReceipt(plan:OutboxPublicationPlan,signe
   if (unknown) error = 'publication result unknown';
   if (revoked) error = 'revoked';
   return Object.freeze({primary:Object.freeze({event,outcomes,ok}),response:Object.freeze({type:'outbox.publish.result',id:plan.requestId,ok,relays,
-    ...(ok ? {event,eventId:event.id} : unknown ? {eventId:event.id,error} : {error})})});
+    ...(ok ? {...(!sessionSigned && {event}),eventId:event.id} : unknown ? {eventId:event.id,error} : {error})})});
 }

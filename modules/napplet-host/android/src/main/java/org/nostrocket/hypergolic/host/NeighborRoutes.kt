@@ -13,6 +13,8 @@ internal object NeighborRoutes {
   data class Path(val wireKey: String, val peerKey: String?, val peers: Set<Endpoint>, val conversationName: String? = null)
   class Entry(val owner: Scope, val address: String, val path: Path)
   class Lease(val entry: Entry, val peer: Peer) {
+    @Volatile var permit: Any? = null // Set once by the native session signer, under the route lock.
+    @Volatile var acknowledged = false
     val wireKey get() = entry.path.wireKey
     val scope get() = if (entry.path.peerKey == null) "neighborhood" else "peer"
   }
@@ -60,8 +62,26 @@ internal object NeighborRoutes {
 
   @Synchronized fun replace(registration: String, routes: String) {
     require(registration.toByteArray().size in 1..32768)
-    val scope = owner(JSONObject(registration))
+    val row = JSONObject(registration)
+    val generation = checked(row, "generation", id)
+    // A document generation has a single immutable source and grant set.
+    val scope = try {
+      val grants = row.getJSONArray("domains")
+      require((0 until grants.length()).any { grants.get(it) == "outbox" })
+      owner(row)
+    } catch (error: Exception) {
+      discardOtherSources(generation, null)
+      throw error
+    }
+    discardOtherSources(generation, scope)
     try { replace(scope, routes) } catch (error: Exception) { tables.remove(scope); throw error }
+    finally { NearbySessionSigning.routesChanged(scope) }
+  }
+  private fun discardOtherSources(generation: String, keep: Scope?) {
+    for (stale in tables.keys.filter { it.generation == generation && it != keep }) {
+      tables.remove(stale)
+      NearbySessionSigning.routesChanged(stale)
+    }
   }
   @Synchronized fun remove(registration: String, destination: String) {
     require(registration.toByteArray().size in 1..32768 && address.matches(destination))
@@ -69,6 +89,7 @@ internal object NeighborRoutes {
     val entries = tables[scope] ?: return
     entries.remove(destination)
     if (entries.isEmpty()) tables.remove(scope)
+    NearbySessionSigning.routesChanged(scope)
   }
   private fun replace(scope: Scope, routes: String) {
     require(routes.toByteArray().size in 2..262144)
@@ -102,9 +123,10 @@ internal object NeighborRoutes {
   }
   fun conversationName(lease: Lease): String? = lease.entry.path.conversationName?.takeIf { live(lease) }
 
+  @Synchronized fun mapped(entry: Entry): Boolean = tables[entry.owner]?.get(entry.address) === entry
   fun live(lease: Lease): Boolean = live(lease, currentPeer())
   @Synchronized fun live(lease: Lease, current: Peer?): Boolean =
-    current == lease.peer && tables[lease.entry.owner]?.get(lease.entry.address) === lease.entry
+    current == lease.peer && mapped(lease.entry) && NearbySessionSigning.allowed(lease)
 
   fun confirm(lease: Lease, accepted: () -> Unit): Boolean {
     // Carrier reads can take the link lock. Capture the peer before taking the route lock.
@@ -112,6 +134,7 @@ internal object NeighborRoutes {
     return synchronized(this) {
       if (!live(lease, peer)) return@synchronized false
       accepted()
+      lease.acknowledged = true
       true
     }
   }
@@ -120,5 +143,5 @@ internal object NeighborRoutes {
     !peer.encounterOnly && tables.values.any { entries -> entries.values.any {
       it.path.wireKey == wireKey && it.path.peerKey == null && eligible(it,peer)
     } }
-  @Synchronized fun clear() = tables.clear()
+  @Synchronized fun clear() { tables.clear(); NearbySessionSigning.stop() }
 }

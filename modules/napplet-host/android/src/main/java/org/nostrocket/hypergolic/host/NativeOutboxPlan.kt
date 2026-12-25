@@ -10,6 +10,31 @@ internal class NativeOutboxPlan private constructor(
   private val hash: String, val destinations: List<String>, private val neighbor: NeighborRoutes.Lease?, private val bookmarks: Boolean, private val direct: Boolean
 ) {
   internal fun conversationName(): String? = neighbor?.let(NeighborRoutes::conversationName)
+  fun nearbyChoice(admission: Any, vault: String, revision: Long) = neighbor?.let {
+    NearbySessionSigning.choice(it, JSONObject(template), admission, vault, revision)
+  }
+  fun disposition(): String = when {
+    neighbor?.permit == null -> "once"
+    NeighborRoutes.live(neighbor) -> "session"
+    else -> "revoked"
+  }
+  fun acceptsReceipt(response: String?): Boolean = when (disposition()) {
+    "once" -> true
+    "revoked" -> false
+    else -> runCatching {
+      val receipt = JSONObject(requireNotNull(response))
+      val keys = receipt.keys().asSequence().toSet()
+      val relays = receipt.getJSONObject("relays")
+      val fields = setOf("type", "id", "ok", "relays", "eventId")
+      if (receipt.get("ok") == true) {
+        neighbor?.acknowledged == true && keys == fields && receipt.get("eventId") == hash &&
+          relays.length() == 1 && relays.get(destinations.single()) == true
+      } else {
+        keys.all { it in fields || it == "error" } && (!receipt.has("eventId") || receipt.get("eventId") == hash) &&
+          (relays.length() == 0 || relays.length() == 1 && relays.get(destinations.single()) == false)
+      }
+    }.getOrDefault(false)
+  }
   private val consumed = mutableSetOf<String>()
   private var primary: String? = null
   private var deadline: Long? = null

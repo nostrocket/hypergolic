@@ -77,6 +77,13 @@ public enum NativeSigningSourceFacade {
     }
     return "\(label)\nVersion: \(version)\nSession: \(session)"
   }
+  public static func stopNearbySigning() { ApprovalTransport.registry.stopNearbySigning() }
+
+  public static func nearbyOffer(kind: String, token: String, vaultID: String, revision: UInt64) -> NativeNearbySigningOffer? {
+    guard kind == "approval" else { return nil }
+    return ApprovalTransport.registry.nearbyOffer(token, vaultID: vaultID, revision: revision)
+  }
+
   public static func capture(kind: String, token: String) -> NativeSigningSourceCapture? {
     guard token.utf8.count == 36, UUID(uuidString: token) != nil else { return nil }
     switch kind {

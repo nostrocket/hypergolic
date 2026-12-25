@@ -42,6 +42,8 @@ import UIKit
   /// Set before presentation when this review replaces the shell's own.
   var context: NativeReviewContext?
   var conversationDescription: String?
+  var nearby: (topic: String, peerKey: String)?
+  private(set) var allowNearby = false
   private(set) var rememberConversation = false
   /// The user declined and asked to hold the remaining reviews.
   private(set) var pauseRequested = false
@@ -111,9 +113,10 @@ import UIKit
   /// Everything the user needs to decide, most important first.
   private func summary() -> [UIView] {
     let summary = NativeEventSummary(kind: event.kind, content: event.content, tags: event.tags)
-    var heading = [ReviewLayout.label(reviewTitle, .subheadline, muted: true), ReviewLayout.heading(summary.action, .title1)]
+    let action = nearby == nil ? summary.action : "Sign and send to one nearby peer"
+    var heading = [ReviewLayout.label(reviewTitle, .subheadline, muted: true), ReviewLayout.heading(action, .title1)]
     if let context {
-      if context.action != summary.action { heading.append(ReviewLayout.label(context.action, .headline)) }
+      if nearby == nil && context.action != summary.action { heading.append(ReviewLayout.label(context.action, .headline)) }
       heading.append(ReviewLayout.label("Requested by " + context.napplet, .body, muted: true))
     }
     let key = ReviewLayout.label(NativeEventSummary.npub(event.pubkey), .footnote, exact: true)
@@ -121,6 +124,10 @@ import UIKit
     let account = [ReviewLayout.label("Signing as", .subheadline, muted: true)]
       + (context?.account.map { [ReviewLayout.label($0, .headline)] } ?? []) + [key]
     var rows = (context?.notes ?? []).map { ReviewLayout.note($0.label, $0.text, exact: $0.exact == true) }
+    if let nearby {
+      rows.insert(ReviewLayout.note("Peer key", nearby.peerKey, exact: true), at: 0)
+      rows.insert(ReviewLayout.note("Topic", nearby.topic, exact: true), at: 0)
+    }
     rows += summary.rows.map { ReviewLayout.note($0.label, $0.text, exact: $0.label != "Content" && $0.label != "Reaction") }
     rows.append(destinationNote())
     // The shell names the napplet in its own words above. This is what native code admitted.
@@ -132,6 +139,7 @@ import UIKit
   }
   private func destinationNote() -> UIView {
     guard !destinations.isEmpty else { return ReviewLayout.note("", "Nothing will be published.", exact: false) }
+    if nearby != nil { return ReviewLayout.note("Direct route", destinations[0], exact: true) }
     let title = context == nil ? "Destinations" : destinations.count == 1 ? "Publish to 1 relay" : "Publish to \(destinations.count) relays"
     return ReviewLayout.note(title, destinations.joined(separator: "\n"), exact: true)
   }
@@ -147,7 +155,19 @@ import UIKit
   /// Choices that change what approval means.
   private func decisions() -> [UIView] {
     var views: [UIView] = []
-    if let conversationDescription {
+    if let nearby {
+      let explanation = "Allow this napplet to sign and send up to 120 messages on \(nearby.topic), including this one. Any text is allowed. This peer can save or repost messages. Signing stops when you leave the napplet or disconnect."
+      trust.configuration = .bordered()
+      trust.configuration?.title = "Allow this session"
+      trust.accessibilityIdentifier = "signer.session"
+      trust.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+      trust.addAction(UIAction { [weak self] _ in
+        guard let self, !decided, armed, confirmed else { return }
+        allowNearby = true
+        decideOnce(true)
+      }, for: .touchUpInside)
+      views.append(ReviewLayout.column([ReviewLayout.label(explanation, .body), trust], spacing: 8))
+    } else if let conversationDescription {
       trust.configuration = ReviewLayout.link("Trust this conversation")
       trust.accessibilityIdentifier = "signer.trust"
       trust.addAction(UIAction { [weak self] _ in
