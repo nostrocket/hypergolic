@@ -10,7 +10,7 @@ changes in app configuration, config plugins and modules.
 | --- | --- |
 | Node / pnpm | 24.20.0 / 10.34.5 |
 | Expo / React Native / React | 58.0.24 / 0.88.1 / 19.3.0 |
-| Java | Temurin 17.0.20.1+1; CI notation `17.0.20+101` |
+| Java | Temurin 17.0.20.1+1 for releases (CI notation `17.0.20+101`); other CI jobs use the runner's Temurin 17 |
 | Android SDK / Build Tools | Compile API 37 with 37.0.0, target API 36 |
 | Gradle / Android Gradle Plugin | 9.4.1 / 9.2.1 |
 | Android NDK / CMake | 27.1.12297006 / 3.22.1 |
