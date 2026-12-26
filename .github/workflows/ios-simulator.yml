@@ -1,6 +1,7 @@
 name: iOS Simulator
-# Reports only, and only when the signing review, key screens, card unloading or these tests change. It
-# uses an Intel runner because the Apple silicon runners that compile the release build are scarce.
+# Reports only, and only when the signing review, key screens, card unloading or these tests change.
+# Run the Simulator on Apple silicon. Slow Intel runs can keep the runner offline long
+# enough to lose the job while the backup tests wait for the UI to settle.
 on:
   pull_request:
     paths:
@@ -30,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   signing-review:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 140
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
