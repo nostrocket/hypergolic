@@ -29,7 +29,7 @@ export function useApprovalPresentation(service:ApprovalService,epoch:number,rev
   void service.approve(item.id,review).then(results=>{
    const report=service.outboxReceipt(results);
    const complete=results.length>0&&results.every(row=>row.status==='accepted');
-   if (item.conversation && report?.primary.ok) {
+   if (report?.primary.ok && (item.conversation || (report.response.eventId && !report.response.event))) {
     reviewSlot?.releaseApproval(item.id);
     setStored(current=>current===pending?null:current);
     return;

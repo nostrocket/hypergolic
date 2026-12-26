@@ -3,6 +3,28 @@ import Foundation
 import UIKit
 #endif
 
+/// An offer is native-only. The signer can accept it for exactly one pending source.
+public struct NativeNearbySigningOffer: Sendable {
+  fileprivate struct Scope: Equatable, Sendable {
+    let route: NativeNeighborRoutes.Binding
+    let topic, vaultID: String
+    let revision: UInt64
+  }
+  fileprivate let registry: ApprovalTransportRegistry
+  fileprivate let token: String
+  fileprivate let request: NativeApprovalRequestHandle
+  fileprivate let scope: Scope
+  fileprivate let epoch: UUID
+  fileprivate let grant: UUID
+  public let automatic: Bool
+  public var topic: String { scope.topic }
+  public var peerKey: String { scope.route.link.peerKey }
+  public func isLive() -> Bool { registry.offerLive(self) }
+  public func sign(_ signature: () throws -> String) rethrows -> String? {
+    try registry.sign(self, signature)
+  }
+}
+
 /// Synchronous native owner for the long approval lane. Private authority handles
 /// never cross Expo; JavaScript sees only a random lookup token.
 final class ApprovalTransportRegistry: @unchecked Sendable {
@@ -22,6 +44,9 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     var approval: NativeApprovalHandle?
     var signingSnapshot: String?
     var publicationDispatched = false
+    let nearbyAdmission: UUID
+    var nearbyGrant: UUID?
+    var nearbyAcknowledged = false
     var nativeSigningClaimed = false
     var nativeHandoffPending = false
   }
@@ -37,6 +62,15 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   private let schedule: Scheduler
   private var sessions: [String: NativeApprovalSessionHandle] = [:]
   private var rows: [String: Row] = [:]
+  private var focus: String?
+  private var nearbyEpoch = UUID()
+  private struct Permit {
+    let scope: NativeNearbySigningOffer.Scope
+    let grant: UUID
+    var count: Int
+  }
+  private var permit: Permit?
+  private static let messageLimit = 120
 
   init(leases: CapabilityLeaseRegistry, authority: NativeApprovalAuthority = NativeApprovalAuthority(),
        token: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
@@ -79,7 +113,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
         return nil
       }
       rows[candidate] = Row(generation: generation, session: session, request: request,
-        snapshot: snapshot, wireId: wireId, reply: reply)
+        snapshot: snapshot, wireId: wireId, reply: reply, nearbyAdmission: nearbyEpoch)
       schedule(600) { [weak self] in self?.sweep() }
       return candidate
     }
@@ -163,6 +197,80 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
       return row.outboxPlan?.conversationName()
     }
   }
+  func nearbyOffer(_ token: String, vaultID: String, revision: UInt64) -> NativeNearbySigningOffer? {
+    lock.withLock {
+      guard let row = rows[token], !row.nativeSigningClaimed, row.signingSnapshot != nil,
+        let approval = row.approval, authority.isApproved(approval), sessionLiveLocked(row),
+        let (route, topic) = row.outboxPlan?.nearbySigningTarget(), route.scope.generation == row.generation,
+        focus == row.generation else { return nil }
+      let scope = NativeNearbySigningOffer.Scope(route: route, topic: topic, vaultID: vaultID, revision: revision)
+      let existing = permit.flatMap { $0.scope == scope && $0.count < Self.messageLimit ? $0.grant : nil }
+      return NativeNearbySigningOffer(registry: self, token: token, request: row.request, scope: scope, epoch: row.nearbyAdmission,
+        grant: existing ?? UUID(), automatic: existing != nil)
+    }
+  }
+
+  fileprivate func offerLive(_ offer: NativeNearbySigningOffer) -> Bool {
+    lock.withLock { offerLiveLocked(offer) }
+  }
+
+  private func offerLiveLocked(_ offer: NativeNearbySigningOffer) -> Bool {
+    guard let row = rows[offer.token], row.request == offer.request, let approval = row.approval, authority.isApproved(approval),
+      sessionLiveLocked(row), focus == row.generation, NativeNeighborRoutes.shared.current(offer.scope.route)
+    else { return false }
+    if let grant = row.nearbyGrant { return grant == offer.grant && grant == permit?.grant }
+    guard offer.epoch == nearbyEpoch else { return false }
+    return !offer.automatic || (permit?.grant == offer.grant && (permit?.count ?? Self.messageLimit) < Self.messageLimit)
+  }
+
+  /// The vault invokes this only for a validated local key. Stop and route withdrawal cannot
+  /// race the signature, and a failed signature neither spends budget nor grants consent.
+  fileprivate func sign(_ offer: NativeNearbySigningOffer, _ signature: () throws -> String) rethrows -> String? {
+    try lock.withLock {
+      guard let row = rows[offer.token], row.nativeSigningClaimed, row.nearbyGrant == nil,
+        offerLiveLocked(offer) else { return nil }
+      var signed: String?
+      _ = try NativeNeighborRoutes.shared.withCurrent(offer.scope.route) {
+        signed = try signature()
+        if !offer.automatic { permit = Permit(scope: offer.scope, grant: offer.grant, count: 0) }
+        permit?.count += 1
+        rows[offer.token]?.nearbyGrant = offer.grant
+      }
+      return signed
+    }
+  }
+
+  private func nearbyLiveLocked(_ row: Row) -> Bool {
+    guard let grant = row.nearbyGrant else { return true }
+    guard let permit, permit.grant == grant, focus == row.generation else { return false }
+    return NativeNeighborRoutes.shared.current(permit.scope.route)
+  }
+
+  func nearbySigningDisposition(_ token: String) -> String {
+    lock.withLock {
+      guard let row = rows[token], sessionLiveLocked(row), nearbyLiveLocked(row) else { return "revoked" }
+      guard row.nearbyGrant != nil else { return "once" }
+      guard let approval = row.approval, authority.isApproved(approval) else { return "revoked" }
+      return "session"
+    }
+  }
+
+  func nearbySigningStatus() -> String? {
+    lock.withLock {
+      guard let permit else { return nil }
+      let route = permit.scope.route, generation = route.scope.generation
+      guard focus == generation, leases.sessionActive(generation), NativeNeighborRoutes.shared.current(route)
+      else { stopNearbyLocked(); return nil }
+      let value: [String: Any] = ["sessionId": route.scope.session, "generation": generation,
+        "linkSession": route.link.session, "topic": permit.scope.topic, "count": permit.count]
+      guard let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+      return String(decoding: data, as: UTF8.self)
+    }
+  }
+
+  private func stopNearbyLocked() { nearbyEpoch = UUID(); permit = nil }
+  func stopNearbySigning() { lock.withLock { stopNearbyLocked() } }
+
   func signingSnapshot(_ token: String) -> String? {
     lock.withLock {
       guard let row = rows[token], row.claimed, !row.nativeSigningClaimed,
@@ -231,7 +339,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   func reserveOutbox(_ token: String, group: String, wire: String, relay: String) throws -> NativeOutboxPlan.Send {
     try lock.withLock {
       guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
-        authority.isApproved(approval), let plan = row.outboxPlan else { throw NativeOutboxPlan.Failure.revoked }
+        authority.isApproved(approval), nearbyLiveLocked(row), let plan = row.outboxPlan else { throw NativeOutboxPlan.Failure.revoked }
       return try plan.reserve(group: group, wire: wire, relay: relay)
     }
   }
@@ -247,7 +355,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
   }
   private func outboxSendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
     guard let row = rows[token], !row.nativeHandoffPending, sessionLiveLocked(row), let approval = row.approval,
-      authority.isApproved(approval), row.outboxPlan?.owns(operation) == true else { return false }
+      authority.isApproved(approval), nearbyLiveLocked(row), row.outboxPlan?.owns(operation) == true else { return false }
     return ContinuousClock.now < operation.deadline
   }
   private func nearbySendLiveLocked(_ token: String, operation: NativeOutboxPlan.Send) -> Bool {
@@ -267,7 +375,10 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     report: () -> Bool) -> Bool {
     lock.withLock {
       guard nearbySendLiveLocked(token, operation: operation) else { return false }
-      return !acknowledged || (operation.wasAttempted && report())
+      guard acknowledged else { return true }
+      guard operation.wasAttempted, report() else { return false }
+      rows[token]?.nearbyAcknowledged = true
+      return true
     }
   }
   func failOutbox(_ token: String, error: String) {
@@ -352,7 +463,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
         if sessionLiveLocked(row) { deliveries.append(denial(row)) }
         return
       }
-      guard validResponse(response, row: row), row.claimed, sessionLiveLocked(row),
+      guard validResponse(response, row: row), row.claimed, sessionLiveLocked(row), nearbyLiveLocked(row),
         let approval = row.approval, authority.isApproved(approval), authority.finish(approval) else {
         rows.removeValue(forKey: token)
         if let approval = row.approval { _ = authority.cancel(approval) }
@@ -374,8 +485,13 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     lock.withLock {
       deliveries = sweepLocked()
       guard let session = sessions[generation] else { return }
-      if active { _ = authority.setFocused(session) }
-      else { _ = authority.clearFocused(session) }
+      if active {
+        if focus != generation { stopNearbyLocked(); focus = generation }
+        _ = authority.setFocused(session)
+      } else {
+        if focus == generation { stopNearbyLocked(); focus = nil }
+        _ = authority.clearFocused(session)
+      }
       deliveries += sweepLocked()
     }
     dispatch(deliveries)
@@ -387,6 +503,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     lock.withLock {
       deliveries = sweepLocked()
       let retained = token.flatMap { rows[$0]?.request }
+      if !foreground { stopNearbyLocked() }
       authority.setForeground(foreground, retaining: retained)
       if foreground, let suspendedPrompt, rows[suspendedPrompt] != nil { _ = authority.resumeReview() }
       suspendedPrompt = foreground || retained == nil ? nil : token
@@ -395,7 +512,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     dispatch(deliveries)
   }
 
-  func pause() { lock.withLock { authority.pauseReview() } }
+  func pause() { lock.withLock { stopNearbyLocked(); authority.pauseReview() } }
 
   func resume() {
     var deliveries: [Delivery] = []
@@ -411,6 +528,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
     defer { AuthorityEvents.shared.changed() }
     lock.withLock {
       guard let session = sessions.removeValue(forKey: generation) else { return }
+      if focus == generation { stopNearbyLocked(); focus = nil }
       _ = authority.teardown(session)
       for token in rows.filter({ $0.value.generation == generation }).keys { rows.removeValue(forKey: token) }
     }
@@ -418,6 +536,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
 
   func cancelAllSigningSources() {
     let deliveries: [Delivery] = lock.withLock {
+      stopNearbyLocked()
       let deliveries = rows.values.filter { sessionLiveLocked($0) }.map { denial($0) }
       for row in rows.values {
         if let approval = row.approval { _ = authority.cancel(approval) } else { _ = authority.cancel(row.request) }
@@ -468,7 +587,7 @@ final class ApprovalTransportRegistry: @unchecked Sendable {
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       value["type"] as? String == (resultType(row)), value["id"] as? String == id,
       value["ok"] is Bool else { return false }
-    return true
+    return row.nearbyGrant == nil || row.outboxPlan?.validSessionReceipt(value, acknowledged: row.nearbyAcknowledged) == true
   }
 
   private func dispatch(_ deliveries: [Delivery]) {

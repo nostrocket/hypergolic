@@ -31,6 +31,7 @@ export interface RuntimeBinding { readonly configuration: string; receive(event:
 type PinnedStartup = ReturnType<NappletDiagnostics['pinnedStartup']>;
 type PublishedCapabilities = Readonly<{requiredDomains: readonly string[]; optionalDomains: readonly string[]}>;
 export interface PublishedRuntimeBinding {
+  readonly neighborGranted?: boolean;
   neighborBusy?(generation: string): void;
   describeAccess?(trace: NappletDiagnostics): void; hostFailed?(code: string, exit?: 'crashed' | 'terminated'): void; readonly publishedArtifact: string; readonly requestedDomains: PublishedCapabilities; readonly checkpoint: SessionCheckpoint | null;
   ready(generation: string): void; readyGeneration(): string | null; receive(event: NativeCapabilityEvent): void; assertApproval(origin: ApprovalOrigin,domain?:'outbox'|'common'): void; assertUpload(origin: ApprovalOrigin, requireNeighbor?:boolean): void; revoke(): void }
@@ -48,6 +49,8 @@ export interface RuntimeOwner {
   prepareNappletLink(artifact: VerifiedNappletArtifact, signal: AbortSignal, assertActive: () => void,
     reviewLaunch: (changesAccess: boolean, legacyReadOnlyAvailable?: boolean, savedData?: SavedDataOffer) => Promise<ReviewAnswer | 'legacy-read-only-v1'>, existing?: NappletDescriptor): Promise<NappletDescriptor>;
   publishedReadyGeneration(session: NappletDescriptor): string | null;
+  neighborGeneration?(session: NappletDescriptor): string | null;
+  subscribeNeighborAccess?(listener: () => void): () => void;
   open(session: NappletDescriptor): RuntimeBinding;
   descriptor(variant: Exclude<BundledVariant, 'ux-lab'>, number: number): NappletDescriptor;
   openPublishedLink(link: string, signal: AbortSignal, review: ConsentReview, packagedEventId?: string, waiting?: (value:boolean)=>void): Promise<NappletDescriptor>;
@@ -128,6 +131,22 @@ export function createRuntimeOwner(database: ShellDatabase,
     if (state.error !== null || !current || !samePublishedPin(current, session)) throw new ShellStorageError('REVOKED');
     return current;
   };
+  const neighborListeners = new Set<() => void>();
+  function notifyNeighborAccess() {
+    for (const listener of neighborListeners) try { listener(); } catch { /* A header update cannot block revocation. */ }
+  }
+  function checkpointFor(selected: NappletDescriptor, configuration: Omit<NativeRegistration, 'generation'>) {
+    const sessions = identity.getSnapshot().session.workspace.getSnapshot().workspace.sessions;
+    for (const [id, item] of suspended) if (!sessions.some(card => samePublishedPin(card, item.session))) suspended.delete(id);
+    const previous = suspended.get(selected.id);
+    const resume = previous && previous.user === configuration.user && previous.epoch === configuration.epoch &&
+      samePublishedPin(previous.session, selected) ? previous.id : null;
+    return configuration.domains.includes('storage') && supportsWorkspaceJournalCheckpoint(selected) ? createSessionCheckpoint(
+      resume, () => {
+        if (suspended.get(selected.id) === previous) suspended.delete(selected.id);
+        if (configuration.domains.includes('neighbor')) notifyNeighborAccess();
+      }, previous?.editing) : null;
+  }
   const bindingFor = (selected: NappletDescriptor, ready: PreparedPublishedSession, startup?: PinnedStartup): PublishedRuntimeBinding => {
     let revoked = false;
     let mounted: string | null = null;
@@ -150,17 +169,12 @@ export function createRuntimeOwner(database: ShellDatabase,
     const currentTrace = diagnostics();
     if (currentTrace) describeAccess(currentTrace);
     const receiver = capabilityReceiver(database, native, services, {session: selected, configuration, assertActive, readDiagnostics: diagnostics, readCatalog});
-    const sessions = identity.getSnapshot().session.workspace.getSnapshot().workspace.sessions;
-    for (const [id, item] of suspended) if (!sessions.some(card => samePublishedPin(card, item.session))) suspended.delete(id);
-    const previous = suspended.get(selected.id);
-    const resume = previous && previous.user === configuration.user && previous.epoch === configuration.epoch &&
-      samePublishedPin(previous.session, selected) ? previous.id : null;
-    const checkpoint = configuration.domains.includes('storage') && supportsWorkspaceJournalCheckpoint(selected) ? createSessionCheckpoint(
-      resume, () => { if (suspended.get(selected.id) === previous) suspended.delete(selected.id); }, previous?.editing) : null;
+    const neighborGranted = configuration.domains.includes('neighbor');
+    const checkpoint = checkpointFor(selected, configuration);
     const binding: PublishedRuntimeBinding = Object.freeze({
-      describeAccess,
+      describeAccess, neighborGranted,
       neighborBusy(generation: string) {
-        if (!mounted || mounted !== generation || !configuration.domains.includes('neighbor')) return;
+        if (!mounted || mounted !== generation || !neighborGranted) return;
         try { assertActive(); } catch { return; }
         diagnostics()?.neighborBusy();
       },
@@ -171,14 +185,14 @@ export function createRuntimeOwner(database: ShellDatabase,
       },
       checkpoint,
       publishedArtifact: hostInput,
-      requestedDomains: Object.freeze({ requiredDomains: ready.artifact.manifest.requiredDomains,
-        optionalDomains: ready.artifact.manifest.optionalDomains }),
+      requestedDomains: Object.freeze({requiredDomains, optionalDomains}),
       ready(generation: string) {
         assertActive();
         if (mounted !== generation) diagnostics()?.ready();
         mounted = identifier(generation);
         startup?.finish('ready');
         checkpoint?.ready(mounted);
+        if (neighborGranted) notifyNeighborAccess();
       },
       readyGeneration() {
         assertActive();
@@ -205,6 +219,7 @@ export function createRuntimeOwner(database: ShellDatabase,
         revoked = true;
         startup?.finish('closed');
         if (running.get(selected.id) === binding) running.delete(selected.id);
+        if (neighborGranted) notifyNeighborAccess();
         try { receiver.revoke(); }
         finally { try { revokePrepared(); } finally { closeCapabilityReviews(selected.id); } }
       },
@@ -256,6 +271,16 @@ export function createRuntimeOwner(database: ShellDatabase,
         prepared.set(id, ready);
         return ready.descriptor;
       } catch (error) { ready.revoke(); throw error; }
+    },
+    subscribeNeighborAccess(listener: () => void) {
+      neighborListeners.add(listener);
+      return () => { neighborListeners.delete(listener); };
+    },
+    // The verified registration reflects grants, including declined optional access.
+    neighborGeneration(session: NappletDescriptor) {
+      const binding = running.get(session.id);
+      if (!binding?.neighborGranted) return null;
+      try { exactSession(session); return binding.readyGeneration(); } catch { return null; }
     },
     publishedReadyGeneration(session: NappletDescriptor) {
       exactSession(session);

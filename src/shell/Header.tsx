@@ -1,4 +1,4 @@
-import { type Ref } from 'react';
+import { type ReactNode, type Ref } from 'react';
 import { AudioButton } from './AudioControls';
 import { StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
 import { Image } from 'expo-image';
@@ -8,6 +8,7 @@ import { useShellStyles, type ShellPalette, type ShellFonts } from './theme';
 
 export type { ShellIdentity } from './ShellAvatar';
 interface Props {
+  nearby?: ReactNode;
   focusedId?: string;
   onAudioOpen?(id: string): void;
   caller?: string; onReturn?(): void;
@@ -60,14 +61,20 @@ function HeaderTitle({title, overview, onMenu, menuAnchor, disabled}: {
   </View>;
 }
 
-export function Header({ caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor, onAudioOpen, focusedId }: Props) {
-  const { styles } = useShellStyles(createStyles, wallpaper);
-  const { fontScale } = useWindowDimensions();
+function useReturnButton({compact, caller, onReturn, nearby, disabled}: Pick<Props, 'compact' | 'caller' | 'onReturn' | 'nearby' | 'disabled'>) {
+  const { styles } = useShellStyles(createStyles);
+  const { fontScale, width } = useWindowDimensions();
   const canReturn = compact && caller && onReturn;
-  const surface: Surface = wallpaper ? 'home' : compact ? 'running' : 'overview';
-  const separateReturn = canReturn && fontScale > 1.25;
+  const separateReturn = canReturn && (fontScale > 1.25 || (!!nearby && width < 620));
   const returnButton = canReturn && <Pressable testID="shell-intent-return" accessibilityRole="button" accessibilityLabel={`Back to ${caller}`} disabled={disabled}
     onPress={onReturn} style={[styles.caller, !separateReturn && styles.inlineCaller]}><Text numberOfLines={separateReturn ? 2 : 1} style={styles.callerLabel}>‹ Back to {caller}</Text></Pressable>;
+  return {separateReturn, returnButton};
+}
+
+export function Header({ nearby, caller, onReturn, title, identity, compact = false, wallpaper = false, disabled = false, onSettings, onHome, onOverview, onMenu, menuAnchor, onAudioOpen, focusedId }: Props) {
+  const { styles } = useShellStyles(createStyles, wallpaper);
+  const surface: Surface = wallpaper ? 'home' : compact ? 'running' : 'overview';
+  const {separateReturn, returnButton} = useReturnButton({compact, caller, onReturn, nearby, disabled});
   return (
     <View testID="shell-header" style={compact ? styles.compact : undefined}>
       {separateReturn && returnButton}
@@ -75,6 +82,7 @@ export function Header({ caller, onReturn, title, identity, compact = false, wal
         {!separateReturn && returnButton}
         <NavigationButton onPress={onHome ?? onOverview} home={Boolean(onHome)} surface={surface} disabled={disabled} />
         <HeaderTitle title={surface === 'overview' ? 'All napplets' : title} overview={surface === 'overview'} onMenu={onMenu} menuAnchor={menuAnchor} disabled={disabled} />
+        {nearby}
         <AudioButton focusedId={focusedId} hidden={wallpaper} disabled={disabled} onOpen={onAudioOpen} />
         <AccountSettingsButton identity={identity} surface={surface} disabled={disabled} onPress={onSettings} />
       </View>

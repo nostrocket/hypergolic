@@ -41,6 +41,9 @@ class NappletHostModule : Module() {
     AsyncFunction("ackNeighbor") { session: String, wireKey: String, scope: String, id: String -> neighbor.acknowledge(session,wireKey,scope,id) }
     AsyncFunction("closeNeighborSession") { session: String -> neighbor.closeSession(session) }
     AsyncFunction("deleteNeighborIdentity") { account: String -> neighbor.eraseAccount(account) }
+    Function("nearbySigningStatus") { NearbySessionSigning.status() }
+    Function("stopNearbySigning") { NearbySessionSigning.stop() }
+    Function("nearbySigningDisposition") { token: String -> ApprovalTransport.disposition(token) }
     Function("setNeighborRoutes") { registration: String, routes: String -> NeighborRoutes.replace(registration,routes) }
     Function("removeNeighborRoute") { registration: String, address: String -> NeighborRoutes.remove(registration,address) }
     AsyncFunction("sendNeighborUpdate") Coroutine { session: String, wireKey: String, event: String ->

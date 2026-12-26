@@ -414,3 +414,212 @@ private func waitForReplies(_ replies: Replies, count: Int) async {
   harness.registry.setForeground(true)
   #expect(!harness.registry.isLive(token))
 }
+
+/// Drive the same native plan and one-shot signing claim as the vault. No key or network is used.
+@Suite(.serialized)
+struct NearbySigningTests {
+  private let harness = Harness()
+  private let routes = NativeNeighborRoutes.shared
+  private let user = String(repeating: "a", count: 64)
+  private let peer = String(repeating: "b", count: 64)
+  private let address = "neighborhood://" + String(repeating: "c", count: 64)
+  private var registry: ApprovalTransportRegistry { harness.registry }
+  private var registration: [String: Any] {
+    ["fixture": "published", "domains": ["neighbor", "outbox"], "generation": harness.generation,
+     "sessionId": "document", "instanceId": "view", "epoch": 3, "user": user, "publisher": peer,
+     "appId": "test", "version": String(repeating: "d", count: 64)]
+  }
+  private func json(_ value: Any) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+  }
+  private func project(direct: Bool = true, wire: String = "nearby") throws {
+    harness.focusAndForeground()
+    routes.updateLink(.init(user: user, session: "link", peerKey: peer, lan: false))
+    var row: [String: Any] = ["address": address, "wireKey": wire, "peers": [["peerKey": peer, "session": "link"]]]
+    if direct { row["peerKey"] = peer }
+    try routes.replace(json(registration), rows: json([row]))
+  }
+  private struct Pending {
+    let token, hash, event: String
+    let replies: Replies
+  }
+  private func prepare(_ sequence: UInt64, text: String = "move", kind: Int = 1,
+    tags: [[String]] = [["t", "test.v1"]]) throws -> Pending {
+    let event: [String: Any] = ["kind": kind, "tags": tags, "content": text, "created_at": sequence]
+    let hash = try NativeOutboxPlan.eventHash(event, identity: user)
+    let options: [String: Any] = ["relays": [address], "toOutbox": false]
+    let request: [String: Any] = ["type": "outbox.publish", "id": "wire-id", "event": event, "options": options]
+    let snapshot = try json(["registration": registration, "request": json(request)] as [String: Any])
+    let review: [String: Any] = ["event": event, "hash": hash, "selectedPubkey": user, "destinations": [address]]
+    let plan: [String: Any] = ["requestId": "wire-id", "event": review, "destinations": [["relay": address]],
+      "requiredInboxes": [], "ownSource": "skipped", "ancillary": NSNull()]
+    let (token, replies) = harness.admit(sequence, snapshot: snapshot)
+    try #require(registry.take(token) == snapshot)
+    let raw = try json(plan), signing = try json(review)
+    try #require(registry.prepareOutbox(token, raw: raw))
+    try #require(registry.prepareSigning(token, raw: signing))
+    try #require(registry.approve(token))
+    var signed = event
+    signed["id"] = hash; signed["pubkey"] = user; signed["sig"] = String(repeating: "0", count: 128)
+    return Pending(token: token, hash: hash, event: try json(signed), replies: replies)
+  }
+  private func offer(_ pending: Pending, revision: UInt64 = 3) -> NativeNearbySigningOffer? {
+    registry.nearbyOffer(pending.token, vaultID: "local", revision: revision)
+  }
+  private func claim(_ pending: Pending) throws {
+    let snapshot = try #require(registry.signingSnapshot(pending.token))
+    try #require(registry.claimNativeSigning(pending.token, expected: snapshot))
+  }
+  private func allow(_ pending: Pending, automatic: Bool = false) throws {
+    let choice = try #require(offer(pending))
+    #expect(choice.automatic == automatic)
+    #expect(choice.sign { Issue.record("unexpected signature"); return "bad" } == nil)
+    try claim(pending)
+    try #require(choice.sign { "signed" } == "signed")
+    #expect(choice.isLive())
+    #expect(choice.sign { Issue.record("unexpected signature"); return "bad" } == nil)
+    #expect(registry.nearbySigningDisposition(pending.token) == "session")
+  }
+  private func status() throws -> [String: Any] {
+    try NativeOutboxPlan.object(#require(registry.nearbySigningStatus()))
+  }
+
+  @Test func singleApprovalDoesNotGrantAndChangedScopeRequiresReview() throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    let once = try prepare(1)
+    try claim(once)
+    #expect(registry.nearbySigningDisposition(once.token) == "once")
+    #expect(registry.nearbySigningStatus() == nil)
+    registry.cancel(once.token)
+    let first = try prepare(2)
+    try allow(first)
+    registry.cancel(first.token)
+    try project()
+    let next = try prepare(3, text: String(repeating: "🙂", count: 1024))
+    #expect(offer(next, revision: 4)?.automatic == false)
+    try allow(next, automatic: true)
+    let value = try status()
+    #expect(value["count"] as? Int == 2 && value["topic"] as? String == "test.v1")
+    #expect(value["sessionId"] as? String == "document" && value["linkSession"] as? String == "link")
+    registry.cancel(next.token)
+    let changed = try prepare(4, tags: [["t", "other"]])
+    #expect(offer(changed)?.automatic == false)
+    registry.cancel(changed.token)
+    let invalid = [([], 1, "a"), ([["t", "a", "extra"]], 1, "a"), ([["t", "a\n"]], 1, "a"),
+      ([["t", "test.v1"], ["p", peer]], 1, "a"), ([["t", "test.v1"]], 9, "a"),
+      ([["t", "test.v1"]], 1, ""), ([["t", "test.v1"]], 1, String(repeating: "🙂", count: 1025))]
+    for (index, input) in invalid.enumerated() {
+      let pending = try prepare(UInt64(5 + index), text: input.2, kind: input.1, tags: input.0)
+      #expect(offer(pending) == nil)
+      registry.cancel(pending.token)
+    }
+    try project(direct: false)
+    #expect(registry.nearbySigningStatus() == nil)
+    let group = try prepare(12)
+    #expect(offer(group) == nil)
+  }
+
+  @Test func stopCancelsStaleOffersAndQueuedDispatch() throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    let pending = try prepare(1)
+    let stale = try #require(offer(pending))
+    registry.stopNearbySigning()
+    try claim(pending)
+    #expect(!stale.isLive())
+    #expect(stale.sign { Issue.record("signature after Stop"); return "bad" } == nil)
+    registry.cancel(pending.token)
+    let first = try prepare(2)
+    try allow(first)
+    let send = try registry.reserveOutbox(first.token, group: "primary", wire: first.event, relay: address)
+    registry.stopNearbySigning()
+    #expect(registry.nearbySigningDisposition(first.token) == "revoked")
+    #expect(!registry.enqueueNearbyOutbox(first.token, operation: send) { Issue.record("sent after Stop"); return true })
+    #expect(registry.nearbySigningStatus() == nil)
+  }
+
+  @Test func cancelledAdmissionAndFailedSignatureNeverGrant() throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    let pending = try prepare(1)
+    registry.stopNearbySigning()
+    let stale = try #require(offer(pending))
+    #expect(!stale.isLive())
+    registry.cancel(pending.token)
+    let fresh = try prepare(2)
+    let choice = try #require(offer(fresh))
+    try claim(fresh)
+    #expect(throws: NativeOutboxPlan.Failure.self) {
+      try choice.sign { throw NativeOutboxPlan.Failure.invalid }
+    }
+    #expect(registry.nearbySigningStatus() == nil)
+  }
+
+  @Test func budgetEndsAfter120Signatures() throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    for index in 1...120 {
+      let pending = try prepare(UInt64(index))
+      try allow(pending, automatic: index > 1)
+      registry.cancel(pending.token)
+    }
+    #expect(try status()["count"] as? Int == 120)
+    let fresh = try prepare(121)
+    try allow(fresh)
+    #expect(try status()["count"] as? Int == 1)
+  }
+
+  @Test func routeAndLifecycleRevocationAreFinal() throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    for index in 1...7 {
+      let pending = try prepare(UInt64(index))
+      try allow(pending)
+      switch index {
+      case 1: try project(wire: peer)
+      case 2: routes.updateLink(nil)
+      case 3: registry.setFocused(harness.generation, active: false)
+      case 4: registry.setForeground(false)
+      case 5: registry.cancelAllSigningSources()
+      case 6:
+        var withdrawn = registration
+        withdrawn["domains"] = ["neighbor"]
+        #expect(throws: NativeOutboxPlan.Failure.self) { try routes.replace(json(withdrawn), rows: "[]") }
+      default:
+        var changed = registration
+        changed["version"] = user
+        try routes.replace(json(changed), rows: "[]")
+      }
+      try project()
+      registry.resume()
+      #expect(registry.nearbySigningStatus() == nil)
+      #expect(registry.nearbySigningDisposition(pending.token) == "revoked")
+      registry.cancel(pending.token)
+    }
+  }
+
+  @Test func receiptCannotLeakSignatureOrReportSuccessAfterStop() async throws {
+    try project()
+    defer { routes.updateLink(nil) }
+    for index in 1...3 {
+      let pending = try prepare(UInt64(index))
+      try allow(pending, automatic: index > 1)
+      let send = try registry.reserveOutbox(pending.token, group: "primary", wire: pending.event, relay: address)
+      try #require(registry.enqueueNearbyOutbox(pending.token, operation: send) { true })
+      if index == 3 { registry.stopNearbySigning() }
+      let accepted = registry.finishNearbyOutbox(pending.token, operation: send, acknowledged: true) { true }
+      #expect(accepted == (index != 3))
+      var response: [String: Any] = ["type": "outbox.publish.result", "id": "wire-id", "ok": true,
+        "eventId": pending.hash, "relays": [address: true]]
+      if index == 2 { response["event"] = try NativeOutboxPlan.object(pending.event) }
+      registry.finish(pending.token, response: try json(response))
+      await waitForReplies(pending.replies, count: 1)
+      let raw = try #require(pending.replies.all.first ?? nil)
+      let result = try NativeOutboxPlan.object(raw)
+      #expect(result["ok"] as? Bool == (index == 1))
+      #expect(result["event"] == nil)
+      if index != 1 { #expect(result["error"] as? String == "publication result unknown") }
+    }
+  }
+}

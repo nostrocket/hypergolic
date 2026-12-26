@@ -38,6 +38,8 @@ public final class NativeReviewPanel {
     NativeReviewContext context;
     /** Offers to remember this private conversation. */
     String conversation;
+    String nearby;
+    Runnable allowSession;
     Consumer<Boolean> trust = selected -> {};
     /** Called for the user's own refusal. True also asks to pause the remaining reviews. */
     Consumer<Boolean> declined = pause -> {};
@@ -82,8 +84,13 @@ public final class NativeReviewPanel {
     NativeReviewStyle style = new NativeReviewStyle(builder.getContext());
     boolean[] armed = {false}, confirmed = {options.context == null || options.context.confirmation == null};
     Button approveButton = style.filled("Approve once", () -> {});
-    approveButton.setEnabled(false);
-    Runnable refresh = () -> approveButton.setEnabled(armed[0] && confirmed[0] && !confirming[0] && !dispatching[0]);
+    Button sessionButton = options.nearby == null ? null : style.outlined("Allow this session", () -> {});
+    Runnable refresh = () -> {
+      boolean enabled = armed[0] && confirmed[0] && !confirming[0] && !dispatching[0];
+      approveButton.setEnabled(enabled);
+      if (sessionButton != null) sessionButton.setEnabled(enabled);
+    };
+    refresh.run();
     LinearLayout content = summary(style, review.event, requester, method, destinations, options);
     if (options.conversation != null) content.addView(checkBox(style, options.conversation, checked -> {
       options.trust.accept(checked);
@@ -91,7 +98,7 @@ public final class NativeReviewPanel {
     }));
     if (!confirmed[0]) content.addView(confirmationCard(style, options.context.confirmation, checked -> { confirmed[0] = checked; refresh.run(); }));
     content.addView(details(style, review, requester, method, options.context));
-    dialog = builder.setView(layout(style, content, approveButton, options.context != null, pause -> {
+    dialog = builder.setView(layout(style, content, approveButton, sessionButton, options.context != null, pause -> {
       if (!settled[0]) options.declined.accept(pause);
       finishDenied.run();
     })).create();
@@ -102,11 +109,8 @@ public final class NativeReviewPanel {
     dialog.show();
     place(dialog.getWindow());
     main.postDelayed(() -> { armed[0] = true; refresh.run(); }, ARM_MS);
-    approveButton.setFilterTouchesWhenObscured(true);
-    approveButton.setOnTouchListener((view, event) ->
-      (event.getFlags() & (MotionEvent.FLAG_WINDOW_IS_OBSCURED | MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) != 0);
-    approveButton.setOnClickListener(view -> {
-      if (settled[0]) return;
+    View.OnClickListener authorize = view -> {
+      if (settled[0] || !armed[0] || !confirmed[0]) return;
       if (!ownerActive.getAsBoolean() || activity.isFinishing() || activity.isDestroyed()) { finishDenied.run(); return; }
       if (dispatching[0] || confirming[0]) return;
       confirming[0] = true;
@@ -131,9 +135,19 @@ public final class NativeReviewPanel {
         confirming[0] = false;
         if (!accepted || !ownerActive.getAsBoolean() || !core.canReview(owner, review)) { finishDenied.run(); return; }
         dispatching[0] = true;
-        try { approve.accept(finish); } catch (RuntimeException failure) { finishDenied.run(); }
+        try {
+          if (view == sessionButton) options.allowSession.run();
+          approve.accept(finish);
+        } catch (RuntimeException failure) { finishDenied.run(); }
       });
-    });
+    };
+    for (Button button : new Button[] {approveButton, sessionButton}) {
+      if (button == null) continue;
+      button.setFilterTouchesWhenObscured(true);
+      button.setOnTouchListener((view, event) ->
+        (event.getFlags() & (MotionEvent.FLAG_WINDOW_IS_OBSCURED | MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) != 0);
+      button.setOnClickListener(authorize);
+    }
     expiration = new Runnable() { public void run() {
       if(settled[0])return;
       if(!ownerActive.getAsBoolean() || !(dispatching[0] ? core.canFinish(owner,review) : core.canReview(owner,review)))finishDenied.run();else main.postDelayed(this,200);
@@ -148,12 +162,13 @@ public final class NativeReviewPanel {
     LinearLayout content = style.column(14);
     LinearLayout heading = style.column(4);
     heading.addView(style.text("Review signing request", 14, true));
-    heading.addView(style.heading(summary.action, 26));
+    heading.addView(style.heading(options.nearby == null ? summary.action : "Sign and send to the paired phone", 26));
     if (context != null) {
-      if (!context.action.equals(summary.action)) heading.addView(style.strong(safe(context.action), 17));
+      if (options.nearby == null && !context.action.equals(summary.action)) heading.addView(style.strong(safe(context.action), 17));
       heading.addView(style.text("Requested by " + safe(context.napplet), 16, true));
     }
     content.addView(heading);
+    if (options.nearby != null) content.addView(note(style, new NativeReviewContext.Note("Allow this session", options.nearby, false)));
     LinearLayout account = style.card(style.border);
     account.addView(style.text("Signing as", 14, true));
     if (context != null && context.account != null) account.addView(style.strong(safe(context.account), 17));
@@ -164,7 +179,7 @@ public final class NativeReviewPanel {
       content.addView(note(style, new NativeReviewContext.Note(row.label, row.text, !row.label.equals("Content") && !row.label.equals("Reaction"))));
     }
     int count = destinations.size();
-    content.addView(note(style, new NativeReviewContext.Note(count == 0 ? "" : context == null ? "Destinations" : count == 1 ? "Publish to 1 relay" : "Publish to " + count + " relays",
+    content.addView(note(style, new NativeReviewContext.Note(options.nearby != null ? "1 paired phone" : count == 0 ? "" : context == null ? "Destinations" : count == 1 ? "Publish to 1 relay" : "Publish to " + count + " relays",
       count == 0 ? "Nothing will be published." : String.join("\n", destinations), count > 0)));
     // The shell names the napplet in its own words above. This is what native code admitted.
     content.addView(note(style, new NativeReviewContext.Note("Source", context == null ? requester : source(requester), context != null)));
@@ -219,9 +234,10 @@ public final class NativeReviewPanel {
     return card;
   }
 
-  private static View layout(NativeReviewStyle style, LinearLayout content, Button approve, boolean mayPause, Consumer<Boolean> decline) {
+  private static View layout(NativeReviewStyle style, LinearLayout content, Button approve, Button session, boolean mayPause, Consumer<Boolean> decline) {
     LinearLayout actions = style.column(8), refusals = new LinearLayout(style.context);
     actions.addView(approve);
+    if (session != null) actions.addView(session);
     refusals.addView(style.outlined("Decline", () -> decline.accept(false)), NativeReviewStyle.share());
     if (mayPause) {
       LinearLayout.LayoutParams beside = NativeReviewStyle.share();
@@ -240,7 +256,7 @@ public final class NativeReviewPanel {
     sheet.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
     Configuration screen = style.context.getResources().getConfiguration();
     // Large text on a short screen would leave no room to read, so the decisions scroll with the rest.
-    if (screen.screenHeightDp < 480 && screen.fontScale > 1.4f) content.addView(actions);
+    if (screen.screenHeightDp < 480 && (session != null || screen.fontScale > 1.4f)) content.addView(actions);
     else {
       actions.setPadding(inset, style.dp(12), inset, inset);
       sheet.addView(actions);

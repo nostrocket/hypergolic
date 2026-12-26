@@ -106,6 +106,10 @@
   ],
   "manual": [
     {
+      "reason": "Requires a local Android SDK 37, JDK and the Kotlin 2.2.21 compiler jars from the development Gradle cache.",
+      "scripts": ["outbox/publication/android_session_signing.py"]
+    },
+    {
       "reason": "Needs a running emulator, Simulator or phone, or builds the app for one.",
       "scripts": [
         "android-boundary/build.py",

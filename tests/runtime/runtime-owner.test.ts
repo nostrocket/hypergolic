@@ -245,16 +245,47 @@ test('normal Resource Lab owner revokes pending work on confirmed identity chang
   assert.equal((h.native.results.get(request.token) as {type:string}).type,'resource.bytes.result');
 });
 
-function podcastVersion(revision: number) {
+function podcastVersion(revision: number, nearby = false) {
   const htmlBytes = new TextEncoder().encode('<!doctype html><title>Podcast fixture ' + revision + '</title>');
   const hash = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex');
   const digest = hash(htmlBytes);
   const key = new Uint8Array(32); key[31] = 23;
   const signedEvent = finalizeEvent({kind:35129, created_at:revision, content:'Podcast fixture', tags:[
-    ['d','podcast-fixture'], ['title','Podcast fixture'], ['x',digest], ['R','storage'], ['R','resource'],
+    ['d','podcast-fixture'], ['title','Podcast fixture'], ['x',digest], ['R','storage'], ['R','resource'], ...(nearby ? [['R','neighbor']] : []),
   ]}, key);
   return {eventId:signedEvent.id, signedEvent, readHtml:() => htmlBytes.slice()};
 }
+
+test('Nearby is offered only for the active verified registration and ready document', async t => {
+  const h = await start(t, assertWorkspaceAvailability);
+  const fixture = podcastVersion(100, true);
+  const native: NativePublishedTransferPort = Object.assign(h.native, {
+    registerPublishedSession: () => true, beginPublishedArtifact: () => 'upload',
+    appendPublishedArtifact: () => true, finishPublishedArtifact: () => 'a'.repeat(64),
+    cancelPublishedArtifact: () => {}, revokePublishedSession: () => {}, revokeAllPublishedArtifacts: () => {},
+  });
+  const owner = createRuntimeOwner(h.database, h.transition, h.native, {published: {
+    sqlite:h.sqlite, native, lookupRelays:() => [], packaged:[fixture],
+    source:{query:async () => [], readHtml:async () => fixture.readHtml()},
+  }});
+  const link = naddrEncode({kind:35129, pubkey:fixture.signedEvent.pubkey, identifier:'podcast-fixture'});
+  const signal = new AbortController().signal;
+  const card = await owner.openPublishedLink(link, signal, async () => true, fixture.eventId);
+  const workspace = h.transition.getSnapshot().session.workspace;
+  workspace.change(openNapplet(workspace.getSnapshot().workspace, card));
+  await workspace.flush();
+  const events: (string | null | undefined)[] = [];
+  const unsubscribe = owner.subscribeNeighborAccess?.(() => events.push(owner.neighborGeneration?.(card)));
+  assert.equal(owner.neighborGeneration?.(card), null);
+  const binding = await owner.openPublished(card, signal, async () => assert.fail('Unexpected access review'));
+  assert.equal(owner.neighborGeneration?.(card), null);
+  binding.ready('native-generation-1');
+  assert.equal(owner.neighborGeneration?.({...card, eventId: 'f'.repeat(64)}), null);
+  binding.ready('native-generation-2');
+  binding.revoke();
+  assert.deepEqual(events, ['native-generation-1', 'native-generation-2', null]);
+  unsubscribe?.();
+});
 
 test('Podcast diagnostics omit feed credentials and a reviewed update preserves only the owning library', {timeout:5000}, async t => {
   const h = await start(t, assertWorkspaceAvailability);
@@ -295,6 +326,7 @@ test('Podcast diagnostics omit feed credentials and a reviewed update preserves 
   assert.equal(owner.diagnostics?.(card), null);
   owner.diagnostics?.(card, true);
   binding.ready('native-generation-1');
+  assert.equal(owner.neighborGeneration?.(card), null);
   assert.deepEqual(await h.invoke(binding, {type:'storage.set', key, value:library}), {type:'storage.set.result', id:'1'});
   assert.deepEqual(await h.invoke(binding, {type:'resource.bytes', url:'https://feed.example.org/rss?access=' + token, id:token}),
     {type:'resource.bytes.error', id:token, error:'blocked-by-policy'});

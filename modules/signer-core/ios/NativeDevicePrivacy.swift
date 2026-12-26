@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import HypergolicNappletHost
 import LocalAuthentication
 import UIKit
 
@@ -152,6 +153,8 @@ import UIKit
     guard accessible, pubkey.count == 64, pubkey.allSatisfy({ "0123456789abcdef".contains($0) }),
       ["workspace", "local", "external"].contains(mode),
       await confirm("\(action) \(target)."), accessible else { return false }
+    // Previously approved sends cannot outlive a change in the device authentication policy.
+    NativeSigningSourceFacade.stopNearbySigning()
     if mode == "workspace" {
       locked = false
       preferences.set(value, forKey: lockKey)

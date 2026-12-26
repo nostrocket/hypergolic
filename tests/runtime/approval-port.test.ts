@@ -129,3 +129,38 @@ test('successful Outbox failure reporter consumes lease without duplicate cleanu
   assert.throws(() => port.failOutbox!(taken.lease, 'planning-failed'), /APPROVAL_DENIED/);
   assert.equal(calls.length, 2);
 });
+
+test('only the native lease can select signing policy and the indicator follows the focused document', () => {
+  const {native,port} = setup();
+  const lease = port.take('private')!.lease;
+  const status = {sessionId:'doc', generation:'gen', linkSession:'link', topic:'game-v1', count:1};
+  let raw: string | null = null;
+  native.nearbySigningStatus = () => raw;
+  native.stopNearbySigning = () => { raw = null; };
+  native.nearbySigningDisposition = token => token === 'private' ? 'session' : 'once';
+  assert.equal(port.nearbySigningDisposition!(lease), 'session');
+  assert.throws(() => port.nearbySigningDisposition!({}));
+  native.nearbySigningDisposition = () => 'bad';
+  assert.equal(port.nearbySigningDisposition!(lease), 'revoked');
+  const service = new ApprovalService(port,{assertActive(){}},{async sign(){assert.fail();}});
+  for (const action of ['stop','blur','close','background','revision','malformed']) {
+    service.foreground();
+    service.focus('doc');
+    raw = JSON.stringify(status);
+    service.refresh();
+    assert.deepEqual(service.getSnapshot().sessionSigning, status);
+    service.focus('doc');
+    service.close('unrelated');
+    raw = JSON.stringify({...status, count:2});
+    service.refresh();
+    assert.equal(service.getSnapshot().sessionSigning?.count,2);
+    if (action === 'stop') service.stopSessionSigning();
+    if (action === 'blur') service.focus('other');
+    if (action === 'close') service.close('doc');
+    if (action === 'background') service.background();
+    if (action === 'revision') service.revisionChanged(3);
+    if (action === 'malformed') {raw = JSON.stringify({...status, count:121}); service.refresh();}
+    assert.equal(raw, null);
+    assert.equal(service.getSnapshot().sessionSigning, undefined);
+  }
+});

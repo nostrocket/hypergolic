@@ -1,3 +1,4 @@
+import type {NearbySigningStatus, SigningDisposition} from './nearby-signing.ts';
 /** What a signing request is, and what the native queue, its owner and its effects must provide. */
 import type {DirectReview} from '../relay/direct-publication.ts';
 import type {BookmarkGuard} from '../lists/bookmark-mutation.ts';
@@ -18,6 +19,9 @@ export type ApprovalOrigin = Readonly<{ sessionId: string; generation: string; e
 export type NativeApprovalLease = object;
 export type NativeTakenApproval = Readonly<{ lease: NativeApprovalLease; origin: ApprovalOrigin; requestId: string; event: unknown; privateBookmarks?: true; direct?: NativeRegistration; outboxRequest?:OutboxPublishRequest;outboxRegistration?:NativeRegistration; commonRequest?:CommonSocialRequest;commonRegistration?:NativeRegistration;appDataRequest?:Readonly<Record<string,unknown>>;appDataRegistration?:NativeRegistration }>;
 export interface NativeApprovalLeasePort {
+  nearbySigningStatus?(): NearbySigningStatus | null;
+  stopNearbySigning?(): void;
+  nearbySigningDisposition?(lease: NativeApprovalLease): SigningDisposition;
   take(token: string): NativeTakenApproval | null;
   prepareCommon?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
   completeCommonNoop?(lease:NativeApprovalLease,plan:CommonSocialPlan):boolean;
@@ -70,4 +74,4 @@ export function requiresListConfirmation(item: ApprovalItem): boolean {
 }
 
 /** `waiting` counts the focused session only; `pending` counts every session. */
-export type ApprovalSnapshot = Readonly<{ focusedSessionId: string | null; reviewPaused: boolean; current: ApprovalItem | null; pending: number; waiting: number; pendingSessionIds: readonly string[] }>;
+export type ApprovalSnapshot = Readonly<{ sessionSigning?: NearbySigningStatus | null; focusedSessionId: string | null; reviewPaused: boolean; current: ApprovalItem | null; pending: number; waiting: number; pendingSessionIds: readonly string[] }>;

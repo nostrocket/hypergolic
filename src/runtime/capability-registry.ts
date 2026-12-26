@@ -158,7 +158,7 @@ const capabilities: Readonly<Record<typeof CAPABILITY_DOMAINS[number], Capabilit
   },
   neighbor: {
     name: 'Nearby phones',
-    access: 'Use the nearby channel shared with your paired phone. You review each outgoing event.',
+    access: 'Use the nearby channel shared with your paired phone. You can approve a message once or allow matching messages for this connection.',
     support: 'See all neighborhoods you carry, the peers you share them with, and which peers are reachable. Sharing a neighborhood requires your approval.',
     icon: 'M2 6h7v13H2z M15 5h7v13h-7z M5 16h1m12-1h1 M10 9h3l-1.5-1.5 M14 14h-3l1.5 1.5',
     reply: handleNeighbor,

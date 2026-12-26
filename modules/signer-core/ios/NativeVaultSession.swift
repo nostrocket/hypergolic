@@ -29,6 +29,7 @@ import HypergolicNappletHost
   private var signWindow: NativeSignerReviewWindow?
   private var rememberedScope: String?
   private var offeredScope: String?
+  private var nearbyOffer: NativeNearbySigningOffer?
   private var signIsExternal = false
   private var signOperation: UUID?
   private var signReply: CheckedContinuation<String, any Error>?
@@ -505,7 +506,12 @@ import HypergolicNappletHost
     let remote = info.selected == "nip46", deadline = ContinuousClock.now.advanced(by: .seconds(remote ? 120 : 600))
     let host = try presenter()
     let operation = UUID()
+    let needsConfirmation = NativeDevicePrivacy.shared.requiresSigning(selected, external: remote)
+    let nearby = remote || needsConfirmation || context?.confirmation != nil ? nil :
+      NativeSigningSourceFacade.nearbyOffer(kind: kind, token: token, vaultID: vaultID, revision: revision)
+    guard nearby?.isLive() != false else { throw NativeVaultFailure.denied }
     return try await withCheckedThrowingContinuation { reply in
+      nearbyOffer = nearby
       signDispatchState = NativeNip46DispatchState()
       signIsExternal = remote
       signOperation = operation; signReply = reply; signSource = source; signKind = kind; signToken = token
@@ -518,9 +524,10 @@ import HypergolicNappletHost
       let scope = remote ? nil : source.conversationScope()
       offeredScope = scope
       rememberedScope = scope.flatMap { ConversationTrust.has($0) ? $0 : nil }
-      if rememberedScope != nil {
+      if rememberedScope != nil || nearby?.automatic == true {
         decideSigning(true, event: event, source: source, vaultID: vaultID, revision: revision, epoch: epoch, deadline: deadline, operation: operation)
       } else {
+        if let nearby { panel.nearby = (nearby.topic, nearby.peerKey) }
         if let scope, let fields = try? JSONSerialization.jsonObject(with: Data(scope.utf8)) as? [Any],
           fields.count == 8, let room = fields[5] as? String, let metadata = fields[7] as? String {
           let tags = (try? JSONSerialization.jsonObject(with: Data(metadata.utf8)) as? [[String]]) ?? []
@@ -529,7 +536,7 @@ import HypergolicNappletHost
           panel.conversationDescription = "Trust this napplet version to send future kind \(event.kind) messages in \(room) \(restriction). Revoke in Settings."
         }
         signPanel = panel
-        if NativeDevicePrivacy.shared.requiresSigning(selected, external: remote) {
+        if needsConfirmation {
           guard let window = NativeSignerReviewWindow(panel: panel, presenter: host) else {
             cancelSigning(operation: operation); return
           }
@@ -540,7 +547,7 @@ import HypergolicNappletHost
         for _ in 0..<(remote ? 120 : 600) {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
           if self?.confirmingSignature == operation && UIApplication.shared.applicationState == .inactive { continue }
-          if !source.isLive() || !nativeSigningDeadlineValid(event) { self?.cancelSigning(operation: operation); return }
+          if !source.isLive() || nearby?.isLive() == false || !nativeSigningDeadlineValid(event) { self?.cancelSigning(operation: operation); return }
         }
         self?.cancelSigning(operation: operation)
       }
@@ -577,13 +584,18 @@ import HypergolicNappletHost
     guard signOperation == operation, signReply != nil else { return }
     let remembered = rememberedScope
     let requested = signPanel?.rememberConversation == true ? offeredScope : nil
+    let nearby = nearbyOffer
+    let session = nearby?.automatic == true || signPanel?.allowNearby == true ? nearby : nil
     let permission: @Sendable () -> Bool = {
+      if let nearby { return nearby.isLive() }
       if let remembered { return source.conversationScope() == remembered && ConversationTrust.has(remembered) }
       if let requested { return source.conversationScope() == requested }
       return true
     }
     guard NativeDevicePrivacy.shared.accessible, approved, ContinuousClock.now < deadline, authority.current(epoch), source.isLive(), nativeSigningDeadlineValid(event),
-      (remembered != nil || signPanel?.viewIfLoaded?.window != nil), permission(), source.consumeForNativeSigning()
+      session == nil || (!signIsExternal && !NativeDevicePrivacy.shared.requiresSigning(source.identity, external: false)),
+      (remembered != nil || session?.automatic == true || signPanel?.viewIfLoaded?.window != nil),
+      permission(), source.consumeForNativeSigning()
     else { cancelSigning(operation: operation); return }
     let checker: @Sendable () -> Bool = { [authority] in authority.current(epoch) && source.isLive() && nativeSigningDeadlineValid(event) && permission() }
     let state = signDispatchState ?? NativeNip46DispatchState(), permit = authority.permit(epoch, deadline: deadline)
@@ -595,7 +607,7 @@ import HypergolicNappletHost
     signTask = Task { [weak self] in
       guard let self, signOperation == operation, signReply != nil, !Task.isCancelled else { return }
       do {
-        let signed = try await core.sign(event: event, vaultID: vaultID, revision: revision, current: checker, deadline: deadline,
+        let signed = try await core.sign(event: event, vaultID: vaultID, revision: revision, current: checker, nearby: session, deadline: deadline,
           dispatch: { emit in guard checker() else { throw NativeVaultFailure.denied }; try permit.performMutation { emit() } }, state: state, handoff: ticket)
         if let requested {
           guard signOperation == operation, checker(), ConversationTrust.grant(requested) else { throw NativeVaultFailure.denied }
@@ -613,7 +625,7 @@ import HypergolicNappletHost
     confirmingSignature = nil
     signOperation = nil; signReply = nil; signTask = nil; let uncertain = signDispatchState?.possible == true; signDispatchState = nil; timer?.cancel(); timer = nil
     if case .failure = result { cancelAll() }
-    offeredScope = nil; rememberedScope = nil
+    offeredScope = nil; rememberedScope = nil; nearbyOffer = nil
     let panel = signPanel; signPanel = nil; signSource = nil; signKind = nil; signToken = nil
     let deliver = {
       if case .success = result, (!checker() || UIApplication.shared.applicationState != .active) { reply.resume(throwing: uncertain ? NativeVaultFailure.signerUncertain : .denied) }

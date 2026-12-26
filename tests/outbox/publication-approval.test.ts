@@ -23,10 +23,11 @@ const inbox=parseOutboxRelayList(JSON.parse(JSON.stringify(finalizeEvent({kind:1
 const origin=(sessionId:string):ApprovalOrigin=>({sessionId,generation:sessionId,epoch:1,user,publisher:'a'.repeat(64),appId:'fixture',version:'b'.repeat(64),instanceId:sessionId});
 const sign=(event:any)=>JSON.parse(JSON.stringify(finalizeEvent({...event,tags:event.tags.map((tag:string[])=>[...tag])},secret)));
 class Native implements NativeApprovalLeasePort {
+ nearbySigningDisposition?: NativeApprovalLeasePort['nearbySigningDisposition'];
  bindNeighborDestination?:NativeApprovalLeasePort['bindNeighborDestination'];
  states=new Map<NativeApprovalLease,{live:boolean;approved:boolean;plan?:OutboxPublicationPlan}>();requests=new Map<string,NativeTakenApproval>();responses:(string|null)[]=[];sent:{group:string;event:any;relays:readonly string[]}[]=[];allowPrepare=true;
  primary:RelayOutcome['status']='accepted';malformed=false;
- issue(token:string,options:unknown={toInboxes:[recipient]},registration?:NativeRegistration){const lease={},request=parseOutboxPublish({type:'outbox.publish',id:token,event:template,options},user,registration?.domains.includes('neighbor'));this.states.set(lease,{live:true,approved:false});this.requests.set(token,{lease,origin:registration??origin(token),requestId:token,event:request.event,outboxRequest:request,outboxRegistration:registration});return lease;}
+ issue(token:string,options:unknown={toInboxes:[recipient]},registration?:NativeRegistration,event:unknown=template){const lease={},request=parseOutboxPublish({type:'outbox.publish',id:token,event,options},user,registration?.domains.includes('neighbor'));this.states.set(lease,{live:true,approved:false});this.requests.set(token,{lease,origin:registration??origin(token),requestId:token,event:request.event,outboxRequest:request,outboxRegistration:registration});return lease;}
  state(lease:NativeApprovalLease){return this.states.get(lease)!;}
  take(token:string){const taken=this.requests.get(token)??null;this.requests.delete(token);return taken;}
  isLive(lease:NativeApprovalLease){return this.state(lease).live;}
@@ -205,4 +206,35 @@ test('standard published Outbox journals reviewed sends without adding wire fiel
     assert.equal(h.native.sent.length,2);
     assert.deepEqual(await store.forAccount(user,()=>{}),[record]);
   } finally {await delivery.close();}
+});
+
+test('session-approved private sends return an ID and ACK without a reusable event, once retains its ordinary receipt',async()=>{
+  for (const mode of ['once','session','revoked','during','downgrade'] as const) {
+    const address = 'neighborhood://' + 'c'.repeat(64);
+    const registration: NativeRegistration = {...origin('private'),fixture:'published',domains:['outbox','neighbor']};
+    const h = harness();
+    h.native.bindNeighborDestination = async () => {};
+    const lease = h.native.issue('private',{relays:[address],toOutbox:false},registration,{...template,tags:[['t','game-v1']]});
+    h.native.nearbySigningDisposition = token => {
+      assert.equal(token,lease);
+      if (mode === 'once' || mode === 'revoked') return mode;
+      if (h.native.sent.length && mode !== 'session') return mode === 'during' ? 'revoked' : 'once';
+      return 'session';
+    };
+    const item = await settled(h,'private');
+    assert.ok(item);
+    if (mode === 'revoked') {
+      await assert.rejects(h.service.approve(item.id),/APPROVAL_DENIED/);
+      assert.equal(h.native.sent.length,0);
+    } else if (mode === 'during' || mode === 'downgrade') {
+      await assert.rejects(h.service.approve(item.id),PublicationUncertainError);
+      assert.deepEqual(JSON.parse(h.native.responses[0]!),{type:'outbox.publish.result',id:'private',ok:false,error:'publication result unknown'});
+    } else {
+      const rows = await h.service.approve(item.id);
+      const receipt = h.service.outboxReceipt(rows)!;
+      assert.deepEqual(JSON.parse(h.native.responses[0]!),{type:'outbox.publish.result',id:'private',ok:true,
+        eventId:receipt.primary.event.id,relays:{[address]:true},...(mode==='once'?{event:receipt.primary.event}:{})});
+    }
+    assert.deepEqual(h.discoveries,[]);
+  }
 });

@@ -1,8 +1,6 @@
 import {DIRECT_PUBLISH} from '../relay/direct-contract.ts';
 import type {DirectReview} from '../relay/direct-publication.ts';
-import type {DeliveryRecord} from '../outbox/delivery-contract.ts';
-import {DurableDeliveryError, type DurableDelivery, type DeliveryReservation} from '../outbox/durable-delivery.ts';
-import {checkReplacement, replacedList, type ListReplacement} from '../lists/list-replacement.ts';
+import {DurableDeliveryError, type DurableDelivery} from '../outbox/durable-delivery.ts';
 import {MEMBER_LISTS} from '../lists/public-members.ts';
 import {BOOKMARK_PUBLISH} from '../lists/bookmarks-contract.ts';
 import {BookmarkMutationError, type BookmarkGuard} from '../lists/bookmark-mutation.ts';
@@ -16,49 +14,29 @@ import {CommonApprovalPreparation} from '../common/social-preparation.ts';
 import type {CommonSocialPlanner} from '../common/social-plan.ts';
 import {CommonError} from '../common/common-contract.ts';
 import type {NativeRegistration} from '../runtime/capability-protocol.ts';
+import {captureOrigin, checkList, denied, type Entry, publishOutbox, queueSnapshot, recommendationScope} from './approval-entry.ts';
+import {signingForSend, stopSigning} from './nearby-signing.ts';
 import {ReviewPause} from './review-pause.ts';
 import {SigningForeground, signingHandoffState} from './signing-handoff.ts';
 import {OutboxApprovalPreparation,type OutboxPublicationPlanner} from '../outbox/approval-preparation.ts';
 import {assertOutboxEventFrameFits} from '../outbox/publication-contract.ts';
 import type {OutboxPublicationPlan} from '../outbox/publication-plan.ts';
-import {captureOutboxPublicationReceipt,type OutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
+import {type OutboxPublicationReceipt} from '../outbox/publication-receipt.ts';
 import {assertSigningTime, captureEventSnapshot, type EventSnapshot} from './event-snapshot.ts';
-import {validateSignedEvent, type VerifiedSignedEvent} from './signed-event.ts';
+import {validateSignedEvent} from './signed-event.ts';
 import {VaultError} from './identity-vault-model.ts';
 import {captureRelayOutcomes} from './relay-outcomes.ts';
 import type {RelayOutcome} from '../network/relay-service.ts';
-import { type ApprovalOrigin, type NativeApprovalLease, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, type ApprovalReview, type NativeReviewContext, requiresListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
+import { type ApprovalOrigin, type NativeTakenApproval, type NativeApprovalLeasePort, type EffectAuthority, type ApprovalEffects, type TrustedApprovalOwner, type ApprovalItem, type ApprovalReview, type NativeReviewContext, requiresListConfirmation, type ApprovalSnapshot } from './approval-contract.ts';
 export { requiresListConfirmation, requiresNewFollowListConfirmation } from './approval-contract.ts';
 export type { ApprovalOrigin, NativeApprovalLease, NativeTakenApproval, NativeApprovalLeasePort, EffectAuthority, ApprovalEffects, ApprovalReview, TrustedApprovalOwner, ApprovalItem, ApprovalSnapshot } from './approval-contract.ts';
 
-type Entry = Omit<ApprovalItem, 'replacement'> & { replacement?: ListReplacement; listCheck?: AbortController; delivery?: DeliveryReservation; deliveryRecord?: DeliveryRecord; revalidateRecommendation?: CatalogRecommendationGuard; requestId: string; lease: NativeApprovalLease; controller: AbortController | null; signingPending?: boolean; publicationStarted?: boolean };
 const PER_SESSION = 4, GLOBAL = 16;
 let nextPresentationId = 0;
 
 export class PublicationUncertainError extends Error {
   constructor() { super('Publication could not be confirmed.'); this.name = 'PublicationUncertainError'; }
 }
-function denied(): never { throw new Error('APPROVAL_DENIED'); }
-function captureOrigin(origin: ApprovalOrigin): ApprovalOrigin {
-  return Object.freeze({ sessionId: origin.sessionId, generation: origin.generation, epoch: origin.epoch, user: origin.user,
-    publisher: origin.publisher, appId: origin.appId, version: origin.version, instanceId: origin.instanceId });
-}
-function recommendationScope(event: EventSnapshot, guard: CatalogRecommendationGuard): Pick<ApprovalItem, 'event' | 'recommendationExcludedRelays'> {
-  if (guard.destinations === undefined && guard.excludedRelays === undefined) return {event};
-  const narrowed = captureEventSnapshot(event.event, event.selectedPubkey, guard.destinations);
-  const excluded = captureEventSnapshot(event.event, event.selectedPubkey, guard.excludedRelays).destinations;
-  const kept = new Set(narrowed.destinations), omitted = new Set(excluded);
-  if (kept.size + omitted.size !== event.destinations.length || narrowed.destinations.some(relay => omitted.has(relay)) ||
-      JSON.stringify(event.destinations.filter(relay => kept.has(relay))) !== JSON.stringify(narrowed.destinations) ||
-      JSON.stringify(event.destinations.filter(relay => omitted.has(relay))) !== JSON.stringify(excluded)) denied();
-  return {event: narrowed, recommendationExcludedRelays: excluded};
-}
-function current(entries: readonly Entry[], focus: string | null, paused: boolean, native: NativeApprovalLeasePort): ApprovalItem | null {
-  if (paused || focus === null) return null;
-  const entry = entries.find(item => item.origin.sessionId === focus && item.controller === null && native.mayReview(item.lease));
-  return entry ? Object.freeze({ id: entry.id, origin: entry.origin, event: entry.event,...(entry.replacement ? {replacement: entry.replacement} : {}),...(entry.bookmarks ? {bookmarks: entry.bookmarks} : {}),...(entry.direct ? {direct:entry.direct} : {}),...(entry.delivery ? {durableDelivery:true as const} : {}),...(entry.conversation && {conversation:entry.conversation}),...(entry.recommendation ? {recommendation:entry.recommendation,recommendationAction:entry.recommendationAction} : {}),...(entry.recommendationExcludedRelays ? {recommendationExcludedRelays:entry.recommendationExcludedRelays} : {}),...(entry.outbox?{outbox:entry.outbox}:{}),...(entry.common?{common:entry.common}:{}),...(entry.appData?{appData:entry.appData}:{}) }) : null;
-}
-
 /** Presentation-only approval queue. Native code owns admission, expiry, keys, and lifecycle authority. */
 export class ApprovalService {
   private readonly native: NativeApprovalLeasePort;
@@ -94,7 +72,7 @@ export class ApprovalService {
     this.preparing=new OutboxApprovalPreparation(native,owner,planner,()=>this.foregroundState.active,(taken,plan,conversation,reservation)=>{
       if(nextPresentationId>=Number.MAX_SAFE_INTEGER)denied();
       this.entries.push({requestId:taken.requestId,id:`approval_${++nextPresentationId}`,origin:captureOrigin(taken.origin),event:plan.event,outbox:plan,...(conversation && {conversation}),...(reservation ? {delivery:reservation} : {}),lease:taken.lease,controller:null});
-      this.checkList(this.entries.at(-1)!);
+      checkList(this.entries.at(-1)!, this.owner, this.effects, () => this.publish());
     },()=>this.publish(),delivery);
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -107,23 +85,10 @@ export class ApprovalService {
     if (origins.length === 0 && this.foregroundState.active && this.pause.settle()) {
       try { this.native.resume(); } catch { /* The native queue ends its own empty pause. */ }
     }
-    let shown: ApprovalItem | null = null;
-    try { shown = current(this.entries, this.focusedSessionId, this.pause.active || !this.foregroundState.active, this.native); } catch { shown = null; }
-    const next = Object.freeze({ focusedSessionId: this.focusedSessionId, reviewPaused: this.pause.active, current: shown, pending: origins.length, waiting: origins.filter(origin => origin.sessionId === this.focusedSessionId).length, pendingSessionIds: Object.freeze([...new Set(origins.map(origin => origin.sessionId))]) });
-    if (next.focusedSessionId === this.snapshot.focusedSessionId && next.reviewPaused === this.snapshot.reviewPaused && next.pending === this.snapshot.pending && next.waiting === this.snapshot.waiting && next.current?.id === this.snapshot.current?.id && next.current?.replacement === this.snapshot.current?.replacement && next.pendingSessionIds.join() === this.snapshot.pendingSessionIds.join()) return;
+    const next = queueSnapshot(this.entries, origins, this.native, this.focusedSessionId, this.pause.active, this.foregroundState.active, this.snapshot);
+    if (next === this.snapshot) return;
     this.snapshot = next;
     for (const listener of this.listeners) try { listener(); } catch { /* UI observers never hold approval authority. */ }
-  }
-  /** Reads what a list replacement would remove. Approval waits for the answer. */
-  private checkList(entry: Entry) {
-    if (!replacedList(entry.event.event.kind)) return;
-    entry.listCheck?.abort();
-    const {signal} = entry.listCheck = new AbortController();
-    const active = () => { if (signal.aborted) denied(); this.owner.assertActive(entry.origin, entry.outbox ? 'outbox' : undefined); };
-    void checkReplacement(this.effects.currentLists, entry.origin.user, entry.event.event, signal, active, next => {
-      if (signal.aborted) return;
-      entry.replacement = next; this.publish();
-    });
   }
   private end(entry: Entry, cancel: boolean, response: string | null = null) {
     if (!this.entries.includes(entry)) return;
@@ -196,7 +161,7 @@ export class ApprovalService {
         if (!this.native.prepareOutbox?.(taken.lease, plan)) denied();
       }
       this.entries.push({ ...(bookmarks ? {bookmarks} : {}), ...(direct ? {direct} : {}), recommendation, recommendationAction, recommendationExcludedRelays, revalidateRecommendation, requestId: taken.requestId, id: `approval_${++nextPresentationId}`, origin: captureOrigin(taken.origin), event, lease: taken.lease, controller: null });
-      this.checkList(this.entries.at(-1)!);
+      checkList(this.entries.at(-1)!, this.owner, this.effects, () => this.publish());
       this.publish(); return true;
     } catch {
       bookmarks?.release();
@@ -206,10 +171,13 @@ export class ApprovalService {
       return false;
     }
   }
-  focus(sessionId: string | null) { for (const entry of this.entries) if (entry.controller && entry.origin.sessionId === this.focusedSessionId && sessionId !== this.focusedSessionId) this.end(entry, true); this.focusedSessionId = sessionId; this.publish(); }
+  stopSessionSigning() { stopSigning(this.native); this.publish(); }
+  focus(sessionId: string | null) {
+    if (this.focusedSessionId !== sessionId) stopSigning(this.native);
+    for (const entry of this.entries) if (entry.controller && entry.origin.sessionId === this.focusedSessionId && sessionId !== this.focusedSessionId) this.end(entry, true); this.focusedSessionId = sessionId; this.publish(); }
   foreground() {
     this.foregroundState.setActive(true);
-    for (const entry of this.entries) if (entry.replacement?.status === 'unavailable' && !entry.controller) this.checkList(entry);
+    for (const entry of this.entries) if (entry.replacement?.status === 'unavailable' && !entry.controller) checkList(entry, this.owner, this.effects, () => this.publish());
     this.publish();
   }
   resume() {
@@ -233,14 +201,15 @@ export class ApprovalService {
     this.end(entry, true); this.pause.choose(); this.publish();
   }
   background() {
+    stopSigning(this.native);
     this.foregroundState.setActive(false);
     this.preparing.cancel(()=>true);this.commonPreparing.cancel(()=>true);this.appDataPreparing.cancel(()=>true);
     this.pause.leave();
     for (const entry of this.entries) if (entry.controller !== null && !this.handoffPending(entry)) this.end(entry, true);
     this.publish();
   }
-  close(sessionId: string) { this.preparing.cancel(origin=>origin.sessionId===sessionId);this.commonPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPlanner?.close(sessionId); for (const entry of this.entries) if (entry.origin.sessionId === sessionId) this.end(entry, true); this.closeRisks.delete(sessionId); this.publish(); }
-  revisionChanged(epoch: number) { this.preparing.cancel(origin=>origin.epoch!==epoch);this.commonPreparing.cancel(origin=>origin.epoch!==epoch);this.appDataPreparing.cancel(origin=>origin.epoch!==epoch); for (const entry of this.entries) if (entry.origin.epoch !== epoch) this.end(entry, true); for (const [id, value] of this.closeRisks) if (value !== epoch) this.closeRisks.delete(id); this.publish(); }
+  close(sessionId: string) { if (sessionId === this.focusedSessionId) stopSigning(this.native); this.preparing.cancel(origin=>origin.sessionId===sessionId);this.commonPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPreparing.cancel(origin=>origin.sessionId===sessionId);this.appDataPlanner?.close(sessionId); for (const entry of this.entries) if (entry.origin.sessionId === sessionId) this.end(entry, true); this.closeRisks.delete(sessionId); this.publish(); }
+  revisionChanged(epoch: number) { stopSigning(this.native); this.preparing.cancel(origin=>origin.epoch!==epoch);this.commonPreparing.cancel(origin=>origin.epoch!==epoch);this.appDataPreparing.cancel(origin=>origin.epoch!==epoch); for (const entry of this.entries) if (entry.origin.epoch !== epoch) this.end(entry, true); for (const [id, value] of this.closeRisks) if (value !== epoch) this.closeRisks.delete(id); this.publish(); }
   private handoffState(entry: Entry) {
     try { return signingHandoffState(this.effects, this.native.signingSource?.(entry.lease)); } catch { return null; }
   }
@@ -259,11 +228,6 @@ export class ApprovalService {
       if(entry.appData)this.appDataPlanner!.assertCurrent(entry.appData);
     };
     return Object.freeze({ ...(review && {review}), assertActive, awaitForeground: () => this.awaitForeground(entry), signal: entry.controller!.signal, nativeSource: this.native.signingSource?.(entry.lease) });
-  }
-  private async publishOutbox(entry:Entry,verified:VerifiedSignedEvent,execution:EffectAuthority):Promise<OutboxPublicationReceipt>{
-    if(!entry.outbox||!this.native.publishOutbox)denied();
-    const primary=captureRelayOutcomes(await this.native.publishOutbox(entry.lease,'primary',verified,entry.event.destinations,execution,entry.delivery ? true : undefined),entry.event.destinations,verified.id);execution.assertActive();
-    return captureOutboxPublicationReceipt(entry.outbox,verified,primary);
   }
   /** True when this account's signing method reviews the request itself, so the shell sheet would only repeat it.
    * Rejects while the vault can't say. That is not a reason to show the sheet for a local key. */
@@ -385,11 +349,13 @@ export class ApprovalService {
           catch {throw new DurableDeliveryError('delivery could not be saved');}
           execution.assertActive();
         }
+        const session = signingForSend(this.native, entry.lease, entry.outbox);
         publicationStarted = true; entry.publicationStarted = true;
-        const receipt=await this.publishOutbox(entry,verified,execution);execution.assertActive();
+        const receipt=await publishOutbox(this.native,entry,verified,execution,session);execution.assertActive();
         const durable = entry.deliveryRecord;
         if (durable) await this.delivery?.recordInitial(durable,receipt.primary.outcomes);
         execution.assertActive();
+        session();
         response=JSON.stringify(receipt.response);
         if (receipt.primary.outcomes.some(row => row.status === 'unknown')) this.closeRisks.set(entry.origin.sessionId, entry.origin.epoch);
         this.receipts.set(receipt.primary.outcomes,receipt);return receipt.primary.outcomes;

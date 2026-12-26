@@ -394,6 +394,7 @@ actor NativeVaultCore {
     return output
   }
   func sign(event: ExactSignerEvent, vaultID: String, revision: UInt64, current: @escaping @Sendable () -> Bool,
+    nearby: NativeNearbySigningOffer? = nil,
     deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(120)), dispatch: @escaping @Sendable (@Sendable () -> Void) throws -> Void = { $0() },
     state: NativeNip46DispatchState = NativeNip46DispatchState(), handoff: NativeNip46Handoff? = nil) async throws -> String {
     try begin(); defer { busy = false }
@@ -402,6 +403,7 @@ actor NativeVaultCore {
     guard current(), record.selectedPubkey == event.pubkey,
       let identity = record.identities.first(where: { $0.pubkey == event.pubkey }) else { throw NativeVaultFailure.denied }
     if identity.selectedMethod == .nip46, let remote = identity.remote {
+      guard nearby == nil else { throw NativeVaultFailure.denied }
       let key = try NativeVaultKey(secret: remote.transportSecret.data); defer { key.destroy() }
       let peer = remote.peerPubkey, relays = remote.relays
       // Destroy every decrypted record-owned scalar before network suspension.
@@ -417,7 +419,11 @@ actor NativeVaultCore {
     }
     guard identity.selectedMethod == .local, let secret = identity.secret else { throw NativeVaultFailure.signerUnavailable }
     let key = try NativeVaultKey(secret: secret.data); defer { key.destroy() }
-    let signed = try key.sign(event)
+    let signed: String
+    if let nearby {
+      guard let value = try nearby.sign({ try key.sign(event) }) else { throw NativeVaultFailure.denied }
+      signed = value
+    } else { signed = try key.sign(event) }
     guard current() else { throw NativeVaultFailure.stale }; return signed
   }
 }

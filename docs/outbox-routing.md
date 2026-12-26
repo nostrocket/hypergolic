@@ -170,10 +170,40 @@ review. Device authentication settings still apply.
 
 Eligible events contain 1–4096 UTF-8 bytes of nonblank text. Kind 1 accepts
 bounded topic tags and one optional printable ASCII display name. Kind 9 also
-requires one group identifier. Automatic nearby, peer-only destinations, public
-relays and all other event shapes retain their existing review path. Revoke a
+requires one group identifier. This persistent approval excludes the open Nearby channel, direct peers,
+public relays and all other event shapes. Revoke a
 grant under Settings → Napplet access → Private conversations. Deleting the
 account or its local key clears that account’s grants.
 
 This is shell signing policy over ordinary [NAP-Neighbor](https://github.com/napplet/naps/blob/e17ceb62a74f6bbbc29b80cce014ddaee9fb9b6b/naps/NAP-NEIGHBOR.md)
 and Outbox requests.
+
+## Temporary approval for one direct connection
+
+A focused published napplet with Neighbor access can start Bluetooth discovery
+from the trusted Nearby button. If Nearby is off the user must enable it.
+A live connection needs matching codes and a verified route. Pairing alone
+does not approve any messages. A simultaneous subscription replay and history
+query may share an identical in-flight peer read within one document. Each
+consumer still checks its own deadline, permissions and current route.
+
+On the first eligible Outbox send the native local signer offers **Allow this
+session**, **Approve once** or **Decline**. Session approval includes that
+first send. It covers up to 120 kind 1 messages of 1–4096 UTF-8 bytes on
+one exact topic (a single two-element `t` tag with 1–64 ASCII letters,
+digits, dots, underscores or hyphens). Any text on that topic can be signed.
+The peer can save or share it. Per-signature authentication and external
+signers retain their own review flows.
+
+The destination must be a single explicit, verified direct peer with the
+sender's own outbox disabled and no inbox or additional relay. A group
+containing one peer is still a group. The native permit binds the account,
+signing method and revision, publisher, napplet, version, document, grants,
+route and live link. It exists only in memory. Session-approved successes
+return the event ID and per-route acknowledgement. The signed event stays
+out of that guest receipt. An interrupted send can have an unknown outcome.
+
+**Stop signing** leaves the link open. **End link** also disconnects.
+Leaving the napplet, backgrounding, losing the route or changing the account,
+document or permissions ends the approval. A fresh connection needs fresh
+consent. No new Neighbor or Outbox fields are required.

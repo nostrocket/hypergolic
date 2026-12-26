@@ -63,6 +63,7 @@ internal class NeighborBluetooth {
   }
   @Synchronized private fun stop(row:Link, reason:String) {
     if (link !== row) return
+    NearbySessionSigning.stop()
     link=null
     row.approval.revoke()
     row.pairing.wake()

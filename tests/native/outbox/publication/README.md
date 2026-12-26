@@ -41,6 +41,17 @@ first ACKs still survive later bad/contradictory responses. This is selected fau
 coverage, not exhaustive strict-JSON or complete native fault acceptance.
 
 
+## Android Nearby session policy
+
+Run `python3 -B tests/native/outbox/publication/android_session_signing.py` with the local
+Android toolchain and cached org.json 20180813 fixture. Use `--tools` for a shared
+`.tools` directory and `--json-jar` for an existing copy of that fixture outside its cache.
+
+The JVM proof compiles the production Outbox plan, route table and in-memory signing
+policy. It checks scope matching, one-peer eligibility, message limits, revocation
+before and after a send, and event-ID-only success receipts. The signing callback
+stands in for a protected key. The proof makes no device, Bluetooth or UI assertions.
+
 ## Android publication owner against a controlled relay
 
 Run `python3 tests/native/outbox/publication/android_owning_tls_run.py --output <fresh-external-directory>` after sourcing the local Android/iOS tool environments. The runner compiles the actual Release module offline, then executes its unchanged compiled Outbox publication owner, plan, approval registry and acknowledgement classes on the host JVM.

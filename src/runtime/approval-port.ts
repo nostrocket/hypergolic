@@ -9,7 +9,12 @@ import { decodeNativeRequest } from './capability-protocol.ts';
 import { text } from '../storage/codec.ts';
 import type { NativeApprovalLease, NativeApprovalLeasePort } from '../security/approval-service.ts';
 
+import {parseSigningStatus} from '../security/nearby-signing.ts';
+
 export interface ApprovalModule {
+  nearbySigningStatus?(): string | null;
+  stopNearbySigning?(): void;
+  nearbySigningDisposition?(token: string): string;
   takeApproval(token: string): string | null;
   prepareApprovalSigning(token: string, snapshotJSON: string): boolean;
   prepareCommonApproval?(token:string,plan:string):boolean;
@@ -62,6 +67,15 @@ export function createNativeApprovalPort(module: ApprovalModule): NativeApproval
     if(failure)throw failure;
   };
   return Object.freeze<NativeApprovalLeasePort>({
+    nearbySigningStatus: () => parseSigningStatus(module.nearbySigningStatus?.() ?? null),
+    stopNearbySigning: () => module.stopNearbySigning?.(),
+    nearbySigningDisposition(lease) {
+      const token = tokenFor(lease);
+      if (!module.nearbySigningDisposition) return module.nearbySigningStatus ? 'revoked' : 'once';
+      const mode = module.nearbySigningDisposition(token);
+      if (mode === 'session' && module.nearbySigningStatus && module.stopNearbySigning) return mode;
+      return mode === 'once' ? 'once' : 'revoked';
+    },
     take(token: string) {
       const raw = module.takeApproval(token);
       if (raw === null) return null;
