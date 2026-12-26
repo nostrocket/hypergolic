@@ -71,17 +71,26 @@ final class SigningReviewTests: XCTestCase {
 
   /// A review interrupts typing. Decline it, then type again without tapping the field.
   private func typeAfterReview() throws {
-    let field = app.webViews.textViews.firstMatch
-    try send("Send after 5 seconds", creating: 5)
-    field.tap()
-    app.typeText("One")
-    let reject = app.buttons["signer.reject"]
-    try until("The delayed review", timeout: 30) { reject.exists && reject.isHittable }
-    reject.tap()
-    try until("The keyboard after the review") { self.app.keyboards.firstMatch.exists }
-    app.typeText("Two")
-    try until("Text typed after the review") { (field.value as? String ?? "").contains("OneTwo") }
-    capture("typing-continues-after-a-review")
+    let field = app.webViews.textViews.firstMatch, reject = app.buttons["signer.reject"]
+    let text = { field.value as? String ?? "" }
+    // On a slow Mac the review can open before the first word is typed. Then nothing was interrupted, so ask again.
+    for request in 5..<8 {
+      try send("Send after 5 seconds", creating: request)
+      field.tap()
+      app.typeText("One")
+      try until("The delayed review", timeout: 30) { reject.exists && reject.isHittable }
+      reject.tap()
+      try until("The keyboard after the review") { self.app.keyboards.firstMatch.exists }
+      guard (try? until("The first word", timeout: 5) { text().contains("One") }) != nil else {
+        print("The review opened before the first word was typed. Text: " + text())
+        continue
+      }
+      app.typeText("Two")
+      try until("Text typed after the review") { text().contains("OneTwo") }
+      capture("typing-continues-after-a-review")
+      return
+    }
+    throw Failure(description: "The first word was never typed before the review")
   }
 
   /// The one signing review, which must name the action and show the note before it can be approved.

@@ -390,6 +390,7 @@ These views always stay loaded:
 
 The shell asks with the [optional close check](close-check.md#background-checks) each
 time the user moves between cards, so answers are ready before the room is needed.
+While the selected card waits for room, the shell asks again every six seconds.
 An answer counts only for the document that gave it. Focus, a new delivery, an
 account change or leaving the app makes it out of date.
 

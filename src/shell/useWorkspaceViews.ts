@@ -2,7 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import type { RuntimeOwner } from '../runtime/runtime-owner';
-import { BackgroundWork } from './background-work';
+import { BackgroundWork, RepeatedAsk } from './background-work';
 import type { ShellAudio } from './shell-audio';
 import type { NappletDescriptor, Workspace } from './workspace';
 import { WorkspaceViews, type IdleWork } from './workspace-views';
@@ -50,11 +50,14 @@ export function useWorkspaceViews(workspace: Workspace, managedViews: WorkspaceV
   }, [views]);
   useEffect(() => {
     // Ask at each change of screen, so an answer is ready before a new card needs the room.
-    const ask = () => { if (AppState.currentState === 'active') background.follow(views.getSnapshot(), focusedId); };
-    ask();
-    const stopViews = views.subscribe(ask);
-    const subscription = AppState.addEventListener('change', ask);
-    return () => { stopViews(); subscription.remove(); };
+    const foreground = () => AppState.currentState === 'active';
+    const asking = new RepeatedAsk(
+      () => { if (foreground()) background.follow(views.getSnapshot(), focusedId); },
+      () => foreground() && !overview && !home && focusedId !== null && !views.getSnapshot().has(focusedId));
+    asking.run();
+    const stopViews = views.subscribe(asking.run);
+    const subscription = AppState.addEventListener('change', asking.run);
+    return () => { asking.stop(); stopViews(); subscription.remove(); };
   }, [background, views, focusedId, overview, home]);
   useEffect(() => background.subscribe(() => views.retry()), [background, views]);
   const idleChecks = useSyncExternalStore(background.subscribe, background.getSnapshot);
