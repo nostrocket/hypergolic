@@ -159,8 +159,8 @@ def main():
         run(command, environment, output / 'test.log')
         summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', str(output / 'Tests.xcresult')], env=environment, text=True))
         (output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-        if summary.get('totalTestCount') != 15 or summary.get('passedTests') != 15 or summary.get('failedTests') != 0 or summary.get('skippedTests') != 0:
-            raise RuntimeError('Expected all12 native core and3 real touch UI cases; missing/zero/skipped cases fail')
+        if summary.get('totalTestCount') != 16 or summary.get('passedTests') != 16 or summary.get('failedTests') != 0 or summary.get('skippedTests') != 0:
+            raise RuntimeError('Expected all 13 native core and 3 real touch UI cases; missing/zero/skipped cases fail')
         container = Path(subprocess.check_output(['xcrun', 'simctl', 'get_app_container', udid, BUNDLE, 'data'], env=environment, text=True).strip())
         public = output / 'signature.json'; shutil.copyfile(container / 'Documents/signature.json', public)
         verifier = subprocess.check_output(['node', str(HERE / 'verify-public.mjs'), str(REPO), str(public)], env=environment, text=True)
@@ -169,7 +169,7 @@ def main():
         log = (output / 'test.log').read_text()
         counts = {label: max([int(value) for value in re.findall('SIGNER_' + label + '_ASSERTIONS=(\\d+)', log)] or [0]) for label in ('CORE', 'UI')}
         if any(value <= 0 for value in counts.values()): raise RuntimeError('Native assertion counts missing or zero')
-        report.update(passed=True, cases=15, coreCases=12, touchUICases=3, assertions=sum(counts.values()),
+        report.update(passed=True, cases=16, coreCases=13, touchUICases=3, assertions=sum(counts.values()),
             assertionCounts=counts, independent=independent, sourceUnchanged=True)
     finally:
         for bundle in [BUNDLE, BUNDLE + '.ui.xctrunner']:

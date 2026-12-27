@@ -20,6 +20,13 @@ the automatic nearby neighborhood, and external signers use their regular
 review paths. The host checks the current room binding and the signer checks
 the grant again when signing.
 
+## Nearby sessions
+
+For an eligible direct Nearby message, the iOS review keeps **Approve once**
+and **Allow this session** visible together while the event scrolls. The summary
+names the topic and explains the 120-message limit, including the first message.
+Leaving the napplet or disconnecting ends session approval.
+
 ## Which review the user sees
 
 A request signed by a key in this app has one review: the native panel that
