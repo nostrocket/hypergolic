@@ -108,6 +108,48 @@ final class SignerCoreTests: XCTestCase {
     }
     signerAssertThrowsError(try ExactSignerEvent(json: json(pubkey, content: String(repeating: "a", count: ExactSignerEvent.maximumBytes)), expectedPubkey: pubkey))
   }
+  @MainActor func testNearbyApprovalRemainsVisibleWhileReviewScrolls() throws {
+    let pubkey = String(repeating: "a", count: 64)
+    let event = try ExactSignerEvent(json: json(pubkey, content: String(repeating: "Message ", count: 320)), expectedPubkey: pubkey)
+    func button(_ id: String, in view: UIView) -> UIButton? {
+      if view.accessibilityIdentifier == id { return view as? UIButton }
+      for child in view.subviews {
+        if let match = button(id, in: child) { return match }
+      }
+      return nil
+    }
+    let ordinary = NativeSignerReviewPanel(event: event, requester: "Sender", destinations: [], method: "Local key") { _ in }
+    signerAssertTrue(button("signer.session", in: ordinary.view) == nil)
+
+    let panel = NativeSignerReviewPanel(event: event, requester: "Sender", destinations: ["nearby"], method: "Local key") { _ in
+      XCTFail("Layout and touches before arming must never authorize a request")
+    }
+    panel.context = NativeReviewContext(napplet: "Sender", account: nil, action: "Send", notes: [], details: [], confirmation: nil)
+    panel.nearby = ("game", String(repeating: "b", count: 64))
+    let root = try signerUnwrap(panel.view)
+    let scroll = try signerUnwrap(root.subviews.compactMap { $0 as? UIScrollView }.first)
+    let session = try signerUnwrap(button("signer.session", in: root))
+    signerAssertFalse(session.isEnabled)
+    session.sendActions(for: .touchUpInside)
+    signerAssertFalse(panel.allowNearby)
+
+    // Compact landscape, portrait and a rotation back while reviewing long content.
+    for size in [CGSize(width: 667, height: 320), CGSize(width: 393, height: 852), CGSize(width: 852, height: 372)] {
+      root.frame = CGRect(origin: .zero, size: size)
+      root.layoutIfNeeded()
+      signerAssertTrue(scroll.bounds.height > 0 && scroll.contentSize.height > scroll.bounds.height)
+      for id in ["signer.approve", "signer.session", "signer.reject", "signer.pause"] {
+        let action = try signerUnwrap(button(id, in: root))
+        let rect = action.convert(action.bounds, to: root)
+        signerAssertTrue(root.safeAreaLayoutGuide.layoutFrame.contains(rect))
+        signerAssertTrue(rect.minY >= scroll.frame.maxY && rect.height >= 52)
+      }
+      let before = session.convert(session.bounds, to: root)
+      scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
+      root.layoutIfNeeded()
+      signerAssertEqual(before, session.convert(session.bounds, to: root))
+    }
+  }
   @MainActor func testGenerationTimerWipesWithoutAnyReview() async throws {
     let owner = SignerOwner(), core = NativeSignerCore(owner: owner)
     let coordinator = NativeSignerReviewCoordinator(core: core, owner: owner, current: { true }, testingKeyLifetime: .milliseconds(30))

@@ -119,6 +119,10 @@ import UIKit
       if nearby == nil && context.action != summary.action { heading.append(ReviewLayout.label(context.action, .headline)) }
       heading.append(ReviewLayout.label("Requested by " + context.napplet, .body, muted: true))
     }
+    if let nearby {
+      let scope = "Session approval lets this napplet sign and send up to 120 messages on \(nearby.topic), including this one. Any text is allowed. This peer can save or repost messages. Signing stops when you leave the napplet or disconnect."
+      heading.append(ReviewLayout.label(scope, .subheadline))
+    }
     let key = ReviewLayout.label(NativeEventSummary.npub(event.pubkey), .footnote, exact: true)
     key.accessibilityIdentifier = "signer.account"
     let account = [ReviewLayout.label("Signing as", .subheadline, muted: true)]
@@ -155,19 +159,7 @@ import UIKit
   /// Choices that change what approval means.
   private func decisions() -> [UIView] {
     var views: [UIView] = []
-    if let nearby {
-      let explanation = "Allow this napplet to sign and send up to 120 messages on \(nearby.topic), including this one. Any text is allowed. This peer can save or repost messages. Signing stops when you leave the napplet or disconnect."
-      trust.configuration = .bordered()
-      trust.configuration?.title = "Allow this session"
-      trust.accessibilityIdentifier = "signer.session"
-      trust.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
-      trust.addAction(UIAction { [weak self] _ in
-        guard let self, !decided, armed, confirmed else { return }
-        allowNearby = true
-        decideOnce(true)
-      }, for: .touchUpInside)
-      views.append(ReviewLayout.column([ReviewLayout.label(explanation, .body), trust], spacing: 8))
-    } else if let conversationDescription {
+    if nearby == nil, let conversationDescription {
       trust.configuration = ReviewLayout.link("Trust this conversation")
       trust.accessibilityIdentifier = "signer.trust"
       trust.addAction(UIAction { [weak self] _ in
@@ -243,7 +235,27 @@ import UIKit
     refusals.spacing = 8; refusals.distribution = .fillEqually
     // Side by side, these would truncate at accessibility text sizes.
     refusals.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
-    return ReviewLayout.column([approve, refusals], spacing: 8)
+    guard nearby != nil else { return ReviewLayout.column([approve, refusals], spacing: 8) }
+    // Keep both choices above the refusals even when the event needs scrolling.
+    let approvals = UIStackView(arrangedSubviews: [approve, sessionApproval()])
+    approvals.spacing = 8; approvals.distribution = .fillEqually
+    return ReviewLayout.column([approvals, refusals], spacing: 8)
+  }
+  private func sessionApproval() -> UIButton {
+    var session = UIButton.Configuration.bordered()
+    session.title = "Allow this session"
+    session.subtitle = "Up to 120 messages"
+    session.titleAlignment = .center
+    session.titleLineBreakMode = .byWordWrapping
+    session.subtitleLineBreakMode = .byWordWrapping
+    trust.configuration = session
+    trust.accessibilityIdentifier = "signer.session"
+    trust.addAction(UIAction { [weak self] _ in
+      guard let self, !decided, armed, confirmed else { return }
+      allowNearby = true
+      decideOnce(true)
+    }, for: .touchUpInside)
+    return trust
   }
   private func refusal(_ title: String, identifier: String, action: @escaping @MainActor () -> Void) -> UIButton {
     var style = UIButton.Configuration.bordered()
