@@ -473,7 +473,9 @@ class NappletHostView(context: Context, appContext: AppContext) : ExpoView(conte
     closeCheckId = id
     if (id.startsWith("resume-") && (active || !RoutingTransport.armCheckpoint(generation, id))) return
     closeCheckDeadline = android.os.SystemClock.elapsedRealtime() + when {
-      id.startsWith("resume-") || id.startsWith("idle-") -> 2000
+      id.startsWith("resume-") -> 2000
+      // A hidden page runs its timers up to a second late, so its 1.5 second fallback needs this long.
+      id.startsWith("idle-") -> 5000
       id.startsWith("restore-") -> 16000
       else -> 500
     }
